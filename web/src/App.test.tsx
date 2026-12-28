@@ -12,7 +12,10 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const session = (state: string) => Response.json({ state });
 const refusal = (status: number, error: string) => Response.json({ error }, { status });
@@ -70,6 +73,16 @@ test("explains a refused sign-in, then signs in", async () => {
   await userEvent.type(password, "{Enter}");
   await heading("Drafts");
   expect(localStorage.getItem("piggy.signed-in")).toBe("1");
+});
+
+test("signs in when the browser storage is full", async () => {
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  fetchMock.mockResolvedValueOnce(session("signed_out")).mockResolvedValueOnce(done());
+  render(<App />);
+  await userEvent.type(await screen.findByLabelText("Password"), "secret{Enter}");
+  await heading("Drafts");
 });
 
 test("does not mistake a proxy page for a successful sign-in", async () => {

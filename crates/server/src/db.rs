@@ -2,11 +2,12 @@ use std::{
     fs::{DirBuilder, File, Permissions},
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::Path,
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
 };
 
 use anyhow::{Context, bail};
 use rusqlite::Connection;
+use tokio::sync::Mutex;
 
 /// Applied in order. `PRAGMA user_version` counts how many of them a database already has, so never
 /// change or remove an entry that was released.
@@ -52,12 +53,9 @@ impl Db {
         &self,
         work: impl FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
     ) -> anyhow::Result<T> {
-        let conn = self.0.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            // After a panic the connection is still usable: an open transaction was rolled back.
-            work(&mut conn.lock().unwrap_or_else(PoisonError::into_inner))
-        });
-        Ok(result.await??)
+        // Waiting here and not on the other thread lets a shutdown drop the requests in the queue.
+        let mut conn = self.0.clone().lock_owned().await;
+        Ok(tokio::task::spawn_blocking(move || work(&mut conn)).await??)
     }
 }
 

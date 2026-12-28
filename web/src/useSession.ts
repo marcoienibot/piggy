@@ -19,10 +19,14 @@ export function useSession() {
   const update = useCallback((next: SessionState) => {
     // Drops the answer of a check that started before this change.
     latestCheck.current++;
-    if (next === "signed_in") {
-      localStorage.setItem(REMEMBERED, "1");
-    } else {
-      localStorage.removeItem(REMEMBERED);
+    try {
+      if (next === "signed_in") {
+        localStorage.setItem(REMEMBERED, "1");
+      } else {
+        localStorage.removeItem(REMEMBERED);
+      }
+    } catch {
+      // The storage is full. Everything works, except opening the app offline.
     }
     setState(next);
     setOffline(false);
