@@ -41,13 +41,14 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
-    let db = Db::open(&config.data_dir()?)?;
-    let needs_setup = !db.call(|conn| auth::has_owner(conn)).await?;
-
+    // Before the database, so that a second Piggy started by mistake fails without migrating it.
     let listener = TcpListener::bind(config.listen)
         .await
         .with_context(|| format!("cannot listen on {}", config.listen))?;
     let address = listener.local_addr()?;
+
+    let db = Db::open(&config.data_dir()?)?;
+    let needs_setup = !db.call(|conn| auth::has_owner(conn)).await?;
     let public_url = config
         .public_url
         .unwrap_or_else(|| PublicUrl::localhost(address.port()));

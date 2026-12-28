@@ -630,7 +630,6 @@ dependencies = [
  "axum",
  "clap",
  "getrandom",
- "http-body-util",
  "rusqlite",
  "rust-embed",
  "serde",

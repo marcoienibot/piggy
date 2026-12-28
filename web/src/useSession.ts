@@ -49,9 +49,11 @@ export function useSession() {
         check();
       }
     };
+    // Another tab signed in or out. Ask the server instead of copying the value: writing it back
+    // could make two tabs answer each other forever.
     const onStorage = (event: StorageEvent) => {
       if (event.key === REMEMBERED) {
-        update(event.newValue ? "signed_in" : "signed_out");
+        check();
       }
     };
     check();
@@ -65,7 +67,7 @@ export function useSession() {
       window.removeEventListener("storage", onStorage);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [check, update]);
+  }, [check]);
 
   useEffect(() => {
     if (offline) {

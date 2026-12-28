@@ -4,10 +4,9 @@ use std::{io::Write, net::TcpStream, sync::Arc, time::Duration};
 
 use axum::{
     Router,
-    body::Body,
+    body::{Body, Bytes, to_bytes},
     http::{Method, Request, Response, StatusCode, header},
 };
-use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
@@ -96,9 +95,13 @@ impl Server {
     }
 }
 
+async fn read_body(response: &mut Response<Body>) -> Bytes {
+    let body = std::mem::take(response.body_mut());
+    to_bytes(body, usize::MAX).await.unwrap()
+}
+
 async fn json_body(response: &mut Response<Body>) -> Value {
-    let body = response.body_mut().collect().await.unwrap().to_bytes();
-    serde_json::from_slice(&body).unwrap()
+    serde_json::from_slice(&read_body(response).await).unwrap()
 }
 
 async fn error(mut response: Response<Body>) -> String {
@@ -369,9 +372,7 @@ async fn paths_of_the_web_app_get_its_page_and_missing_files_do_not() {
         // The web app was not built.
         assert_eq!(root.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
-    let root = root.body_mut().collect().await.unwrap().to_bytes();
-    let page = page.body_mut().collect().await.unwrap().to_bytes();
-    assert_eq!(root, page);
+    assert_eq!(read_body(&mut root).await, read_body(&mut page).await);
 
     for path in [
         "/assets/missing",

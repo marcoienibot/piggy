@@ -37,7 +37,7 @@ a reverse proxy with HTTPS and set the public URL to that address. `RUST_LOG` se
 Start the server and the web app in two terminals, then open <http://localhost:5173>:
 
 ```sh
-cargo run -- --public-url http://localhost:5173
+cargo run -- --data-dir dev-data --public-url http://localhost:5173
 cd web && npm ci && npm run dev
 ```
 

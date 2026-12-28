@@ -308,6 +308,11 @@ nav svg {
   background: var(--surface);
 }
 
+/* Room to scroll whatever the banner covers into view. */
+body:has(.update-banner) {
+  padding-bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom) + 6rem);
+}
+
 .update-banner {
   position: fixed;
   right: 1rem;

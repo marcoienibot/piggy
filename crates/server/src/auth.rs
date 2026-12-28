@@ -126,9 +126,7 @@ pub async fn set_up(
         ));
     }
 
-    let password_hash =
-        with_argon2(move |argon2| Ok(argon2.hash_password(password.as_bytes())?.to_string()))
-            .await?;
+    let password_hash = hash_password(&password)?;
     let token = new_token()?;
     let token_hash = hash_token(&token);
     let created = app
@@ -174,16 +172,7 @@ pub async fn sign_in(
     };
 
     count_attempt(&app)?;
-    let is_correct = with_argon2(move |argon2| {
-        let password_hash = PasswordHash::new(&password_hash)?;
-        match argon2.verify_password(password.as_bytes(), &password_hash) {
-            Ok(()) => Ok(true),
-            Err(password_hash::Error::PasswordInvalid) => Ok(false),
-            Err(error) => Err(error),
-        }
-    })
-    .await?;
-    if !is_correct {
+    if !is_password(&password, &password_hash)? {
         warn!("wrong password");
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Wrong password."));
     }
@@ -291,17 +280,21 @@ fn count_attempt(app: &App) -> Result<(), ApiError> {
         .map_err(|wait| ApiError::too_many_attempts(wait.as_secs() + 1))
 }
 
-/// Runs `work` on a thread where it may block, one at a time: each run needs 19 MiB.
-async fn with_argon2<T: Send + 'static>(
-    work: impl FnOnce(Argon2) -> password_hash::Result<T> + Send + 'static,
-) -> anyhow::Result<T> {
-    static RUNNING: Mutex<()> = Mutex::new(());
-    tokio::task::spawn_blocking(move || {
-        let _running = lock(&RUNNING);
-        work(Argon2::default())
-    })
-    .await?
-    .map_err(|error| anyhow!("password hashing failed: {error}"))
+/// Hashes on the server's only thread on purpose. It takes about 20 ms, a few times a minute at most,
+/// and needs 19 MiB. On other threads, glibc could keep that much memory for each of them.
+fn hash_password(password: &str) -> anyhow::Result<String> {
+    let hash = Argon2::default().hash_password(password.as_bytes())?;
+    Ok(hash.to_string())
+}
+
+/// See [`hash_password`].
+fn is_password(password: &str, password_hash: &str) -> anyhow::Result<bool> {
+    let password_hash = PasswordHash::new(password_hash)?;
+    match Argon2::default().verify_password(password.as_bytes(), &password_hash) {
+        Ok(()) => Ok(true),
+        Err(password_hash::Error::PasswordInvalid) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// 40 random bits, enough with the rate limit, without letters that are easy to confuse.

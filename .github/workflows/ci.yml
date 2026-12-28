@@ -70,5 +70,10 @@ jobs:
         run: |
           rm -r web/dist
           target/release/piggy &
-          curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 \
-            http://localhost:4747/ | grep '<title>Piggy</title>'
+          get() {
+            curl --fail --silent --show-error --include --retry 10 --retry-connrefused --retry-delay 1 \
+              "http://localhost:4747$1"
+          }
+          get / | grep '<title>Piggy</title>'
+          # A cached worker would keep browsers on an old version.
+          get /sw.js | grep -i '^cache-control: no-cache'

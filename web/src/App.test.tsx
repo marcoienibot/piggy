@@ -180,8 +180,32 @@ test("follows a sign-out in another tab", async () => {
   render(<App />);
   await heading("Drafts");
 
-  act(() => {
-    window.dispatchEvent(new StorageEvent("storage", { key: "piggy.signed-in", newValue: null }));
-  });
+  fetchMock.mockResolvedValue(session("signed_out"));
+  window.dispatchEvent(new StorageEvent("storage", { key: "piggy.signed-in" }));
   await heading("Sign in");
+});
+
+test("checks the session when the app becomes visible again", async () => {
+  rememberSignedIn();
+  fetchMock.mockResolvedValue(session("signed_in"));
+  render(<App />);
+  await heading("Drafts");
+
+  fetchMock.mockResolvedValue(session("signed_out"));
+  document.dispatchEvent(new Event("visibilitychange"));
+  await heading("Sign in");
+});
+
+test("keeps trying while the server cannot be reached", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    fetchMock.mockImplementationOnce(offline).mockResolvedValue(session("signed_out"));
+    render(<App />);
+    await heading("Cannot reach Piggy");
+
+    vi.advanceTimersByTime(30_000);
+    await heading("Sign in");
+  } finally {
+    vi.useRealTimers();
+  }
 });

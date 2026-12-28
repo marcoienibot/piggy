@@ -36,7 +36,9 @@ pub struct PublicUrl(String);
 
 impl PublicUrl {
     pub fn localhost(port: u16) -> Self {
-        Self(format!("http://localhost:{port}"))
+        format!("http://localhost:{port}")
+            .parse()
+            .expect("the URL is valid")
     }
 
     pub fn origin(&self) -> &str {
@@ -72,6 +74,8 @@ impl FromStr for PublicUrl {
 
 #[cfg(test)]
 mod tests {
+    use clap::{CommandFactory, FromArgMatches};
+
     use super::*;
 
     #[test]
@@ -108,8 +112,16 @@ mod tests {
     }
 
     #[test]
+    fn default_public_url_leaves_out_the_default_port() {
+        assert_eq!(PublicUrl::localhost(4747).origin(), "http://localhost:4747");
+        assert_eq!(PublicUrl::localhost(80).origin(), "http://localhost");
+    }
+
+    #[test]
     fn options_have_defaults() {
-        let config = Config::try_parse_from(["piggy"]).unwrap();
+        // Without the PIGGY_* variables, which may be set where the tests run.
+        let command = Config::command().mut_args(|arg| arg.env(None));
+        let config = Config::from_arg_matches(&command.get_matches_from(["piggy"])).unwrap();
         assert_eq!(config.listen, "127.0.0.1:4747".parse().unwrap());
         assert!(config.data_dir().unwrap().ends_with(".piggy"));
         assert_eq!(config.public_url, None);

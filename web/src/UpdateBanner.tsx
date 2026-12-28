@@ -9,7 +9,7 @@ export function UpdateBanner() {
   }, []);
 
   return (
-    <div role="status" className="update">
+    <div role="status">
       {ready && (
         <div className="update-banner">
           A new version of Piggy is ready.
