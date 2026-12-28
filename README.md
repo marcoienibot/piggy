@@ -48,4 +48,34 @@ cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test
 cd web && npm run format && npm run typecheck && npm test
 ```
 
+## Platform rules
+
+`crates/rules` is the only place that knows what each platform accepts: text limits, how characters are
+counted, media, threads and required settings. The server uses it as a Rust crate and the browser as
+WASM, so both give the same answer.
+
+Build the WASM package with [wasm-pack](https://github.com/wasm-bindgen/wasm-pack)
+(`cargo install wasm-pack`), and test it:
+
+```sh
+wasm-pack build crates/rules --target web
+node --test crates/rules/tests/wasm.test.mjs
+```
+
+The result is an npm package with TypeScript types in `crates/rules/pkg`. Vite needs no plugin for it,
+but its development server only serves files outside of `web` if `server.fs.allow` lists them:
+
+```ts
+import init, { check } from "piggy-rules";
+
+await init();
+const { counts, problems } = check({
+  service: "buffer",
+  platform: "bluesky",
+  segments: [{ text: "Hello 🐷" }],
+});
+```
+
+`counts[0].overflow_at` is where the text goes over the limit, ready for `text.slice()`.
+
 Created in [T3 Code](https://t3.codes).
