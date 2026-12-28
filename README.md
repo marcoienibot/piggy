@@ -2,4 +2,50 @@
 
 # Piggy
 
+Piggy is a self-hosted web app for writing a post once and publishing it to many social networks,
+through [Buffer](https://buffer.com) and [Postiz](https://postiz.com). It is made for one person,
+runs as a single small binary, and installs on your phone and your computer.
+
+It is at an early stage: you can set it up, sign in, and open it offline, but not write posts yet.
+[The plan](docs/PLAN.md) says what comes next.
+
+## Build and run
+
+You need stable [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 24.15 or newer, on macOS or
+Linux.
+
+```sh
+(cd web && npm ci && npm run build)
+cargo build --release
+target/release/piggy
+```
+
+The web app is inside the binary, so `target/release/piggy` is the only file you need to deploy. Piggy
+prints the address to open and a one-time setup code.
+
+| Option | Environment variable | Default |
+|---|---|---|
+| `--listen` | `PIGGY_LISTEN` | `127.0.0.1:4747` |
+| `--data-dir` | `PIGGY_DATA_DIR` | `~/.piggy` |
+| `--public-url` | `PIGGY_PUBLIC_URL` | `http://localhost:<port>` |
+
+The public URL is the address you open in the browser. To use Piggy from another device, put it behind
+a reverse proxy with HTTPS and set the public URL to that address. `RUST_LOG` sets the log level.
+
+## Develop
+
+Start the server and the web app in two terminals, then open <http://localhost:5173>:
+
+```sh
+cargo run -- --public-url http://localhost:5173
+cd web && npm ci && npm run dev
+```
+
+Before you open a pull request:
+
+```sh
+cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test
+cd web && npm run format && npm run typecheck && npm test
+```
+
 Created in [T3 Code](https://t3.codes).

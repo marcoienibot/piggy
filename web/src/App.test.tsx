@@ -1,0 +1,187 @@
+import { act, cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { App } from "./App";
+
+const fetchMock = vi.fn<(path: string, init: RequestInit) => Promise<Response>>();
+
+beforeEach(() => {
+  localStorage.clear();
+  history.replaceState(null, "", "/");
+  fetchMock.mockReset();
+  vi.stubGlobal("fetch", fetchMock);
+});
+
+afterEach(cleanup);
+
+const session = (state: string) => Response.json({ state });
+const refusal = (status: number, error: string) => Response.json({ error }, { status });
+const done = () => new Response(null, { status: 204 });
+const offline = () => Promise.reject(new TypeError("Failed to fetch"));
+
+function rememberSignedIn() {
+  localStorage.setItem("piggy.signed-in", "1");
+}
+
+function lastRequest() {
+  const [path, init] = fetchMock.mock.lastCall ?? [];
+  return { path, method: init?.method, body: init?.body && JSON.parse(String(init.body)) };
+}
+
+const heading = (name: string) => screen.findByRole("heading", { level: 1, name });
+
+test("sets up a new instance and opens the app", async () => {
+  fetchMock.mockResolvedValueOnce(session("setup")).mockResolvedValueOnce(done());
+  render(<App />);
+  await userEvent.type(await screen.findByLabelText("Setup code"), " abcd-1234 ");
+  await userEvent.type(screen.getByLabelText("Choose a password"), "correct horse battery");
+  await userEvent.click(screen.getByRole("button", { name: "Set up" }));
+
+  await heading("Drafts");
+  expect(lastRequest()).toEqual({
+    path: "/api/setup",
+    method: "POST",
+    body: { code: "abcd-1234", password: "correct horse battery" },
+  });
+});
+
+test("goes to sign-in when someone else finished the setup first", async () => {
+  fetchMock
+    .mockResolvedValueOnce(session("setup"))
+    .mockResolvedValueOnce(refusal(409, "Piggy is already set up."))
+    .mockResolvedValueOnce(session("signed_out"));
+  render(<App />);
+  await userEvent.type(await screen.findByLabelText("Setup code"), "abcd");
+  await userEvent.type(screen.getByLabelText("Choose a password"), "correct horse battery{Enter}");
+
+  await heading("Sign in");
+});
+
+test("explains a refused sign-in, then signs in", async () => {
+  fetchMock
+    .mockResolvedValueOnce(session("signed_out"))
+    .mockResolvedValueOnce(refusal(401, "Wrong password."))
+    .mockResolvedValueOnce(done());
+  render(<App />);
+  const password = await screen.findByLabelText("Password");
+  await userEvent.type(password, "wrong{Enter}");
+  await vi.waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Wrong password."));
+
+  await userEvent.type(password, "{Enter}");
+  await heading("Drafts");
+  expect(localStorage.getItem("piggy.signed-in")).toBe("1");
+});
+
+test("does not mistake a proxy page for a successful sign-in", async () => {
+  fetchMock
+    .mockResolvedValueOnce(session("signed_out"))
+    .mockResolvedValueOnce(new Response("<p>Welcome to the hotel Wi-Fi</p>"));
+  render(<App />);
+  await userEvent.type(await screen.findByLabelText("Password"), "secret{Enter}");
+
+  await vi.waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toMatch(/^Cannot reach Piggy/),
+  );
+});
+
+test.each([
+  ["no network", offline],
+  ["a proxy error page", async () => new Response("<h1>Bad gateway</h1>", { status: 502 })],
+  ["a server error", async () => refusal(500, "Something went wrong.")],
+  ["a captive portal", async () => new Response("<p>Welcome to the hotel Wi-Fi</p>")],
+])("keeps the app open with %s", async (_, answer) => {
+  rememberSignedIn();
+  fetchMock.mockImplementation(answer);
+  render(<App />);
+
+  await screen.findByText(/^Offline/);
+  await heading("Drafts");
+  expect(localStorage.getItem("piggy.signed-in")).toBe("1");
+});
+
+test("ends the session when the server says so", async () => {
+  rememberSignedIn();
+  fetchMock.mockResolvedValue(session("signed_out"));
+  render(<App />);
+
+  await heading("Sign in");
+  expect(localStorage.getItem("piggy.signed-in")).toBeNull();
+});
+
+test("without a server, a signed-out browser can retry", async () => {
+  fetchMock.mockImplementationOnce(offline);
+  render(<App />);
+  await heading("Cannot reach Piggy");
+
+  fetchMock.mockImplementationOnce(offline);
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByText("Still no answer.");
+
+  fetchMock.mockResolvedValueOnce(session("signed_out"));
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await heading("Sign in");
+});
+
+test("notices that the connection is back", async () => {
+  rememberSignedIn();
+  fetchMock.mockImplementationOnce(offline).mockResolvedValue(session("signed_in"));
+  render(<App />);
+  await screen.findByText(/^Offline/);
+
+  window.dispatchEvent(new Event("online"));
+  await vi.waitFor(() => expect(screen.queryByText(/^Offline/)).toBeNull());
+});
+
+test("signing in wins over a check that started earlier", async () => {
+  let answerLate = (_: Response) => {};
+  fetchMock
+    .mockResolvedValueOnce(session("signed_out"))
+    .mockReturnValueOnce(new Promise((resolve) => (answerLate = resolve)))
+    .mockResolvedValueOnce(done());
+  render(<App />);
+  const password = await screen.findByLabelText("Password");
+  window.dispatchEvent(new Event("online"));
+  await userEvent.type(password, "secret{Enter}");
+  await heading("Drafts");
+
+  await act(async () => answerLate(session("signed_out")));
+  await heading("Drafts");
+});
+
+test("signs out", async () => {
+  rememberSignedIn();
+  fetchMock.mockResolvedValue(session("signed_in"));
+  render(<App />);
+  await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  expect(screen.getByRole("link", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
+
+  fetchMock.mockResolvedValue(done());
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await heading("Sign in");
+  expect(lastRequest()).toMatchObject({ path: "/api/session", method: "DELETE" });
+});
+
+test("does not pretend to sign out while offline", async () => {
+  rememberSignedIn();
+  fetchMock.mockImplementation(offline);
+  render(<App />);
+  await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+
+  await vi.waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toMatch(/^You are still signed in/),
+  );
+  expect(localStorage.getItem("piggy.signed-in")).toBe("1");
+});
+
+test("follows a sign-out in another tab", async () => {
+  rememberSignedIn();
+  fetchMock.mockResolvedValue(session("signed_in"));
+  render(<App />);
+  await heading("Drafts");
+
+  act(() => {
+    window.dispatchEvent(new StorageEvent("storage", { key: "piggy.signed-in", newValue: null }));
+  });
+  await heading("Sign in");
+});

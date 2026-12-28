@@ -1,0 +1,130 @@
+use std::{
+    fs::{DirBuilder, File, Permissions},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    path::Path,
+    sync::{Arc, Mutex, PoisonError},
+};
+
+use anyhow::{Context, bail};
+use rusqlite::Connection;
+
+/// Applied in order. `PRAGMA user_version` counts how many of them a database already has, so never
+/// change or remove an entry that was released.
+const MIGRATIONS: &[&str] = &[include_str!("../migrations/001_auth.sql")];
+
+#[derive(Clone)]
+pub struct Db(Arc<Mutex<Connection>>);
+
+impl Db {
+    /// Opens the database in `data_dir`, and creates both if needed. Only the current user can read
+    /// them.
+    pub fn open(data_dir: &Path) -> anyhow::Result<Self> {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(data_dir)
+            .with_context(|| format!("cannot create {}", data_dir.display()))?;
+        // Refuse instead of changing the mode: it could be a directory that others need, like /tmp.
+        if data_dir.metadata()?.permissions().mode() & 0o077 != 0 {
+            bail!(
+                "other users can access the data directory. Run `chmod 700 {}`, or choose another directory",
+                data_dir.display()
+            );
+        }
+
+        let path = data_dir.join("piggy.db");
+        // SQLite gives its -wal and -shm files the mode of the database file.
+        File::options()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .and_then(|file| file.set_permissions(Permissions::from_mode(0o600)))
+            .with_context(|| format!("cannot open {}", path.display()))?;
+        let mut conn = Connection::open(&path)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "foreign_keys", true)?;
+        migrate(&mut conn, MIGRATIONS)?;
+        Ok(Self(Arc::new(Mutex::new(conn))))
+    }
+
+    /// Runs `work` on a thread where it may block.
+    pub async fn call<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
+    ) -> anyhow::Result<T> {
+        let conn = self.0.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            // After a panic the connection is still usable: an open transaction was rolled back.
+            work(&mut conn.lock().unwrap_or_else(PoisonError::into_inner))
+        });
+        Ok(result.await??)
+    }
+}
+
+fn migrate(conn: &mut Connection, migrations: &[&str]) -> anyhow::Result<()> {
+    let applied: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if applied as usize > migrations.len() {
+        bail!("this database was used by a newer version of Piggy. Update Piggy to open it");
+    }
+    for (version, migration) in (1_u32..).zip(migrations).skip(applied as usize) {
+        let transaction = conn.transaction()?;
+        transaction
+            .execute_batch(migration)
+            .with_context(|| format!("database migration {version} failed"))?;
+        transaction.pragma_update(None, "user_version", version)?;
+        transaction.commit()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mode(path: &Path) -> u32 {
+        path.metadata().unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn only_the_current_user_can_read_the_data() {
+        let parent = tempfile::tempdir().unwrap();
+        let data_dir = parent.path().join("data");
+        let _db = Db::open(&data_dir).unwrap();
+        assert_eq!(mode(&data_dir), 0o700);
+        for file in ["piggy.db", "piggy.db-wal", "piggy.db-shm"] {
+            assert_eq!(mode(&data_dir.join(file)), 0o600, "{file}");
+        }
+    }
+
+    #[test]
+    fn a_data_directory_that_others_can_read_is_refused() {
+        let data_dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(data_dir.path(), Permissions::from_mode(0o755)).unwrap();
+        assert!(Db::open(data_dir.path()).is_err());
+        assert_eq!(mode(data_dir.path()), 0o755);
+    }
+
+    #[test]
+    fn migrations_run_once_and_a_failed_one_leaves_no_trace() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let first = "CREATE TABLE a (x)";
+        migrate(&mut conn, &[first]).unwrap();
+        migrate(&mut conn, &[first, "CREATE TABLE b (x)"]).unwrap();
+
+        let broken = "CREATE TABLE c (x); INSERT INTO missing VALUES (1)";
+        migrate(&mut conn, &[first, "CREATE TABLE b (x)", broken]).unwrap_err();
+        assert!(conn.table_exists(None, "b").unwrap());
+        assert!(!conn.table_exists(None, "c").unwrap());
+        let version: u32 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 2);
+    }
+
+    #[test]
+    fn a_database_from_a_newer_version_is_refused() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "user_version", 2).unwrap();
+        assert!(migrate(&mut conn, &["CREATE TABLE a (x)"]).is_err());
+    }
+}
