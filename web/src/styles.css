@@ -309,7 +309,7 @@ nav svg {
 }
 
 /* Room to scroll whatever the banner covers into view. */
-body:has(.update-banner) {
+body:has(.update-banner) main {
   padding-bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom) + 6rem);
 }
 

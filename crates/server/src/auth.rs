@@ -240,10 +240,12 @@ fn cookie(app: &App, token: &str, max_age: i64) -> String {
 }
 
 fn session_token(headers: &HeaderMap) -> Option<&str> {
-    let cookies = headers.get(header::COOKIE)?.to_str().ok()?;
-    cookies
-        .split(';')
-        .find_map(|cookie| cookie.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+    // Read one by one, because a cookie of another app may not be valid text.
+    let cookies = headers.get(header::COOKIE)?.as_bytes();
+    cookies.split(|byte| *byte == b';').find_map(|cookie| {
+        let cookie = str::from_utf8(cookie.trim_ascii()).ok()?;
+        cookie.strip_prefix(COOKIE)?.strip_prefix('=')
+    })
 }
 
 /// Limits attempts to guess the password or the setup code. There is one limit for everybody:

@@ -70,7 +70,11 @@ impl Server {
     /// The response to `GET /api/session` and the state in it.
     async fn session(&self, cookie: &str) -> (Response<Body>, String) {
         let request = Request::get("/api/session")
-            .header(header::COOKIE, format!("other=1; {cookie}"))
+            // Browsers also send the cookies of other apps on localhost, whatever is in them.
+            .header(
+                header::COOKIE,
+                format!("city=Zürich; {cookie}").into_bytes(),
+            )
             .body(Body::empty())
             .unwrap();
         let mut response = self.send(request).await;

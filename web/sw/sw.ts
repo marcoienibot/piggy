@@ -35,6 +35,10 @@ self.addEventListener("message", (event) => {
 });
 
 async function deleteOldCaches() {
+  // An even newer version is filling its cache. It cleans up when it takes over.
+  if (self.registration.installing || self.registration.waiting) {
+    return;
+  }
   const names = await caches.keys();
   const old = names.filter((name) => name.startsWith(CACHE_PREFIX) && name !== CACHE);
   await Promise.all(old.map((name) => caches.delete(name)));
