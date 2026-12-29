@@ -71,9 +71,14 @@ export function PublishPanel(props: Props) {
           );
         }
         const latest = view(await getRow(db, "post", id)) ?? post;
-        const files = withoutNewsOfAi(await loadMediaOf(latest), shown);
+        const files = await loadMediaOf(latest);
         if (!isEqual(contentFor(latest, files), shown)) {
-          throw new Error("The post was changed just now. Look at it again before you publish it.");
+          const isOnlyByAi = isEqual(contentFor(latest, withoutNewsOfAi(files, shown)), shown);
+          throw new Error(
+            isOnlyByAi
+              ? "The AI has just written an alt text. Look at it, and then publish."
+              : "The post was changed just now. Look at it again before you publish it.",
+          );
         }
         await publish(db, id, { at, deliveries: shown });
       });

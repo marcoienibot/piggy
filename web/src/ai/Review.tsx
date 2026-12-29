@@ -126,7 +126,9 @@ export function Review({ text, measure, onText, onEnd, ...props }: Props) {
             </p>
           )}
         </div>
-        {problem && <p className="error">{problem}</p>}
+        <p role="status" className="error">
+          {problem}
+        </p>
         {edits.length > 1 && (
           <div className="choices">
             <button

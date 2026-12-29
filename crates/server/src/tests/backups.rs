@@ -15,7 +15,7 @@ use crate::time::unix_now;
 
 impl Server {
     /// Makes a backup of the database.
-    async fn back_up(&self) -> PathBuf {
+    pub async fn back_up(&self) -> PathBuf {
         let backup = self.data_dir.path().join("backup.db");
         let copy = backup.to_str().unwrap().to_owned();
         let work = move |conn: &mut rusqlite::Connection| conn.execute("VACUUM INTO ?1", [copy]);
@@ -25,7 +25,7 @@ impl Server {
 
     /// Starts again with the database of a backup, in another directory. In the old one, a connection could
     /// still write.
-    fn restore(self, backup: PathBuf, fake: &Fake) -> Self {
+    pub fn restore(self, backup: PathBuf, fake: &Fake) -> Self {
         let data_dir = tempfile::tempdir().unwrap();
         let data = data_dir.path().join("data");
         DirBuilder::new().mode(0o700).create(&data).unwrap();
@@ -36,7 +36,7 @@ impl Server {
 
 impl Browser<'_> {
     /// Sends what the browser knows about a delivery, by a clock that is off by some seconds.
-    async fn restore(&self, id: &str, mut delivery: Value, clock: i64) {
+    pub async fn restore(&self, id: &str, mut delivery: Value, clock: i64) {
         delivery["id"] = id.into();
         let restore = with_id(json!({ "type": "restore_delivery", "delivery": delivery }));
         let now = (unix_now() + clock) * 1000;

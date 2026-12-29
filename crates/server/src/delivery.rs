@@ -848,5 +848,11 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
     };
     write(conn, id, &delivery)?;
     touch(conn, Entity::Delivery, id)?;
+    // The backup can have alt texts of the AI that did not go out. After that, the user can have asked for one.
+    if delivery.state != State::Published
+        && let Some(post) = post::read(conn, delivery.post)?
+    {
+        alt_text::freeze(conn, &post, &delivery.content.alt_texts().collect())?;
+    }
     count_slot(conn, took_slot, &delivery)
 }

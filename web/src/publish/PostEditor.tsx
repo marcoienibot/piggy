@@ -4,11 +4,10 @@ import { type Channels, channelOf, type NamedChannel } from "../channels/useChan
 import { Composer } from "../drafts/Composer";
 import { threadOf } from "../drafts/thread";
 import { loadRules, type Rules, useRules } from "../rules/useRules";
-import { isByAi, NO_CHANNELS, type Post, type Row, view } from "../sync/db";
-import { mediaOf } from "../sync/segments";
+import { NO_CHANNELS, type Post, type Row, view } from "../sync/db";
 import { ChannelPicker } from "./ChannelPicker";
 import { ChannelTabs, panelProps } from "./ChannelTabs";
-import { type Finding, findingsOf, measure, type Target, targetFor } from "./check";
+import { type Finding, findingsOf, measure, targetFor } from "./check";
 import { type MediaById, withoutNewsOfAi } from "./content";
 import { DeliveryPanel } from "./DeliveryPanel";
 import { focusOn, focusOnTab } from "./focus";
@@ -70,11 +69,6 @@ export function PostEditor(props: {
       {error && <RulesError error={error} />}
     </>
   );
-}
-
-function isAnyByAi({ outgoing }: Target, media: MediaById) {
-  const images = mediaOf(outgoing.segments).map((id) => media.get(id));
-  return images.some((image) => image && isByAi(image));
 }
 
 interface EditorProps {
@@ -146,9 +140,8 @@ function Editor({ id, row, post, channels, published, media, rules, seen }: Edit
       <div className="composer" {...(channels.length > 0 && panelProps(tab))}>
         {target && open.isNews && (
           <p role="alert" className="warning">
-            This was changed since you last looked at it, for example{" "}
-            {isAnyByAi(target, media) ? "because the AI described an image" : "on another device"}.
-            Check it, and then publish.
+            This was changed since you last looked at it, for example on another device or by the
+            AI. Check it, and then publish.
           </p>
         )}
         {target && <OwnText id={id} post={post} target={target} />}

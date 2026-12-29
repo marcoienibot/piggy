@@ -26,6 +26,7 @@ use tower_http::services::ServeFile;
 
 use crate::{
     ai::alt_text,
+    delivery,
     http::{ApiError, App},
     id::Id,
     post,
@@ -231,8 +232,12 @@ pub fn save_alt_text(
     Ok(None)
 }
 
-/// Puts back what the AI wrote before the server lost it. It never replaces another text.
+/// Puts back what the AI wrote before the server lost it. It never replaces another text, nor changes a post
+/// that is on its way.
 pub fn restore_ai_text(conn: &Connection, id: Id, text: &str) -> rusqlite::Result<Option<String>> {
+    if delivery::is_locked(conn, id)? {
+        return Ok(None);
+    }
     let restored = conn.execute(
         "UPDATE media SET alt_text = ?2, alt_source = 'ai', alt_problem = NULL
          WHERE id = ?1 AND alt_text = '' AND alt_source != 'user'",

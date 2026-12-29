@@ -764,6 +764,18 @@ async fn an_image_that_is_too_large_is_not_described() {
 }
 
 #[tokio::test]
+async fn an_alt_text_that_is_too_long_ends_before_the_character_that_does_not_fit() {
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let cats = "a".repeat(999);
+    // The platforms count this cat as two.
+    server.install_claude(SUBSCRIPTION, &says(&format!("{cats}🐈a")));
+    let (_, image) = browser.post_with_image().await;
+    server.write_alt_texts().await;
+    assert_eq!(browser.alt_text(&image).await.0, cats);
+}
+
+#[tokio::test]
 async fn an_alt_text_of_the_user_always_wins() {
     let server = Server::new();
     let laptop = Browser::first(&server).await;
@@ -1051,6 +1063,70 @@ async fn what_the_ai_writes_after_the_user_pressed_publish_does_not_go_out() {
 }
 
 #[tokio::test]
+async fn the_draft_gets_the_alt_text_that_goes_out() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    server.install_claude(SUBSCRIPTION, &says("A cat."));
+    let x = browser.channel("twitter").await;
+    let image = id();
+    upload_png(&browser, &image).await;
+    let (post, _) = browser.draft_with(&image, "", &[&x]).await;
+    server.write_alt_texts().await;
+    publish_seen(&browser, &post, &image, "", later()).await;
+    browser.unschedule(&post, &x).await;
+    assert_eq!(browser.alt_text(&image).await.0, "");
+    // Another device still shows the text that is gone here.
+    let delivery = publish_seen(&browser, &post, &image, "A cat.", later()).await;
+    assert_eq!(delivery["state"], "pending");
+    let restored = ("A cat.".into(), "ai".into(), Value::Null);
+    assert_eq!(browser.alt_text(&image).await, restored);
+}
+
+#[tokio::test]
+async fn a_restored_backup_does_not_bring_back_an_alt_text_that_did_not_go_out() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    server.install_claude(SUBSCRIPTION, &says("A cat."));
+    let x = browser.channel("twitter").await;
+    let cookie = browser.cookie.clone();
+    let mut posts = Vec::new();
+    for _ in 0..2 {
+        let image = id();
+        upload_png(&browser, &image).await;
+        let (post, _) = browser.draft_with(&image, "", &[&x]).await;
+        posts.push((post, image));
+    }
+    server.write_alt_texts().await;
+    // The user asked for another text for the second one.
+    browser.write_alt_text(&posts[1].1).await;
+    let backup = server.back_up().await;
+    for (post, image) in &posts {
+        publish_seen(&browser, post, image, "", later()).await;
+    }
+    let known = browser.rows("delivery").await;
+
+    let server = server.restore(backup, &fake);
+    let browser = server.browser(&cookie);
+    for (id, delivery) in known {
+        browser.restore(&id, delivery, 0).await;
+    }
+    server.write_alt_texts().await;
+    let dropped = ("".into(), "none".into(), TOO_LATE.into());
+    for (post, image) in &posts {
+        assert_eq!(browser.alt_text(image).await, dropped);
+        // Another browser does not know yet that the text is gone.
+        let old = with_id(json!({
+            "type": "save_alt_text", "media": image, "post": post, "base": "", "text": "A cat.",
+            "by_ai": true,
+        }));
+        browser.push(old).await;
+        assert_eq!(browser.alt_text(image).await, dropped);
+    }
+}
+
+#[tokio::test]
 async fn what_the_user_did_to_an_alt_text_of_the_ai_has_to_be_seen() {
     let fake = Fake::start().await;
     let server = Server::with_services(fake.options());
@@ -1100,19 +1176,35 @@ async fn the_ai_leaves_a_post_alone_that_is_on_its_way() {
     assert_eq!(browser.alt_text(&other).await, nothing);
     assert_eq!(server.runs(), 1);
 
-    // Another device can still ask, or add an image to the draft.
-    let mut refused = browser.write_alt_text(&image).await;
-    assert_eq!(refused.status(), StatusCode::CONFLICT);
-    let error = json_body(&mut refused).await["error"].take();
-    assert_eq!(error, "This post is on its way, so it cannot change now.");
-    let late = id();
-    upload_png(&browser, &late).await;
-    let before = json!({ "id": post, "text": "Look", "media_ids": [image] });
-    let after = json!({ "id": post, "text": "Look", "media_ids": [image, late] });
-    browser.push(save(&post, &[before], &[after])).await;
-    server.write_alt_texts().await;
-    assert_eq!(browser.alt_text(&late).await, nothing);
-    assert_eq!(server.runs(), 1);
+    // Another device can still ask, or add images to the draft, also while the AI works on one of them.
+    for image in [&image, &other] {
+        let mut refused = browser.write_alt_text(image).await;
+        assert_eq!(refused.status(), StatusCode::CONFLICT);
+        let error = json_body(&mut refused).await["error"].take();
+        assert_eq!(error, "This post is on its way, so it cannot change now.");
+    }
+    let late = [id(), id(), id()];
+    for image in &late {
+        upload_png(&browser, image).await;
+    }
+    for asked in &late[..2] {
+        browser.write_alt_text(asked).await;
+    }
+    fs::remove_file(server.program("claude.go")).unwrap();
+    let ((), ()) = tokio::join!(server.write_alt_texts(), async {
+        until("the AI works again", || server.runs() == 2).await;
+        let before = json!({ "id": post, "text": "Look", "media_ids": [image] });
+        let after = json!({ "id": post, "text": "Look", "media_ids": [&image, &late[0], &late[1], &late[2]] });
+        assert_eq!(
+            browser.push(save(&post, &[before], &[after])).await.0,
+            Value::Null
+        );
+        fs::write(server.program("claude.go"), "").unwrap();
+    });
+    for image in &late {
+        assert_eq!(browser.alt_text(image).await, nothing);
+    }
+    assert_eq!(server.runs(), 2);
 
     // The user can ask again once the post is a draft again.
     browser.unschedule(&post, &x).await;

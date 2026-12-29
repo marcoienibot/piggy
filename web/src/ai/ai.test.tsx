@@ -1,8 +1,8 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
-import { channelLike, receive, sendAll, storedPost } from "../publish/testing";
+import { channelLike, deliveryLike, receive, sendAll, storedPost } from "../publish/testing";
 import {
   AI_SETTINGS,
   type Channel,
@@ -626,7 +626,9 @@ test("an edit in one post of a thread leaves the others alone", async () => {
   await openTab(/^X/);
   const [, second] = await screen.findAllByRole("button", { name: "Fix grammar" });
   second?.click();
-  await vi.waitFor(() => expect(runs[0]?.request.post).toBe("Secnod"));
+  await vi.waitFor(() =>
+    expect(runs[0]?.request).toMatchObject({ post: "Secnod", max_characters: 280 }),
+  );
   runs[0]?.done("Second");
   await press("Accept");
   await vi.waitFor(async () =>
@@ -670,6 +672,14 @@ test("a text gets as many characters as it can have with its links", async () =>
   expect(request.max_characters).toBe((280 * 577) / 400 - 0.9);
 });
 
+test("the strictest channel is the one where the smallest part of the text fits", async () => {
+  // X counts a Chinese character as two. So there are more too many than for LinkedIn, but more of it fits.
+  const x = channelLike({ service: "postiz", platform: "x", text_limit: 4_000 });
+  await openFor([x, LINKEDIN], segment("a".repeat(3_200) + "中".repeat(1_100)));
+  const { request } = await start("Shorten to fit");
+  expect(request.max_characters).toBe(3_000);
+});
+
 test("a draft without channels has no limit", async () => {
   await open(segment("Hello"));
   expect((await start("Shorten to fit")).request.max_characters).toBeUndefined();
@@ -678,7 +688,7 @@ test("a draft without channels has no limit", async () => {
 test("says so when the text is too long even with all edits", async () => {
   await openFor([X, LINKEDIN], segment(`One two ${"b".repeat(300)}`));
   (await start("Shorten to fit")).done(`One two ${"a".repeat(277)}`);
-  await announced("The AI suggested 1 edit. With all edits, the text is still 5 too long for X.");
+  await announced("The AI suggested 1 edit. With all edits, the text is 5 too long for X.");
 
   // The user makes room for it.
   const remove = async (count: number) => {
@@ -686,11 +696,20 @@ test("says so when the text is too long even with all edits", async () => {
     await userEvent.type(field(), "{Delete}", words);
   };
   await remove(4);
-  await screen.findByText("With all edits, the text is still 1 too long for X.");
+  await screen.findByText("With all edits, the text is 1 too long for X.");
   await remove(4);
-  await vi.waitFor(() => expect(screen.queryByText(/still 1 too long/)).toBeNull());
+  await vi.waitFor(() => expect(screen.queryByText(/is 1 too long/)).toBeNull());
   await press("Accept");
   await vi.waitFor(() => expect(field().value).toBe("a".repeat(277)));
+});
+
+test("says so when the text gets too long because an edit was rejected", async () => {
+  await openFor([X], segment(`Teh cat sat on ${"b".repeat(300)}`));
+  (await start("Shorten to fit")).done(`The cat sat on ${"a".repeat(260)}`);
+  await announced("The AI suggested 2 edits.");
+  await press("Next edit");
+  await press("Reject");
+  await announced("With all edits, the text is 35 too long for X.");
 });
 
 async function openWithImageFor(channels: Channel[], media: Media) {
@@ -739,15 +758,52 @@ test("the hint goes away when the alt text is there, and then it is published", 
   expect(await sentAltTexts()).toEqual(["A cat"]);
 });
 
-test("an alt text that the page could not show yet does not stop the post", async () => {
+test("the hint is there before the server has the image, if the AI will describe it", async () => {
+  await openFor([X], segment("Look"));
+  const paste = (name: string, type: string) => {
+    const files = [new File(["bytes"], name, { type })];
+    fireEvent.paste(field(), { clipboardData: { files, types: ["Files"] } });
+  };
+  paste("pig.mp4", "video/mp4");
+  await screen.findByText("Waiting to be uploaded");
+  expect(screen.queryByText(HINT)).toBeNull();
+  paste("pig.png", "image/png");
+  await screen.findByText(HINT);
+  await userEvent.type(await screen.findByRole("textbox", { name: "Alt text" }), "My cat");
+  await vi.waitFor(() => expect(screen.queryByText(HINT)).toBeNull());
+  await userEvent.clear(screen.getByRole("textbox", { name: "Alt text" }));
+  await screen.findByText(HINT);
+  await act(() => saveAiSettings(db, { describe_images: false }));
+  await vi.waitFor(() => expect(screen.queryByText(HINT)).toBeNull());
+});
+
+test("an alt text that arrives in the moment of the tap has to be seen, and the page says why", async () => {
   const { image } = await openWithImageFor([X], { ...storedImage(), alt_source: "pending" });
   const publish = await screen.findByRole("button", { name: "Publish now on X" });
   await act(async () => {
     await receive("media", storedImage("A cat", "ai"), image);
     publish.click();
   });
+  await screen.findByText(/^The AI has just written an alt text/);
+  expect(await sentAltTexts()).toEqual([]);
+  await press("Publish now on X");
   await screen.findByText("Waiting to be sent");
-  expect(await sentAltTexts()).toEqual([""]);
+  expect(await sentAltTexts()).toEqual(["A cat"]);
+});
+
+test("a channel that comes later gets the alt text that arrived after the first one was out", async () => {
+  const image = await receive("media", storedImage());
+  const look = { ...segment("Look"), media_ids: [image] };
+  const { id, channels } = await openFor([X, LINKEDIN], look);
+  const media = [{ id: image, alt_text: "" }];
+  const content = { segments: [{ id: look.id, text: "Look", media }], settings: {} };
+  const out = { post: id, channel: channels[0], state: "published", content } as const;
+  await act(() => receive("delivery", deliveryLike(out)));
+  await act(() => receive("media", storedImage("A cat", "ai"), image));
+  await screen.findByDisplayValue("A cat");
+  await press("Publish now on LinkedIn");
+  await screen.findByText("Waiting to be sent");
+  expect(await sentAltTexts()).toEqual(["A cat"]);
 });
 
 test("an alt text of the AI in another tab has to be seen first, and the page says why", async () => {
@@ -763,7 +819,9 @@ test("an alt text of the AI in another tab has to be seen first, and the page sa
   await openTab(/^All/);
   await act(() => receive("media", storedImage("A cat", "ai"), image));
   await press("Publish now on 2 channels");
-  await screen.findByText(/for example because the AI described an image\./);
+  await screen.findByText(
+    /^This was changed since you last looked at it, for example .* by the AI\./,
+  );
   await screen.findByDisplayValue("A cat");
   expect(await sentAltTexts()).toEqual([]);
   await press("Publish now on 2 channels");

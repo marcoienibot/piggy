@@ -210,9 +210,11 @@ on the images of the post:
 - An alt text that the AI wrote after the user pressed the button is no reason to refuse the `publish`. It does not go
   out, and the image gets the one back that does. The browser ignores it too while the `publish` waits in the outbox.
 - What is still `pending` ends with an `alt_problem`. A run that has started already cannot store its text any more.
-- While the post is on its way, the server refuses a request for another alt text. It also does not start on an image
-  that arrives late, or that comes back after a backup was restored. That goes for images of published posts too,
-  unless the user asks.
+- While the post is on its way, the server refuses a request for another alt text, and does not describe an image that
+  arrives late or that comes back after a backup was restored. That goes for images of published posts too, unless the
+  user asks.
+- A `restore_delivery` of a post that is on its way does the same to its images, because the backup can have an alt text
+  that did not go out.
 
 ## What the server may forget
 

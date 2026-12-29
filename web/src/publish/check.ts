@@ -62,7 +62,9 @@ export function measure(
       return count?.limit === undefined ? [] : [{ ...count, limit: count.limit, name }];
     });
     const [tightest] = fits.sort((a, b) => a.limit - a.used - (b.limit - b.used));
-    return tightest && { ...tightest, overflowAt: tightest.overflow_at };
+    // Another platform can be stricter with the same text if it counts in another way.
+    const share = Math.min(...fits.map(({ used, limit }) => limit / used));
+    return tightest && { ...tightest, share, overflowAt: tightest.overflow_at };
   });
 }
 

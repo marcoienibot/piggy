@@ -30,7 +30,8 @@ use crate::{
 const MAX_IMAGE: i64 = 50_000_000;
 /// The programs need up to 10 bytes of memory for each.
 const MAX_PIXELS: i64 = 64_000_000;
-/// In characters. The prompt asks for much less, and no platform has a lower limit.
+/// In UTF-16 code units, like the platforms count. The prompt asks for much less, and no platform has a lower
+/// limit.
 const MAX_ALT_TEXT: usize = 1_000;
 /// In seconds. The post that has the image arrives right after it, and its text helps the AI.
 const SETTLE: i64 = 4;
@@ -57,15 +58,15 @@ pub fn expect_none(conn: &Connection) -> rusqlite::Result<usize> {
     update(conn, sql, ())
 }
 
-/// Call this when a post goes out with these alt texts. From now on, the AI leaves it alone. A text that it
-/// wrote after the user pressed the button goes away again: it does not go out, and the user would wonder what
-/// is different about the post.
+/// Call this when a post goes out with these alt texts. From now on, the AI leaves it alone. Where the user did
+/// not write an alt text, the image gets the one that goes out: the AI can have written another one after the
+/// user pressed the button, and they would wonder what is different about the post.
 pub fn freeze(conn: &Connection, post: &Post, sent: &HashMap<Id, String>) -> rusqlite::Result<()> {
     for id in post.media_ids() {
         let sql = "UPDATE media SET alt_text = coalesce(?2, alt_text),
                 alt_source = CASE coalesce(?2, alt_text) WHEN '' THEN 'none' ELSE 'ai' END,
                 alt_problem = CASE coalesce(?2, alt_text) WHEN '' THEN ?3 END
-             WHERE id = ?1 AND (alt_source = 'pending' OR alt_source = 'ai' AND alt_text != ?2)
+             WHERE id = ?1 AND alt_source != 'user' AND (alt_source = 'pending' OR alt_text != ?2)
              RETURNING id";
         update(conn, sql, (id, sent.get(&id), TOO_LATE))?;
     }
@@ -140,7 +141,7 @@ pub async fn write_pending(app: &App) -> anyhow::Result<Option<Duration>> {
             break;
         };
         let settings = app.db.call(|conn| settings::read(conn)).await?;
-        let seq = image.seq;
+        let (id, seq) = (image.id, image.seq);
         let result = if image.is_too_late {
             Err((TOO_LATE.to_owned(), false))
         } else if image.size > MAX_IMAGE || image.pixels.is_none_or(|it| it > MAX_PIXELS) {
@@ -153,6 +154,7 @@ pub async fn write_pending(app: &App) -> anyhow::Result<Option<Duration>> {
             answer.map_err(|problem| (problem.text, problem.is_lasting))
         };
         app.write(move |conn| match result {
+            Ok(_) if delivery::is_locked(conn, id)? => give_up(conn, Some(seq), TOO_LATE),
             Ok(text) => finish(conn, seq, &text),
             Err((problem, is_lasting)) => {
                 // The user can have chosen another model for the others in the meantime.
@@ -183,8 +185,8 @@ struct Pending {
     pixels: Option<i64>,
     /// The text next to the image.
     post: Option<String>,
-    /// The image went out already, or is about to, and the user did not ask for this. So it came back with a
-    /// backup, or another device added it to the draft in the meantime.
+    /// The post is on its way, or it went out and the user did not ask for this. So the image came back with a
+    /// backup, or another device added it to the post in the meantime.
     is_too_late: bool,
 }
 
@@ -223,8 +225,8 @@ fn next(conn: &Connection) -> rusqlite::Result<Option<Pending>> {
                 size: row.get(3)?,
                 pixels: size.0.zip(size.1).and_then(|(w, h)| w.checked_mul(h)),
                 post: row.get(6)?,
-                is_too_late: !is_asked_for
-                    && (delivery::is_locked(conn, id)? || delivery::is_published(conn, id)?),
+                is_too_late: delivery::is_locked(conn, id)?
+                    || (!is_asked_for && delivery::is_published(conn, id)?),
             })
         },
     )
@@ -233,7 +235,12 @@ fn next(conn: &Connection) -> rusqlite::Result<Option<Pending>> {
 
 /// Stores the text for the image as it was at `seq`.
 fn finish(conn: &Connection, seq: i64, text: &str) -> rusqlite::Result<usize> {
-    let text: String = text.chars().take(MAX_ALT_TEXT).collect();
+    let mut length = 0;
+    let fits = |character: &char| {
+        length += character.len_utf16();
+        length <= MAX_ALT_TEXT
+    };
+    let text: String = text.chars().take_while(fits).collect();
     let sql = "UPDATE media SET alt_text = ?2, alt_source = 'ai', alt_problem = NULL
          WHERE id = (SELECT row_id FROM change WHERE seq = ?1) RETURNING id";
     update(conn, sql, (seq, text))
