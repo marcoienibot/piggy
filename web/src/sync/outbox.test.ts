@@ -368,7 +368,7 @@ test("an image that came back with an undo is removed after its alt text was sen
   ]);
 });
 
-test("an alt text does not overtake a deletion that waits for a file", async () => {
+test("nothing waits for the file of a draft that was deleted and came back", async () => {
   const media = newId();
   const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
   const image: WireRow = { entity: "media", id: media, seq: 2, data };
@@ -378,15 +378,39 @@ test("an alt text does not overtake a deletion that waits for a file", async () 
   const files = await filesOf(db, both);
   await deletePost(db, POST, { segments: both, copies: [] });
   await restorePost(db, POST, both, files);
+  // The deletion says which alt text the user saw, so this has to come after it.
   await saveAltText(db, media, POST, "", "A pig");
-  expect(await takeBatch(db, 100)).toEqual([]);
+
+  const batch = await takeBatch(db, 100);
+  expect(batch).toMatchObject([
+    { type: "save_post", segments: text("a", media) },
+    { type: "delete_post" },
+    { type: "save_post", base: text("a", media), segments: text("a", media) },
+    { type: "save_alt_text" },
+  ]);
+  // If the answer is lost, the same goes out again.
+  expect(await takeBatch(db, 100)).toEqual(batch);
+  expect(await db.outbox.count()).toBe(6);
 
   await finishUpload(db, { entity: "media", id: other, seq: 3, data });
-  expect((await takeBatch(db, 100)).map(({ type }) => type)).toEqual([
-    "save_post",
-    "delete_post",
-    "save_post",
-    "save_alt_text",
+  expect((await takeBatch(db, 100)).slice(4)).toMatchObject([
+    { base: text("a", media), segments: both },
+  ]);
+});
+
+test("words do not wait for a file while an image with a new alt text is removed", async () => {
+  const media = newId();
+  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+  const image: WireRow = { entity: "media", id: media, seq: 2, data };
+  await finishPull(db, 0, { rows: [wirePost(1, text("a", media)), image], seq: 2 });
+  const video = await attach(text("a", media), (video) => text("a", media, video));
+  await saveAltText(db, media, POST, "", "A pig");
+  await savePost(db, POST, text("a", media, video), text("a", video));
+  await savePost(db, POST, text("a", video), text("a and more", video));
+  expect(await takeBatch(db, 100)).toMatchObject([
+    { type: "save_post", segments: text("a", media) },
+    { type: "save_alt_text" },
+    { type: "save_post", base: text("a", media), segments: text("a and more") },
   ]);
 });
 

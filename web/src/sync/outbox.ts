@@ -37,7 +37,8 @@ const MAX_BATCH_LENGTH = 500_000;
 
 /**
  * Picks the changes to send now and marks them as sent: from here on the server may have them.
- * Words never wait for a file. The post goes without it, and a second change adds it later.
+ * Words never wait for a file. A post goes without the files that are not uploaded yet, and a change
+ * after its last one adds them later.
  */
 export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
@@ -45,36 +46,34 @@ export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
     const uploading = new Set(
       waiting.filter(({ change }) => change.type === "upload").map(({ row }) => row),
     );
-    const held = new Set<string>();
-    // Posts with changes that build on one that needs a file.
-    const stuck = new Set<string>();
     const batch: Mutation[] = [];
     let length = 0;
     for (const [index, entry] of waiting.entries()) {
       const { change } = entry;
-      if (held.has(entry.row)) {
-        continue;
-      }
-      if (change.type === "upload" || (change.type === "save_alt_text" && stuck.has(change.post))) {
-        held.add(entry.row);
+      if (change.type === "upload" || uploading.has(entry.row)) {
         continue;
       }
 
       let now: Mutation = change;
       let later: Mutation | undefined;
+      let next: Waiting[] = [];
       if (change.type === "save_post" && uses(change.segments, uploading)) {
+        const isSamePost = ({ row }: Waiting) => row === entry.row;
+        next = waiting.slice(index + 1).filter(isSamePost);
+        const last = waiting.slice(0, index).findLast(isSamePost)?.change;
+        const isDeleted = last
+          ? last.type === "delete_post"
+          : (await getRow(db, "post", entry.row))?.server?.deleted_at;
         const segments = without(change.segments, uploading);
-        const isLast = !waiting.slice(index + 1).some(({ row }) => row === entry.row);
-        if (!isLast || (isSame(segments, change.base) && change.drop_copies.length === 0)) {
-          held.add(entry.row);
-          if (!isLast) {
-            stuck.add(entry.row);
-          }
+        const onlyAddsFiles = isSame(segments, change.base) && change.drop_copies.length === 0;
+        if (onlyAddsFiles && next.length === 0 && !isDeleted) {
           continue;
         }
         now = { ...change, segments };
-        const isSent = { alt_texts: {}, add_copies: [], drop_copies: [] };
-        later = { ...change, ...isSent, id: newId(), base: segments };
+        if (next.length === 0) {
+          const isSent = { alt_texts: {}, add_copies: [], drop_copies: [] };
+          later = { ...change, ...isSent, id: newId(), base: segments };
+        }
       }
 
       length += JSON.stringify(now).length;
@@ -87,6 +86,13 @@ export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
       }
       if (later) {
         await db.outbox.add({ entity: entry.entity, row: entry.row, change: later, sent: false });
+      }
+      for (const entry of next) {
+        if (entry.change.type === "save_post") {
+          // The server does not have the files yet, so for the server this change adds them.
+          entry.change.base = without(entry.change.base, uploading);
+          await db.outbox.put(entry);
+        }
       }
     }
     return batch;
@@ -262,7 +268,10 @@ async function sendDraftsAgain(db: Db) {
       }
     }
   }
-  await db.outbox.bulkAdd(waiting.map(({ n, ...entry }) => entry));
+  // As new changes, because one that was sent can get other files now.
+  for (const { entity, row, change } of waiting) {
+    await db.outbox.add({ entity, row, change: { ...change, id: newId() }, sent: false });
+  }
 }
 
 async function sendAgain(

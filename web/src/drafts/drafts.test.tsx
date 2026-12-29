@@ -34,7 +34,9 @@ async function openDraft(...segments: Segment[]) {
   await savePost(db, id, [], segments);
   history.replaceState(null, "", `/drafts/${id}`);
   render(<App />);
-  await screen.findByRole("heading", { level: 1, name: "Draft" });
+  const heading = await screen.findByRole("heading", { level: 1, name: "Draft" });
+  // Otherwise it could take the focus away from a field later.
+  await vi.waitFor(() => expect(document.activeElement).toBe(heading));
   return id;
 }
 

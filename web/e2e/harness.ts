@@ -68,7 +68,9 @@ export class TestServer {
 
   /** Runs SQL while the server is running. */
   sql(sql: string) {
-    const database = new DatabaseSync(join(this.#dataDir, "data", "piggy.db"));
+    const database = new DatabaseSync(join(this.#dataDir, "data", "piggy.db"), {
+      timeout: 5_000,
+    });
     database.exec(sql);
     database.close();
   }
