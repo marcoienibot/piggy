@@ -1,0 +1,222 @@
+//! The vocabulary that the catalog is written in.
+
+use serde::{Deserialize, Serialize};
+#[cfg(target_arch = "wasm32")]
+use tsify::Tsify;
+
+use crate::count::Counting;
+
+/// Who publishes the post.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(target_arch = "wasm32", derive(Tsify))]
+#[serde(rename_all = "lowercase")]
+pub enum Service {
+    Buffer,
+    Postiz,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(Tsify))]
+pub struct Platform {
+    pub id: &'static str,
+    pub name: &'static str,
+    /// Other names the services use for it.
+    pub aliases: &'static [&'static str],
+}
+
+/// What one service accepts for one platform.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(Tsify))]
+pub struct Rules {
+    pub service: Service,
+    pub platform: Platform,
+    pub counting: Counting,
+    /// The limit of an ordinary post. A limit reported by the service replaces it.
+    pub text_limit: Option<u32>,
+    /// The limit of a paid account, for services that report the plan and not the number.
+    pub paid_text_limit: Option<u32>,
+    /// The service never accepts more than this, whatever limit it reports.
+    pub max_text_limit: Option<u32>,
+    /// Limits of special kinds of post. A reported limit is about ordinary posts, so it never
+    /// raises them. It lowers them only if they are lower than `text_limit` themselves.
+    pub special_text_limits: Cases<u32>,
+    /// Media alone is not enough.
+    pub text_required: bool,
+    /// Characters that the text cannot contain.
+    pub forbidden_text: Cases<&'static str>,
+    /// What can follow the first post. Anything, if no case applies.
+    pub replies: Cases<Replies>,
+    /// Anything, if no case applies.
+    pub media: Cases<MediaRule>,
+    pub files: &'static [FileType],
+    /// For images only.
+    pub alt_text_limit: Option<u32>,
+    pub settings: &'static [Setting],
+    /// The service can remind a person to publish the post.
+    pub reminders: bool,
+    /// When a person has to publish the post, and how to tell them.
+    pub manual: Cases<&'static str>,
+}
+
+/// The first case that applies wins.
+#[cfg_attr(target_arch = "wasm32", tsify::declare)]
+pub type Cases<T> = &'static [(When, T)];
+
+/// A condition on the post.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(Tsify))]
+#[serde(rename_all = "snake_case")]
+pub enum When {
+    Never,
+    Always,
+    /// The setting is filled in, and is not `false`. See [`Setting::path`] for paths. A path
+    /// that starts with a dot is relative to the object that holds the setting being checked.
+    Set(&'static str),
+    /// The setting is `true`.
+    True(&'static str),
+    /// The setting has one of these values.
+    Is(&'static str, &'static [&'static str]),
+    HasMedia,
+    HasVideo,
+    HasDocument,
+    /// The text of the first post has more characters than this.
+    TextOver(u32),
+    /// The service publishes the post by itself, instead of reminding a person to do it.
+    Automatic,
+    /// The rule is for the first post, and not for its replies.
+    FirstPost,
+    Not(&'static When),
+    All(&'static [When]),
+    Any(&'static [When]),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(Tsify))]
+#[serde(rename_all = "snake_case")]
+pub enum Replies {
+    Unsupported,
+    TextOnly,
+}
+
+/// What can be attached to one post of a thread. `None` means that no limit is documented.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(Tsify))]
+pub struct MediaRule {
+    /// Images and videos needed. For the first post only.
+    pub min: u32,
+    pub max: Option<u32>,
+    pub max_images: Option<u32>,
+    pub max_videos: Option<u32>,
+    pub max_documents: Option<u32>,
+    /// Images and videos can be together.
+    pub mixed: bool,
+    /// The only accepted sizes in pixels (width, height). Empty means any.
+    pub dimensions: &'static [(u32, u32)],
+    /// Explains the rule to the user, if it needs explaining.
+    pub hint: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(Tsify))]
+pub struct FileType {
+    pub mimes: &'static [&'static str],
+    pub max_bytes: u64,
+}
+
+/// A field of the settings. The others are passed on without checks.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(Tsify))]
+pub struct Setting {
+    /// Such as `detailsEvent.title`. `subreddit[].value.title` is the title in every item.
+    pub path: &'static str,
+    /// Completes the sentence "Set the ...".
+    pub label: &'static str,
+    pub check: Check,
+    /// When the setting means something. The rest of the time it is not checked, because a form can
+    /// keep what the user wrote before they changed the type of post.
+    pub used: When,
+    pub required: When,
+    /// The service refuses the post if this is filled in.
+    pub rejected: When,
+    /// The network drops this without an error.
+    pub ignored: When,
+}
+
+/// What a setting has to look like, if it is filled in.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[cfg_attr(target_arch = "wasm32", derive(Tsify))]
+#[serde(rename_all = "snake_case")]
+pub enum Check {
+    Any,
+    Boolean,
+    Number,
+    /// Only blank if `min` is 0.
+    Text {
+        min: u32,
+        max: Option<u32>,
+        forbidden: &'static str,
+    },
+    OneOf(&'static [&'static str]),
+    /// A full web address.
+    Url,
+    /// This address, followed by a number.
+    UrlWithNumber(&'static str),
+    List {
+        max: Option<u32>,
+    },
+    /// The combined length of this field in every item of a list.
+    MaxTotal(&'static str, u32),
+    /// Something that the user picks, such as a tag or a song, with the fields that it must have.
+    /// The service checks what is in them.
+    Object(&'static [&'static str]),
+    /// Later than another date and time.
+    After(&'static str),
+}
+
+impl Setting {
+    pub(crate) const fn required(path: &'static str, label: &'static str, check: Check) -> Self {
+        Self::required_if(When::Always, path, label, check)
+    }
+
+    pub(crate) const fn optional(path: &'static str, label: &'static str, check: Check) -> Self {
+        Self::required_if(When::Never, path, label, check)
+    }
+
+    pub(crate) const fn required_if(
+        required: When,
+        path: &'static str,
+        label: &'static str,
+        check: Check,
+    ) -> Self {
+        Self {
+            path,
+            label,
+            check,
+            used: When::Always,
+            required,
+            rejected: When::Never,
+            ignored: When::Never,
+        }
+    }
+
+    /// The setting belongs to one kind of post, which cannot be without it.
+    pub(crate) const fn only_if(
+        used: When,
+        path: &'static str,
+        label: &'static str,
+        check: Check,
+    ) -> Self {
+        Self {
+            used,
+            ..Self::required(path, label, check)
+        }
+    }
+
+    pub(crate) const fn rejected_if(self, rejected: When) -> Self {
+        Self { rejected, ..self }
+    }
+
+    pub(crate) const fn ignored_if(self, ignored: When) -> Self {
+        Self { ignored, ..self }
+    }
+}
