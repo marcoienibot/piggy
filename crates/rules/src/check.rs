@@ -526,8 +526,8 @@ impl Checker<'_> {
                 max,
                 forbidden,
             } => {
-                let used = if is_empty(value) { 0 } else { length(value) };
-                if used < min {
+                let used = length(value);
+                if used < min || (min > 0 && is_empty(value)) {
                     return Some((
                         Code::SettingTooShort,
                         format!(

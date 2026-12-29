@@ -3,11 +3,11 @@
 //! Links follow the rules of X's own library, twitter-text, because X is the only network that
 //! publishes them: <https://github.com/twitter/twitter-text/blob/master/js/src/regexp/extractUrl.js>.
 //! Mastodon uses the same library. Buffer does not say how it finds links on the other networks.
-
 //!
 //! Some rare differences from twitter-text are left alone. It ends a `t.co` link after its code,
 //! refuses domain labels over 63 characters and links over 4,096, sees only `bar.example.com` in
-//! `foo_bar.example.com`, and knows the capitals of endings such as `.рф`.
+//! `foo_bar.example.com`, knows the capitals of endings such as `.рф`, and leaves out the first
+//! letter of `élysée.fr` at the start of a text.
 
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -78,28 +78,19 @@ fn host_length(text: &str, any_script: bool) -> Option<usize> {
                 || is_latin_accent(c)
                 || (any_script && !c.is_ascii() && !c.is_whitespace())
         });
-        if label.is_empty() && !previous_label.is_empty() {
-            // Without a scheme, only the ending can be in another script.
-            return ending(&text[start..])
-                .map(|ending| start + ending.len())
-                .or(found);
-        }
-        if label.is_empty() || label.starts_with(['-', '_']) {
-            return found;
-        }
+        // Without a scheme, the ending can still be in another script.
         if !previous_label.is_empty()
             && !previous_label.contains('_')
-            && let Some(ending) = ending(label)
+            && let Some(ending) = ending(&text[start..])
         {
-            let end = start + ending.len();
-            let next = text[end..].chars().next();
-            // `.café` is not `.cafe`, even if its accent is a separate character.
-            if !matches!(next, Some('@' | '+' | '\u{300}'..='\u{36F}')) {
-                found = Some(end);
-            }
+            found = Some(start + ending.len());
         }
         start += label.len();
-        if label.ends_with(['-', '_']) || !text[start..].starts_with('.') {
+        if label.is_empty()
+            || label.starts_with(['-', '_'])
+            || label.ends_with(['-', '_'])
+            || !text[start..].starts_with('.')
+        {
             return found;
         }
         start += 1;
@@ -110,21 +101,25 @@ fn host_length(text: &str, any_script: bool) -> Option<usize> {
 /// The longest known ending at the start of the text. It can be followed by other letters, because
 /// `https://example.comはこちら` has no space after the link, but not by ASCII ones.
 fn ending(text: &str) -> Option<&str> {
+    // `.café` is not `.cafe`, even if its accent is a separate character.
+    let is_over = |ending: &&str| {
+        !text[ending.len()..].starts_with(|c: char| {
+            c.is_ascii_alphanumeric() || matches!(c, '@' | '+' | '-' | '\u{300}'..='\u{36F}')
+        })
+    };
     let ascii = prefix(text, |c| c == '-' || c.is_ascii_alphanumeric());
     if ascii
         .get(..4)
         .is_some_and(|start| start.eq_ignore_ascii_case("xn--"))
     {
-        return Some(ascii);
+        return Some(ascii).filter(is_over);
     }
     // No ending in the list is longer than 24 characters.
     text.char_indices()
         .take(24)
-        .map(|(at, c)| text.split_at(at + c.len_utf8()))
-        .filter(|(_, rest)| {
-            !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || "@+-".contains(c))
-        })
-        .map(|(ending, _)| ending)
+        .take_while(|(_, c)| *c != '.')
+        .map(|(at, c)| &text[..at + c.len_utf8()])
+        .filter(is_over)
         .filter(|ending| TLDS.binary_search(&&*ending.to_ascii_lowercase()).is_ok())
         .last()
 }

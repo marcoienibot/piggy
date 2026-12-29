@@ -504,6 +504,7 @@ fn settings() {
         ("postiz tiktok", none(), "autoAddMusic", json!("yes"), json!("maybe"), SettingInvalid),
         ("postiz tiktok", none(), "content_posting_method", json!("DIRECT_POST"), json!("DRAFT"), SettingInvalid),
         ("postiz pinterest", none(), "title", letters(100), letters(101), SettingTooLong),
+        ("postiz pinterest", none(), "title", json!(" ".repeat(100)), json!(" ".repeat(101)), SettingTooLong),
         ("postiz pinterest", none(), "link", json!("https://a.com"), json!("a.com"), SettingInvalid),
         ("postiz dribbble", none(), "team", json!("https://a.com"), json!("a.com"), SettingInvalid),
         ("postiz slack", none(), "channel", json!("1"), json!(" "), SettingMissing),

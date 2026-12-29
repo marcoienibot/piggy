@@ -68,6 +68,8 @@ fn x_counts_like_twitter_text() {
         ("https://a.co/1️⃣", 27),
         ("example.рф a.example.みんな", 47),
         ("user.中国@example.com https://example.中国。", 47),
+        ("li_ming.中国区@example.com", 26),
+        ("app.ευ\u{301}ρεση", 10),
         ("«https://example.рф» example.рф» example.рфです", 78),
         (
             "https://xn--e1afmkfd.xn--p1aiです https://example.vermögensberater",
