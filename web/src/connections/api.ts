@@ -1,4 +1,4 @@
-import { json, refusal, request, Unreachable } from "../api";
+import * as api from "../api";
 import type { Service } from "../sync/db";
 
 /** What the server tells about Buffer or Postiz. It never sends the key. */
@@ -45,14 +45,5 @@ export async function checkDeliveries() {
   await call("POST", "/api/deliveries/check");
 }
 
-async function call(method: string, path: string, body?: object) {
-  const response = await request(method, path, { body, timeout: TIMEOUT_MS });
-  if (response.status === 204) {
-    return null;
-  }
-  const answer = response.ok && (await json(response));
-  if (!answer) {
-    throw response.ok ? new Unreachable() : await refusal(response);
-  }
-  return answer;
-}
+const call = (method: string, path: string, body?: object) =>
+  api.call(method, path, body, TIMEOUT_MS);

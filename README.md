@@ -16,6 +16,9 @@ What it does so far:
 - **Publish** now or later. Piggy shows what became of a post on every channel, does not send it again when
   an answer gets lost, and asks you before it publishes something late.
 
+- **Let AI agents write drafts**, such as Claude Code and Codex, through [MCP](docs/MCP.md). You edit and publish
+  them: an agent cannot publish anything.
+
 [The plan](docs/PLAN.md) says what comes next.
 
 ## Build and run

@@ -15,7 +15,7 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{any, get, post, put},
+    routing::{any, delete, get, post, put},
 };
 use rusqlite::{Connection, ErrorCode};
 use tokio::sync::watch;
@@ -27,10 +27,11 @@ use crate::{
     config::PublicUrl,
     connection,
     db::{self, Db},
+    mcp,
     media::{self, MediaDir},
     publisher::{self, Publisher},
     services::{self, Services},
-    sync, web,
+    sync, token, web,
 };
 
 pub struct App {
@@ -39,6 +40,9 @@ pub struct App {
     /// Needed to choose the password. Not stored: until then, every start makes a new one.
     pub setup_code: String,
     pub rate_limit: Mutex<RateLimit>,
+    pub agent_limits: Mutex<token::Limits>,
+    /// Addresses at which agents can upload a file.
+    pub upload_tickets: Mutex<mcp::Tickets>,
     pub media: MediaDir,
     pub ai: Ai,
     /// `None` after a start, so that the first browser that is up to date starts a cleanup.
@@ -68,6 +72,8 @@ impl App {
             public_url,
             setup_code: auth::new_setup_code()?,
             rate_limit: Mutex::default(),
+            agent_limits: Mutex::default(),
+            upload_tickets: Mutex::default(),
             media,
             ai: Ai::new(ai),
             last_cleanup: Mutex::default(),
@@ -129,6 +135,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/ai", get(ai::status))
         .route("/ai/edit", post(ai::edit))
         .route("/ai/alt-text", post(ai::alt_text::request))
+        .route("/tokens", get(token::list).post(token::create))
+        .route("/tokens/{id}", delete(token::revoke))
         .route_layer(middleware::from_fn_with_state(
             app.clone(),
             auth::require_session,
@@ -147,8 +155,12 @@ pub fn router(app: Arc<App>) -> Router {
         .nest("/api", api)
         // `nest` leaves this one path to the web app.
         .route("/api/", any(not_found))
+        // Agents look here for a way to sign in, and could not read the page of the web app.
+        .route("/.well-known/{*path}", any(not_found))
         .fallback_service(get(web::serve))
         .layer(middleware::from_fn_with_state(app.clone(), check_origin))
+        // It has its own rules about who can call it.
+        .merge(mcp::router(app.clone()))
         .layer(middleware::map_response(set_default_headers))
         .with_state(app)
 }
@@ -208,6 +220,10 @@ impl ApiError {
             message: message.into(),
             retry_after: None,
         }
+    }
+
+    pub fn into_message(self) -> String {
+        self.message
     }
 
     pub fn too_many_attempts(retry_after: u64) -> Self {

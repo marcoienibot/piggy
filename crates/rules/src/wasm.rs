@@ -27,6 +27,12 @@ pub fn form(post: Ts<Post>) -> Result<Ts<Form>, JsError> {
     Ok(Form(crate::form(&post.to_rust()?)).into_ts()?)
 }
 
+/// Whether the form has the setting with this name.
+#[wasm_bindgen(js_name = isOffered)]
+pub fn is_offered(name: &str) -> bool {
+    crate::is_offered(name)
+}
+
 /// The settings of a post without the ones that are blank or that mean nothing now.
 #[wasm_bindgen]
 pub fn clean(post: Ts<Post>) -> Result<Ts<Settings>, JsError> {

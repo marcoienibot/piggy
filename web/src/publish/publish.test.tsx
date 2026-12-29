@@ -276,9 +276,81 @@ test.each<[string, Partial<Variant>]>([
   expect(await published()).toEqual([]);
 });
 
+test("the user looks at the settings that an agent chose, also if they are the usual ones", async () => {
+  const facebook = await receive("channel", channelLike({ platform: "facebook" }));
+  const variants = { [facebook]: { segments: null, settings: { type: "post" }, reminder: null } };
+  const post = { ...NO_POST, segments: [segment("Hello")], channels: [facebook], variants };
+  show(`/drafts/${await receive("post", { ...post, origin: "Writer" })}`);
+  await userEvent.click(await button("Publish now on Facebook"));
+  await screen.findByText(/^You have not looked at this version yet/);
+  expect(await published()).toEqual([]);
+  await userEvent.click(await button("Publish now on Facebook"));
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+});
+
+test("does not publish to a channel that the user did not see here", async () => {
+  const { id, channels } = await open("Hello", X, LINKEDIN);
+  const [x = "", linkedin = ""] = channels;
+  const mastodon = await receive("channel", channelLike({ platform: "mastodon" }));
+  const change = async (change: Partial<Post>) => {
+    const post = (await storedPost(id)) ?? NO_POST;
+    await act(() => receive("post", { ...post, ...change }, id));
+  };
+  const own = { segments: [segment("For X")], settings: {}, reminder: null };
+  await change({ variants: { [x]: own } });
+  await userEvent.click(await tab(/^X/));
+
+  // The user looks at the text for X, and the number of channels stays the same.
+  await change({ channels: [x, mastodon] });
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await screen.findByText(/^This was changed since you last looked at it/);
+  expect((await tab(/^Mastodon/)).getAttribute("aria-selected")).toBe("true");
+  expect(textbox().value).toBe("Hello");
+
+  // Back to one that was there, with a text that was not.
+  await userEvent.click(await tab(/^X/));
+  await change({ channels: [x, linkedin], segments: [segment("Hidden")] });
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await vi.waitFor(async () =>
+    expect((await tab(/^LinkedIn/)).getAttribute("aria-selected")).toBe("true"),
+  );
+  expect(await published()).toEqual([]);
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+});
+
+test("a channel that the user took out does not come back unseen", async () => {
+  const { id, channels } = await open("Hello", X, LINKEDIN);
+  const [x = "", linkedin = ""] = channels;
+  const mastodon = await receive("channel", channelLike({ platform: "mastodon" }));
+  await userEvent.click(await screen.findByRole("checkbox", { name: /^LinkedIn/ }));
+  await userEvent.click(await screen.findByRole("checkbox", { name: /^Mastodon/ }));
+  await vi.waitFor(async () => expect((await storedPost(id))?.channels).toEqual([x, mastodon]));
+  await sendAll();
+  const post = (await storedPost(id)) ?? NO_POST;
+  await act(() => receive("post", { ...post, channels: [x, linkedin] }, id));
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await screen.findByText(/^This was changed since you last looked at it/);
+  expect((await tab(/^LinkedIn/)).getAttribute("aria-selected")).toBe("true");
+  expect(await published()).toEqual([]);
+});
+
+test("the user can take a channel out and choose it again", async () => {
+  await open("Hello", X, channelLike({ platform: "facebook" }));
+  await userEvent.click(await tab(/^X/));
+  const facebook = await screen.findByRole("checkbox", { name: "Facebook Acme" });
+  await userEvent.click(facebook);
+  await button("Publish now on X");
+  await userEvent.click(facebook);
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+});
+
 test("what a channel starts with does not have to be looked at", async () => {
   await open("Hello", X);
   await act(() => receive("channel", channelLike({ platform: "facebook" })));
+  // The user saw the shared text, and goes on in another tab.
+  await userEvent.click(await tab(/^X/));
   await userEvent.click(await screen.findByRole("checkbox", { name: "Facebook Acme" }));
   await userEvent.click(await button("Publish now on 2 channels"));
   await vi.waitFor(async () =>
@@ -731,6 +803,42 @@ test("Reddit is asked once what a subreddit demands", async () => {
   expect(asked).toEqual(["subreddits", "restrictions", "restrictions"]);
   const { settings } = (await storedPost(id))?.variants[channels[0] ?? ""] ?? {};
   expect(settings?.subreddit).toMatchObject([{ value: { is_flair_required: true } }]);
+});
+
+test("the form shows every setting that goes out", async () => {
+  const { id, channels } = await open(
+    "Hello",
+    REDDIT,
+    channelLike({ service: "postiz", platform: "googlebusiness" }),
+    channelLike({ platform: "googlebusiness" }),
+  );
+  // Postiz does not know the flair any more.
+  fetchMock.mockImplementation(async (path) =>
+    path.endsWith("/lookup") ? Response.json({ output: { flairs: [] } }) : session("signed_in"),
+  );
+  const flair = { id: "1", name: "Farm" };
+  const all = [
+    { subreddit: [{ value: { subreddit: "pigs", title: "A pig", type: "self", flair } }] },
+    { topicType: "EVENT", eventStartDate: "2026-02-30", eventEndDate: "2026-03-02" },
+    { type: "event", detailsEvent: { startDate: "In spring", endDate: "2026-03-01T10:00:00Z" } },
+  ];
+  for (const [index, settings] of all.entries()) {
+    await act(() => saveSettings(db, id, channels[index] ?? "", { settings }));
+  }
+  const [, reddit, postiz, buffer] = await screen.findAllByRole("tab");
+  const show = async (tab?: HTMLElement) => userEvent.click(tab as HTMLElement);
+  await show(reddit);
+  const select = await screen.findByLabelText<HTMLSelectElement>(/^Flair/);
+  expect(select.selectedOptions[0]?.textContent).toBe("Farm");
+  const input = (path: string) =>
+    document.querySelector<HTMLInputElement>(`[data-setting="${path}"] input`);
+  await show(postiz);
+  expect(input("eventStartDate")?.value).toBe("2026-02-30");
+  expect(input("eventStartDate")?.type).toBe("text");
+  expect(input("eventEndDate")?.type).toBe("date");
+  await show(buffer);
+  expect(input("detailsEvent.startDate")?.value).toBe("In spring");
+  expect(input("detailsEvent.endDate")?.type).toBe("datetime-local");
 });
 
 test("the same problem at two places is two problems", async () => {

@@ -7,6 +7,7 @@ import { ChannelList } from "./channels/ChannelList";
 import { Connections } from "./connections/Connections";
 import { PageHeading } from "./PageHeading";
 import { db, unsavedChanges, wipe } from "./sync/db";
+import { Tokens } from "./tokens/Tokens";
 
 interface Props {
   stopSync: () => void;
@@ -21,6 +22,7 @@ export function Settings(props: Props) {
       <Connections />
       <ChannelList />
       <AiSettings />
+      <Tokens />
       <section className="panel">
         <h2>This browser</h2>
         <p>

@@ -11,20 +11,29 @@ import { ask, useLookup } from "./useLookup";
 import { type Place, useSetting } from "./useSetting";
 
 /** Postiz has the same names for the communities of Reddit, Lemmy and Farcaster. */
-interface Community {
-  value: Settings & {
-    subreddit?: string;
-    name?: string;
-    id?: string;
-    /** What Reddit said when the user added it. The server goes by this. */
-    is_flair_required?: boolean;
-  };
+type Community = Settings & {
+  subreddit?: string;
+  name?: string;
+  id?: string;
+  /** What Reddit said when the user added it. The server goes by this. */
+  is_flair_required?: boolean;
+  flair?: Flair;
+};
+
+interface Flair {
+  id: string;
+  name: string;
+}
+
+interface Item {
+  /** An AI agent can leave it out. */
+  value?: Community;
 }
 
 interface Rules {
   allow?: string[];
   is_flair_required?: boolean;
-  flairs?: { id: string; name: string }[];
+  flairs?: Flair[];
 }
 
 interface Props {
@@ -39,7 +48,7 @@ interface Props {
 /** The subreddits, communities or channels that get the post, each with a title of its own. */
 export function Communities({ field, itemFields, channel, place, hasMedia }: Props) {
   const { value, change, add } = useSetting(place, field.path);
-  const items: Community[] = Array.isArray(value) ? value : [];
+  const items: Item[] = Array.isArray(value) ? value : [];
   const list = useRef<HTMLFieldSetElement>(null);
   const hasNew = useRef(false);
 
@@ -60,7 +69,8 @@ export function Communities({ field, itemFields, channel, place, hasMedia }: Pro
       <legend>{field.label}</legend>
       {items.map((item, index) => {
         const path = `${field.path}.${index}.value`;
-        const name = nameOf(item);
+        const { value: community = {} } = item;
+        const name = nameOf(community);
         return (
           // The same community can be there twice, with different titles.
           // biome-ignore lint/suspicious/noArrayIndexKey: the fields find their values by index
@@ -80,7 +90,7 @@ export function Communities({ field, itemFields, channel, place, hasMedia }: Pro
             </header>
             <CommunityFields
               {...{ channel, place, path }}
-              community={item.value}
+              community={community}
               fields={itemFields.filter((field) => field.path.startsWith(`${path}.`))}
             />
           </section>
@@ -103,7 +113,7 @@ function CommunityFields(props: {
   channel: NamedChannel;
   place: Place;
   path: string;
-  community: Community["value"];
+  community: Community;
   fields: Field[];
 }) {
   const { channel, place, path, community } = props;
@@ -111,7 +121,9 @@ function CommunityFields(props: {
   const isReddit = channel.platform === "reddit" && hasTool(channel, "restrictions");
   const tool = isReddit ? "restrictions" : undefined;
   const rules = useLookup(channel.id, tool, { subreddit }).output as Rules | undefined;
-  const { allow = ["self", "link", "media"] } = rules ?? {};
+  const { allow = ["self", "link", "media"], flairs: known = [] } = rules ?? {};
+  // Without an answer from Postiz, the flair that was chosen is all there is to show.
+  const flairs = known.length > 0 || !community.flair ? known : [community.flair];
   const allowed = props.fields.map((field) =>
     field.path === `${path}.type`
       ? { ...field, options: field.options?.filter(({ value }) => allow.includes(`${value}`)) }
@@ -122,19 +134,14 @@ function CommunityFields(props: {
       {allowed.map((field) => (
         <SettingField key={field.path} {...{ field, channel, place }} />
       ))}
-      {rules?.flairs && rules.flairs.length > 0 && (
-        <Flair flairs={rules.flairs} required={is_flair_required} {...{ place, path }} />
+      {flairs.length > 0 && (
+        <FlairField flairs={flairs} required={is_flair_required} {...{ place, path }} />
       )}
     </>
   );
 }
 
-function Flair(props: {
-  flairs: { id: string; name: string }[];
-  required: boolean;
-  place: Place;
-  path: string;
-}) {
+function FlairField(props: { flairs: Flair[]; required: boolean; place: Place; path: string }) {
   const { flairs, required, place, path } = props;
   const { value, change } = useSetting(place, `${path}.flair`);
   const id = useId();
@@ -155,11 +162,11 @@ function Flair(props: {
 function Search(props: {
   channel: NamedChannel;
   label: string;
-  onChoose: (community: Community["value"]) => Promise<void>;
+  onChoose: (community: Community) => Promise<void>;
 }) {
   const { channel, label } = props;
   const [word, setWord] = useState("");
-  const [found, setFound] = useState<Community["value"][]>();
+  const [found, setFound] = useState<Community[]>();
   const { busy, error, run } = useAction();
   const id = useId();
   const canSearch = hasTool(channel, "subreddits");
@@ -176,7 +183,7 @@ function Search(props: {
     });
   }
 
-  function choose(community: Community["value"]) {
+  function choose(community: Community) {
     run(async () => {
       await props.onChoose(community);
       setWord("");
@@ -211,7 +218,7 @@ function Search(props: {
           {found.map((community) => (
             <li key={community.id ?? community.subreddit}>
               <button type="button" className="button secondary" onClick={() => choose(community)}>
-                {nameOf({ value: community })}
+                {nameOf(community)}
               </button>
             </li>
           ))}
@@ -221,12 +228,12 @@ function Search(props: {
   );
 }
 
-function nameOf({ value }: Community) {
-  return value.name ?? value.subreddit ?? value.id ?? "";
+function nameOf({ name, subreddit, id }: Community) {
+  return name ?? subreddit ?? id ?? "";
 }
 
 /** Only Farcaster goes by the id alone. */
-function asCommunity(channel: NamedChannel, found: Record<string, unknown>): Community["value"] {
+function asCommunity(channel: NamedChannel, found: Record<string, unknown>): Community {
   const { id, name, title } = found as { id: string; name: string; title: string };
   switch (channel.platform) {
     case "reddit":

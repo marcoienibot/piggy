@@ -690,6 +690,8 @@ fn input(submission: &Submission) -> Value {
         [] => (json!({}), false),
     };
     let mut metadata = settings.clone();
+    // Only the segments say what is in a thread.
+    metadata.remove("thread");
     if is_thread {
         // The first post has to be here again.
         let thread: Vec<Value> = segments.iter().map(segment).collect();
@@ -790,7 +792,14 @@ mod tests {
             })
         );
 
+        // The settings cannot say that there is more.
         submission.segments.pop();
+        let more = json!([{ "text": "One" }, { "text": "Hidden" }]);
+        submission.settings.insert("thread".into(), more);
+        assert_eq!(
+            input(&submission)["metadata"],
+            json!({ "twitter": settings })
+        );
         submission.settings.clear();
         submission.channel.channel.platform = "googlebusiness".into();
         assert_eq!(input(&submission).get("metadata"), None);

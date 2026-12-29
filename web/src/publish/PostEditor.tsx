@@ -18,7 +18,7 @@ import { PublishPanel } from "./PublishPanel";
 import { isLive, isOpen, needsAttention, type Progress } from "./progress";
 import { SettingsForm } from "./settings/SettingsForm";
 import { useMediaOf } from "./usePublishing";
-import { type Seen, useSeen } from "./useSeen";
+import { noteChoice, type Seen, useSeen } from "./useSeen";
 
 const NO_POST: Post = { segments: [], copies: [], deleted_at: null, ...NO_CHANNELS };
 
@@ -54,8 +54,20 @@ export function PostEditor(props: {
   const seen = useRef<Seen>(new Map());
   return (
     <>
+      {post.origin && canEdit && (
+        <p className="warning">
+          <strong>{post.origin}</strong> worked on this draft. Read it before you publish it.
+        </p>
+      )}
       <DeliveryPanel {...{ id, post, progress, channels, media, rules }} />
-      {!isLocked && <ChannelPicker {...{ id, post, channels, progress, rules }} />}
+      {!isLocked && (
+        <ChannelPicker
+          {...{ id, post, channels, progress, rules }}
+          onChoose={(channel, start) =>
+            noteChoice(seen.current, { post, media, rules }, channel, start)
+          }
+        />
+      )}
       {!canEdit && <OutgoingView {...{ progress: shown, channels }} />}
       <HiddenTexts
         {...{ post, progress: shown, channels, media, rules, tabs: canEdit ? free : null }}
@@ -101,6 +113,7 @@ function Editor({ id, row, post, channels, published, media, rules, seen }: Edit
   const { findUnseen, leave } = useSeen(seen, {
     id,
     post,
+    isThere: row !== null,
     seq: row?.seq ?? 0,
     media,
     rules,
@@ -140,8 +153,10 @@ function Editor({ id, row, post, channels, published, media, rules, seen }: Edit
       <div className="composer" {...(channels.length > 0 && panelProps(tab))}>
         {target && open.isNews && (
           <p role="alert" className="warning">
-            This was changed since you last looked at it, for example on another device or by the
-            AI. Check it, and then publish.
+            {post.origin
+              ? "You have not looked at this version yet."
+              : "This was changed since you last looked at it, for example on another device or by the AI."}{" "}
+            Check it, and then publish.
           </p>
         )}
         {target && <OwnText id={id} post={post} target={target} />}

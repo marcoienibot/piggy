@@ -49,6 +49,19 @@ async function write(method: string, path: string, body?: object) {
   }
 }
 
+/** Returns the JSON of the answer, or `null` if there is nothing to tell. */
+export async function call(method: string, path: string, body?: object, timeout?: number) {
+  const response = await request(method, path, { body, timeout });
+  if (response.status === 204) {
+    return null;
+  }
+  const answer = response.ok && (await json(response));
+  if (!answer) {
+    throw response.ok ? new Unreachable() : await refusal(response);
+  }
+  return answer;
+}
+
 export interface RequestOptions {
   /** Sent as JSON, except for files. */
   body?: object | Blob;

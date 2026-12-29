@@ -2,7 +2,7 @@ import { Link } from "react-router";
 import { PlatformMark } from "../channels/ChannelName";
 import { type Channels, channelOf, type NamedChannel } from "../channels/useChannels";
 import type { Rules } from "../rules/useRules";
-import { db, type Post } from "../sync/db";
+import { db, type Post, type Settings } from "../sync/db";
 import { addChannel, inOrder, removeChannel } from "../sync/mutations";
 import { isLive, type Progress } from "./progress";
 import { initialSettings } from "./settings/fields";
@@ -14,6 +14,8 @@ export function ChannelPicker(props: {
   channels: Channels;
   progress: Progress[];
   rules?: Rules;
+  /** Gets the settings that the channel starts with, or `null` if the user took it out. */
+  onChoose: (channel: NamedChannel, start: Settings | null) => void;
 }) {
   const { id, post, channels, progress, rules } = props;
   const known = [...channels.values()].filter(({ state }) => state !== "gone");
@@ -28,10 +30,10 @@ export function ChannelPicker(props: {
   }
 
   function toggle(channel: NamedChannel, isSelected: boolean) {
+    const settings = initialSettings(rules, channel);
+    props.onChoose(channel, isSelected ? settings : null);
     inOrder(() =>
-      isSelected
-        ? addChannel(db, id, channel.id, initialSettings(rules, channel))
-        : removeChannel(db, id, channel.id),
+      isSelected ? addChannel(db, id, channel.id, settings) : removeChannel(db, id, channel.id),
     ).catch(console.error);
   }
 

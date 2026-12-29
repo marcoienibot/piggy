@@ -1,5 +1,7 @@
 //! Checks a post against the rules of its channel.
 
+use std::ops::Range;
+
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 #[cfg(target_arch = "wasm32")]
@@ -524,15 +526,7 @@ impl<'a> Checker<'a> {
             count(value.as_str().unwrap_or_default(), counting, None).used
         };
         let invalid = |message: String| Some((Code::SettingInvalid, message));
-        let (is_right_type, expected) = match setting.check {
-            Check::Any => (true, ""),
-            Check::Boolean => (value.is_boolean(), "true or false"),
-            Check::Number => (value.is_number(), "a number"),
-            Check::List { .. } | Check::MaxTotal(..) => (value.is_array(), "a list"),
-            Check::Object(_) => (value.is_object(), "an object"),
-            _ => (value.is_string(), "text"),
-        };
-        if !is_right_type {
+        if let Some(expected) = setting.check.wrong_type(value) {
             return invalid(format!("The {label} must be {expected}."));
         }
         let text = value.as_str().unwrap_or_default();
@@ -625,6 +619,12 @@ impl<'a> Checker<'a> {
                     missing.join(", ")
                 ))
             }
+            Check::Date if !is_date(text) => invalid(format!(
+                "The {label} must be a real date that looks like 2026-03-10."
+            )),
+            Check::DateTime | Check::After(_) if !is_date_time(text) => invalid(format!(
+                "The {label} must be a real date with a time and a time zone, such as 2026-03-10T15:00:00Z."
+            )),
             Check::After(path) => {
                 let is_after = lookup(&self.post.settings, parent, path)
                     .iter()
@@ -635,7 +635,11 @@ impl<'a> Checker<'a> {
                     invalid(format!("The {label} must be later than the start."))
                 }
             }
-            Check::OneOf(_) | Check::Url | Check::UrlWithNumber(_) => None,
+            Check::OneOf(_)
+            | Check::Url
+            | Check::UrlWithNumber(_)
+            | Check::Date
+            | Check::DateTime => None,
         }
     }
 
@@ -832,6 +836,57 @@ pub(crate) fn is_empty(value: &Value) -> bool {
 
 fn is_set(value: &Value) -> bool {
     !is_empty(value) && *value != Value::Bool(false)
+}
+
+/// Every 0 in the shape stands for a digit.
+fn has_shape(text: &str, shape: &str) -> bool {
+    let is_right = |(char, shape): (u8, u8)| match shape {
+        b'0' => char.is_ascii_digit(),
+        _ => char == shape,
+    };
+    text.len() == shape.len() && text.bytes().zip(shape.bytes()).all(is_right)
+}
+
+fn is_date(text: &str) -> bool {
+    if !has_shape(text, "0000-00-00") {
+        return false;
+    }
+    let number = |range: Range<usize>| text[range].parse::<u32>().unwrap_or(0);
+    let year = number(0..4);
+    let is_leap_year =
+        year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days = match number(5..7) {
+        2 if is_leap_year => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    };
+    // Browsers do not show a year such as 0026.
+    year >= 1000 && (1..=days).contains(&number(8..10))
+}
+
+fn is_time(text: &str) -> bool {
+    (has_shape(text, "00:00") || has_shape(text, "00:00:00"))
+        && &text[..2] < "24"
+        && text.split(':').all(|part| part < "60")
+}
+
+fn is_date_time(text: &str) -> bool {
+    let Some((date, time)) = text.split_once('T') else {
+        return false;
+    };
+    let zone = time.find(['Z', '+', '-']).unwrap_or(time.len());
+    let (time, zone) = time.split_at(zone);
+    let (time, fraction) = time.split_once('.').unwrap_or((time, "0"));
+    is_date(date)
+        && is_time(time)
+        && !fraction.is_empty()
+        && fraction.bytes().all(|char| char.is_ascii_digit())
+        && (zone == "Z"
+            || zone
+                .strip_prefix(['+', '-'])
+                .is_some_and(|zone| has_shape(zone, "00:00") && is_time(zone)))
 }
 
 /// Compares two dates as text, which works for dates such as `2026-03-10T15:00:00Z`, with or

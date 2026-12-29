@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tower_http::services::ServeFile;
+use tracing::warn;
 
 use crate::{
     ai::alt_text,
@@ -177,6 +178,17 @@ pub fn mark_used(conn: &Connection, id: Id) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Deletes a file that no post uses. Call this in a transaction.
+pub fn forget(conn: &Connection, dir: &MediaDir, id: Id) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM media WHERE id = ?1", [id])?;
+    touch(conn, Entity::Media, id)?;
+    // Before the commit: after a crash in between, the next cleanup finds the row again.
+    if let Err(error) = dir.remove(id) {
+        warn!("cannot delete the file {id}: {error}");
+    }
+    Ok(())
+}
+
 /// Merges an edit of the alt text that started from `base`. A text that loses becomes a copy on the
 /// post, but a text of the AI always loses, without a trace. Brings a deleted post back. Returns what to
 /// tell the user, if the edit was refused.
@@ -270,16 +282,22 @@ pub async fn upload(
 ) -> Result<Json<Row>, ApiError> {
     let UrlPath(id) = id?;
     let Query(Upload { describe }) = query?;
+    add(app, id, &headers, body, describe).await.map(Json)
+}
+
+/// Stores a file, wherever it comes from. The AI may `describe` an image.
+pub async fn add(
+    app: Arc<App>,
+    id: Id,
+    headers: &HeaderMap,
+    body: Body,
+    describe: bool,
+) -> Result<Row, ApiError> {
     let announced = headers.get(header::CONTENT_LENGTH);
     let announced = announced.and_then(|length| length.to_str().ok()?.parse().ok());
     if announced.is_some_and(|size: u64| size > MAX_SIZE) {
         return Err(too_large());
     }
-    add(app, id, body, describe).await.map(Json)
-}
-
-/// Stores a file, wherever it comes from. The AI may `describe` an image.
-async fn add(app: Arc<App>, id: Id, body: Body, describe: bool) -> Result<Row, ApiError> {
     let upload = app.media.upload()?;
     let file = upload.reopen()?;
     let received = receive(body, file, MAX_SIZE).await?;

@@ -1,4 +1,4 @@
-import { check, clean, find, form } from "piggy-rules";
+import { check, clean, find, form, isOffered } from "piggy-rules";
 import { expect } from "vitest";
 import type { NamedChannel } from "../src/channels/useChannels";
 import { deliveryFor, outgoing } from "../src/publish/content";
@@ -93,7 +93,7 @@ export async function publishAll(
 ) {
   const post = (await device.post(id)) as Post;
   const media = await loadMediaOf(post, device.db);
-  const rules = { check, clean, find, form };
+  const rules = { check, clean, find, form, isOffered };
   const deliveries = channels.map((one) => deliveryFor(rules, one, outgoing(post, one), media));
   await publish(device.db, id, { at, deliveries });
 }

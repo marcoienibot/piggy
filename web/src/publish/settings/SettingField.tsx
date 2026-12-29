@@ -4,7 +4,7 @@ import { GrowingTextarea } from "../../drafts/GrowingTextarea";
 import { isEqual } from "../content";
 import { toLocalInput } from "../time";
 import { ChoiceFromTool, ChoicesFromTool } from "./Choices";
-import type { Field } from "./fields";
+import type { Field, Kind } from "./fields";
 import { Select } from "./Select";
 import { type Place, useSetting } from "./useSetting";
 
@@ -67,7 +67,7 @@ function Control(props: ControlProps): ReactNode {
       return (
         <input
           id={id}
-          type={field.kind}
+          type={isReadable(field.kind, text) ? field.kind : "text"}
           value={text}
           onChange={({ currentTarget }) => change(currentTarget.value || null)}
         />
@@ -84,6 +84,16 @@ function Control(props: ControlProps): ReactNode {
         />
       );
     case "moment":
+      if (!isReadable(field.kind, text)) {
+        return (
+          <input
+            id={id}
+            type="text"
+            value={text}
+            onChange={({ currentTarget }) => change(currentTarget.value || null)}
+          />
+        );
+      }
       return (
         <input
           id={id}
@@ -126,6 +136,26 @@ function Control(props: ControlProps): ReactNode {
     case "flag":
     case "communities":
       return null;
+  }
+}
+
+/** Not the 30th of February, which `Date` takes for the 2nd of March. */
+function isDay(text: string) {
+  const date = new Date(`${text}T00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text;
+}
+
+/** Browsers show an empty field for a date or a time that they do not understand. */
+function isReadable(kind: Kind, text: string) {
+  switch (kind) {
+    case "date":
+      return !text || isDay(text);
+    case "time":
+      return !text || /^([01]\d|2[0-3]):[0-5]\d$/.test(text);
+    case "moment":
+      return !text || !Number.isNaN(Date.parse(text));
+    default:
+      return true;
   }
 }
 

@@ -22,6 +22,22 @@ pub struct Field {
     pub required: bool,
 }
 
+/// The form of Piggy cannot choose these: files from the library of Postiz, and music.
+const NOT_OFFERED: [&str; 7] = [
+    "audio",
+    "location",
+    "main_image",
+    "music",
+    "paid_partnership",
+    "text_format_preset_id",
+    "thumbnail",
+];
+
+/// Whether the user can see and change a setting, by its name in the catalog or in the schema of Postiz.
+pub fn is_offered(name: &str) -> bool {
+    !NOT_OFFERED.contains(&name)
+}
+
 /// The settings that the catalog has for this platform. A list has fields for the items that it has now.
 pub fn form(post: &Post) -> Vec<Field> {
     let checker = Checker::new(post);

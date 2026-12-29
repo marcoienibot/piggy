@@ -43,17 +43,6 @@ export const COMMUNITIES = "subreddit";
 /** What belongs to a community that was chosen, and is not for the user to write. */
 const OF_COMMUNITY = ["subreddit", "id", "is_flair_required", "flair"];
 
-/** Nothing here can choose these: files from the library of Postiz, and music. */
-const NOT_OFFERED = [
-  "audio",
-  "location",
-  "main_image",
-  "music",
-  "paid_partnership",
-  "text_format_preset_id",
-  "thumbnail",
-];
-
 /** The settings that mean something for this post now, in the order of the catalog. */
 export function fieldsFor(
   rules: Rules,
@@ -67,7 +56,8 @@ export function fieldsFor(
     channel.service === "buffer" ? { linkAttachment, ...post.settings } : post.settings;
   const known = rules.form(forRules(channel, { ...post, settings }, media));
   const fields = known.flatMap(({ path, label, check, used, required }): Field[] => {
-    const kind = used && !isElsewhere(path) && kindOf(channel, path, check, required);
+    const isShown = used && rules.isOffered(path) && !isOfCommunity(path);
+    const kind = isShown && kindOf(channel, path, check, required);
     const field = {
       path,
       label: labelOf(path, label),
@@ -81,15 +71,16 @@ export function fieldsFor(
   return [
     ...fields,
     ...extraFields(
+      rules,
       channel,
       known.map(({ path }) => path),
     ),
   ];
 }
 
-function isElsewhere(path: string) {
+function isOfCommunity(path: string) {
   const [list, , , name = ""] = path.split(".");
-  return NOT_OFFERED.includes(path) || (list === COMMUNITIES && OF_COMMUNITY.includes(name));
+  return list === COMMUNITIES && OF_COMMUNITY.includes(name);
 }
 
 function kindOf(channel: NamedChannel, path: string, check: Check, required: boolean): Kind | null {
@@ -103,8 +94,11 @@ function kindOf(channel: NamedChannel, path: string, check: Check, required: boo
   if (check === "boolean") {
     return required ? "yes-no" : "flag";
   }
-  if (check === "number" || check === "url") {
+  if (check === "number" || check === "url" || check === "date") {
     return check;
+  }
+  if (check === "date_time") {
+    return "moment";
   }
   if (typeof check !== "object") {
     return null;
@@ -115,8 +109,8 @@ function kindOf(channel: NamedChannel, path: string, check: Check, required: boo
   if ("url_with_number" in check) {
     return "url";
   }
-  if ("after" in check || /Date$/.test(path)) {
-    return channel.service === "buffer" ? "moment" : "date";
+  if ("after" in check) {
+    return "moment";
   }
   if ("text" in check) {
     return (check.text.max ?? 0) > 300 ? "long" : "text";
@@ -145,13 +139,13 @@ interface Property {
 }
 
 /** What Postiz has in its schema and the catalog does not have. */
-function extraFields(channel: NamedChannel, known: string[]): Field[] {
+function extraFields(rules: Rules, channel: NamedChannel, known: string[]): Field[] {
   const { properties = {}, required = [] } = (channel.schema ?? {}) as {
     properties?: Record<string, Property>;
     required?: string[];
   };
   return Object.entries(properties).flatMap(([path, property]): Field[] => {
-    if (known.includes(path) || path === "__type" || NOT_OFFERED.includes(path)) {
+    if (known.includes(path) || path === "__type" || !rules.isOffered(path)) {
       return [];
     }
     const isRequired = required.includes(path);

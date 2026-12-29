@@ -32,6 +32,7 @@ const DAY: i64 = 24 * 60 * 60;
 pub const SESSION_LIFETIME: i64 = 90 * DAY;
 const MIN_PASSWORD_LENGTH: usize = 12;
 
+/// For guesses of a secret.
 const ATTEMPTS_PER_WINDOW: u32 = 5;
 const WINDOW: Duration = Duration::from_secs(60);
 
@@ -287,9 +288,7 @@ fn session_token(headers: &HeaderMap) -> Option<&str> {
     })
 }
 
-/// Limits attempts to guess the password or the setup code. There is one limit for everybody:
-/// behind a reverse proxy all requests come from the same address. So somebody who keeps guessing
-/// can keep the owner from signing in, but sessions that exist keep working.
+/// Counts what happens in a minute.
 #[derive(Default)]
 pub struct RateLimit {
     window_start: Option<Instant>,
@@ -298,7 +297,7 @@ pub struct RateLimit {
 
 impl RateLimit {
     /// Counts an attempt, or returns how long to wait before the next one.
-    fn attempt(&mut self, now: Instant) -> Result<(), Duration> {
+    pub fn attempt(&mut self, now: Instant, max: u32) -> Result<(), Duration> {
         let start = match self.window_start {
             Some(start) if now < start + WINDOW => start,
             _ => {
@@ -306,7 +305,7 @@ impl RateLimit {
                 *self.window_start.insert(now)
             }
         };
-        if self.attempts == ATTEMPTS_PER_WINDOW {
+        if self.attempts >= max {
             return Err(start + WINDOW - now);
         }
         self.attempts += 1;
@@ -314,27 +313,44 @@ impl RateLimit {
     }
 }
 
+/// Limits attempts to guess the password or the setup code. There is one limit for everybody:
+/// behind a reverse proxy all requests come from the same address. So somebody who keeps guessing
+/// can keep the owner from signing in, but sessions that exist keep working.
+///
 /// Call this before checking a secret, so that parallel requests cannot exceed the limit.
 fn count_attempt(app: &App) -> Result<(), ApiError> {
     lock(&app.rate_limit)
-        .attempt(Instant::now())
+        .attempt(Instant::now(), ATTEMPTS_PER_WINDOW)
         .map_err(|wait| ApiError::too_many_attempts(wait.as_secs() + 1))
 }
 
 /// Hashes on the server's only thread on purpose. It takes about 20 ms, a few times a minute at most,
 /// and needs 19 MiB. On other threads, glibc could keep that much memory for each of them.
 fn hash_password(password: &str) -> anyhow::Result<String> {
-    let hash = Argon2::default().hash_password(password.as_bytes())?;
-    Ok(hash.to_string())
+    let hash = Argon2::default().hash_password(password.as_bytes());
+    give_memory_back();
+    Ok(hash?.to_string())
 }
 
 /// See [`hash_password`].
 fn is_password(password: &str, password_hash: &str) -> anyhow::Result<bool> {
     let password_hash = PasswordHash::new(password_hash)?;
-    match Argon2::default().verify_password(password.as_bytes(), &password_hash) {
+    let verified = Argon2::default().verify_password(password.as_bytes(), &password_hash);
+    give_memory_back();
+    match verified {
         Ok(()) => Ok(true),
         Err(password_hash::Error::PasswordInvalid) => Ok(false),
         Err(error) => Err(error.into()),
+    }
+}
+
+/// glibc keeps what was freed for the next time. The memory of a password hash would stay with Piggy until it
+/// stops, and is more than everything else together. macOS takes it back by itself when it runs short.
+fn give_memory_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: it only touches memory that is free, and can be called at any time.
+    unsafe {
+        libc::malloc_trim(0);
     }
 }
 
@@ -357,7 +373,8 @@ fn normalize_code(code: &str) -> String {
         .collect()
 }
 
-fn new_token() -> anyhow::Result<String> {
+/// 64 characters that nobody can guess.
+pub fn new_token() -> anyhow::Result<String> {
     let mut token = String::new();
     for byte in random_bytes::<32>()? {
         write!(token, "{byte:02x}")?;
@@ -371,7 +388,7 @@ fn random_bytes<const N: usize>() -> anyhow::Result<[u8; N]> {
     Ok(bytes)
 }
 
-fn hash_token(token: &str) -> [u8; 32] {
+pub fn hash_token(token: &str) -> [u8; 32] {
     Sha256::digest(token).into()
 }
 
@@ -387,12 +404,12 @@ mod tests {
     fn rate_limit_opens_again_after_the_window() {
         let mut limit = RateLimit::default();
         let start = Instant::now();
-        for _ in 0..ATTEMPTS_PER_WINDOW {
-            assert_eq!(limit.attempt(start), Ok(()));
+        for _ in 0..5 {
+            assert_eq!(limit.attempt(start, 5), Ok(()));
         }
         let later = start + Duration::from_secs(20);
-        assert_eq!(limit.attempt(later), Err(Duration::from_secs(40)));
-        assert_eq!(limit.attempt(start + WINDOW), Ok(()));
+        assert_eq!(limit.attempt(later, 5), Err(Duration::from_secs(40)));
+        assert_eq!(limit.attempt(start + WINDOW, 5), Ok(()));
     }
 
     #[test]

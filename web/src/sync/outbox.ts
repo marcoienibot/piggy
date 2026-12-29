@@ -349,7 +349,7 @@ async function sendDraftsAgain(db: Db) {
     if (!server || (server.deleted_at && !row.local)) {
       continue;
     }
-    const { segments, copies, channels = [], variants = {} } = server;
+    const { segments, copies, channels = [], variants = {}, origin } = server;
     await sendAgain(db, "post", post, {
       type: "save_post",
       post,
@@ -358,6 +358,7 @@ async function sendDraftsAgain(db: Db) {
       alt_texts: {},
       add_copies: copies,
       drop_copies: [],
+      origin,
     });
     await sendAltTexts(post, segments);
     if (channels.length > 0) {

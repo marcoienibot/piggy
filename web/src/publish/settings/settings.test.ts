@@ -1,4 +1,4 @@
-import { check, clean, find, form } from "piggy-rules";
+import { type Check, catalog, check, clean, find, form, isOffered } from "piggy-rules";
 import { expect, test } from "vitest";
 import { named } from "../../channels/useChannels";
 import type { Channel, Settings } from "../../sync/db";
@@ -7,7 +7,7 @@ import { fieldsFor, initialSettings } from "./fields";
 import { optionsOf } from "./lookups";
 import { changeAt, valueAt } from "./paths";
 
-const rules = { check, clean, find, form };
+const rules = { check, clean, find, form, isOffered };
 
 function fields(channel: Partial<Channel>, settings: Settings = {}, reminder = false) {
   const segments = [{ id: "1", text: "Hello", media_ids: [] }];
@@ -77,6 +77,39 @@ test("shows what only the schema of Postiz has", () => {
   ]);
   expect(known[0]?.help).toBe("Where it was first");
   expect(known[1]?.options?.[0]).toEqual({ value: "VERY_HAPPY", label: "Very happy" });
+});
+
+test("shows every setting that an agent can choose", () => {
+  // Whoever publishes the post would not notice another one. The server refuses those from agents.
+  const isInside = (check: Check) =>
+    typeof check === "object" && "object" in check && check.object.length === 0;
+  const ofCommunity = ["subreddit", "id", "is_flair_required", "flair"];
+  for (const { service, platform, settings } of catalog()) {
+    // Some mean something only for one kind of post.
+    const kinds = settings.flatMap(({ path, check }) =>
+      typeof check === "object" && "one_of" in check && !path.includes(".")
+        ? check.one_of.map((value) => ({ [path]: value }))
+        : [],
+    );
+    const ofItem = (type: string) => ({ subreddit: [{ value: { type } }] });
+    const tries: Settings[] = [{}, ofItem("self"), ofItem("link"), ...kinds];
+    const shown = new Set(
+      tries.flatMap((settings) =>
+        fields({ service, platform: platform.id }, settings).map(({ path }) =>
+          path.replace(".0.", "[]."),
+        ),
+      ),
+    );
+    const hidden = settings.filter(
+      ({ path, check }) =>
+        isOffered(path) &&
+        !isInside(check) &&
+        !path.endsWith("[]") &&
+        !ofCommunity.includes(path.replace("subreddit[].value.", "")) &&
+        !shown.has(path),
+    );
+    expect(hidden.map(({ path }) => `${platform.id} ${path}`)).toEqual([]);
+  }
 });
 
 test("starts with the choices of the last post, and without its texts", () => {

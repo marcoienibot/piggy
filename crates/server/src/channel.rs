@@ -148,6 +148,16 @@ pub fn read(conn: &Connection, id: Id) -> rusqlite::Result<Option<Stored>> {
     conn.query_row(sql, [id], from_row).optional()
 }
 
+/// The channels that posts can be for.
+pub fn connected(conn: &Connection) -> rusqlite::Result<Vec<Stored>> {
+    let channels: Vec<Stored> = conn
+        .prepare("SELECT remote_id, organization, data FROM channel ORDER BY service, rowid")?
+        .query_map((), from_row)?
+        .collect::<Result<_, _>>()?;
+    let is_connected = |stored: &Stored| stored.channel.state != State::Gone;
+    Ok(channels.into_iter().filter(is_connected).collect())
+}
+
 /// All channels of a service, also the ones that are gone.
 fn of_service(conn: &Connection, service: Service) -> rusqlite::Result<Vec<Stored>> {
     conn.prepare("SELECT remote_id, organization, data FROM channel WHERE service = ?1")?
