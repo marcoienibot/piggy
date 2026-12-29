@@ -19,6 +19,8 @@
   color: var(--text);
   background: var(--background);
   -webkit-text-size-adjust: 100%;
+  /* Keeps the control that has the focus out from under the tab bar. */
+  scroll-padding-bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom) + 0.5rem);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -308,7 +310,6 @@ nav svg {
   background: var(--surface);
 }
 
-/* Keeps the control that has the focus out from under the banner. */
 :root:has(.update-banner) {
   scroll-padding-bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom) + 6rem);
 }
