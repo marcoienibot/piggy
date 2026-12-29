@@ -138,7 +138,8 @@ async function writeWithFile() {
 test("a file that does not get through does not stop the next one", async () => {
   const [first, second] = [await writeWithFile(), await writeWithFile()];
   const uploads: string[] = [];
-  run(accept, undefined, (id) => {
+  const pull = () => ({ rows: [], seq: 1 });
+  run(accept, pull, (id) => {
     uploads.push(id);
     const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
     return id === first.media

@@ -171,11 +171,11 @@ export class Engine {
   async #pull(signal: AbortSignal) {
     while (this.#behind) {
       this.#behind = false;
-      const { since, idle } = await getPosition(this.#db);
+      const { since, idle, seen } = await getPosition(this.#db);
       const answer = await this.#server.pull(since, idle, signal);
       signal.throwIfAborted();
       this.#cursor = answer.seq;
-      const hasMore = await finishPull(this.#db, since, answer);
+      const hasMore = await finishPull(this.#db, { since, seen }, answer);
       // An event may have set it in the meantime.
       this.#behind ||= hasMore;
     }

@@ -88,7 +88,7 @@ impl Post {
         // The new copy gets a new id, even if there was one with the same text. So nobody can discard it
         // who only saw the old one.
         self.copies
-            .retain(|copy| !is_copy(copy, base) && !is_copy(copy, mine));
+            .retain(|copy| ![base, mine, theirs].iter().any(|text| is_copy(copy, text)));
         if mine != theirs {
             self.copies.push(ConflictCopy {
                 id: Id::new(),

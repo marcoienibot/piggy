@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Db, getRow, view, wipe } from "../src/sync/db";
 import { newId } from "../src/sync/ids";
 import { saveAltText, savePost } from "../src/sync/mutations";
+import { mediaOf, without } from "../src/sync/segments";
 import { runInOneTab } from "../src/sync/tabs";
 import { Device, expectSoon, TestServer } from "./harness";
 
@@ -309,6 +310,32 @@ test("after a backup was restored, no words are lost that were written since", a
   expect(await laptop.db.failures.count()).toBe(0);
 });
 
+test("after a backup was restored, what was done to images is not lost", async () => {
+  const { phone, id } = await twoDevicesWith("Look");
+  await attach(phone, id, new File([PNG], "pig.png", { type: "image/png" }));
+  await phone.sent();
+  server.backUp();
+  await phone.write(id, "Look at this");
+  await phone.sent();
+  phone.goOffline();
+  const from = (await phone.post(id))?.segments ?? [];
+  await savePost(phone.db, id, from, without(from, new Set(mediaOf(from))));
+  const other = newId();
+  const media = await attach(phone, other, new File([PNG], "cow.png", { type: "image/png" }));
+  await saveAltText(phone.db, media, other, "", "A cow");
+  await server.restoreBackup();
+  phone.goOnline();
+  await phone.sent();
+
+  const tablet = await device();
+  await expectSoon(async () => {
+    expect((await tablet.post(id))?.segments[0]?.media_ids).toEqual([]);
+    expect((await tablet.post(other))?.segments[0]?.media_ids).toEqual([media]);
+    expect(view(await getRow(tablet.db, "media", media))?.alt_text).toBe("A cow");
+  });
+  expect(await phone.db.failures.count()).toBe(0);
+});
+
 test("a push whose answer was lost is sent again and applied once", async () => {
   const phone = await device();
   const laptop = await device();
@@ -542,11 +569,17 @@ test("an upload goes on after the connection was lost", { timeout: 30_000 }, asy
 
 test("words do not wait for a file that cannot be uploaded", async () => {
   const { phone, laptop, id } = await twoDevicesWith("Look");
-  phone.goOffline();
-  phone.loseAnswer = (path) => path.startsWith("/api/media/");
+  phone.stop();
   const media = await attach(phone, id, new File([PNG], "pig.png", { type: "image/png" }));
   await phone.write(id, "Look at this");
-  phone.goOnline();
+  const { fetch } = phone;
+  phone.fetch = async (path, init) => {
+    if (String(path).startsWith("/api/media/")) {
+      throw new TypeError("Failed to fetch");
+    }
+    return fetch(path, init);
+  };
+  phone.start();
 
   await expectSoon(async () => expect(await laptop.texts(id)).toEqual(["Look at this"]));
   expect((await laptop.post(id))?.segments[0]?.media_ids).toEqual([]);

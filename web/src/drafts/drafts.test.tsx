@@ -44,7 +44,7 @@ async function openDraft(...segments: Segment[]) {
 async function receive(id: string, post: Partial<Post>) {
   await db.outbox.clear();
   const data = { segments: [], copies: [], deleted_at: null, ...post };
-  await finishPull(db, 0, { rows: [{ entity: "post", id, seq: 1, data }], seq: 0 });
+  await finishPull(db, { since: 0 }, { rows: [{ entity: "post", id, seq: 1, data }], seq: 0 });
 }
 
 test("a new draft is stored while it is written, and an empty one is not", async () => {
@@ -290,7 +290,11 @@ test("the other version of an alt text can be used", async () => {
   const media = newId();
   const one = { ...segment("Look"), media_ids: [media] };
   const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "Cow" };
-  await finishPull(db, 0, { rows: [{ entity: "media", id: media, seq: 1, data }], seq: 0 });
+  await finishPull(
+    db,
+    { since: 0 },
+    { rows: [{ entity: "media", id: media, seq: 1, data }], seq: 0 },
+  );
   const id = await openDraft(one);
   await receive(id, { segments: [one], copies: [{ id: newId(), of: media, text: "Boar" }] });
   await screen.findByDisplayValue("Cow");
@@ -322,7 +326,11 @@ test("an image of another device appears when the server answers again", async (
     fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
     await receive(id, { segments: [{ ...one, media_ids: [media] }] });
     const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "A pig" };
-    await finishPull(db, 0, { rows: [{ entity: "media", id: media, seq: 2, data }], seq: 0 });
+    await finishPull(
+      db,
+      { since: 0 },
+      { rows: [{ entity: "media", id: media, seq: 2, data }], seq: 0 },
+    );
     await screen.findByText(/^This image is not on this device yet/);
     await vi.waitFor(() => expect(fetchMock.mock.lastCall?.[0]).toBe(`/api/media/${media}`));
 

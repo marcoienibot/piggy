@@ -3,6 +3,7 @@ import {
   type Entity,
   emptyRow,
   getRow,
+  type Media,
   type Mutation,
   type Post,
   putRow,
@@ -108,7 +109,7 @@ export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
 }
 
 export function finishPush(db: Db, { results, rows }: PushAnswer): Promise<void> {
-  return db.transaction("rw", [db.rows, db.outbox, db.blobs, db.failures], async () => {
+  return db.transaction("rw", [db.rows, db.outbox, db.blobs, db.failures, db.meta], async () => {
     const touched = new Map<string, Entity>();
     for (const { id, error } of results) {
       const entry = await db.outbox.get({ "change.id": id });
@@ -141,25 +142,33 @@ export async function keepFilesOnServer(db: Db, ms: number) {
 /**
  * `idle` promises the server that nothing here can still refer to what was removed before `since`: no
  * change that waits, and none that the user can bring back with one click.
+ * `seen` is the last change that the server told about. The answer to a push can be ahead of `since`.
  */
-export function getPosition(db: Db): Promise<{ since: number; idle: boolean }> {
+export function getPosition(db: Db): Promise<{ since: number; idle: boolean; seen: number }> {
   return db.transaction("r", db.meta, db.outbox, async () => {
     const undoUntil = (await db.meta.get(UNDO_UNTIL))?.value as number | undefined;
+    const since = await getCursor(db);
     return {
-      since: await getCursor(db),
+      since,
       idle: (await db.outbox.count()) === 0 && Date.now() > (undoUntil ?? 0),
+      seen: Math.max(since, await getSeen(db)),
     };
   });
 }
 
-/** Returns whether there may be more to pull. */
-export function finishPull(db: Db, since: number, { rows, seq }: PullAnswer): Promise<boolean> {
+/** `since` and `seen` are from before the request. Returns whether there may be more to pull. */
+export function finishPull(
+  db: Db,
+  { since, seen = since }: { since: number; seen?: number },
+  { rows, seq }: PullAnswer,
+): Promise<boolean> {
   return db.transaction("rw", [db.rows, db.outbox, db.blobs, db.meta], async () => {
     if ((await getCursor(db)) !== since) {
       return true;
     }
-    const startOver = rows.length === 0 && seq < since;
+    const startOver = rows.length === 0 && seq < seen;
     if (startOver) {
+      await db.meta.delete(SEEN);
       await db.rows.toCollection().modify({ seq: 0 });
       await sendDraftsAgain(db);
     }
@@ -191,14 +200,8 @@ async function waitingChanges(db: Db): Promise<Waiting[]> {
   if (useless.length === 0) {
     return waiting;
   }
-  for (const { n, row } of useless) {
-    if ((await getRow(db, "media", row))?.server) {
-      // The server has or had it, so changes that name it still mean something there.
-      await db.outbox.delete(n);
-      await settle(db, "media", row);
-    } else {
-      await forgetMedia(db, row);
-    }
+  for (const { row } of useless) {
+    await forgetMedia(db, row);
   }
   return db.outbox.orderBy("n").toArray();
 }
@@ -213,13 +216,9 @@ export function isNeeded(waiting: Waiting[], media: string) {
 }
 
 export function finishUpload(db: Db, row: WireRow<"media">): Promise<void> {
-  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+  return db.transaction("rw", [db.rows, db.outbox, db.blobs, db.meta], async () => {
     await uploadsOf(db, row.id).delete();
     await storeRows(db, [row]);
-    if (row.data?.mime.startsWith("video/")) {
-      // Too big to keep twice. From now on it plays from the server.
-      await db.blobs.delete(row.id);
-    }
   });
 }
 
@@ -253,13 +252,6 @@ async function sendDraftsAgain(db: Db) {
       continue;
     }
     const { segments, copies } = server;
-    const media = mediaOf(segments);
-    for (const id of media) {
-      const file = await db.blobs.get(id);
-      if (file) {
-        await sendAgain(db, "media", id, { type: "upload", name: file.name ?? "image" });
-      }
-    }
     await sendAgain(db, "post", post, {
       type: "save_post",
       post,
@@ -269,7 +261,7 @@ async function sendDraftsAgain(db: Db) {
       add_copies: copies,
       drop_copies: [],
     });
-    for (const id of media) {
+    for (const id of mediaOf(segments)) {
       const text = (await getRow(db, "media", id))?.server?.alt_text;
       if (text) {
         await sendAgain(db, "media", id, {
@@ -280,6 +272,14 @@ async function sendDraftsAgain(db: Db) {
           text,
         });
       }
+    }
+  }
+  // The next pull drops the uploads of the files that the server still has.
+  for (const row of (await rowsOf(db, "media").toArray()) as Row<"media">[]) {
+    const file = await db.blobs.get(row.id);
+    if (row.server && file) {
+      await sendAgain(db, "media", row.id, { type: "upload", name: file.name ?? "image" });
+      await putRow(db, { ...row, server: null, local: row.local ?? row.server });
     }
   }
   // As new changes, because one that was sent can get other files now.
@@ -303,6 +303,12 @@ async function sendAgain(
 
 async function getCursor(db: Db) {
   return ((await db.meta.get("cursor"))?.value as number | undefined) ?? 0;
+}
+
+const SEEN = "seen";
+
+async function getSeen(db: Db) {
+  return ((await db.meta.get(SEEN))?.value as number | undefined) ?? 0;
 }
 
 function uploadsOf(db: Db, media: string) {
@@ -339,13 +345,27 @@ async function forgetMedia(db: Db, id: string) {
   }
 }
 
+/** The server has the file, so it does not need it from here. */
+async function dropFile(db: Db, id: string, { mime }: Media) {
+  await uploadsOf(db, id).delete();
+  if (mime.startsWith("video/")) {
+    // Too big to keep twice. From now on it plays from the server.
+    await db.blobs.delete(id);
+  }
+}
+
 /** Returns the ids of the rows that were older here. */
 async function storeRows(db: Db, rows: WireRow[]): Promise<string[]> {
   const stored: string[] = [];
+  const seen = Math.max(await getSeen(db), ...rows.map(({ seq }) => seq));
+  await db.meta.put({ key: SEEN, value: seen });
   for (const { entity, id, seq, data } of rows) {
     const row = (await db.rows.get([entity, id])) ?? emptyRow(entity, id);
     // The answer to a push and the next pull bring the same row twice.
     if (seq > row.seq || (seq === row.seq && row.local)) {
+      if (entity === "media" && data) {
+        await dropFile(db, id, data as Media);
+      }
       await settleRow(db, { ...row, seq, server: data });
       stored.push(id);
     }

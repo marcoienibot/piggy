@@ -76,12 +76,12 @@ All tabs share IndexedDB. One of them, the one the user looked at last, does the
 `rows` are the rows that changed after `since`, oldest first, one page at a time. `seq` is the new
 cursor. The browser asks again until `rows` is empty.
 
-An empty page with a `seq` lower than `since` means that the server lost changes, for example because a backup
-was restored. The browser then starts over from 0. It first sends what the server had once more: every draft as a
-`save_post` with an empty `base`, its files and its alt texts. So missing drafts are created, and texts that
-differ become copies. What was waiting in the outbox follows after that. To notice the loss in time, the browser
-pulls before it pushes or uploads anything after every interruption. It cannot notice it once the server has
-reached its cursor again.
+An empty page with a `seq` lower than one that the browser knows, from any answer, means that the server lost
+changes, for example because a backup was restored. The browser then starts over from 0. It first sends what the
+server had once more: every draft as a `save_post` with an empty `base`, its alt texts, and the files that the
+server no longer has. So missing drafts are created, and texts that differ become copies. What was waiting in the
+outbox follows after that. To notice the loss in time, the browser pulls before it pushes or uploads anything
+after every interruption. It cannot notice it once the server has made as many changes again.
 
 `GET /api/sync/events` streams the latest seq: once on connecting and after every change. So a browser that
 missed some only has to compare the number with its cursor.

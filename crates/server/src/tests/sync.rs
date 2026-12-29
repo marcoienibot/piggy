@@ -477,6 +477,15 @@ async fn a_browser_can_bring_back_the_copies_that_a_server_lost() {
     change["drop_copies"] = json!([copies[0]["id"]]);
     let (_, row) = browser.push(change).await;
     assert_eq!(row["data"]["copies"], json!(copies[1..]));
+
+    // The copy that won before is the text of the backup.
+    let mut change = save(&post, &[], &[segment(&post, "Good evening")]);
+    change["add_copies"] = json!([copy("Good day")]);
+    let (_, row) = browser.push(change).await;
+    assert_eq!(
+        texts(&row),
+        (vec!["Good day"], vec!["Good morning", "Good evening"])
+    );
 }
 
 #[tokio::test]
