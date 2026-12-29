@@ -218,6 +218,11 @@ async fn a_text_that_cannot_be_merged_becomes_a_copy() {
     assert_eq!(texts(&row), (vec!["Good evening"], vec!["Good night all"]));
     assert_ne!(row["data"]["copies"][0]["id"], seen);
 
+    // Nor is it kept if it becomes the text that won.
+    let row = edit(&phone, &post, "Good night all", "Good evening").await;
+    assert_eq!(texts(&row), (vec!["Good evening"], vec![]));
+    let row = edit(&phone, &post, "", "Good night all").await;
+
     // The user puts the copy back.
     let mut restore = save(
         &post,

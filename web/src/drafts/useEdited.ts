@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { inOrder } from "../sync/mutations";
 import { setUnsaved } from "../sync/unsaved";
 
 interface Stored<T> {
@@ -21,7 +22,6 @@ export function useEdited<T, Extra extends unknown[]>(
     /** What the last save that worked has stored. */
     saved: stored.value,
     saving: 0,
-    lastSave: Promise.resolve(true),
   });
 
   // A layout effect, so that no key can be pressed before the field shows the new value.
@@ -45,11 +45,10 @@ export function useEdited<T, Extra extends unknown[]>(
     now.value = to;
     setValue(to);
     now.saving++;
-    // One after the other, so that each knows what is stored. After a failure, the next one also covers
-    // what the failed one did not store.
-    now.lastSave = now.lastSave.then(async () => {
+    return inOrder(async () => {
       let problem: string | null = null;
       try {
+        // If the save before this one failed, this one also covers what that did not store.
         const version = await save(now.saved, to, ...extra);
         now.saved = to;
         now.version = Math.max(now.version, version);
@@ -60,7 +59,6 @@ export function useEdited<T, Extra extends unknown[]>(
       now.saving--;
       return problem === null;
     });
-    return now.lastSave;
   }
 
   return { value, edit };

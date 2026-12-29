@@ -2,7 +2,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Navigate, useNavigate, useParams } from "react-router";
 import { PageHeading } from "../PageHeading";
 import { db, getRow, view } from "../sync/db";
-import { savePost } from "../sync/mutations";
+import { inOrder, savePost } from "../sync/mutations";
 import { Composer } from "./Composer";
 import { previewOf } from "./preview";
 import { useDeleteDraft } from "./useDeleteDraft";
@@ -32,10 +32,13 @@ function Draft({ id }: { id: string }) {
         <div className="empty">
           <h2>This draft was deleted</h2>
           <p>{previewOf(post)}</p>
+          <p className="muted">
+            Restoring it brings back the text, and the images and videos that were uploaded already.
+          </p>
           <button
             type="button"
             className="button"
-            onClick={() => savePost(db, id, post.segments, post.segments)}
+            onClick={() => inOrder(() => savePost(db, id, post.segments, post.segments))}
           >
             Restore
           </button>

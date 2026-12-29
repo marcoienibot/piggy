@@ -20,6 +20,15 @@ import { isSame, mediaOf, without } from "./segments";
  * page reads it and queues it for the server, in one transaction. They return the new version of the row.
  */
 
+let lastChange: Promise<unknown> = Promise.resolve();
+
+/** Stores the changes of this tab in the order in which the user made them, one at a time. */
+export function inOrder<T>(change: () => Promise<T>): Promise<T> {
+  const result = lastChange.then(change);
+  lastChange = result.catch(() => {});
+  return result;
+}
+
 /**
  * `from` is what the editor showed before the change. It can be older than what is stored, and is
  * what lets the server tell this change apart from the changes of others. To add a file, put it into
@@ -44,7 +53,12 @@ export function savePost(
     if (
       last?.change.type === "save_post" &&
       isSame(last.change.segments, from) &&
-      !(await hasLaterAltText(db, last.n, removed))
+      // The server has to get the alt text of an image that it knows before the removal of the image.
+      !(await hasLaterAltText(
+        db,
+        last.n,
+        mediaOf(last.change.base).filter((media) => removed.includes(media)),
+      ))
     ) {
       last.change.segments = to;
       Object.assign(last.change.alt_texts, altTexts);
@@ -103,7 +117,11 @@ export function saveAltText(
 ): Promise<number> {
   return db.transaction("rw", db.rows, db.outbox, async () => {
     const last = await lastUnsent(db, "media", media);
-    if (last?.change.type === "save_alt_text" && last.change.text === from) {
+    if (
+      last?.change.type === "save_alt_text" &&
+      last.change.text === from &&
+      !(await isNamedLater(db, last.n, post, media))
+    ) {
       last.change.text = to;
       await db.outbox.put(last);
     } else {
@@ -149,12 +167,23 @@ export function filesOf(db: Db, segments: Segment[]): Promise<KeptFile[]> {
 }
 
 export function restorePost(db: Db, id: string, segments: Segment[], files: KeptFile[]) {
-  // For the server, the files are new.
-  const from = without(segments, new Set(files.map(({ id }) => id)));
-  return saveWithFiles(db, id, from, segments, files);
+  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+    // A file that was not uploaded before the deletion is new for the server.
+    const waiting = await db.outbox.where("[entity+row]").equals(["post", id]).toArray();
+    const known = [
+      ...((await getRow(db, "post", id))?.server?.segments ?? []),
+      ...waiting.flatMap(({ change }) => (change.type === "save_post" ? change.segments : [])),
+    ];
+    const missing = mediaOf(segments).filter((media) => !mediaOf(known).includes(media));
+    const from = without(segments, new Set(missing));
+    await saveWithFiles(db, id, from, segments, files);
+  });
 }
 
-/** Puts a post back into a thread, unless it is there again. */
+/**
+ * Puts a post back into a thread. It can be there again, because another device changed it. Then it gets
+ * the files that it does not have, and the text goes to the server as one that was written separately.
+ */
 export function restoreSegment(
   db: Db,
   id: string,
@@ -164,8 +193,18 @@ export function restoreSegment(
 ) {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
     const now = view(await getRow(db, "post", id))?.segments ?? [];
-    if (!now.some(({ id }) => id === segment.id)) {
+    const there = now.find(({ id }) => id === segment.id);
+    if (!there) {
       await saveWithFiles(db, id, now, now.toSpliced(index, 0, segment), files);
+      return;
+    }
+    const hasText = there.text.includes(segment.text);
+    const from = now.map((other) => (other === there && !hasText ? { ...there, text: "" } : other));
+    const media_ids = [...new Set([...there.media_ids, ...segment.media_ids])];
+    const text = hasText ? there.text : segment.text;
+    const to = now.map((other) => (other === there ? { ...there, text, media_ids } : other));
+    if (!isSame(from, to)) {
+      await saveWithFiles(db, id, from, to, files);
     }
   });
 }
@@ -182,8 +221,12 @@ export function saveWithFiles(
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
     const texts: [media: string, text: string][] = [];
     for (const { alt_text, ...file } of files) {
-      if (!(await getRow(db, "media", file.id))) {
+      const row = await getRow(db, "media", file.id);
+      if (!row) {
         await db.blobs.put(file);
+      }
+      // The file can have reached the server without its alt text.
+      if (!view(row)?.alt_text) {
         texts.push([file.id, alt_text]);
       }
     }
@@ -223,19 +266,23 @@ async function altTextsOf(db: Db, images: string[]) {
   return altTexts;
 }
 
-/**
- * Whether the alt text of one of these images waits behind the change `n`. If that change removed the
- * image, the server would see the alt text too late. An image that waits for its upload never gets there.
- */
+/** Whether the alt text of one of these images waits behind the change `n`. */
 async function hasLaterAltText(db: Db, n: number, images: string[]) {
   for (const image of images) {
     const waiting = await db.outbox.where("[entity+row]").equals(["media", image]).toArray();
-    const isUploaded = !waiting.some(({ change }) => change.type === "upload");
-    if (isUploaded && waiting.some((entry) => entry.n > n)) {
+    if (waiting.some(({ n: later, change }) => later > n && change.type === "save_alt_text")) {
       return true;
     }
   }
   return false;
+}
+
+/** Whether a change of the post waits behind the change `n` and says which alt text the user saw. */
+async function isNamedLater(db: Db, n: number, post: string, image: string) {
+  const waiting = await db.outbox.where("[entity+row]").equals(["post", post]).toArray();
+  return waiting.some(
+    ({ n: later, change }) => later > n && "alt_texts" in change && image in change.alt_texts,
+  );
 }
 
 /** The change that a new one can still be added to, if there is one. */

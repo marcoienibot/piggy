@@ -248,6 +248,18 @@ test("an undo from an editor that is closed keeps what was written since", async
   screen.getByDisplayValue("One and more");
 });
 
+test("an undo comes after everything that was typed before it", async () => {
+  await openDraft(segment("One"), segment("Two"));
+  await userEvent.click(await screen.findByRole("button", { name: "Remove post 2" }));
+  await expectStored("One");
+  const text = screen.getByDisplayValue("One");
+  for (const value of ["One a", "One an", "One and"]) {
+    fireEvent.change(text, { target: { value } });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await expectStored("One and", "Two");
+});
+
 test("typing an alt text does not load the image again", async () => {
   await openDraft(segment("Look"));
   const createUrl = vi.spyOn(URL, "createObjectURL");

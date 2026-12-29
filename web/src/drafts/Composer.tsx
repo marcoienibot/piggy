@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { UNDO_MS, useNotify } from "../Notice";
 import { type Copy, db, type Post, type Row, type Segment, view } from "../sync/db";
 import { newId } from "../sync/ids";
-import { filesOf, restoreSegment, savePost } from "../sync/mutations";
+import { filesOf, inOrder, restoreSegment, savePost } from "../sync/mutations";
 import { keepFilesOnServer } from "../sync/outbox";
 import { keepStorage } from "../sync/useSync";
 import { CopyNotice } from "./CopyNotice";
@@ -104,7 +104,7 @@ export function Composer({ id, row }: { id: string; row: Row<"post"> | null }) {
   }
 
   function removeSegment(removed: Segment, index: number) {
-    const files = filesOf(db, [removed]);
+    const files = inOrder(() => filesOf(db, [removed]));
     if (removed.media_ids.length > 0) {
       keepFilesOnServer(db, UNDO_MS).catch(console.error);
     }
@@ -112,7 +112,7 @@ export function Composer({ id, row }: { id: string; row: Row<"post"> | null }) {
     if (removed.text || removed.media_ids.length > 0) {
       notify({
         text: "Post removed from the thread",
-        undo: async () => restoreSegment(db, id, removed, index, await files),
+        undo: () => inOrder(async () => restoreSegment(db, id, removed, index, await files)),
       });
     }
   }

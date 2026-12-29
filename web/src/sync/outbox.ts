@@ -254,7 +254,11 @@ async function forgetMedia(db: Db, id: string) {
   const media = new Set([id]);
   for (const entry of await db.outbox.toArray()) {
     const { change } = entry;
-    if (change.type !== "save_post" || entry.sent || !uses(change.segments, media)) {
+    if (
+      change.type !== "save_post" ||
+      entry.sent ||
+      !uses([...change.base, ...change.segments], media)
+    ) {
       continue;
     }
     change.base = without(change.base, media);

@@ -87,11 +87,13 @@ impl Post {
         // who only saw the old one.
         self.copies
             .retain(|copy| !is_copy(copy, base) && !is_copy(copy, mine));
-        self.copies.push(ConflictCopy {
-            id: Id::new(),
-            of,
-            text: mine.to_owned(),
-        });
+        if mine != theirs {
+            self.copies.push(ConflictCopy {
+                id: Id::new(),
+                of,
+                text: mine.to_owned(),
+            });
+        }
         theirs.to_owned()
     }
 }
