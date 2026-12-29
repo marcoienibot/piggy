@@ -1,13 +1,22 @@
 import { useId, useRef, useState } from "react";
+import { AltTextHint } from "../ai/AltTextHint";
 import { describeSame, type NamedChannel, sameAccounts } from "../channels/useChannels";
 import { useOffline } from "../offline";
 import type { Rules } from "../rules/useRules";
 import { db, getRow, type Post, view } from "../sync/db";
 import { inOrder, publish } from "../sync/mutations";
+import { mediaOf } from "../sync/segments";
 import { hasUnsaved } from "../sync/unsaved";
 import { useAction } from "../useAction";
 import type { Finding, Target } from "./check";
-import { deliveryFor, isBlank, isEqual, type MediaById, outgoing } from "./content";
+import {
+  deliveryFor,
+  isBlank,
+  isEqual,
+  type MediaById,
+  outgoing,
+  withoutNewsOfAi,
+} from "./content";
 import { Findings } from "./Findings";
 import { now, timeZone, toLocalInput } from "./time";
 import { loadMediaOf } from "./usePublishing";
@@ -62,7 +71,8 @@ export function PublishPanel(props: Props) {
           );
         }
         const latest = view(await getRow(db, "post", id)) ?? post;
-        if (!isEqual(contentFor(latest, await loadMediaOf(latest)), shown)) {
+        const files = withoutNewsOfAi(await loadMediaOf(latest), shown);
+        if (!isEqual(contentFor(latest, files), shown)) {
           throw new Error("The post was changed just now. Look at it again before you publish it.");
         }
         await publish(db, id, { at, deliveries: shown });
@@ -112,6 +122,7 @@ export function PublishPanel(props: Props) {
           again.
         </p>
       )}
+      <AltTextHint images={targets.flatMap(({ outgoing }) => mediaOf(outgoing.segments))} />
       <p role="alert" className="error">
         {error}
       </p>

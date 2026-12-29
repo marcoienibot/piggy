@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import type { Fit } from "../drafts/fit";
 import { useAi } from "./AiProvider";
 import { type Action, useActions } from "./actions";
 import { apply, corrections, type Edit, follow, touchesSpecial } from "./edits";
+import { maxCharacters, tooLong } from "./limit";
 import { ModelSelect } from "./ModelSelect";
 import { type Result, Review } from "./Review";
 import { edit } from "./server";
@@ -11,8 +13,8 @@ import "./ai.css";
 
 interface Props {
   text: string;
-  /** The most characters that fit. */
-  limit?: number;
+  /** How long the text may be, and how long another one in its place would be. */
+  measure?: (text: string) => Fit | undefined;
   onText: (text: string) => void;
 }
 
@@ -28,7 +30,7 @@ type Step =
  * The AI buttons of a text, and what comes of them. The AI only makes suggestions, so the text can be
  * edited all the time, here and on other devices.
  */
-export function AiEditor({ text, limit, onText }: Props) {
+export function AiEditor({ text, measure, onText }: Props) {
   const { offline, isReady, check } = useAi();
   const settings = useSettings();
   const actions = useActions()?.actions;
@@ -63,10 +65,11 @@ export function AiEditor({ text, limit, onText }: Props) {
     versions.current = texts;
     setModel("");
     go({ name: "working", action, isQueued: false });
+    const fit = measure?.(text);
     const request = {
       instruction: action.prompt,
       post: text,
-      max_characters: limit,
+      max_characters: fit && maxCharacters(text, fit),
       model: model || action.model || settings?.model || "",
     };
     try {
@@ -113,7 +116,7 @@ export function AiEditor({ text, limit, onText }: Props) {
   return (
     <section ref={section} className="ai" aria-label="AI" tabIndex={-1}>
       <p role="status" className={step.name === "review" ? "visually-hidden" : "ai-status"}>
-        {message(step)}
+        {message(step, measure)}
       </p>
       {step.name === "failed" && (
         <div className="actions">
@@ -145,6 +148,7 @@ export function AiEditor({ text, limit, onText }: Props) {
           text={text}
           from={step.from}
           edits={step.edits}
+          measure={measure}
           onText={onText}
           onEnd={(result) => go({ name: "reviewed", ...result })}
         />
@@ -176,7 +180,7 @@ export function AiEditor({ text, limit, onText }: Props) {
   );
 }
 
-function message(step: Step) {
+function message(step: Step, measure: Props["measure"]) {
   switch (step.name) {
     case "ready":
       return step.message;
@@ -188,11 +192,13 @@ function message(step: Step) {
       return step.problem;
     case "review":
       // It stays while the user decides about them, so it is about the past.
-      return `The AI suggested ${edits(step.edits.length)}.${
-        step.edits.some(touchesSpecial)
-          ? " It suggested changing a link, a mention or a hashtag."
-          : ""
-      }`;
+      return [
+        `The AI suggested ${edits(step.edits.length)}.`,
+        step.edits.some(touchesSpecial) && "It suggested changing a link, a mention or a hashtag.",
+        tooLong(measure?.(apply(step.from, step.edits))),
+      ]
+        .filter(Boolean)
+        .join(" ");
     case "reviewed":
       return step.accepted > 0 ? `${edits(step.accepted)} accepted.` : "Nothing was changed.";
   }

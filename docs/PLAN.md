@@ -115,7 +115,10 @@ Counting differs per network (UTF-16 units, code points, graphemes, X's weighted
 - Every run is a process group. It is stopped on cancel, on timeout and at shutdown, with everything it started. It gets two seconds for that, because it could be renewing its sign-in.
 - Default buttons: Fix grammar, Simplify, Shorten to fit, Make it punchier. The user can edit, reorder, remove, add, and reset them, and choose a default model, a model per button, or a model for one run.
 - The model returns the whole new text. Piggy computes the edits itself, so offsets cannot be wrong, and groups them, so that one correction is one decision. Links, mentions, hashtags and line breaks change as a whole or not at all. The user accepts or rejects each edit, or all of them. If the text changed in the meantime, the edits move with it, and those whose words changed are dropped.
+- The buttons work on the text of the open tab, and an accepted edit is saved like typing there. So in the tab of a channel only that channel gets it.
+- "Shorten to fit" knows the limit of the open tab, and in the tab "All" the tightest one of the channels that use the shared text. Models count characters and platforms do not, because of links and emoji for example, so the limit is converted for this text. The answer is counted by `crates/rules`, and the user sees if it is still too long, also before they accept it.
 - Alt text: when an image arrives on the server without one and the setting is on, the server describes it. The CLI gets the original file and scales it down itself, so Piggy never decodes an image. Images over 50 MB or 64 megapixels are left out, because the CLI needs up to 10 bytes of memory per pixel. What the user writes always wins. AI alt text is marked so the user can check it, and can be written again.
+- A post never waits for the AI, and its alt texts never change once the user has pressed the button. [SYNC.md](SYNC.md#media) says how. Next to the button, Piggy says if the AI is not done yet.
 
 ## MCP server
 

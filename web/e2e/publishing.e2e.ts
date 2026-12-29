@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { now } from "../src/publish/time";
-import type { Delivery } from "../src/sync/db";
+import { type Delivery, getRow, view } from "../src/sync/db";
 import { newId } from "../src/sync/ids";
 import { saveAltText, savePost } from "../src/sync/mutations";
+import { claude, says } from "./fakes/claude";
 import type { Failure } from "./fakes/postiz";
-import { expectSoon } from "./harness";
+import { type Device, expectSoon } from "./harness";
 import { channel, draft, expectStates, inAnHour, publishAll, takeBack, World } from "./world";
 
 let world: World;
@@ -19,6 +20,17 @@ const PNG = Buffer.from(
   "base64",
 );
 
+/** Adds an image to a post, like the composer does. */
+async function attach({ db }: Device, post: string) {
+  const media = newId();
+  const file = new File([PNG], "pig.png", { type: "image/png" });
+  await db.blobs.put({ id: media, blob: file, name: file.name });
+  const segments = view(await getRow(db, "post", post))?.segments ?? [];
+  const withImage = segments.map((segment) => ({ ...segment, media_ids: [media] }));
+  await savePost(db, post, segments, withImage);
+  return media;
+}
+
 test("a post with an image goes out through both services", async () => {
   const phone = await world.connected();
   const [x, mastodon] = [
@@ -26,13 +38,7 @@ test("a post with an image goes out through both services", async () => {
     await channel(phone, "postiz", "mastodon"),
   ];
   const id = await draft(phone, "Hello <world> & all", [[x], [mastodon]]);
-  const media = newId();
-  const file = new File([PNG], "pig.png", { type: "image/png" });
-  await phone.db.blobs.put({ id: media, blob: file, name: file.name });
-  const [segment] = (await phone.post(id))?.segments ?? [];
-  if (segment) {
-    await savePost(phone.db, id, [segment], [{ ...segment, media_ids: [media] }]);
-  }
+  const media = await attach(phone, id);
   await saveAltText(phone.db, media, id, "", "A pig");
   await publishAll(phone, id, null, [x, mastodon]);
   await phone.sent();
@@ -60,6 +66,32 @@ test("a post with an image goes out through both services", async () => {
     expect.stringContaining("https://twitter.example/"),
   ]);
 });
+
+test("what the AI wrote after the user pressed publish does not go out", async () => {
+  await world.server.install("claude", claude(says("A cat.")));
+  const [phone, laptop] = [await world.connected(), await world.device()];
+  const x = await channel(phone, "buffer", "twitter");
+  const id = await draft(phone, "Look", [[x]]);
+  const media = await attach(phone, id);
+  const image = async ({ db }: Device) => view(await getRow(db, "media", media));
+  await expectSoon(async () => expect(await image(phone)).toMatchObject({ alt_source: "pending" }));
+  phone.goOffline();
+  await publishAll(phone, id, null, [x]);
+  await vi.waitFor(
+    async () => expect(await image(laptop)).toMatchObject({ alt_text: "A cat." }),
+    15_000,
+  );
+
+  phone.goOnline();
+  await expectStates(phone, id, "scheduled");
+  const [sent] = world.buffer.posts;
+  expect(sent?.input).toMatchObject({ text: "Look" });
+  expect(JSON.stringify(sent?.input)).not.toContain("A cat.");
+  // The post shows what went out, everywhere.
+  for (const device of [phone, laptop]) {
+    await expectSoon(async () => expect(await image(device)).toMatchObject({ alt_text: "" }));
+  }
+}, 30_000);
 
 test("a scheduled post can be taken back, edited and scheduled again", async () => {
   const phone = await world.connected();

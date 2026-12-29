@@ -8,8 +8,10 @@ use rusqlite::Connection;
 use rustix::process::{Pid, test_kill_process};
 
 use super::{
+    fake::Fake,
     media::upload_png,
-    sync::{Browser, delete, id, save, segment},
+    publishing::{connect, later, publish},
+    sync::{Browser, delete, id, save, segment, with_id},
     *,
 };
 use crate::ai::alt_text;
@@ -95,7 +97,7 @@ impl Server {
 
     /// Writes the pending alt texts without waiting until they are due.
     async fn write_alt_texts(&self) {
-        let now = "UPDATE media SET alt_due = 0";
+        let now = "UPDATE media SET alt_due = min(alt_due, 1)";
         self.app.write(|conn| conn.execute(now, ())).await.unwrap();
         assert_eq!(alt_text::write_pending(&self.app).await.unwrap(), None);
     }
@@ -990,6 +992,205 @@ async fn an_image_that_waited_when_the_server_stopped_is_described_after_the_sta
     let browser = server.browser(&cookie);
     browser.catch_up().await;
     until_described(&browser, &image).await;
+}
+
+/// Publishes a post for X with the alt text that the browser showed, and returns what became of it.
+async fn publish_seen(
+    browser: &Browser<'_>,
+    post: &str,
+    image: &str,
+    alt_text: &str,
+    at: Option<i64>,
+) -> Value {
+    let x = browser.channel("twitter").await;
+    let mut request = publish(post, "Look", at, &[&x]);
+    request["deliveries"][0]["segments"][0]["media"] =
+        json!([{ "id": image, "alt_text": alt_text }]);
+    assert_eq!(browser.push(request).await.0, Value::Null);
+    browser.delivery(post, &x).await.unwrap()
+}
+
+const TOO_LATE: &str = "The post was on its way before the AI had written an alt text.";
+
+#[tokio::test]
+async fn what_the_ai_writes_after_the_user_pressed_publish_does_not_go_out() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    server.publisher();
+    server.install_claude(SUBSCRIPTION, &says("A cat."));
+    let x = browser.channel("twitter").await;
+    let image = id();
+    upload_png(&browser, &image).await;
+    let (post, _) = browser.draft_with(&image, "", &[&x]).await;
+
+    // The browser did not know about the text yet.
+    server.write_alt_texts().await;
+    assert_eq!(browser.alt_text(&image).await.0, "A cat.");
+    let delivery = publish_seen(&browser, &post, &image, "", None).await;
+    assert_eq!(delivery["error"], Value::Null);
+    let sent = json!([{ "id": image, "alt_text": "" }]);
+    let delivery = browser.wait(&post, &x, "scheduled").await;
+    assert_eq!(delivery["content"]["segments"][0]["media"], sent);
+    // Otherwise the draft would not be what went out.
+    let dropped = ("".into(), "none".into(), TOO_LATE.into());
+    assert_eq!(browser.alt_text(&image).await, dropped);
+
+    // The user saw this one, and asked for another one that is not there yet.
+    let image = id();
+    upload_png(&browser, &image).await;
+    let (post, _) = browser.draft_with(&image, "", &[&x]).await;
+    server.write_alt_texts().await;
+    browser.write_alt_text(&image).await;
+    publish_seen(&browser, &post, &image, "A cat.", None).await;
+    let delivery = browser.wait(&post, &x, "scheduled").await;
+    let sent = json!([{ "id": image, "alt_text": "A cat." }]);
+    assert_eq!(delivery["content"]["segments"][0]["media"], sent);
+    let kept = ("A cat.".into(), "ai".into(), Value::Null);
+    assert_eq!(browser.alt_text(&image).await, kept);
+}
+
+#[tokio::test]
+async fn what_the_user_did_to_an_alt_text_of_the_ai_has_to_be_seen() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    server.install_claude(SUBSCRIPTION, &says("A cat."));
+    let x = browser.channel("twitter").await;
+    for text in ["", "Tom"] {
+        let image = id();
+        upload_png(&browser, &image).await;
+        let (post, _) = browser.draft_with(&image, "", &[&x]).await;
+        server.write_alt_texts().await;
+        // On another device.
+        browser.save_alt_text(&image, &post, "A cat.", text).await;
+        let delivery = publish_seen(&browser, &post, &image, "A cat.", None).await;
+        assert_eq!(delivery["state"], "failed");
+        assert_eq!(browser.alt_text(&image).await.0, text);
+    }
+}
+
+#[tokio::test]
+async fn the_ai_leaves_a_post_alone_that_is_on_its_way() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    let wait = "while [ ! -e \"$0.go\" ]; do sleep 0.02; done; ";
+    server.install_claude(SUBSCRIPTION, &format!("{wait}{}", says("A cat.")));
+    let x = browser.channel("twitter").await;
+    let (image, other) = (id(), id());
+    upload_png(&browser, &image).await;
+    upload_png(&browser, &other).await;
+    let (post, _) = browser.draft_with(&image, "", &[&x]).await;
+    // Only another channel has this one, which does not get the post.
+    let own = json!([{ "id": id(), "text": "Own", "media_ids": [other] }]);
+    let variant = json!({
+        "type": "save_variant", "post": post, "channel": id(), "base": null, "segments": own,
+    });
+    browser.push(with_id(variant)).await;
+
+    // The AI works on the first image, and the second one waits.
+    let ((), ()) = tokio::join!(server.write_alt_texts(), async {
+        until("the AI works", || server.runs() == 1).await;
+        publish_seen(&browser, &post, &image, "", later()).await;
+        fs::write(server.program("claude.go"), "").unwrap();
+    });
+    let nothing = ("".into(), "none".into(), TOO_LATE.into());
+    assert_eq!(browser.alt_text(&image).await, nothing);
+    assert_eq!(browser.alt_text(&other).await, nothing);
+    assert_eq!(server.runs(), 1);
+
+    // Another device can still ask, or add an image to the draft.
+    let mut refused = browser.write_alt_text(&image).await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    let error = json_body(&mut refused).await["error"].take();
+    assert_eq!(error, "This post is on its way, so it cannot change now.");
+    let late = id();
+    upload_png(&browser, &late).await;
+    let before = json!({ "id": post, "text": "Look", "media_ids": [image] });
+    let after = json!({ "id": post, "text": "Look", "media_ids": [image, late] });
+    browser.push(save(&post, &[before], &[after])).await;
+    server.write_alt_texts().await;
+    assert_eq!(browser.alt_text(&late).await, nothing);
+    assert_eq!(server.runs(), 1);
+
+    // The user can ask again once the post is a draft again.
+    browser.unschedule(&post, &x).await;
+    let accepted = browser.write_alt_text(&image).await;
+    assert_eq!(accepted.status(), StatusCode::NO_CONTENT);
+    server.write_alt_texts().await;
+    assert_eq!(browser.alt_text(&image).await.0, "A cat.");
+}
+
+#[tokio::test]
+async fn a_request_that_fails_does_not_stop_the_ai() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    server.install_claude(SUBSCRIPTION, &says("A cat."));
+    let x = browser.channel("twitter").await;
+    let image = id();
+    upload_png(&browser, &image).await;
+    let (post, _) = browser.draft_with(&image, "", &[&x]).await;
+    let delivery = publish_seen(&browser, &post, &image, "", Some(1)).await;
+    assert_eq!(delivery["state"], "failed");
+    server.write_alt_texts().await;
+    assert_eq!(browser.alt_text(&image).await.0, "A cat.");
+}
+
+#[tokio::test]
+async fn an_image_that_went_out_is_only_described_if_the_user_asks() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    server.install_claude(SUBSCRIPTION, &says("A cat."));
+    let x = browser.channel("twitter").await;
+    let image = id();
+    upload_png(&browser, &image).await;
+    let (post, _) = browser.draft_with(&image, "", &[&x]).await;
+    publish_seen(&browser, &post, &image, "", None).await;
+    let published = "UPDATE delivery SET state = 'published'";
+    let change = move |conn: &Connection| conn.execute(published, ());
+    server.app.write(change).await.unwrap();
+
+    // It came back with a backup.
+    let again = "UPDATE media SET alt_source = 'pending', alt_due = 1";
+    let change = move |conn: &Connection| conn.execute(again, ());
+    server.app.write(change).await.unwrap();
+    server.write_alt_texts().await;
+    assert_eq!(browser.alt_text(&image).await.1, "none");
+    assert_eq!(server.runs(), 0);
+
+    // The post can still get a new image for the other channels.
+    let new = id();
+    upload_png(&browser, &new).await;
+    let before = json!({ "id": post, "text": "Look", "media_ids": [image] });
+    let after = json!({ "id": post, "text": "Look", "media_ids": [image, new] });
+    browser.push(save(&post, &[before], &[after])).await;
+    browser.write_alt_text(&image).await;
+    server.write_alt_texts().await;
+    assert_eq!(browser.alt_text(&new).await.0, "A cat.");
+    assert_eq!(browser.alt_text(&image).await.0, "A cat.");
+}
+
+#[tokio::test]
+async fn an_image_of_a_single_channel_goes_with_its_text() {
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    server.install_claude(SUBSCRIPTION, &says("A cat."));
+    let (post, image) = (id(), id());
+    upload_png(&browser, &image).await;
+    let own = json!([{ "id": id(), "text": "For my colleagues", "media_ids": [image] }]);
+    let variant = json!({
+        "type": "save_variant", "post": post, "channel": id(), "base": null, "segments": own,
+    });
+    browser
+        .push_all(&[save(&post, &[], &[segment(&post, "Hi")]), with_id(variant)])
+        .await;
+    server.write_alt_texts().await;
+    let prompt: Value = serde_json::from_str(&server.left("claude.prompt")).unwrap();
+    let text = &prompt["message"]["content"][1]["text"];
+    assert_eq!(text, r#"{"post":"For my colleagues"}"#);
 }
 
 #[tokio::test]

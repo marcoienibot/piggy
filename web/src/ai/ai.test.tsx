@@ -2,9 +2,19 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
-import { AI_SETTINGS, db, getRow, type Media, type Segment, view } from "../sync/db";
+import { channelLike, receive, sendAll, storedPost } from "../publish/testing";
+import {
+  AI_SETTINGS,
+  type Channel,
+  db,
+  getRow,
+  type Media,
+  type Segment,
+  type Variant,
+  view,
+} from "../sync/db";
 import { newId } from "../sync/ids";
-import { saveAiAction, saveAiSettings, savePost } from "../sync/mutations";
+import { addChannel, saveAiAction, saveAiSettings, savePost } from "../sync/mutations";
 import { finishPull } from "../sync/outbox";
 import {
   closeBrowser,
@@ -541,6 +551,235 @@ test("an error is over when the text arrives anyway", async () => {
   await act(async () => lose(new TypeError("Failed to fetch")));
   await screen.findByRole("button", { name: "Write it again with AI" });
   await announced(/^Written by AI/);
+});
+
+const X = channelLike({ name: "Pigs" });
+const LINKEDIN = channelLike({ platform: "linkedin" });
+
+/** Opens a post that the server has, for some channels. */
+async function openFor(channels: Channel[], ...segments: Segment[]) {
+  const id = newId();
+  await savePost(db, id, [], segments);
+  const ids: string[] = [];
+  for (const channel of channels) {
+    const added = await receive("channel", channel);
+    await addChannel(db, id, added, {});
+    ids.push(added);
+  }
+  await sendAll();
+  history.replaceState(null, "", `/drafts/${id}`);
+  render(<App />);
+  await screen.findByRole("tab", { name: /^All/ });
+  return { id, channels: ids };
+}
+
+const openTab = async (name: RegExp) => userEvent.click(await screen.findByRole("tab", { name }));
+const own = (...segments: Segment[]): Variant => ({ segments, settings: {}, reminder: null });
+
+/** The shared text, and the own ones of the channels. */
+async function textsOf(id: string) {
+  const post = await storedPost(id);
+  const texts = (segments?: Segment[] | null) => segments?.map(({ text }) => text).join();
+  const variants = Object.entries(post?.variants ?? {});
+  return {
+    all: texts(post?.segments),
+    ...Object.fromEntries(variants.map(([channel, { segments }]) => [channel, texts(segments)])),
+  };
+}
+
+test("edits the text of the open tab and no other one", async () => {
+  const { id, channels } = await openFor([X, LINKEDIN], segment("Teh cat sat on teh mat"));
+  const [x = ""] = channels;
+  const all = "Teh cat sat on teh mat";
+  const expectTexts = (texts: object) =>
+    vi.waitFor(async () => expect(await textsOf(id)).toEqual(texts));
+
+  // It still has the shared text.
+  await openTab(/^X/);
+  (await start()).done("The cat sat on the mat");
+  await announced("The AI suggested 2 edits.");
+  await expectTexts({ all });
+  await press("Accept");
+  await expectTexts({ all, [x]: "The cat sat on teh mat" });
+  // The review goes on, although the channel has a text of its own now.
+  await screen.findByText(/^This text is only for X/);
+  await announced("Edit 1 of 1: Replace “teh” with “the”");
+  await press("Accept");
+  await expectTexts({ all, [x]: "The cat sat on the mat" });
+  await press("Undo");
+  await expectTexts({ all, [x]: all });
+
+  const run = await start("Simplify");
+  expect(run.request.post).toBe(all);
+  run.done("A cat sat on teh mat");
+  await press("Accept");
+  await expectTexts({ all, [x]: "A cat sat on teh mat" });
+
+  await openTab(/^All/);
+  (await start()).done("The cat sat on the mat");
+  await press("Accept all");
+  await expectTexts({ all: "The cat sat on the mat", [x]: "A cat sat on teh mat" });
+});
+
+test("an edit in one post of a thread leaves the others alone", async () => {
+  const { id, channels } = await openFor([X, LINKEDIN], segment("Frist"), segment("Secnod"));
+  await openTab(/^X/);
+  const [, second] = await screen.findAllByRole("button", { name: "Fix grammar" });
+  second?.click();
+  await vi.waitFor(() => expect(runs[0]?.request.post).toBe("Secnod"));
+  runs[0]?.done("Second");
+  await press("Accept");
+  await vi.waitFor(async () =>
+    expect(await textsOf(id)).toEqual({
+      all: "Frist,Secnod",
+      [channels[0] ?? ""]: "Frist,Second",
+    }),
+  );
+});
+
+test("asks for a text that fits where the open one goes", async () => {
+  const { id, channels } = await openFor([X, LINKEDIN], segment("a".repeat(300)));
+  const [x = ""] = channels;
+  async function limit() {
+    const run = await start("Shorten to fit");
+    run.done(run.request.post);
+    await announced("Shorten to fit: the AI found nothing to change.");
+    return run.request.max_characters;
+  }
+  expect(await limit()).toBe(280);
+  await openTab(/^LinkedIn/);
+  expect(await limit()).toBe(3000);
+  await openTab(/^X/);
+  expect(await limit()).toBe(280);
+
+  // The shared text is only for LinkedIn now.
+  const post = await storedPost(id);
+  if (post) {
+    const variants = { [x]: own(segment("Short")) };
+    await act(() => receive("post", { ...post, variants }, id));
+  }
+  await openTab(/^All/);
+  expect(await limit()).toBe(3000);
+});
+
+test("a text gets as many characters as it can have with its links", async () => {
+  // X counts every link as 23 characters.
+  const link = `https://example.com/${"a".repeat(180)}`;
+  await openFor([X], segment(`${"a".repeat(376)} ${link}`));
+  const { request } = await start("Shorten to fit");
+  expect(request.max_characters).toBe((280 * 577) / 400 - 0.9);
+});
+
+test("a draft without channels has no limit", async () => {
+  await open(segment("Hello"));
+  expect((await start("Shorten to fit")).request.max_characters).toBeUndefined();
+});
+
+test("says so when the text is too long even with all edits", async () => {
+  await openFor([X, LINKEDIN], segment(`One two ${"b".repeat(300)}`));
+  (await start("Shorten to fit")).done(`One two ${"a".repeat(277)}`);
+  await announced("The AI suggested 1 edit. With all edits, the text is still 5 too long for X.");
+
+  // The user makes room for it.
+  const remove = async (count: number) => {
+    const words = { initialSelectionStart: 0, initialSelectionEnd: count };
+    await userEvent.type(field(), "{Delete}", words);
+  };
+  await remove(4);
+  await screen.findByText("With all edits, the text is still 1 too long for X.");
+  await remove(4);
+  await vi.waitFor(() => expect(screen.queryByText(/still 1 too long/)).toBeNull());
+  await press("Accept");
+  await vi.waitFor(() => expect(field().value).toBe("a".repeat(277)));
+});
+
+async function openWithImageFor(channels: Channel[], media: Media) {
+  const image = await receive("media", media);
+  const opened = await openFor(channels, { ...segment("Look"), media_ids: [image] });
+  await screen.findByRole("textbox", { name: "Alt text" });
+  return { ...opened, image };
+}
+
+/** The alt texts that the server is asked to publish. */
+async function sentAltTexts() {
+  const entries = await db.outbox.toArray();
+  return entries.flatMap(({ change }) =>
+    change.type === "publish"
+      ? change.deliveries.flatMap(({ segments }) =>
+          segments.flatMap(({ media }) => media.map(({ alt_text }) => alt_text)),
+        )
+      : [],
+  );
+}
+
+const HINT = /^The AI is still writing alt texts\./;
+
+test("a post does not wait for an alt text, and says so", async () => {
+  const { image } = await openWithImageFor([X], { ...storedImage(), alt_source: "pending" });
+  await screen.findByText(HINT);
+  await press("Publish now on X");
+  await screen.findByText("Waiting to be sent");
+  expect(await sentAltTexts()).toEqual([""]);
+
+  // It arrives before the server knows that the post is on its way. The post goes out without it.
+  await act(() => receive("media", storedImage("A cat", "ai"), image));
+  await new Promise((done) => setTimeout(done, 50));
+  expect(screen.queryByText("A cat")).toBeNull();
+  expect(screen.queryByText(/changed/)).toBeNull();
+});
+
+test("the hint goes away when the alt text is there, and then it is published", async () => {
+  const { image } = await openWithImageFor([X], { ...storedImage(), alt_source: "pending" });
+  await screen.findByText(HINT);
+  await act(() => receive("media", storedImage("A cat", "ai"), image));
+  await screen.findByDisplayValue("A cat");
+  expect(screen.queryByText(HINT)).toBeNull();
+  await press("Publish now on X");
+  await screen.findByText("Waiting to be sent");
+  expect(await sentAltTexts()).toEqual(["A cat"]);
+});
+
+test("an alt text that the page could not show yet does not stop the post", async () => {
+  const { image } = await openWithImageFor([X], { ...storedImage(), alt_source: "pending" });
+  const publish = await screen.findByRole("button", { name: "Publish now on X" });
+  await act(async () => {
+    await receive("media", storedImage("A cat", "ai"), image);
+    publish.click();
+  });
+  await screen.findByText("Waiting to be sent");
+  expect(await sentAltTexts()).toEqual([""]);
+});
+
+test("an alt text of the AI in another tab has to be seen first, and the page says why", async () => {
+  const { id, channels } = await openFor([X, LINKEDIN], segment("Look"));
+  const image = await receive("media", { ...storedImage(), alt_source: "pending" });
+  const post = await storedPost(id);
+  if (post) {
+    const variants = { [channels[0] ?? ""]: own({ ...segment("Look"), media_ids: [image] }) };
+    await act(() => receive("post", { ...post, variants }, id));
+  }
+  await openTab(/^X/);
+  await screen.findByRole("textbox", { name: "Alt text" });
+  await openTab(/^All/);
+  await act(() => receive("media", storedImage("A cat", "ai"), image));
+  await press("Publish now on 2 channels");
+  await screen.findByText(/for example because the AI described an image\./);
+  await screen.findByDisplayValue("A cat");
+  expect(await sentAltTexts()).toEqual([]);
+  await press("Publish now on 2 channels");
+  await screen.findAllByText("Waiting to be sent");
+  expect(await sentAltTexts()).toEqual(["A cat"]);
+});
+
+test("an alt text that the user wrote on another device stops the post", async () => {
+  const { image } = await openWithImageFor([X], storedImage("A cat", "ai"));
+  const publish = await screen.findByRole("button", { name: "Publish now on X" });
+  await act(async () => {
+    await receive("media", storedImage("My cat"), image);
+    publish.click();
+  });
+  await screen.findByText(/^The post was changed just now/);
+  expect(await sentAltTexts()).toEqual([]);
 });
 
 async function openSettings() {

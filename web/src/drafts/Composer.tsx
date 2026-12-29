@@ -179,6 +179,9 @@ export function Composer({ id, row, channel = null, measure }: Props) {
           count={segments.length}
           copies={copies}
           fit={fits?.[index]}
+          measure={
+            measure && ((text) => measure(segments.with(index, { ...segment, text }))[index])
+          }
           fieldRef={(field) => {
             if (field) {
               fields.current.set(segment.id, field);

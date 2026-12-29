@@ -138,8 +138,8 @@ or `unknown` already, or where the channel was taken out of the post. Everywhere
 `failed` at once, with the reason, if
 
 - it is too late: `at` has passed, or it is for now and older than 15 minutes,
-- the server has something else for this channel than what the user saw: another text, order, alt text, setting or
-  kind of reminder,
+- the server has something else for this channel than what the user saw: another text, order, alt text of the user,
+  setting or kind of reminder,
 - the channel is not ready, or the post breaks a rule of `crates/rules`.
 
 If the `publish` is `resent`, it is `unknown` in these cases, until Piggy has looked whether it is there already.
@@ -203,6 +203,16 @@ the image has an alt text already, which can only follow after the image. An upl
 starts four seconds later, because the post that has the image follows it, and its text helps the AI. A
 `save_ai_settings` that turns the descriptions off takes back everything that is `pending`, except what the
 user asked for with the button.
+
+A post does not wait for the AI, and what goes out is what the user saw. So a `publish` also ends the work of the AI
+on the images of the post:
+
+- An alt text that the AI wrote after the user pressed the button is no reason to refuse the `publish`. It does not go
+  out, and the image gets the one back that does. The browser ignores it too while the `publish` waits in the outbox.
+- What is still `pending` ends with an `alt_problem`. A run that has started already cannot store its text any more.
+- While the post is on its way, the server refuses a request for another alt text. It also does not start on an image
+  that arrives late, or that comes back after a backup was restored. That goes for images of published posts too,
+  unless the user asks.
 
 ## What the server may forget
 

@@ -3,6 +3,7 @@ import { readEvents } from "../src/api";
 import { AI_SETTINGS, getRow, view } from "../src/sync/db";
 import { newId } from "../src/sync/ids";
 import { saveAiAction, saveAiSettings, saveAltText, savePost } from "../src/sync/mutations";
+import { claude, says } from "./fakes/claude";
 import { Device, expectSoon, TestServer } from "./harness";
 
 let server: TestServer;
@@ -25,32 +26,6 @@ async function device() {
   devices.push(device);
   return device;
 }
-
-const HELLO = JSON.stringify({
-  type: "control_response",
-  response: {
-    response: {
-      account: { apiProvider: "firstParty", subscriptionType: "Plan" },
-      models: [{ value: "sonnet", resolvedModel: "claude-sonnet", displayName: "Sonnet" }],
-    },
-  },
-});
-const READY = JSON.stringify({
-  type: "system",
-  subtype: "init",
-  tools: ["StructuredOutput"],
-  mcp_servers: [],
-  apiKeySource: "none",
-});
-
-/** A `claude` that says hello, and does what `answer` says when it is asked something. */
-const claude = (answer: string) =>
-  `read -r hello; echo '${HELLO}'; read -r prompt || exit 0; echo run >>"$0.runs"; ${answer}`;
-
-const says = (text: string) => {
-  const result = JSON.stringify({ type: "result", structured_output: { text } });
-  return `echo '${READY}'; echo '${result}'`;
-};
 
 function edit(device: Device, post: string, signal = new AbortController().signal) {
   const states: string[] = [];

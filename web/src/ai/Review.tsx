@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import type { Fit } from "../drafts/fit";
 import { Icon } from "../Icon";
 import { apply, type Edit, follow, inverse, shift, touchesSpecial } from "./edits";
+import { tooLong } from "./limit";
 
 export interface Result {
   /** How many edits the user accepted. */
@@ -16,12 +18,13 @@ interface Props {
   /** The text that the edits are for. */
   from: string;
   edits: Edit[];
+  measure?: (text: string) => Fit | undefined;
   onText: (text: string) => void;
   onEnd: (result: Result) => void;
 }
 
 /** Shows edits in the text that they change, and asks about each of them. */
-export function Review({ text, onText, onEnd, ...props }: Props) {
+export function Review({ text, measure, onText, onEnd, ...props }: Props) {
   const [open, setOpen] = useState({
     from: props.from,
     edits: props.edits,
@@ -90,6 +93,7 @@ export function Review({ text, onText, onEnd, ...props }: Props) {
       </>
     );
   }
+  const problem = tooLong(measure?.(apply(text, edits)));
   let at = 0;
   return (
     <>
@@ -122,6 +126,7 @@ export function Review({ text, onText, onEnd, ...props }: Props) {
             </p>
           )}
         </div>
+        {problem && <p className="error">{problem}</p>}
         {edits.length > 1 && (
           <div className="choices">
             <button

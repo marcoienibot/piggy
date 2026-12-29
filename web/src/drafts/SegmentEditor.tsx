@@ -16,6 +16,8 @@ interface Props {
   count: number;
   copies: Copy[];
   fit?: Fit;
+  /** How long another text would be in the place of this one. */
+  measure?: (text: string) => Fit | undefined;
   fieldRef: RefCallback<HTMLTextAreaElement>;
   onText: (text: string) => void;
   onFiles: (files: File[]) => void;
@@ -87,7 +89,7 @@ export function SegmentEditor(props: Props) {
         aria-describedby={fit && fitId}
       />
       {fit && <FitCounter id={fitId} fit={fit} />}
-      <AiEditor text={segment.text} onText={props.onText} />
+      <AiEditor text={segment.text} measure={props.measure} onText={props.onText} />
       {copies
         .filter((copy) => copy.of === segment.id)
         .map((copy) => (

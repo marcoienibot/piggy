@@ -150,10 +150,16 @@ impl Post {
         self.segments.iter().chain(own.flatten())
     }
 
+    /// The images and videos of all texts. The same one can be there more than once.
+    pub fn media_ids(&self) -> impl Iterator<Item = Id> {
+        self.all_segments()
+            .flat_map(|segment| &segment.media_ids)
+            .copied()
+    }
+
     /// Whether the post, or its text for a channel, shows the image or video.
     pub fn uses(&self, media: Id) -> bool {
-        self.all_segments()
-            .any(|segment| segment.media_ids.contains(&media))
+        self.media_ids().any(|id| id == media)
     }
 
     /// The text to use after an edit from `base` to `mine`. If that cannot be merged, it is `theirs`,
@@ -259,8 +265,8 @@ pub fn write(conn: &Connection, id: Id, post: &Post) -> rusqlite::Result<()> {
             post.deleted_at,
         ),
     )?;
-    for media_id in post.all_segments().flat_map(|segment| &segment.media_ids) {
-        media::mark_used(conn, *media_id)?;
+    for media_id in post.media_ids() {
+        media::mark_used(conn, media_id)?;
     }
     touch(conn, Entity::Post, id)
 }

@@ -54,9 +54,14 @@ pub struct Media {
 }
 
 impl Media {
+    /// Whether the user wrote the alt text, or left it empty.
+    pub fn is_described_by_user(&self) -> bool {
+        self.alt_source == "user"
+    }
+
     /// Only what the user wrote has to be kept. The AI can write its texts again.
     pub fn has_alt_text_of_user(&self) -> bool {
-        self.alt_source == "user" && !self.alt_text.is_empty()
+        self.is_described_by_user() && !self.alt_text.is_empty()
     }
 }
 
@@ -201,7 +206,7 @@ pub fn save_alt_text(
         ));
     }
     let mut post = before.clone();
-    let is_by_user = media.alt_source == "user";
+    let is_by_user = media.is_described_by_user();
     let alt_text = if is_by_user {
         post.merge_text(id, base, &media.alt_text, mine)
     } else if mine == base {
