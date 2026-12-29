@@ -885,7 +885,7 @@ fn is_date_time(text: &str) -> bool {
         && fraction.bytes().all(|char| char.is_ascii_digit())
         && (zone == "Z"
             || zone
-                .get(1..)
+                .strip_prefix(['+', '-'])
                 .is_some_and(|zone| has_shape(zone, "00:00") && is_time(zone)))
 }
 
