@@ -15,11 +15,24 @@ pub fn check(
     settings: &Map<String, Value>,
 ) -> Result<(), String> {
     let known = find(channel.service, &channel.platform).map_or(&[][..], |rules| rules.settings);
+    let chosen: Vec<_> = [Some(&channel.defaults), seen]
+        .into_iter()
+        .flatten()
+        .collect();
     for (name, value) in settings {
+        let before = chosen.iter().filter_map(|settings| settings.get(name));
+        let before: Vec<&Value> = before.collect();
         // It goes away, or it is what the user chose the last time.
-        if value.is_null() || channel.defaults.get(name) == Some(value) {
+        if value.is_null() || before.contains(&value) {
             continue;
         }
+        // The same goes for single items, such as one of several communities.
+        let mut value = value.clone();
+        if let Some(items) = value.as_array_mut() {
+            let known: Vec<_> = before.iter().filter_map(|one| one.as_array()).collect();
+            items.retain(|item| !known.iter().any(|items| items.contains(item)));
+        }
+        let value = &value;
         if !is_offered(name) {
             return Err(unknown(name));
         }
@@ -28,8 +41,7 @@ pub fn check(
             Some(property) => check_property(name, value, property)?,
             None => check_known(known, name, value)?,
         }
-        let chosen = [Some(&channel.defaults), seen].into_iter().flatten();
-        check_names(name, value, &chosen.collect::<Vec<_>>())?;
+        check_names(name, value, &chosen)?;
     }
     Ok(())
 }
@@ -54,6 +66,13 @@ pub fn schema_for(channel: &Channel) -> Option<Value> {
             let is_known = known.iter().any(|setting| starts_with(setting.path, name));
             name != TYPE && is_offered(name) && (is_known || fits(property, &Value::Null).is_some())
         });
+        let properties = properties.clone();
+        if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
+            required.retain(|name| {
+                name.as_str()
+                    .is_some_and(|name| properties.contains_key(name))
+            });
+        }
     }
     Some(schema)
 }
@@ -343,7 +362,7 @@ mod tests {
     #[test]
     fn the_schema_of_postiz_says_what_else_there_is() {
         let mut channel = channel(Service::Postiz, "something-new");
-        channel.schema = Some(json!({ "properties": {
+        channel.schema = Some(json!({ "required": ["mood", "picture"], "properties": {
             "__type": { "type": "string" },
             "mood": { "enum": ["happy", "sad"] },
             "words": { "type": "array", "items": { "type": "string" } },
@@ -367,6 +386,7 @@ mod tests {
         let schema = schema_for(&channel).unwrap();
         let names = schema["properties"].as_object().unwrap().keys();
         assert_eq!(names.collect::<Vec<_>>(), ["loud", "mood", "words"]);
+        assert_eq!(schema["required"], json!(["mood"]));
 
         // What the user chose the last time, and what goes away.
         channel.defaults = good.as_object().unwrap().clone();
@@ -420,6 +440,19 @@ mod tests {
             assert_eq!(try_out(&channel, &more(&right)), Ok(()));
             assert!(try_out(&channel, &more(&wrong)).is_err());
         }
+    }
+
+    #[test]
+    fn an_agent_can_choose_some_of_what_the_user_chose() {
+        // The form shows the name of a channel of Farcaster, and Postiz only wants its id.
+        let mut channel = channel(Service::Postiz, "farcaster");
+        let community = |id: &str| json!({ "value": { "id": id, "name": format!("Name {id}") } });
+        let three = json!([community("1"), community("2"), community("3")]);
+        channel.defaults.insert("subreddit".into(), three);
+        let settings = json!({ "subreddit": [community("3"), community("1")] });
+        assert_eq!(try_out(&channel, &settings), Ok(()));
+        let settings = json!({ "subreddit": [community("1"), community("4")] });
+        assert!(try_out(&channel, &settings).is_err());
     }
 
     #[test]

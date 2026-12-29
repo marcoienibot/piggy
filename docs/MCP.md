@@ -65,7 +65,8 @@ same goes for a name with an id that you never chose together, such as the name 
 failed, or if you took the post back, it is a draft again.
 
 **The web app shows which drafts an agent worked on**, with the name of the first one, and asks you to look at texts and
-settings that you have not opened before it publishes them.
+settings that you have not opened before it publishes them. While a draft is open, it does the same for every channel and
+text that changes in another tab.
 
 ## Images
 

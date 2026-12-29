@@ -18,7 +18,7 @@ import { PublishPanel } from "./PublishPanel";
 import { isLive, isOpen, needsAttention, type Progress } from "./progress";
 import { SettingsForm } from "./settings/SettingsForm";
 import { useMediaOf } from "./usePublishing";
-import { type Seen, useSeen } from "./useSeen";
+import { noteStart, type Seen, useSeen } from "./useSeen";
 
 const NO_POST: Post = { segments: [], copies: [], deleted_at: null, ...NO_CHANNELS };
 
@@ -60,7 +60,12 @@ export function PostEditor(props: {
         </p>
       )}
       <DeliveryPanel {...{ id, post, progress, channels, media, rules }} />
-      {!isLocked && <ChannelPicker {...{ id, post, channels, progress, rules }} />}
+      {!isLocked && (
+        <ChannelPicker
+          {...{ id, post, channels, progress, rules }}
+          onAdd={(channel, settings) => noteStart(seen.current, channel, settings)}
+        />
+      )}
       {!canEdit && <OutgoingView {...{ progress: shown, channels }} />}
       <HiddenTexts
         {...{ post, progress: shown, channels, media, rules, tabs: canEdit ? free : null }}
@@ -108,7 +113,6 @@ function Editor({ id, row, post, channels, published, media, rules, seen }: Edit
     post,
     seq: row?.seq ?? 0,
     media,
-    rules,
     channels,
     tab,
   });

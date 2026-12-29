@@ -235,9 +235,13 @@ struct Summary {
 #[derive(Serialize, Deserialize)]
 struct Seen {
     id: Id,
+    /// So a version never comes back, also if the draft has the same content again.
+    seq: i64,
     post: Post,
     alt_texts: BTreeMap<Id, String>,
 }
+
+const SEQ: &str = "SELECT coalesce(max(seq), 0) FROM change WHERE entity = 'post' AND row_id = ?1";
 
 impl Seen {
     fn new(conn: &Connection, id: Id, post: Post) -> rusqlite::Result<Self> {
@@ -254,12 +258,13 @@ impl Seen {
         }
         Ok(Self {
             id,
+            seq: conn.query_row(SEQ, [id], |row| row.get(0))?,
             post,
             alt_texts,
         })
     }
 
-    /// Returns the version. The same content always has the same one.
+    /// Returns the version. It is the same one until something changes.
     fn store(&self, conn: &Connection) -> rusqlite::Result<Id> {
         let data = serde_json::to_string(self).expect("drafts can be written as JSON");
         let version = Id::from_hash(&Sha256::digest(&data).into());
@@ -286,6 +291,15 @@ impl Seen {
 
     fn own_segments(&self, channel: Id) -> Option<&Vec<Segment>> {
         self.post.variants.get(&channel)?.segments.as_ref()
+    }
+
+    /// What there is only for this channel.
+    fn of_channel(&self, channel: Id) -> (Variant, Vec<Option<&String>>) {
+        let files = self.own_segments(channel).into_iter().flatten();
+        let files = files.flat_map(|segment| &segment.media_ids);
+        let alt_texts = files.map(|file| self.alt_texts.get(file)).collect();
+        let own = self.post.variants.get(&channel).cloned();
+        (own.unwrap_or_default(), alt_texts)
     }
 }
 
@@ -404,6 +418,7 @@ pub fn create(conn: &Connection, address: &str, agent: &str, draft: Create) -> A
     let id = Id::new();
     let base = Seen {
         id,
+        seq: 0,
         post: Post::default(),
         alt_texts: BTreeMap::new(),
     };
@@ -551,6 +566,7 @@ fn merge(conn: &Connection, address: &str, agent: &str, base: Seen, edit: Edit) 
     }
 
     let before = post::read(conn, id)?.unwrap_or_default();
+    let now = Seen::new(conn, id, without_other_channels(before.clone()))?;
     let mut notes = Vec::new();
     let mut alt_texts = Vec::new();
     let seen_alt_texts = || base.alt_texts.clone().into_iter().collect();
@@ -559,7 +575,7 @@ fn merge(conn: &Connection, address: &str, agent: &str, base: Seen, edit: Edit) 
             texts,
             &base.post.segments,
             &before.segments,
-            &before,
+            &now.post,
             &mut notes,
         )
     });
@@ -582,15 +598,13 @@ fn merge(conn: &Connection, address: &str, agent: &str, base: Seen, edit: Edit) 
         if !had(channel) || !before.channels.contains(channel) {
             return false;
         }
-        let none = Variant::default();
-        let [seen, now] =
-            [&base.post, &before].map(|post| post.variants.get(channel).unwrap_or(&none));
-        if seen != now {
+        let is_same = base.of_channel(*channel) == now.of_channel(*channel);
+        if !is_same {
             notes.push(format!(
                 "The user changed something for the channel {channel} in the meantime, so it stays."
             ));
         }
-        seen == now
+        is_same
     });
     notes.extend(post::save_channels(
         conn,
@@ -608,9 +622,7 @@ fn merge(conn: &Connection, address: &str, agent: &str, base: Seen, edit: Edit) 
             continue;
         }
         let seen = base.own_segments(channel);
-        let now = before.variants.get(&channel);
-        let now = now.and_then(|variant| variant.segments.as_ref());
-        let own = own.and_then(|own| match (seen, now) {
+        let own = own.and_then(|own| match (seen, now.own_segments(channel)) {
             // Back to the posts of the draft.
             _ if own.segments.is_empty() => Some(own),
             (Some(_), None) => {
@@ -619,11 +631,11 @@ fn merge(conn: &Connection, address: &str, agent: &str, base: Seen, edit: Edit) 
                 ));
                 None
             }
-            (Some(seen), Some(now)) => {
-                Some(without_removed(own, seen, now, &before, &mut notes))
+            (Some(seen), Some(own_now)) => {
+                Some(without_removed(own, seen, own_now, &now.post, &mut notes))
                     .filter(|own| !own.segments.is_empty())
             }
-            (None, _) => Some(without_removed(own, &[], &[], &before, &mut notes)),
+            (None, _) => Some(without_removed(own, &[], &[], &now.post, &mut notes)),
         });
         if let Some(own) = own {
             alt_texts.extend(own.alt_texts);
@@ -699,6 +711,13 @@ fn save_alt_text(
     if media::read(conn, file)?.is_some_and(|media| media.is_video()) {
         return Ok(Some(
             "Only images have an alt text, so the one of the video was left out.".into(),
+        ));
+    }
+    // Another post can have the same image.
+    if delivery::is_locked(conn, file)? || delivery::is_published(conn, file)? {
+        return Ok(Some(
+            "The image is also in a post that is scheduled or published, so its alt text stays."
+                .into(),
         ));
     }
     media::save_alt_text(conn, file, post, seen, text)

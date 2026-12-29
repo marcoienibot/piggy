@@ -1339,7 +1339,99 @@ async fn an_agent_that_tries_again_changes_nothing_twice() {
     let error = agent.update(&draft, more).await.unwrap_err();
     assert!(error.contains("changed it already"), "{error}");
     let read = json!({ "draft": draft["id"] });
-    assert_eq!(agent.call("read_draft", read).await.unwrap(), after);
+    assert_eq!(agent.call("read_draft", read.clone()).await.unwrap(), after);
+
+    // The user goes back to the same text, and an agent reads it.
+    let post = draft["id"].as_str().unwrap();
+    let segments = browser.post_of(&draft).await["segments"].take();
+    let segments = segments.as_array().unwrap();
+    browser.push(save(post, segments, &segments[..1])).await;
+    let again = agent.call("read_draft", read).await.unwrap();
+    assert_eq!(again["posts"], draft["posts"]);
+    let error = agent.edit(&draft, "One more").await.unwrap_err();
+    assert!(error.contains("changed it already"), "{error}");
+}
+
+#[tokio::test]
+async fn an_image_can_be_in_several_places() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    let agent = browser.agent("Writer").await;
+    let [x, linkedin] = [
+        browser.channel("twitter").await,
+        browser.channel("linkedin").await,
+    ];
+    let draft = json!({
+        "posts": [{ "text": "Hi" }], "channels": [{ "id": x, "posts": [{ "text": "For X" }] }],
+    });
+    let draft = agent.call("create_draft", draft).await.unwrap();
+    let draft = agent
+        .attach(json!({ "draft": draft["id"], "alt_text": "A loaf" }))
+        .await;
+    let post = draft["id"].as_str().unwrap();
+    let file = &draft["posts"][0]["files"][0]["id"];
+    let with = |text: &str| json!([{ "id": file, "alt_text": text }]);
+    let describe = |text: &str| {
+        with_id(json!({
+            "type": "save_alt_text", "media": file, "post": post, "base": "A loaf", "text": text,
+        }))
+    };
+
+    // The user describes it, and the agent takes out the channel that has it.
+    browser.push(describe("A dark loaf")).await;
+    let change = json!({ "remove_channels": [x] });
+    let draft = agent.update(&draft, change).await.unwrap();
+    assert_eq!(draft["channels"][0]["id"], x);
+    assert!(draft["notes"][0].as_str().unwrap().contains("so it stays"));
+
+    // The user takes out the channel, and the image out of the shared text. Only the text for the channel
+    // still has it, and nobody sees that one.
+    let raw = browser.post_of(&draft).await;
+    let without = [segment(raw["segments"][0]["id"].as_str().unwrap(), "Hi")];
+    let mut save = save(post, raw["segments"].as_array().unwrap(), &without);
+    save["alt_texts"] = json!({ file.as_str().unwrap(): "A dark loaf" });
+    let out = json!({ "type": "save_channels", "post": post, "add": [], "remove": [x] });
+    browser.push_all(&[save, with_id(out)]).await;
+    let own = json!([{ "text": "For LinkedIn", "files": with("A roll") }]);
+    let change = json!({ "channels": [{ "id": linkedin, "posts": own }] });
+    let draft = agent.update(&draft, change).await.unwrap();
+    assert_eq!(draft["channels"][0]["posts"][0]["files"], json!([]));
+    assert!(draft["notes"].to_string().contains("removed the file"));
+    let alt_text = async || {
+        let rows = browser.rows("media").await;
+        rows[0].1["alt_text"].clone()
+    };
+    assert_eq!(alt_text().await, "A dark loaf");
+
+    // Another post with the same image is on its way.
+    let other = browser.draft("Other", &[&linkedin]).await;
+    let with_image = |text: &str| json!({ "id": other, "text": text, "media_ids": [file] });
+    let (before, after) = (segment(&other, "Other"), with_image("Other"));
+    let mut change = super::sync::save(&other, &[before], &[after]);
+    change["alt_texts"] = json!({ file.as_str().unwrap(): "A dark loaf" });
+    let mut publish = publish(&other, "Other", later(), &[&linkedin]);
+    publish["deliveries"][0]["segments"][0]["media"] =
+        json!([{ "id": file, "alt_text": "A dark loaf" }]);
+    let answer = browser.push_all(&[change, publish]).await;
+    assert_eq!(answer["results"][1]["error"], Value::Null);
+
+    let third = browser.draft("Third", &[]).await;
+    let mut image = json!({ "id": third, "text": "Third", "media_ids": [file] });
+    let mut change = super::sync::save(&third, &[segment(&third, "Third")], &[image.take()]);
+    change["alt_texts"] = json!({ file.as_str().unwrap(): "A dark loaf" });
+    browser.push(change).await;
+    let third = agent
+        .call("read_draft", json!({ "draft": third }))
+        .await
+        .unwrap();
+    let post = json!({ "id": third["id"], "text": "Third", "files": with("A roll") });
+    let after = agent
+        .update(&third, json!({ "posts": [post] }))
+        .await
+        .unwrap();
+    assert!(after["notes"].to_string().contains("so its alt text stays"));
+    assert_eq!(alt_text().await, "A dark loaf");
 }
 
 #[tokio::test]

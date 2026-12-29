@@ -17,7 +17,13 @@ type Community = Settings & {
   id?: string;
   /** What Reddit said when the user added it. The server goes by this. */
   is_flair_required?: boolean;
+  flair?: Flair;
 };
+
+interface Flair {
+  id: string;
+  name: string;
+}
 
 interface Item {
   /** An AI agent can leave it out. */
@@ -27,7 +33,7 @@ interface Item {
 interface Rules {
   allow?: string[];
   is_flair_required?: boolean;
-  flairs?: { id: string; name: string }[];
+  flairs?: Flair[];
 }
 
 interface Props {
@@ -115,7 +121,9 @@ function CommunityFields(props: {
   const isReddit = channel.platform === "reddit" && hasTool(channel, "restrictions");
   const tool = isReddit ? "restrictions" : undefined;
   const rules = useLookup(channel.id, tool, { subreddit }).output as Rules | undefined;
-  const { allow = ["self", "link", "media"] } = rules ?? {};
+  // Without an answer from Postiz, the flair that was chosen is all there is to show.
+  const { allow = ["self", "link", "media"], flairs = community.flair ? [community.flair] : [] } =
+    rules ?? {};
   const allowed = props.fields.map((field) =>
     field.path === `${path}.type`
       ? { ...field, options: field.options?.filter(({ value }) => allow.includes(`${value}`)) }
@@ -126,19 +134,14 @@ function CommunityFields(props: {
       {allowed.map((field) => (
         <SettingField key={field.path} {...{ field, channel, place }} />
       ))}
-      {rules?.flairs && rules.flairs.length > 0 && (
-        <Flair flairs={rules.flairs} required={is_flair_required} {...{ place, path }} />
+      {flairs.length > 0 && (
+        <FlairField flairs={flairs} required={is_flair_required} {...{ place, path }} />
       )}
     </>
   );
 }
 
-function Flair(props: {
-  flairs: { id: string; name: string }[];
-  required: boolean;
-  place: Place;
-  path: string;
-}) {
+function FlairField(props: { flairs: Flair[]; required: boolean; place: Place; path: string }) {
   const { flairs, required, place, path } = props;
   const { value, change } = useSetting(place, `${path}.flair`);
   const id = useId();
