@@ -63,7 +63,8 @@ node --test crates/rules/tests/wasm.test.mjs
 ```
 
 The result is an npm package with TypeScript types in `crates/rules/pkg`. Vite needs no plugin for it,
-but its development server only serves files outside of `web` if `server.fs.allow` lists them:
+but its development server only serves files outside of `web` if `server.fs.allow` lists them. The
+Content-Security-Policy of the page has to allow WASM: `script-src 'self' 'wasm-unsafe-eval'`.
 
 ```ts
 import init, { check } from "piggy-rules";

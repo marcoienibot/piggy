@@ -7,6 +7,7 @@ use tsify::Tsify;
 
 use crate::catalog::{ANY_MEDIA, find, unknown};
 use crate::count::{Counting, TextCount, count};
+use crate::links::scheme_length;
 use crate::rules::{Check, MediaRule, Replies, Rules, Service, Setting, When};
 
 /// A post as one channel will get it.
@@ -22,10 +23,12 @@ pub struct Post {
     #[serde(default)]
     #[cfg_attr(target_arch = "wasm32", tsify(type = "Record<string, unknown>"))]
     pub settings: Value,
-    /// The text limit that the service reported for this channel. It replaces the built-in one.
+    /// The text limit that the service reported for this channel. It replaces the built-in one,
+    /// unless it is 0. Buffer reports a subscription instead of a number for X: send
+    /// [`Rules::paid_text_limit`] if there is one.
     #[serde(default)]
     pub reported_limit: Option<u32>,
-    /// Buffer reminds a person to publish the post, instead of publishing it.
+    /// The service reminds a person to publish the post, instead of publishing it.
     #[serde(default)]
     pub reminder: bool,
 }
@@ -33,6 +36,7 @@ pub struct Post {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[cfg_attr(target_arch = "wasm32", derive(Tsify))]
 pub struct Segment {
+    /// Plain text. If the service wants HTML, as Postiz does, whoever sends the post escapes it.
     pub text: String,
     #[serde(default)]
     pub media: Vec<Media>,
@@ -59,6 +63,7 @@ pub struct Report {
     pub problems: Vec<Problem>,
 }
 
+/// If it does not say where it is, it is about the whole post.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(target_arch = "wasm32", derive(Tsify))]
 pub struct Problem {
@@ -114,6 +119,8 @@ pub enum Code {
     SettingRejected,
     /// Warning: the network will drop the setting.
     SettingIgnored,
+    /// The service cannot remind a person to publish on this platform.
+    ReminderUnsupported,
     /// Warning: a person has to publish the post.
     ManualPublish,
     /// Warning: the platform is not in the catalog.
@@ -160,7 +167,7 @@ impl Checker<'_> {
     fn segments(&mut self) -> Vec<TextCount> {
         let segments = &self.post.segments;
         if segments.is_empty() {
-            self.error(Code::Empty, "Write something or add media.".into());
+            self.segment_error(0, Code::Empty, "Write something or add media.".into());
         }
         let replies = self.pick(self.rules.replies, &[]);
         if segments.len() > 1 && replies == Some(Replies::Unsupported) {
@@ -199,10 +206,14 @@ impl Checker<'_> {
 
     fn text_limit(&self, media: &[Media]) -> Option<u32> {
         let rules = self.rules;
-        let limit = self
-            .pick(rules.special_text_limits, media)
-            .or(self.post.reported_limit)
-            .or(rules.text_limit)?;
+        let reported = self.post.reported_limit.filter(|limit| *limit > 0);
+        let limit = match self.pick(rules.special_text_limits, media) {
+            Some(special) if Some(special) < rules.text_limit => {
+                special.min(reported.unwrap_or(special))
+            }
+            Some(special) => special,
+            None => reported.or(rules.text_limit)?,
+        };
         Some(limit.min(rules.max_text_limit.unwrap_or(limit)))
     }
 
@@ -269,12 +280,18 @@ impl Checker<'_> {
                 format!("{name} needs at least {needed} here."),
             );
         }
-        for (used, max, kind) in [
+        let mut kinds = [
             (images, rule.max_images, "image"),
             (videos, rule.max_videos, "video"),
             (amount(Kind::Document), rule.max_documents, "document"),
-            (segment.media.len() as u32, rule.max, "attachment"),
-        ] {
+            (0, rule.max, "attachment"),
+        ];
+        // The user has to remove the rest anyway.
+        kinds[3].0 = kinds[..3]
+            .iter()
+            .map(|(used, max, _)| (*used).min(max.unwrap_or(*used)))
+            .sum();
+        for (used, max, kind) in kinds {
             match max {
                 Some(0) if used > 0 => error(
                     Code::MediaUnsupported,
@@ -298,6 +315,10 @@ impl Checker<'_> {
             );
         }
         for (media_index, media) in segment.media.iter().enumerate() {
+            if media.kind() == Kind::Document && rule.max_documents == Some(0) {
+                // The user has to remove it anyway.
+                continue;
+            }
             for (code, message) in self.file(media, &rule) {
                 self.segment_error(index, code, message).media = Some(media_index);
             }
@@ -381,17 +402,23 @@ impl Checker<'_> {
         for setting in self.rules.settings {
             for field in fields(&self.post.settings, setting.path) {
                 let applies = |when| self.applies(when, media, field.parent);
-                let problem = match field.value.filter(|value| !is_empty(value)) {
+                let can_be_blank = matches!(setting.check, Check::Text { min: 0, .. });
+                let filled =
+                    |value: &&Value| !is_empty(value) || (can_be_blank && value.is_string());
+                let problem = match field.value.filter(filled) {
                     None => applies(&setting.required).then(|| {
                         (
                             Code::SettingMissing,
-                            format!("Set the {}. {} needs it.", setting.label, self.name),
+                            format!(
+                                "Set the {}. This is required on {}.",
+                                setting.label, self.name
+                            ),
                         )
                     }),
                     Some(value) if applies(&setting.rejected) && is_set(value) => Some((
                         Code::SettingRejected,
                         format!(
-                            "Remove the {}. {} does not accept it with this post.",
+                            "Remove the {}. {} does not support that on this kind of post.",
                             setting.label, self.name
                         ),
                     )),
@@ -402,6 +429,12 @@ impl Checker<'_> {
                             self.name, setting.label
                         ),
                     )),
+                    Some(_)
+                        if !matches!(setting.required, When::Never)
+                            && !applies(&setting.required) =>
+                    {
+                        None
+                    }
                     Some(value) => self.setting(setting, value, field.parent),
                 };
                 if let Some((code, message)) = problem {
@@ -431,29 +464,26 @@ impl Checker<'_> {
             };
             count(value.as_str().unwrap_or_default(), counting, None).used
         };
-        let too_long = |used: u32, max: u32| {
-            (used > max).then(|| {
-                (
-                    Code::SettingTooLong,
-                    format!(
-                        "The {label} is {} over the limit of {max} on {}.",
-                        plural(used - max, "character"),
-                        self.name
-                    ),
-                )
-            })
-        };
         let invalid = |message: String| Some((Code::SettingInvalid, message));
+        let (is_right_type, expected) = match setting.check {
+            Check::Any => (true, ""),
+            Check::Boolean => (value.is_boolean(), "true or false"),
+            Check::Number => (value.is_number(), "a number"),
+            Check::List { .. } | Check::MaxTotal(..) => (value.is_array(), "a list"),
+            _ => (value.is_string(), "text"),
+        };
+        if !is_right_type {
+            return invalid(format!("The {label} must be {expected}."));
+        }
+        let text = value.as_str().unwrap_or_default();
+        let items = value.as_array().map_or(&[][..], Vec::as_slice);
         match setting.check {
-            Check::Any => None,
+            Check::Any | Check::Boolean | Check::Number => None,
             Check::Text {
                 min,
                 max,
                 forbidden,
             } => {
-                let Some(text) = value.as_str() else {
-                    return invalid(format!("The {label} must be text."));
-                };
                 let used = length(value);
                 if used < min {
                     return Some((
@@ -472,45 +502,57 @@ impl Checker<'_> {
                         self.name
                     ));
                 }
-                too_long(used, max.unwrap_or(used))
-            }
-            Check::OneOf(values)
-                if !value.as_str().is_some_and(|value| values.contains(&value)) =>
-            {
-                invalid(format!(
-                    "The {label} must be one of these: {}.",
-                    values.join(", ")
+                let max = max.filter(|max| used > *max)?;
+                Some((
+                    Code::SettingTooLong,
+                    format!(
+                        "The {label} is {} over the limit of {max} on {}.",
+                        plural(used - max, "character"),
+                        self.name
+                    ),
                 ))
             }
-            Check::StartsWith(starts)
-                if !value
-                    .as_str()
-                    .is_some_and(|value| starts.iter().any(|start| value.starts_with(start))) =>
+            Check::OneOf(values) if !values.contains(&text) => invalid(format!(
+                "The {label} must be one of these: {}.",
+                values.join(", ")
+            )),
+            Check::Url if !is_url(text) => invalid(format!(
+                "The {label} must be a full address, such as https://example.com."
+            )),
+            Check::UrlWithNumber(start)
+                if !text.strip_prefix(start).is_some_and(|number| {
+                    !number.is_empty() && number.chars().all(|c| c.is_ascii_digit())
+                }) =>
             {
-                invalid(format!(
-                    "The {label} must start with {}.",
-                    starts.join(" or ")
+                invalid(format!("The {label} must look like {start}123."))
+            }
+            Check::List { max } => {
+                let max = max.filter(|max| items.len() > *max as usize)?;
+                Some((
+                    Code::SettingTooLong,
+                    format!(
+                        "{} accepts at most {max} {label}. Remove {}.",
+                        self.name,
+                        items.len() - max as usize
+                    ),
                 ))
             }
-            Check::MaxItems(max) => {
-                let used = value.as_array().map_or(0, Vec::len);
-                (used > max as usize).then(|| {
+            Check::MaxTotal(key, max) => {
+                let used: u32 = items
+                    .iter()
+                    .filter_map(|item| item.get(key))
+                    .map(length)
+                    .sum();
+                (used > max).then(|| {
                     (
                         Code::SettingTooLong,
                         format!(
-                            "{} accepts at most {max} {label}. Remove {}.",
+                            "{} accepts at most {max} characters in all the {label} together. Remove {}.",
                             self.name,
-                            used - max as usize
+                            used - max
                         ),
                     )
                 })
-            }
-            Check::MaxTotal(key, max) => {
-                let items = value.as_array().into_iter().flatten();
-                too_long(
-                    items.filter_map(|item| item.get(key)).map(length).sum(),
-                    max,
-                )
             }
             Check::After(path) => {
                 let is_after = lookup(&self.post.settings, parent, path)
@@ -522,19 +564,25 @@ impl Checker<'_> {
                     invalid(format!("The {label} must be later than the start."))
                 }
             }
-            Check::OneOf(_) | Check::StartsWith(_) => None,
+            Check::OneOf(_) | Check::Url | Check::UrlWithNumber(_) => None,
         }
     }
 
     fn manual(&mut self) {
-        if self.applies(&self.rules.manual, &[], None) {
-            self.warn(
-                Code::ManualPublish,
-                format!(
-                    "This will not appear on {} until you finish and publish it there yourself.",
-                    self.name
-                ),
+        if self.post.reminder && !self.rules.reminders {
+            let message = format!(
+                "{:?} cannot remind you to publish on {}. Let it publish the post by itself.",
+                self.rules.service, self.name
             );
+            self.error(Code::ReminderUnsupported, message);
+            return;
+        }
+        let mut cases = self.rules.manual.iter();
+        if let Some((when, message)) = cases.find(|(when, _)| self.applies(when, &[], None)) {
+            let problem = self.warn(Code::ManualPublish, (*message).into());
+            if let When::Is(setting, _) = when {
+                problem.setting = Some((*setting).into());
+            }
         }
     }
 
@@ -617,6 +665,9 @@ fn kind(mime: &str) -> Kind {
 /// `PNG` for `image/png`.
 fn format_name(mime: &str) -> String {
     let name = mime.rsplit('/').next().unwrap_or(mime);
+    if name.is_empty() {
+        return "Unknown".into();
+    }
     name.trim_start_matches("x-").to_uppercase()
 }
 
@@ -673,6 +724,7 @@ fn fields<'a>(settings: &'a Value, path: &str) -> Vec<Field<'a>> {
 /// The values at a path of the settings, or at a path of `parent` if it starts with a dot.
 fn lookup<'a>(settings: &'a Value, parent: Option<&'a Value>, path: &str) -> Vec<&'a Value> {
     match path.strip_prefix('.') {
+        Some("") => parent.into_iter().collect(),
         Some(key) => parent
             .and_then(|parent| parent.get(key))
             .into_iter()
@@ -697,17 +749,28 @@ fn is_set(value: &Value) -> bool {
     !is_empty(value) && *value != Value::Bool(false)
 }
 
-/// Compares two dates as text, which works for UTC dates in the format of `Date.toISOString()`.
-/// Any other format is left to the service.
+/// Compares two dates as text, which works for UTC dates such as `2026-03-10T15:00:00Z`, with or
+/// without milliseconds. Any other format is left to the service.
 fn is_after(end: &Value, start: &Value) -> bool {
-    match (end.as_str(), start.as_str()) {
-        (Some(end), Some(start))
-            if end.len() == start.len() && end.ends_with('Z') && start.ends_with('Z') =>
-        {
-            end > start
-        }
+    let utc = |date: &Value| {
+        let date = date.as_str()?.strip_suffix('Z')?;
+        let (seconds, fraction) = date.split_once('.').unwrap_or((date, ""));
+        Some((
+            seconds.to_owned(),
+            fraction.trim_end_matches('0').to_owned(),
+        ))
+    };
+    match (utc(end), utc(start)) {
+        (Some(end), Some(start)) => end > start,
         _ => true,
     }
+}
+
+fn is_url(text: &str) -> bool {
+    let address = &text[scheme_length(text)..];
+    address.len() < text.len()
+        && address.starts_with(char::is_alphanumeric)
+        && !address.contains(char::is_whitespace)
 }
 
 /// `1 image or video`, `2 images or videos`.

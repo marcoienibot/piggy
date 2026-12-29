@@ -4,10 +4,16 @@
 //! publishes them: <https://github.com/twitter/twitter-text/blob/master/js/src/regexp/extractUrl.js>.
 //! Mastodon uses the same library. Buffer does not say how it finds links on the other networks.
 
-use std::ops::Range;
+//!
+//! Some rare differences from twitter-text are left alone: it ends a `t.co` link after its code,
+//! and it refuses domain labels over 63 characters and links over 4,096.
 
-/// `example.com` is a link only if `com` exists. X does the same.
-const TLDS: &str = include_str!("tlds.txt");
+use std::ops::Range;
+use std::sync::LazyLock;
+
+/// `example.com` is a link only if `com` is in the list of X, which is in byte order.
+static TLDS: LazyLock<Vec<&str>> =
+    LazyLock::new(|| include_str!("tlds.txt").lines().skip(1).collect());
 
 /// The byte range of each link. `bare_domains` also finds links without `https://`.
 pub fn links(text: &str, bare_domains: bool) -> Vec<Range<usize>> {
@@ -69,25 +75,23 @@ fn host_length(text: &str, any_script: bool) -> Option<usize> {
                 || c == '_'
                 || c.is_ascii_alphanumeric()
                 || is_latin_accent(c)
-                || (any_script && c.is_alphanumeric())
+                || (any_script && !c.is_ascii() && !c.is_whitespace())
         });
         if label.is_empty() || label.starts_with(['-', '_']) {
             return found;
         }
         // In `https://example.comはこちら` the domain ends where the ASCII letters end.
-        let ending = match prefix(label, |c| c.is_ascii() && c != '_') {
-            "" if any_script => label,
-            ascii => ascii,
-        };
-        let end = start + ending.len();
-        let next = text[end..].chars().next();
+        let ascii = prefix(label, |c| c.is_ascii() && c != '_');
         if !previous_label.is_empty()
             && !previous_label.contains('_')
-            && is_tld(ending)
-            // `.café` is not `.cafe`, even if its accent is a separate character.
-            && !matches!(next, Some('@' | '+' | '\u{300}'..='\u{36F}'))
+            && let Some(ending) = [label, ascii].into_iter().find(|ending| is_tld(ending))
         {
-            found = Some(end);
+            let end = start + ending.len();
+            let next = text[end..].chars().next();
+            // `.café` is not `.cafe`, even if its accent is a separate character.
+            if !matches!(next, Some('@' | '+' | '\u{300}'..='\u{36F}')) {
+                found = Some(end);
+            }
         }
         start += label.len();
         if label.ends_with(['-', '_']) || !text[start..].starts_with('.') {
@@ -101,7 +105,7 @@ fn host_length(text: &str, any_script: bool) -> Option<usize> {
 fn is_tld(label: &str) -> bool {
     let is_punycode = |start: &str| start.eq_ignore_ascii_case("xn--");
     label.get(..4).is_some_and(is_punycode)
-        || TLDS.lines().any(|tld| tld.eq_ignore_ascii_case(label))
+        || TLDS.binary_search(&&*label.to_ascii_lowercase()).is_ok()
 }
 
 fn port_length(text: &str) -> usize {
@@ -127,7 +131,8 @@ fn path_length(text: &str) -> usize {
     let mut at = 1;
     while let Some(c) = text[at..].chars().next() {
         if c == '(' {
-            // `(a_(b))` belongs to the link only if every bracket is closed.
+            // `(a_(b))` belongs to the link only if every bracket is closed. X allows two levels,
+            // which also keeps this fast.
             let Some(length) = brackets_length(&text[at..], is_path) else {
                 break;
             };
@@ -149,6 +154,7 @@ fn brackets_length(text: &str, is_path: impl Fn(char) -> bool) -> Option<usize> 
     let mut depth = 0;
     for (at, c) in text.char_indices() {
         match c {
+            '(' if depth == 2 => return None,
             '(' => depth += 1,
             ')' => depth -= 1,
             c if is_path(c) => {}

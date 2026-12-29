@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use piggy_rules::{Counting, Service, count, find};
 
 /// `(text, UTF-16 networks, Threads and Google Business Profiles, Bluesky, X)`, from
@@ -22,6 +24,7 @@ fn the_table_in_the_guide_of_buffer() {
             "tiktok",
             "mastodon",
             "substack",
+            "youtube",
         ] {
             assert_eq!(on_buffer(platform, text), utf16, "{text} on {platform}");
         }
@@ -54,6 +57,8 @@ fn x_counts_like_twitter_text() {
         ("example.com:80 example.com?x=1 example.com_", 79),
         ("(https://example.com/a_(b))", 25),
         ("https://example.com/a_(b", 25),
+        ("https://example.com/a(b(c))", 23),
+        ("https://example.com/a(b(c(d)))", 32),
         ("HTTPS://EXAMPLE.COM/A", 23),
         ("https://example.com:8080/x", 23),
         ("https://example.com?x=1", 23),
@@ -77,6 +82,7 @@ fn x_counts_like_twitter_text() {
         ("-example.com _example.com /example.com", 38),
         ("example.com-foo example.com+foo", 31),
         ("a.b", 3),
+        ("file.music", 10),
         // Emoji, other scripts, and accents as separate characters.
         ("❤ ❤️ © ©️ 1️⃣", 13),
         ("👩🏽‍🚀🇮🇹🏴󠁧󠁢󠁥󠁮󠁧󠁿", 6),
@@ -88,6 +94,19 @@ fn x_counts_like_twitter_text() {
     ];
     for (text, used) in table {
         assert_eq!(count(text, Counting::X, None).used, used, "{text}");
+    }
+    // Every ending in the list, which only works if the list is in order.
+    for ending in include_str!("../src/tlds.txt").lines().skip(1) {
+        let link = format!("https://example.{ending}");
+        assert_eq!(count(&link, Counting::X, None).used, 23, "{link}");
+    }
+}
+
+/// X documents 2 for every emoji. twitter-text 3.1.0 does not know these, and says 5.
+#[test]
+fn newer_emoji_count_as_2_on_x() {
+    for emoji in ["🧑‍💻", "❤️‍🔥", "😮‍💨"] {
+        assert_eq!(count(emoji, Counting::X, None).used, 2, "{emoji}");
     }
 }
 
@@ -146,4 +165,32 @@ fn overflow_is_an_offset_into_a_javascript_string() {
         overflow("Go to https://example.com now", Counting::X, 29),
         Some(25)
     );
+    // Not even if a link or a mention ends inside the character.
+    assert_eq!(overflow("https://a.co/1️⃣", Counting::X, 23), Some(0));
+    assert_eq!(overflow("https://a.co/1️⃣", Counting::Bluesky, 6), Some(0));
+    assert_eq!(overflow("@me@a.io\u{FE0F}", Counting::Mastodon, 3), Some(3));
+}
+
+/// People type and paste into this, so the time must grow with the length and not with its square.
+#[test]
+fn long_text_is_fast() {
+    for part in [
+        "https://a.co/(",
+        "https://a.co/((",
+        "a.a.",
+        "com.com.",
+        "@a@b.c",
+        "((",
+        "👨‍👩‍👧",
+    ] {
+        let text = part.repeat(100_000 / part.len());
+        for counting in [Counting::X, Counting::Bluesky, Counting::Mastodon] {
+            let start = Instant::now();
+            count(&text, counting, Some(280));
+            assert!(
+                start.elapsed() < Duration::from_secs(2),
+                "{part} {counting:?}"
+            );
+        }
+    }
 }

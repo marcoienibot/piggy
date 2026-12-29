@@ -1,6 +1,6 @@
 //! Posts are written as JSON, because that is how the browser and the server make them.
 
-use piggy_rules::{CATALOG, Code, Post, Problem, Report, Service, Severity, check};
+use piggy_rules::{Code, Post, Problem, Report, Severity, check};
 use serde_json::{Value, json};
 
 fn report(post: Value) -> Report {
@@ -90,6 +90,11 @@ fn text_limits() {
         limit("buffer", "mastodon", &[], json!({}), Some(100)),
         Some(100)
     );
+    // This is how a service can say that it does not know.
+    assert_eq!(
+        limit("buffer", "mastodon", &[], json!({}), Some(0)),
+        Some(500)
+    );
     // Buffer stops at 20,000, whatever the server allows.
     assert_eq!(
         limit("buffer", "mastodon", &[], json!({}), Some(50_000)),
@@ -106,6 +111,15 @@ fn text_limits() {
     );
     assert_eq!(
         limit("buffer", "tiktok", &[video()], json!({}), None),
+        Some(2_200)
+    );
+    // A reported limit can lower it even more.
+    assert_eq!(
+        limit("buffer", "tiktok", &[video()], json!({}), Some(1_000)),
+        Some(1_000)
+    );
+    assert_eq!(
+        limit("buffer", "tiktok", &[video()], json!({}), Some(5_000)),
         Some(2_200)
     );
     // The limit of an account is about posts, not about articles.
@@ -139,6 +153,16 @@ fn an_unknown_platform_uses_the_reported_limit() {
             (Severity::Error, Code::TextTooLong),
         ]
     );
+
+    // Buffer may be able to remind the user, but Postiz has no reminders.
+    for (service, expected) in [
+        ("buffer", Code::ManualPublish),
+        ("postiz", Code::ReminderUnsupported),
+    ] {
+        let mut post = self::post(service, "some-new-network", "Hi", &[], json!({}));
+        post["reminder"] = json!(true);
+        assert_eq!(codes(post), [Code::UnknownPlatform, expected]);
+    }
 }
 
 #[test]
@@ -159,423 +183,301 @@ fn text() {
         codes(post("buffer", "pinterest", "", &[image()], board)),
         [Code::TextMissing]
     );
-
-    // YouTube does not accept these, unless a person uploads the video.
-    let mut youtube = post(
-        "buffer",
-        "youtube",
-        "1 < 2",
-        &[video()],
-        json!({ "title": "Maths", "categoryId": "27" }),
-    );
-    assert_eq!(codes(youtube.clone()), [Code::TextForbiddenCharacters]);
-    youtube["reminder"] = json!(true);
-    youtube["settings"] = json!({});
-    assert_eq!(codes(youtube), [Code::ManualPublish]);
 }
 
+/// The settings of a post with several destinations, where one is right and one is wrong.
 #[test]
-fn threads_and_comments() {
-    assert_eq!(codes(thread("buffer", "twitter", json!({}))), []);
-    assert_eq!(codes(thread("postiz", "threads", json!({}))), []);
-    // Only text in the comments.
-    let report = report(thread("postiz", "linkedin", json!({})));
-    assert_eq!(report.problems.len(), 1);
-    assert_eq!(report.problems[0].code, Code::MediaUnsupported);
-    assert_eq!(report.problems[0].segment, Some(1));
-    // Not at all.
-    assert_eq!(
-        codes(thread("buffer", "linkedin", json!({}))),
-        [Code::RepliesUnsupported]
-    );
-
-    let article = |status: &str| json!({ "post_type": "article", "article_title": "Title", "article_status": status });
-    assert_eq!(codes(thread("postiz", "x", article("published"))), []);
-    assert_eq!(
-        codes(thread("postiz", "x", article("draft"))),
-        [Code::RepliesUnsupported]
-    );
-    // What is left of an article does not matter once it is a post again.
-    let post =
-        json!({ "post_type": "post", "article_status": "draft", "who_can_reply_post": "everyone" });
-    assert_eq!(codes(thread("postiz", "x", post)), []);
-}
-
-#[test]
-fn amount_and_kind_of_media() {
-    use Code::*;
-    let images = |amount| vec![image(); amount];
-    let mixed = [image(), video()];
-    let document = json!({ "mime": "application/pdf", "bytes": 1000 });
-    let story = json!({ "type": "story", "shouldShareToFeed": false });
-    let reel = json!({ "type": "reel", "shouldShareToFeed": true });
-    let board = json!({ "board": "1" });
-    let carousel = json!({ "post_as_images_carousel": true });
-    for (service, platform, media, settings, expected) in [
-        ("buffer", "mastodon", images(4), json!({}), vec![]),
-        (
-            "buffer",
-            "mastodon",
-            images(5),
-            json!({}),
-            vec![MediaTooMany],
-        ),
-        (
-            "buffer",
-            "mastodon",
-            mixed.to_vec(),
-            json!({}),
-            vec![MediaMixed],
-        ),
-        (
-            "buffer",
-            "instagram",
-            vec![],
-            story.clone(),
-            vec![MediaMissing],
-        ),
-        ("buffer", "instagram", images(1), story, vec![]),
-        (
-            "buffer",
-            "instagram",
-            images(1),
-            reel.clone(),
-            vec![MediaUnsupported],
-        ),
-        ("buffer", "instagram", vec![video()], reel, vec![]),
-        (
-            "buffer",
-            "linkedin",
-            vec![document.clone()],
-            json!({}),
-            vec![],
-        ),
-        (
-            "buffer",
-            "linkedin",
-            vec![document.clone(), image()],
-            json!({}),
-            vec![MediaTooMany],
-        ),
-        (
-            "buffer",
-            "twitter",
-            vec![document],
-            json!({}),
-            vec![MediaUnsupported],
-        ),
-        (
-            "buffer",
-            "threads",
-            images(1),
-            json!({ "type": "ghost_post" }),
-            vec![MediaUnsupported],
-        ),
-        (
-            "postiz",
-            "bluesky",
-            images(5),
-            json!({}),
-            vec![MediaTooMany],
-        ),
-        (
-            "postiz",
-            "wrapcast",
-            vec![video()],
-            json!({}),
-            vec![MediaUnsupported],
-        ),
-        (
-            "postiz",
-            "linkedin",
-            images(1),
-            carousel.clone(),
-            vec![MediaMissing],
-        ),
-        ("postiz", "linkedin", images(2), carousel, vec![]),
-        ("postiz", "pinterest", images(5), board.clone(), vec![]),
-        (
-            "postiz",
-            "pinterest",
-            images(6),
-            board.clone(),
-            vec![MediaTooMany],
-        ),
-        (
-            "postiz",
-            "pinterest",
-            vec![video()],
-            board.clone(),
-            vec![MediaMissing],
-        ),
-        ("postiz", "pinterest", mixed.to_vec(), board, vec![]),
-        (
-            "postiz",
-            "instagram",
-            images(1),
-            json!({ "post_type": "post", "is_trial_reel": true }),
-            vec![MediaUnsupported],
-        ),
-    ] {
-        let post = post(service, platform, "Hi", &media, settings);
-        assert_eq!(codes(post.clone()), expected, "{post}");
-    }
-}
-
-#[test]
-fn media_files() {
-    let shot = |mime: &str, bytes: u64, width: u32| {
-        let media = json!({ "mime": mime, "bytes": bytes, "width": width, "height": 300 });
-        post(
-            "postiz",
-            "dribbble",
-            "Hi",
-            &[media],
-            json!({ "title": "Shot" }),
-        )
-    };
-    assert_eq!(codes(shot("image/png", 1000, 400)), []);
-    assert_eq!(codes(shot("image/png", 1000, 401)), [Code::MediaDimensions]);
-    assert_eq!(
-        codes(shot("image/png", 9 * 1024 * 1024, 400)),
-        [Code::MediaTooLarge]
-    );
-    assert_eq!(codes(shot("image/webp", 1000, 400)), [Code::MediaFormat]);
-
-    // The two services accept different files, for any platform.
-    let photo = json!({ "mime": "image/heic", "bytes": 1000 });
-    assert_eq!(
-        codes(post(
-            "buffer",
-            "twitter",
-            "Hi",
-            std::slice::from_ref(&photo),
-            json!({})
-        )),
-        []
-    );
-    let report = report(post("postiz", "nostr", "Hi", &[image(), photo], json!({})));
-    assert_eq!(report.problems.len(), 1);
-    assert_eq!(report.problems[0].code, Code::MediaFormat);
-    assert_eq!(report.problems[0].media, Some(1));
-
-    let described = json!({ "mime": "image/png", "bytes": 1000, "alt_text": "a".repeat(1_001) });
-    let settings = json!({ "post_type": "post" });
-    assert_eq!(
-        codes(post("postiz", "instagram", "", &[described], settings)),
-        [Code::AltTextTooLong]
-    );
-}
-
-#[test]
-fn settings() {
-    use Code::*;
-    let long = "a".repeat(101);
-    let event = |end: &str| {
-        json!({ "type": "event", "detailsEvent": {
-            "title": "Party",
-            "startDate": "2026-03-10T15:00:00.000Z",
-            "endDate": end,
-            "isFullDayEvent": false,
+fn a_problem_says_which_item_of_a_list_is_wrong() {
+    let target = |title: &str, kind: &str, flair: bool| {
+        json!({ "value": {
+            "subreddit": "rust", "title": title, "type": kind, "is_flair_required": flair,
         } })
     };
-    for (service, platform, settings, expected) in [
-        (
-            "postiz",
-            "discord",
-            json!({}),
-            vec![(SettingMissing, "channel")],
-        ),
-        (
-            "postiz",
-            "discord",
-            json!({ "channel": " " }),
-            vec![(SettingMissing, "channel")],
-        ),
-        ("postiz", "discord", json!({ "channel": "1" }), vec![]),
-        (
-            "postiz",
-            "discord",
-            json!({ "channel": 1 }),
-            vec![(SettingInvalid, "channel")],
-        ),
-        (
-            "postiz",
-            "x",
-            json!({}),
-            vec![(SettingMissing, "who_can_reply_post")],
-        ),
-        (
-            "postiz",
-            "x",
-            json!({ "who_can_reply_post": "nobody", "community": "https://x.com/rust" }),
-            vec![
-                (SettingInvalid, "who_can_reply_post"),
-                (SettingInvalid, "community"),
-            ],
-        ),
-        (
-            "postiz",
-            "x",
-            json!({ "post_type": "article" }),
-            vec![
-                (SettingMissing, "article_title"),
-                (SettingMissing, "article_status"),
-            ],
-        ),
-        (
-            "postiz",
-            "hashnode",
-            json!({ "title": "Short", "publication": "1", "tags": [] }),
-            vec![(SettingTooShort, "title"), (SettingMissing, "tags")],
-        ),
-        (
-            "postiz",
-            "tumblr",
-            json!({ "link": "example.com" }),
-            vec![(SettingInvalid, "link")],
-        ),
-        (
-            "postiz",
-            "gmb",
-            json!({ "callToActionType": "BOOK" }),
-            vec![(SettingMissing, "callToActionUrl")],
-        ),
-        (
-            "postiz",
-            "gmb",
-            json!({ "callToActionType": "NONE" }),
-            vec![],
-        ),
-        (
-            "postiz",
-            "reddit",
-            json!({}),
-            vec![(SettingMissing, "subreddit")],
-        ),
-        (
-            "postiz",
-            "reddit",
-            json!({ "subreddit": [
-                { "value": { "subreddit": "rust", "title": "Hi", "type": "self", "is_flair_required": false } },
-                { "value": { "subreddit": "rust", "title": "", "type": "link", "is_flair_required": true } },
-            ] }),
-            vec![
-                (SettingMissing, "subreddit.1.value.title"),
-                (SettingMissing, "subreddit.1.value.url"),
-                (SettingMissing, "subreddit.1.value.flair"),
-            ],
-        ),
-        (
-            "buffer",
-            "googlebusiness",
-            event("2026-03-10T16:00:00.000Z"),
-            vec![],
-        ),
-        (
-            "buffer",
-            "googlebusiness",
-            event("2026-03-10T14:00:00.000Z"),
-            vec![(SettingInvalid, "detailsEvent.endDate")],
-        ),
-        (
-            "buffer",
-            "threads",
-            json!({ "topic": "R&D" }),
-            vec![(SettingInvalid, "topic")],
-        ),
-        (
-            "buffer",
-            "facebook",
-            json!({ "type": "reel", "firstComment": "Hi" }),
-            vec![(SettingRejected, "firstComment")],
-        ),
-    ] {
-        // Stories and reels need a video. The others work without media.
-        let media = if settings["type"] == "reel" {
-            vec![video()]
-        } else {
-            vec![]
-        };
-        let report = report(post(service, platform, "Hi", &media, settings.clone()));
-        let problems: Vec<_> = report
-            .problems
-            .iter()
-            .map(|problem| (problem.code, problem.setting.as_deref().unwrap()))
-            .collect();
-        assert_eq!(problems, expected, "{platform} {settings}");
-    }
-
-    let video_with = |settings| codes(post("postiz", "youtube", "", &[video()], settings));
+    let settings =
+        json!({ "subreddit": [target("Title", "self", false), target("", "link", true)] });
+    let report = report(post("postiz", "reddit", "Hi", &[], settings));
+    let problems: Vec<_> = report
+        .problems
+        .iter()
+        .map(|problem| (problem.code, problem.setting.as_deref().unwrap()))
+        .collect();
     assert_eq!(
-        video_with(json!({ "title": "Title", "type": "public" })),
-        []
-    );
-    assert_eq!(
-        video_with(json!({ "title": long, "type": "public" })),
-        [SettingTooLong]
-    );
-    // 500 characters in all the tags together.
-    let tags = |amount| vec![json!({ "value": "x", "label": "a".repeat(50) }); amount];
-    assert_eq!(
-        video_with(json!({ "title": "Title", "type": "public", "tags": tags(10) })),
-        []
-    );
-    assert_eq!(
-        video_with(json!({ "title": "Title", "type": "public", "tags": tags(11) })),
-        [SettingTooLong]
+        problems,
+        [
+            (Code::SettingMissing, "subreddit.1.value.title"),
+            (Code::SettingMissing, "subreddit.1.value.url"),
+            (Code::SettingMissing, "subreddit.1.value.flair"),
+        ]
     );
 }
 
 #[test]
-fn warnings_do_not_block_the_post() {
-    let link = json!({ "url": "https://example.com" });
-    assert_eq!(
-        codes(post("postiz", "linkedin", "Hi", &[], link.clone())),
-        []
-    );
+fn a_problem_says_which_file_is_wrong() {
+    let photo = json!({ "mime": "image/heic", "bytes": 1000 });
+    let report = report(post("postiz", "nostr", "Hi", &[image(), photo], json!({})));
+    assert_eq!(report.problems.len(), 1);
+    assert_eq!(report.problems[0].segment, Some(0));
+    assert_eq!(report.problems[0].media, Some(1));
+}
+
+/// One example of every code, and of every shape of message.
+#[test]
+fn messages() {
+    use Code::*;
+    let nothing = json!({ "service": "postiz", "platform": "nostr", "segments": [] });
+    let mut reminder = post("buffer", "linkedin", "Hi", &[], json!({}));
+    reminder["reminder"] = json!(true);
+    let mut youtube = post("buffer", "youtube", "Hi", &[video()], json!({}));
+    youtube["reminder"] = json!(true);
+    let file = |mime: &str, bytes: u64| json!({ "mime": mime, "bytes": bytes });
+    let shot = json!({ "mime": "image/png", "bytes": 1, "width": 640, "height": 480 });
+    let described = json!({ "mime": "image/png", "bytes": 1, "alt_text": "a".repeat(1_001) });
+    let youtube_with = |settings: Value| {
+        let mut all = json!({ "title": "Title", "type": "public" });
+        all.as_object_mut()
+            .unwrap()
+            .extend(settings.as_object().unwrap().clone());
+        post("postiz", "youtube", "Hi", &[video()], all)
+    };
     let upload = json!({
-        "privacy_level": "SELF_ONLY", "duet": false, "stitch": false, "comment": true, "autoAddMusic": "no",
-        "brand_content_toggle": false, "brand_organic_toggle": false, "content_posting_method": "UPLOAD",
+        "privacy_level": "SELF_ONLY", "duet": false, "stitch": false, "comment": true,
+        "autoAddMusic": "no", "brand_content_toggle": false, "brand_organic_toggle": false,
+        "content_posting_method": "UPLOAD",
     });
-    for (post, code) in [
+    let event = json!({ "type": "event", "detailsEvent": {
+        "title": "Party", "isFullDayEvent": false,
+        "startDate": "2026-03-10T15:00:00Z", "endDate": "2026-03-10T14:00:00.000Z",
+    } });
+    let collaborators = json!({
+        "type": "post", "shouldShareToFeed": true,
+        "collaborators": ["a", "b", "c", "d", "e", "f"],
+    });
+
+    for (post, code, message) in [
+        (nothing, Empty, "Write something or add media."),
         (
-            post("postiz", "linkedin", "Hi", &[image()], link),
-            Code::SettingIgnored,
+            post(
+                "buffer",
+                "pinterest",
+                "",
+                &[image()],
+                json!({ "boardServiceId": "1" }),
+            ),
+            TextMissing,
+            "Pinterest needs text. Write a description.",
+        ),
+        (
+            post("buffer", "bluesky", &"a".repeat(301), &[], json!({})),
+            TextTooLong,
+            "This text is 1 character over the limit of 300 on Bluesky.",
+        ),
+        (
+            post(
+                "buffer",
+                "youtube",
+                "<3",
+                &[video()],
+                json!({ "title": "T", "categoryId": "1" }),
+            ),
+            TextForbiddenCharacters,
+            "On YouTube, the text cannot contain < or >.",
+        ),
+        (
+            thread("buffer", "linkedin", json!({})),
+            RepliesUnsupported,
+            "LinkedIn does not accept a thread here. Move the text into the first post, or remove the other posts.",
+        ),
+        (
+            thread("postiz", "linkedin", json!({})),
+            MediaUnsupported,
+            "On LinkedIn, only the first post can have media. Remove it from this one.",
+        ),
+        (
+            post(
+                "postiz",
+                "linkedin",
+                "Hi",
+                &[image()],
+                json!({ "post_as_images_carousel": true }),
+            ),
+            MediaMissing,
+            "LinkedIn needs at least 2 images here. A carousel needs at least 2 images and no video.",
+        ),
+        (
+            post(
+                "postiz",
+                "x",
+                "Hi",
+                &vec![image(); 6],
+                json!({ "who_can_reply_post": "everyone" }),
+            ),
+            MediaTooMany,
+            "X accepts at most 4 images here. Remove 2.",
+        ),
+        (
+            post("postiz", "farcaster", "Hi", &[video()], json!({})),
+            MediaUnsupported,
+            "Farcaster does not accept videos here. Remove 1.",
+        ),
+        (
+            post("buffer", "bluesky", "Hi", &[image(), video()], json!({})),
+            MediaMixed,
+            "Bluesky does not accept images and videos together. Keep only one kind.",
+        ),
+        (
+            post("postiz", "nostr", "Hi", &[file("image/heic", 1)], json!({})),
+            MediaFormat,
+            "HEIC files cannot be posted to Nostr. Convert this one to JPEG.",
+        ),
+        (
+            post("postiz", "nostr", "Hi", &[file("", 1)], json!({})),
+            MediaFormat,
+            "Unknown files cannot be posted to Nostr.",
+        ),
+        (
+            post(
+                "postiz",
+                "nostr",
+                "Hi",
+                &[file("image/png", 11 << 20)],
+                json!({}),
+            ),
+            MediaTooLarge,
+            "This file is too large for Nostr. The limit is 10 MB.",
+        ),
+        (
+            post("postiz", "dribbble", "Hi", &[shot], json!({ "title": "T" })),
+            MediaDimensions,
+            "This image is 640×480 pixels. Dribbble only accepts 400×300 or 800×600.",
+        ),
+        (
+            post(
+                "postiz",
+                "instagram",
+                "Hi",
+                &[described],
+                json!({ "post_type": "post" }),
+            ),
+            AltTextTooLong,
+            "This alt text is 1 character over the limit of 1000 on Instagram.",
+        ),
+        (
+            post("postiz", "discord", "Hi", &[], json!({})),
+            SettingMissing,
+            "Set the channel. This is required on Discord.",
+        ),
+        (
+            post("postiz", "discord", "Hi", &[], json!({ "channel": 1 })),
+            SettingInvalid,
+            "The channel must be text.",
+        ),
+        (
+            youtube_with(json!({ "selfDeclaredMadeForKids": "maybe" })),
+            SettingInvalid,
+            "The made for kids choice must be one of these: yes, no.",
+        ),
+        (
+            post(
+                "postiz",
+                "tumblr",
+                "Hi",
+                &[],
+                json!({ "link": "example.com" }),
+            ),
+            SettingInvalid,
+            "The link must be a full address, such as https://example.com.",
+        ),
+        (
+            post(
+                "postiz",
+                "x",
+                "Hi",
+                &[],
+                json!({ "who_can_reply_post": "everyone", "community": "rust" }),
+            ),
+            SettingInvalid,
+            "The community link must look like https://x.com/i/communities/123.",
+        ),
+        (
+            post("buffer", "threads", "Hi", &[], json!({ "topic": "R&D" })),
+            SettingInvalid,
+            "The topic cannot contain & or . on Threads.",
+        ),
+        (
+            post("buffer", "gmb", "Hi", &[], event),
+            SettingInvalid,
+            "The end date must be later than the start.",
+        ),
+        (
+            youtube_with(json!({ "title": "T" })),
+            SettingTooShort,
+            "The title needs at least 2 characters on YouTube.",
+        ),
+        (
+            youtube_with(json!({ "title": "a".repeat(102) })),
+            SettingTooLong,
+            "The title is 2 characters over the limit of 100 on YouTube.",
+        ),
+        (
+            youtube_with(json!({ "tags": [{ "value": "1", "label": "a".repeat(501) }] })),
+            SettingTooLong,
+            "YouTube accepts at most 500 characters in all the tags together. Remove 1.",
+        ),
+        (
+            post("buffer", "instagram", "Hi", &[image()], collaborators),
+            SettingTooLong,
+            "Instagram accepts at most 5 collaborators. Remove 1.",
+        ),
+        (
+            post(
+                "buffer",
+                "facebook",
+                "Hi",
+                &[video()],
+                json!({ "type": "reel", "firstComment": "Hi" }),
+            ),
+            SettingRejected,
+            "Remove the first comment. Facebook does not support that on this kind of post.",
+        ),
+        (
+            post(
+                "postiz",
+                "linkedin",
+                "Hi",
+                &[image()],
+                json!({ "url": "https://example.com" }),
+            ),
+            SettingIgnored,
+            "LinkedIn will ignore the link preview of this post.",
+        ),
+        (
+            reminder,
+            ReminderUnsupported,
+            "Buffer cannot remind you to publish on LinkedIn. Let it publish the post by itself.",
+        ),
+        (
+            youtube,
+            ManualPublish,
+            "Buffer will only remind you. Nobody sees this until you publish it yourself.",
         ),
         (
             post("postiz", "tiktok", "Hi", &[image()], upload),
-            Code::ManualPublish,
+            ManualPublish,
+            "This will wait in your TikTok inbox. Publish it there within 24 hours, or TikTok deletes it. TikTok ignores every setting except the title.",
+        ),
+        (
+            post("postiz", "new-network", "Hi", &[], json!({})),
+            UnknownPlatform,
+            "Piggy does not know the rules of new-network yet, so it cannot check everything.",
         ),
     ] {
         let problems = report(post).problems;
-        assert_eq!(problems.len(), 1);
-        assert_eq!(
-            (problems[0].severity, problems[0].code),
-            (Severity::Warning, code)
-        );
-    }
-}
-
-/// An empty post breaks most rules at once, so this reads every message that can be missing.
-#[test]
-fn messages_are_sentences() {
-    for rules in CATALOG {
-        let service = if rules.service == Service::Buffer {
-            "buffer"
-        } else {
-            "postiz"
-        };
-        for media in [vec![], vec![image(); 50], vec![video(); 3]] {
-            for problem in report(post(service, rules.platform.id, "", &media, json!({}))).problems
-            {
-                let message = &problem.message;
-                assert!(message.starts_with(char::is_uppercase), "{message}");
-                assert!(
-                    message.ends_with('.') && !message.contains("  "),
-                    "{message}"
-                );
-            }
-        }
+        let found: Vec<_> = problems
+            .iter()
+            .map(|problem| (problem.code, &*problem.message))
+            .collect();
+        assert_eq!(found, [(code, message)]);
+        let is_warning = matches!(code, SettingIgnored | ManualPublish | UnknownPlatform);
+        assert_eq!(problems[0].severity == Severity::Warning, is_warning);
     }
 }

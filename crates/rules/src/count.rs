@@ -43,13 +43,26 @@ pub struct TextCount {
 
 pub fn count(text: &str, counting: Counting, limit: Option<u32>) -> TextCount {
     let mut used = 0;
+    let mut at = 0;
     let mut offset = 0;
     let mut overflow_at = None;
+    // A link can end in the middle of a character: X ends `a.co/1️⃣` after the 1. The text can only
+    // be cut where a character starts.
+    let mut starts = text.grapheme_indices(true).map(|(start, _)| start);
+    let mut next_start = starts.next();
+    let mut cut = 0;
     for (piece, cost) in pieces(text, counting) {
+        while next_start.is_some_and(|start| start < at) {
+            next_start = starts.next();
+        }
+        if next_start == Some(at) {
+            cut = offset;
+        }
         used += cost;
         if overflow_at.is_none() && limit.is_some_and(|limit| used > limit) {
-            overflow_at = Some(offset);
+            overflow_at = Some(cut);
         }
+        at += piece.len();
         offset += utf16_length(piece);
     }
     TextCount {
@@ -119,6 +132,11 @@ fn bluesky_link_cost(link: &str) -> u32 {
 
 /// Source: <https://docs.x.com/fundamentals/counting-characters>, and the ranges in
 /// <https://github.com/twitter/twitter-text/blob/master/config/v3.json>.
+///
+/// Every emoji counts as 2 here, as X and Buffer document. The JavaScript version of twitter-text
+/// (3.1.0), which Postiz uses, does not know the combinations added since 2019, such as 🧑‍💻 and
+/// ❤️‍🔥. It counts them as 5, so Postiz can refuse a post that is up to 3 characters per such emoji
+/// under the limit.
 fn x_cost(grapheme: &str) -> u32 {
     let weight = |c: char| match c as u32 {
         0..=4351 | 8192..=8205 | 8208..=8223 | 8242..=8247 => 1,

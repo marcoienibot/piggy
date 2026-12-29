@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { catalog, check, initSync } from "../pkg/piggy_rules.js";
+import { catalog, check, find, initSync } from "../pkg/piggy_rules.js";
 
 initSync({ module: readFileSync(new URL("../pkg/piggy_rules_bg.wasm", import.meta.url)) });
 
@@ -40,4 +40,11 @@ test("wrong input throws, and the module still works after it", () => {
 test("the catalog has every platform", () => {
   assert.equal(catalog().length, 12 + 35);
   assert.equal(catalog().find(({ platform }) => platform.aliases.includes("wrapcast")).platform.name, "Farcaster");
+});
+
+test("a platform has more than one name", () => {
+  assert.equal(find("buffer", "twitter").platform.name, "X");
+  assert.equal(find("postiz", "warpcast").platform.name, "Farcaster");
+  assert.equal(find("buffer", "reddit"), undefined);
+  assert.throws(() => find("myspace", "x"), /myspace/);
 });

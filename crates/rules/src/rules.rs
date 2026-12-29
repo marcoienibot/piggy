@@ -37,8 +37,8 @@ pub struct Rules {
     pub paid_text_limit: Option<u32>,
     /// The service never accepts more than this, whatever limit it reports.
     pub max_text_limit: Option<u32>,
-    /// Limits of special kinds of post. A reported limit does not replace them, because it is
-    /// about ordinary posts.
+    /// Limits of special kinds of post. A reported limit is about ordinary posts, so it never
+    /// raises them. It lowers them only if they are lower than `text_limit` themselves.
     pub special_text_limits: Cases<u32>,
     /// Media alone is not enough.
     pub text_required: bool,
@@ -52,8 +52,10 @@ pub struct Rules {
     /// For images only.
     pub alt_text_limit: Option<u32>,
     pub settings: &'static [Setting],
-    /// The service hands the post over, and a person has to publish it.
-    pub manual: When,
+    /// The service can remind a person to publish the post.
+    pub reminders: bool,
+    /// When a person has to publish the post, and how to tell them.
+    pub manual: Cases<&'static str>,
 }
 
 /// The first case that applies wins.
@@ -68,7 +70,8 @@ pub enum When {
     Never,
     Always,
     /// The setting is filled in, and is not `false`. See [`Setting::path`] for paths. A path
-    /// that starts with a dot is relative to the object that holds the setting being checked.
+    /// that starts with a dot is relative to the object that holds the setting being checked, and
+    /// a dot alone is that object.
     Set(&'static str),
     /// The setting has one of these values.
     Is(&'static str, &'static [&'static str]),
@@ -123,6 +126,8 @@ pub struct Setting {
     /// Completes the sentence "Set the ...".
     pub label: &'static str,
     pub check: Check,
+    /// When the post needs this. If that is sometimes, the setting means nothing the rest of the
+    /// time, so it is not checked. A form can keep what the user wrote before they changed the type.
     pub required: When,
     /// The service refuses the post if this is filled in.
     pub rejected: When,
@@ -136,14 +141,22 @@ pub struct Setting {
 #[serde(rename_all = "snake_case")]
 pub enum Check {
     Any,
+    Boolean,
+    Number,
+    /// Only blank if `min` is 0.
     Text {
         min: u32,
         max: Option<u32>,
         forbidden: &'static str,
     },
     OneOf(&'static [&'static str]),
-    StartsWith(&'static [&'static str]),
-    MaxItems(u32),
+    /// A full web address.
+    Url,
+    /// This address, followed by a number.
+    UrlWithNumber(&'static str),
+    List {
+        max: Option<u32>,
+    },
     /// The combined length of this field in every item of a list.
     MaxTotal(&'static str, u32),
     /// Later than another date and time.

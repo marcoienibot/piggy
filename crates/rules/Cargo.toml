@@ -17,3 +17,7 @@ unicode-segmentation = "1.14"
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 tsify = { version = "0.5.8", default-features = false, features = ["js"] }
 wasm-bindgen = "0.2"
+
+[package.metadata.wasm-pack.profile.release]
+# It saves 1%, and it cannot read a binary that was built with `strip = true`.
+wasm-opt = false
