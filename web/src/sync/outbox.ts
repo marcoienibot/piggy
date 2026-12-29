@@ -58,23 +58,24 @@ export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
 
       let now: Mutation = change;
       let later: Mutation | undefined;
-      let next: Waiting[] = [];
+      let heirs: [file: string, heir: Waiting][] = [];
       if (change.type === "save_post" && uses(change.segments, uploading)) {
         const isSamePost = ({ row }: Waiting) => row === entry.row;
-        next = waiting.slice(index + 1).filter(isSamePost);
+        const next = waiting.slice(index + 1).filter(isSamePost);
         const last = waiting.slice(0, index).findLast(isSamePost)?.change;
         const isDeleted = last
           ? last.type === "delete_post"
           : (await getRow(db, "post", entry.row))?.server?.deleted_at;
         const segments = without(change.segments, uploading);
-        // A change that keeps or removes a file knows it. One from another tab may not know it. `base` does
-        // not tell, because the files that are uploading are taken out of it.
-        const known = next.flatMap(({ change }) =>
-          change.type === "save_post"
-            ? [...mediaOf(change.segments), ...Object.keys(change.alt_texts)]
-            : [],
-        );
-        const rest = without(change.segments, new Set(known.filter((id) => uploading.has(id))));
+        // The next change that knows a file, because it keeps or removes it, does that instead of this one.
+        // One from another tab may not know it.
+        heirs = mediaOf(change.segments)
+          .filter((id) => uploading.has(id))
+          .flatMap((id) => {
+            const heir = next.find((entry) => knows(entry, id));
+            return heir ? [[id, heir]] : [];
+          });
+        const rest = without(change.segments, new Set(heirs.map(([id]) => id)));
         const onlyAddsFiles =
           isSame(rest, change.segments) &&
           isSame(segments, change.base) &&
@@ -100,16 +101,24 @@ export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
       if (later) {
         await db.outbox.add({ entity: entry.entity, row: entry.row, change: later, sent: false });
       }
-      for (const entry of next) {
-        if (entry.change.type === "save_post") {
-          // The server does not have the files yet, so for the server this change adds them.
-          entry.change.base = without(entry.change.base, uploading);
-          await db.outbox.put(entry);
+      for (const [id, heir] of heirs) {
+        if (heir.change.type === "save_post") {
+          // The server does not have the file yet, so for the server this change adds it. The changes after
+          // this one start from a post that has it.
+          heir.change.base = without(heir.change.base, new Set([id]));
+          await db.outbox.put(heir);
         }
       }
     }
     return batch;
   });
+}
+
+function knows({ change }: Waiting, media: string) {
+  return (
+    change.type === "save_post" &&
+    (mediaOf(change.segments).includes(media) || media in change.alt_texts)
+  );
 }
 
 export function finishPush(db: Db, { results, rows }: PushAnswer): Promise<void> {

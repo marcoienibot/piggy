@@ -560,6 +560,25 @@ test("files of two tabs that do not know each other wait side by side", async ()
   ]);
 });
 
+test("a file stays removed when its upload finishes between two batches", async () => {
+  const old = newId();
+  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+  const image: WireRow = { entity: "media", id: old, seq: 1, data };
+  await finishPull(db, { since: 0 }, { rows: [image, wirePost(2, text("a", old))], seq: 2 });
+  const media = await attach(text("a", old), (media) => text("a", old, media));
+  await saveAltText(db, old, POST, "", "A cow");
+  await savePost(db, POST, text("a", old, media), text("a", media));
+  await saveAltText(db, media, POST, "", "A pig");
+  await savePost(db, POST, text("a", media), text("a"));
+  await takeBatch(db, 1);
+  await finishUpload(db, { entity: "media", id: media, seq: 3, data });
+  const batch = await takeBatch(db, 100);
+  expect(batch.filter(({ type }) => type === "save_post").slice(1)).toMatchObject([
+    { base: text("a", old), segments: text("a", media) },
+    { base: text("a", media), segments: text("a") },
+  ]);
+});
+
 test("each file that waits is added by one change", async () => {
   const first = await attach([], (media) => text("Look", media));
   const second = await attach(text("Look", first), (media) => text("Look", first, media));
