@@ -6,46 +6,56 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use rusqlite::Connection;
+use rusqlite::{
+    Connection, ToSql,
+    types::{Assign, FromSql, FromSqlError, FromSqlResult, ValueRef},
+};
+use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::Mutex;
 
 /// Applied in order. `PRAGMA user_version` counts how many of them a database already has, so never
 /// change or remove an entry that was released.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/001_auth.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/001_auth.sql"),
+    include_str!("../migrations/002_sync.sql"),
+];
+
+/// Opens the database in `data_dir`, and creates both if needed. Only the current user can read them.
+pub fn open(data_dir: &Path) -> anyhow::Result<Connection> {
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(data_dir)
+        .with_context(|| format!("cannot create {}", data_dir.display()))?;
+    // Refuse instead of changing the mode: it could be a directory that others need, like /tmp.
+    if data_dir.metadata()?.permissions().mode() & 0o077 != 0 {
+        bail!(
+            "other users can access the data directory. Run `chmod 700 {}`, or choose another directory",
+            data_dir.display()
+        );
+    }
+
+    let path = data_dir.join("piggy.db");
+    // SQLite gives its -wal and -shm files the mode of the database file.
+    File::options()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|file| file.set_permissions(Permissions::from_mode(0o600)))
+        .with_context(|| format!("cannot open {}", path.display()))?;
+    let mut conn = Connection::open(&path)?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    migrate(&mut conn, MIGRATIONS)?;
+    Ok(conn)
+}
 
 #[derive(Clone)]
 pub struct Db(Arc<Mutex<Connection>>);
 
 impl Db {
-    /// Opens the database in `data_dir`, and creates both if needed. Only the current user can read
-    /// them.
-    pub fn open(data_dir: &Path) -> anyhow::Result<Self> {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(data_dir)
-            .with_context(|| format!("cannot create {}", data_dir.display()))?;
-        // Refuse instead of changing the mode: it could be a directory that others need, like /tmp.
-        if data_dir.metadata()?.permissions().mode() & 0o077 != 0 {
-            bail!(
-                "other users can access the data directory. Run `chmod 700 {}`, or choose another directory",
-                data_dir.display()
-            );
-        }
-
-        let path = data_dir.join("piggy.db");
-        // SQLite gives its -wal and -shm files the mode of the database file.
-        File::options()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .and_then(|file| file.set_permissions(Permissions::from_mode(0o600)))
-            .with_context(|| format!("cannot open {}", path.display()))?;
-        let mut conn = Connection::open(&path)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "foreign_keys", true)?;
-        migrate(&mut conn, MIGRATIONS)?;
-        Ok(Self(Arc::new(Mutex::new(conn))))
+    pub fn new(conn: Connection) -> Self {
+        Self(Arc::new(Mutex::new(conn)))
     }
 
     /// Runs `work` on a thread where it may block.
@@ -56,6 +66,25 @@ impl Db {
         // Waiting here and not on the other thread lets a shutdown drop the requests in the queue.
         let mut conn = self.0.clone().lock_owned().await;
         Ok(tokio::task::spawn_blocking(move || work(&mut conn)).await??)
+    }
+}
+
+/// A column that holds JSON.
+pub struct Json<T>(pub T);
+
+impl<T: Serialize> ToSql for Json<T> {
+    fn to_sql(&self, to: Assign) -> rusqlite::Result<()> {
+        let json = serde_json::to_string(&self.0)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
+        json.into_sql(to)
+    }
+}
+
+impl<T: DeserializeOwned> FromSql for Json<T> {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        serde_json::from_str(value.as_str()?)
+            .map(Self)
+            .map_err(FromSqlError::other)
     }
 }
 
@@ -87,7 +116,7 @@ mod tests {
     fn only_the_current_user_can_read_the_data() {
         let parent = tempfile::tempdir().unwrap();
         let data_dir = parent.path().join("data");
-        let _db = Db::open(&data_dir).unwrap();
+        let _conn = open(&data_dir).unwrap();
         assert_eq!(mode(&data_dir), 0o700);
         for file in ["piggy.db", "piggy.db-wal", "piggy.db-shm"] {
             assert_eq!(mode(&data_dir.join(file)), 0o600, "{file}");
@@ -98,7 +127,7 @@ mod tests {
     fn a_data_directory_that_others_can_read_is_refused() {
         let data_dir = tempfile::tempdir().unwrap();
         std::fs::set_permissions(data_dir.path(), Permissions::from_mode(0o755)).unwrap();
-        assert!(Db::open(data_dir.path()).is_err());
+        assert!(open(data_dir.path()).is_err());
         assert_eq!(mode(data_dir.path()), 0o755);
     }
 

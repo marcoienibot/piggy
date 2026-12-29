@@ -11,7 +11,7 @@ export function UpdateBanner() {
   return (
     <div role="status">
       {ready && (
-        <div className="update-banner">
+        <div className="floating update-banner">
           A new version of Piggy is ready.
           <button type="button" className="button" onClick={reloadIntoUpdate}>
             Reload

@@ -1,0 +1,224 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { App } from "../App";
+import { type Copy, db, type Post, type Row, rowsOf, type Segment, view } from "../sync/db";
+import { newId } from "../sync/ids";
+import { savePost } from "../sync/mutations";
+import { finishPull } from "../sync/outbox";
+import { closeBrowser, fetchMock, openBrowser, rememberSignedIn, session } from "../testing";
+
+beforeEach(() => {
+  openBrowser();
+  rememberSignedIn();
+  fetchMock.mockImplementation(async () => session("signed_in"));
+});
+afterEach(closeBrowser);
+
+const segment = (text: string): Segment => ({ id: newId(), text, media_ids: [] });
+
+async function posts() {
+  const rows = (await rowsOf(db, "post").toArray()) as Row<"post">[];
+  return rows.map(view);
+}
+
+/** Checks the texts of the only post, as they are stored. */
+function expectStored(...texts: string[]) {
+  return vi.waitFor(async () =>
+    expect((await posts()).map((post) => post?.segments.map(({ text }) => text))).toEqual([texts]),
+  );
+}
+
+async function openDraft(...segments: Segment[]) {
+  const id = newId();
+  await savePost(db, id, [], segments);
+  history.replaceState(null, "", `/drafts/${id}`);
+  render(<App />);
+  await screen.findByRole("heading", { level: 1, name: "Draft" });
+  return id;
+}
+
+/** A version of the post that comes from the server. */
+async function receive(id: string, post: Partial<Post>) {
+  await db.outbox.clear();
+  const data = { segments: [], copies: [], deleted_at: null, ...post };
+  await finishPull(db, 0, { rows: [{ entity: "post", id, seq: 1, data }], seq: 0 });
+}
+
+test("a new draft is stored while it is written, and an empty one is not", async () => {
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "New draft" }));
+  const text = await screen.findByRole("textbox", { name: "Text" });
+  await vi.waitFor(() => expect(document.activeElement).toBe(text));
+  expect(await db.rows.count()).toBe(0);
+
+  await userEvent.type(text, "Hello");
+  await expectStored("Hello");
+  await userEvent.click(screen.getByRole("link", { name: "Drafts" }));
+  expect((await screen.findByRole("link", { name: /^Hello/ })).textContent).toContain(
+    "Not on the server yet",
+  );
+});
+
+test("lists the newest draft first", async () => {
+  for (const [age, text] of [
+    [2, "Second"],
+    [1, "Newest"],
+    [3, "Oldest"],
+  ] as const) {
+    await savePost(db, newId(Date.now() - age * 1000), [], [segment(text), segment("")]);
+  }
+  render(<App />);
+  await screen.findByText("Newest");
+  const items = screen.getAllByRole("listitem").map((item) => item.textContent);
+  expect(items[0]).toMatch(/^Newest.*2 posts/);
+  expect(items[1]).toMatch(/^Second/);
+  expect(items[2]).toMatch(/^Oldest/);
+});
+
+test("deletes a draft and brings it back", async () => {
+  await savePost(db, newId(), [], [segment("Hello")]);
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Delete draft: Hello" }));
+  await screen.findByText("No drafts yet");
+  await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await screen.findByRole("link", { name: /^Hello/ });
+});
+
+test("the page of a deleted draft offers to restore it", async () => {
+  await openDraft(segment("Hello"));
+  const address = location.pathname;
+  await userEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  await screen.findByText("No drafts yet");
+  history.back();
+  await vi.waitFor(() => expect(location.pathname).toBe(address));
+  await userEvent.click(await screen.findByRole("button", { name: "Restore" }));
+  await screen.findByDisplayValue("Hello");
+});
+
+test("writes a thread: adds, moves and removes posts", async () => {
+  await openDraft(segment("One"));
+  await userEvent.click(screen.getByRole("button", { name: "Add a post to the thread" }));
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Text of post 2" }));
+  await userEvent.keyboard("Two");
+  await expectStored("One", "Two");
+
+  await userEvent.click(screen.getByRole("button", { name: "Move post 2 up" }));
+  await expectStored("Two", "One");
+  // The first post cannot go up any further, so the focus goes to the other arrow.
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move post 1 down" }));
+
+  await userEvent.click(screen.getByRole("button", { name: "Remove post 1" }));
+  await expectStored("One");
+  await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await expectStored("Two", "One");
+});
+
+test("shows a change from another device and keeps the cursor in place", async () => {
+  const one = segment("Hello world");
+  const id = await openDraft(one);
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Text" });
+  field.focus();
+  field.setSelectionRange(5, 5);
+  await receive(id, { segments: [{ ...one, text: "Hello big world" }] });
+  await vi.waitFor(() => expect(field.value).toBe("Hello big world"));
+  expect(field.selectionStart).toBe(5);
+
+  field.setSelectionRange(15, 15);
+  await userEvent.keyboard("!");
+  await expectStored("Hello big world!");
+});
+
+test("shows the text that lost, and can put it back", async () => {
+  const one = segment("Theirs");
+  const copies: Copy[] = [{ id: newId(), of: one.id, text: "Mine" }];
+  const id = await openDraft(one);
+  await receive(id, { segments: [one], copies });
+  const notice = within(await screen.findByRole("complementary", { name: "Other version" }));
+  notice.getByText("Mine");
+  await userEvent.click(notice.getByRole("button", { name: "Use this version" }));
+  await expectStored("Mine");
+  expect(screen.queryByRole("complementary")).toBeNull();
+});
+
+test("the lost text of a post that is gone can still be used", async () => {
+  const one = segment("Theirs");
+  const id = await openDraft(one);
+  await receive(id, { segments: [one], copies: [{ id: newId(), of: newId(), text: "Mine" }] });
+  await userEvent.click(await screen.findByRole("button", { name: "Use this version" }));
+  await expectStored("Theirs", "Mine");
+});
+
+test("adds a pasted image with an alt text, and removes it", async () => {
+  await openDraft(segment("Look"));
+  const file = new File(["bytes"], "pig.png", { type: "image/png" });
+  const text = screen.getByRole("textbox", { name: "Text" });
+  fireEvent.paste(text, { clipboardData: { files: [file], types: ["Files"] } });
+  await userEvent.type(await screen.findByLabelText("Alt text"), "A pig");
+  await screen.findByRole("img", { name: "A pig" });
+  expect((await db.blobs.toArray())[0]?.blob.size).toBe(5);
+  screen.getByText("Waiting to be uploaded");
+
+  await userEvent.click(screen.getByRole("button", { name: "Remove image" }));
+  expect(screen.queryByRole("img", { name: "A pig" })).toBeNull();
+});
+
+test("text copied from an office app is not pasted as an image", async () => {
+  await openDraft(segment("Look"));
+  const file = new File(["bytes"], "image.png", { type: "image/png" });
+  const text = screen.getByRole("textbox", { name: "Text" });
+  const wasHandled = !fireEvent.paste(text, {
+    clipboardData: { files: [file], types: ["text/plain", "Files"] },
+  });
+  expect(wasHandled).toBe(false);
+  expect(await db.blobs.count()).toBe(0);
+});
+
+test("says at once which files cannot be used, and adds the others", async () => {
+  await openDraft(segment("Look"));
+  const huge = new File(["x"], "holiday.mp4", { type: "video/mp4" });
+  Object.defineProperty(huge, "size", { value: 2 ** 30 + 1 });
+  const files = [
+    new File(["x"], "scan.pdf", { type: "application/pdf" }),
+    huge,
+    new File(["x"], "pig.png", { type: "image/png" }),
+  ];
+  fireEvent.drop(screen.getByRole("textbox", { name: "Text" }), { dataTransfer: { files } });
+  const alert = await screen.findByText(/cannot be used/);
+  expect(alert.textContent).toMatch(/“scan.pdf” cannot be used.*“holiday.mp4” is too large/);
+  await screen.findByLabelText("Alt text");
+  expect(await db.blobs.count()).toBe(1);
+});
+
+test("warns loudly when the browser cannot store a change, and stores it with the next one", async () => {
+  await openDraft(segment("a"));
+  const put = vi.spyOn(db.rows, "put").mockRejectedValueOnce(new Error("Quota exceeded"));
+  const text = screen.getByRole("textbox", { name: "Text" });
+  await userEvent.type(text, "b");
+  await screen.findByText(/^Your last change is not saved.*Quota exceeded/);
+  put.mockRestore();
+  await userEvent.type(text, "c");
+  await expectStored("abc");
+  await vi.waitFor(() => expect(screen.queryByText(/^Your last change is not saved/)).toBeNull());
+});
+
+test("shows a change that the server refused until the user dismisses it", async () => {
+  await db.failures.add({
+    id: newId(),
+    error: "It is too long.",
+    change: {
+      id: newId(),
+      type: "save_post",
+      post: newId(),
+      base: [],
+      segments: [segment("Long")],
+      drop_copies: [],
+    },
+  });
+  render(<App />);
+  await screen.findByText("It is too long.");
+  screen.getByText("Long");
+  await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  await vi.waitFor(() => expect(screen.queryByText("It is too long.")).toBeNull());
+  expect(await db.failures.count()).toBe(0);
+});

@@ -1,0 +1,67 @@
+import { useLiveQuery } from "dexie-react-hooks";
+import { Navigate, useNavigate, useParams } from "react-router";
+import { PageHeading } from "../PageHeading";
+import { db, getRow, view } from "../sync/db";
+import { savePost } from "../sync/mutations";
+import { Composer } from "./Composer";
+import { previewOf } from "./preview";
+import { useDeleteDraft } from "./useDeleteDraft";
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+export function DraftPage() {
+  const { id = "" } = useParams();
+  // The key makes sure that nothing of one draft is ever shown or saved in another.
+  return UUID.test(id) ? <Draft key={id} id={id} /> : <Navigate to="/drafts" replace />;
+}
+
+/** A draft that does not exist yet is an empty page. The first change creates it. */
+function Draft({ id }: { id: string }) {
+  const row = useLiveQuery(async () => (await getRow(db, "post", id)) ?? null, [id]);
+  const deleteDraft = useDeleteDraft();
+  const navigate = useNavigate();
+  if (row === undefined) {
+    return null;
+  }
+
+  const post = view(row);
+  if (post?.deleted_at) {
+    return (
+      <>
+        <PageHeading title="Draft" />
+        <div className="empty">
+          <h2>This draft was deleted</h2>
+          <p>{previewOf(post)}</p>
+          <button
+            type="button"
+            className="button"
+            onClick={() => savePost(db, id, post.segments, post.segments)}
+          >
+            Restore
+          </button>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className="page-header">
+        <PageHeading title="Draft" />
+        {post && (
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => {
+              navigate("/drafts");
+              deleteDraft(id, post);
+            }}
+          >
+            Delete
+          </button>
+        )}
+      </div>
+      <Composer id={id} row={row} />
+    </>
+  );
+}

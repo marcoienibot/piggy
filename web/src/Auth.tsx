@@ -1,6 +1,8 @@
+import { useLiveQuery } from "dexie-react-hooks";
 import { type ReactNode, type SubmitEvent, useId, useState } from "react";
 import { Refused, setUp, signIn } from "./api";
 import { Card } from "./Card";
+import { db } from "./sync/db";
 
 const MIN_PASSWORD_LENGTH = 12;
 
@@ -57,8 +59,15 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
     onSignedIn();
   }
 
+  const waiting = useLiveQuery(() => db.outbox.count());
   return (
     <Card title="Sign in">
+      {Boolean(waiting) && (
+        <p>
+          {waiting === 1 ? "1 change is" : `${waiting} changes are`} still waiting in this browser.
+          Piggy sends {waiting === 1 ? "it" : "them"} to the server after you sign in.
+        </p>
+      )}
       <Form action={submit} submitLabel="Sign in">
         <PasswordField label="Password" autoComplete="current-password" autoFocus />
       </Form>

@@ -1,0 +1,130 @@
+import { type ClipboardEvent, type RefCallback, useRef } from "react";
+import type { Copy, Segment } from "../sync/db";
+import { CopyNotice } from "./CopyNotice";
+import { GrowingTextarea } from "./GrowingTextarea";
+import { ACCEPTED_TYPES, MAX_TEXT } from "./limits";
+import { MediaItem } from "./MediaItem";
+
+interface Props {
+  post: string;
+  segment: Segment;
+  index: number;
+  count: number;
+  copies: Copy[];
+  fieldRef: RefCallback<HTMLTextAreaElement>;
+  onText: (text: string) => void;
+  onFiles: (files: File[]) => void;
+  onRemoveMedia: (id: string) => void;
+  onUseCopy: (copy: Copy) => void;
+  onDropCopy: (id: string) => void;
+  onMove: (by: -1 | 1) => void;
+  onRemove: () => void;
+}
+
+/** One post of the thread. */
+export function SegmentEditor(props: Props) {
+  const { segment, index, count, copies } = props;
+  const picker = useRef<HTMLInputElement>(null);
+  const name = count > 1 ? `Post ${index + 1} of ${count}` : "Post";
+
+  function paste(event: ClipboardEvent) {
+    const { files, types } = event.clipboardData;
+    // Office apps add a picture of the text they copy.
+    if (files.length > 0 && !types.includes("text/plain")) {
+      event.preventDefault();
+      props.onFiles([...files]);
+    }
+  }
+
+  return (
+    <section className="panel segment" aria-label={name} data-segment={segment.id}>
+      {count > 1 && (
+        <header>
+          <h2>{name}</h2>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={`Move post ${index + 1} up`}
+            disabled={index === 0}
+            onClick={() => props.onMove(-1)}
+          >
+            <Icon path="M12 19V5M6 11l6-6 6 6" />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={`Move post ${index + 1} down`}
+            disabled={index === count - 1}
+            onClick={() => props.onMove(1)}
+          >
+            <Icon path="M12 5v14M6 13l6 6 6-6" />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={`Remove post ${index + 1}`}
+            onClick={props.onRemove}
+          >
+            <Icon path="M6 6l12 12M18 6 6 18" />
+          </button>
+        </header>
+      )}
+      <GrowingTextarea
+        ref={props.fieldRef}
+        aria-label={count > 1 ? `Text of post ${index + 1}` : "Text"}
+        value={segment.text}
+        onChange={props.onText}
+        onPaste={paste}
+        maxLength={MAX_TEXT}
+        placeholder={index === 0 ? "What do you want to say?" : "And then?"}
+      />
+      {copies
+        .filter((copy) => copy.of === segment.id)
+        .map((copy) => (
+          <CopyNotice
+            key={copy.id}
+            text={copy.text}
+            onUse={() => props.onUseCopy(copy)}
+            onDiscard={() => props.onDropCopy(copy.id)}
+          />
+        ))}
+      {segment.media_ids.length > 0 && (
+        <ul className="media">
+          {segment.media_ids.map((id) => (
+            <MediaItem
+              key={id}
+              id={id}
+              post={props.post}
+              copies={copies.filter((copy) => copy.of === id)}
+              onRemove={() => props.onRemoveMedia(id)}
+              onDropCopy={props.onDropCopy}
+            />
+          ))}
+        </ul>
+      )}
+      <input
+        ref={picker}
+        type="file"
+        hidden
+        multiple
+        accept={ACCEPTED_TYPES.join()}
+        onChange={({ currentTarget }) => {
+          props.onFiles([...(currentTarget.files ?? [])]);
+          // Otherwise choosing the same file again does nothing.
+          currentTarget.value = "";
+        }}
+      />
+      <button type="button" className="button secondary" onClick={() => picker.current?.click()}>
+        Add images or videos
+      </button>
+    </section>
+  );
+}
+
+function Icon({ path }: { path: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d={path} />
+    </svg>
+  );
+}

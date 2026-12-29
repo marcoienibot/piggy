@@ -43,30 +43,55 @@ export function signOut() {
 }
 
 async function write(method: string, path: string, body?: object) {
-  const response = await request(method, path, body);
-  if (response.status === 204) {
-    return;
+  const response = await request(method, path, { body });
+  if (response.status !== 204) {
+    throw await refusal(response);
   }
-  const error = (await json(response))?.error;
-  throw typeof error === "string" ? new Refused(error, response.status) : new Unreachable();
 }
 
-async function request(method: string, path: string, body?: object) {
+export interface RequestOptions {
+  /** Sent as JSON, except for files. */
+  body?: object | Blob;
+  timeout?: number;
+  signal?: AbortSignal;
+  fetch?: typeof fetch;
+}
+
+export async function request(method: string, path: string, options: RequestOptions = {}) {
+  const { body, signal, timeout = 10_000, fetch = globalThis.fetch } = options;
+  const isJson = body && !(body instanceof Blob);
+  // A phone that left the home network can wait minutes for a connection to fail.
+  const signals = [AbortSignal.timeout(timeout)];
+  if (signal) {
+    signals.push(signal);
+  }
   try {
     return await fetch(path, {
       method,
-      headers: body && { "Content-Type": "application/json" },
-      body: body && JSON.stringify(body),
+      headers: isJson ? { "Content-Type": "application/json" } : undefined,
+      body: isJson ? JSON.stringify(body) : body,
       cache: "no-store",
-      // A phone that left the home network can wait minutes for a connection to fail.
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.any(signals),
     });
   } catch {
     throw new Unreachable();
   }
 }
 
-async function json(response: Response): Promise<Record<string, unknown> | null> {
+/** The error to throw for an answer that is not the expected one. */
+export async function refusal(response: Response) {
+  const error = (await json(response))?.error;
+  if (typeof error === "string") {
+    return new Refused(error, response.status);
+  }
+  if (response.status === 413) {
+    // Reverse proxies have limits of their own, and answer with a page.
+    return new Refused("It is too large for the server or the proxy in front of it.", 413);
+  }
+  return new Unreachable();
+}
+
+export async function json(response: Response): Promise<Record<string, unknown> | null> {
   try {
     return await response.json();
   } catch {

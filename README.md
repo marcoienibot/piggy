@@ -6,8 +6,8 @@ Piggy is a self-hosted web app for writing a post once and publishing it to many
 through [Buffer](https://buffer.com) and [Postiz](https://postiz.com). It is made for one person,
 runs as a single small binary, and installs on your phone and your computer.
 
-It is at an early stage: you can set it up, sign in, and open it offline, but not write posts yet.
-[The plan](docs/PLAN.md) says what comes next.
+It is at an early stage: you can write drafts, with threads, images and videos, on all your devices,
+also offline. You cannot publish them yet. [The plan](docs/PLAN.md) says what comes next.
 
 ## Build and run
 
@@ -45,8 +45,11 @@ Before you open a pull request:
 
 ```sh
 cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test
-cd web && npm run format && npm run typecheck && npm test
+cd web && npm run format && npm run typecheck && npm test && npm run test:e2e
 ```
+
+`npm run test:e2e` runs the sync code of several browsers against the server in `target/debug`, so build
+that first. [docs/SYNC.md](docs/SYNC.md) explains how the two sides talk to each other.
 
 ## Platform rules
 

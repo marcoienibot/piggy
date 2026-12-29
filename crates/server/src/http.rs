@@ -1,23 +1,33 @@
 use std::{
     collections::BTreeMap,
+    io,
+    path::Path,
     sync::{Arc, Mutex},
+    time::Instant,
 };
 
 use axum::{
     Json, Router,
-    extract::{Request, State, rejection::JsonRejection},
+    extract::{
+        Request, State,
+        rejection::{JsonRejection, PathRejection, QueryRejection},
+    },
     http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{any, get, post},
 };
+use rusqlite::ErrorCode;
+use tokio::sync::watch;
 use tracing::error;
 
 use crate::{
     auth::{self, RateLimit},
+    cleanup,
     config::PublicUrl,
-    db::Db,
-    web,
+    db::{self, Db},
+    media::{self, MediaDir},
+    sync, web,
 };
 
 pub struct App {
@@ -26,21 +36,56 @@ pub struct App {
     /// Needed to choose the password. Not stored: until then, every start makes a new one.
     pub setup_code: String,
     pub rate_limit: Mutex<RateLimit>,
+    pub media: MediaDir,
+    pub last_cleanup: Mutex<Instant>,
+    /// Wakes the browsers. `None` when the server stops, which ends their event streams.
+    pub latest_seq: watch::Sender<Option<i64>>,
 }
 
 impl App {
-    pub fn new(db: Db, public_url: PublicUrl) -> anyhow::Result<Arc<Self>> {
+    /// Opens the data directory and cleans it up. Call this before serving, because the cleanup removes
+    /// uploads that are not finished.
+    pub fn new(data_dir: &Path, public_url: PublicUrl) -> anyhow::Result<Arc<Self>> {
+        let mut conn = db::open(data_dir)?;
+        let media = MediaDir::open(data_dir)?;
+        media.remove_unfinished()?;
+        let latest_seq = cleanup::run(&mut conn, &media)?;
         Ok(Arc::new(Self {
-            db,
+            db: Db::new(conn),
             public_url,
             setup_code: auth::new_setup_code()?,
             rate_limit: Mutex::default(),
+            media,
+            last_cleanup: Mutex::new(Instant::now()),
+            latest_seq: watch::Sender::new(Some(latest_seq)),
         }))
+    }
+
+    /// Tells the browsers that there are changes up to `seq`. Call this after every transaction that
+    /// changed synced rows.
+    pub fn announce(&self, seq: i64) {
+        self.latest_seq.send_if_modified(|latest| match latest {
+            Some(latest) if *latest < seq => {
+                *latest = seq;
+                true
+            }
+            _ => false,
+        });
     }
 }
 
 pub fn router(app: Arc<App>) -> Router {
+    let signed_in_only = Router::new()
+        .route("/sync/push", post(sync::push))
+        .route("/sync/pull", get(sync::pull))
+        .route("/sync/events", get(sync::events))
+        .route("/media/{id}", get(media::download).put(media::upload))
+        .route_layer(middleware::from_fn_with_state(
+            app.clone(),
+            auth::require_session,
+        ));
     let api = Router::new()
+        .merge(signed_in_only)
         .route("/setup", post(auth::set_up))
         .route(
             "/session",
@@ -85,7 +130,7 @@ async fn set_default_headers(mut response: Response) -> Response {
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+            "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
         ),
     );
     headers.insert(
@@ -146,12 +191,47 @@ impl From<JsonRejection> for ApiError {
     }
 }
 
+impl From<PathRejection> for ApiError {
+    fn from(rejection: PathRejection) -> Self {
+        Self::new(rejection.status(), rejection.body_text())
+    }
+}
+
+impl From<QueryRejection> for ApiError {
+    fn from(rejection: QueryRejection) -> Self {
+        Self::new(rejection.status(), rejection.body_text())
+    }
+}
+
+impl From<io::Error> for ApiError {
+    fn from(error: io::Error) -> Self {
+        anyhow::Error::from(error).into()
+    }
+}
+
 impl From<anyhow::Error> for ApiError {
     fn from(error: anyhow::Error) -> Self {
         error!("request failed: {error:#}");
+        if is_disk_full(&error) {
+            return Self::new(
+                StatusCode::INSUFFICIENT_STORAGE,
+                "The disk of the server is full.",
+            );
+        }
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Something went wrong. The server log has the details.",
         )
     }
+}
+
+fn is_disk_full(error: &anyhow::Error) -> bool {
+    let file_system = error.downcast_ref::<io::Error>().map(io::Error::kind);
+    let database = error
+        .downcast_ref::<rusqlite::Error>()
+        .and_then(rusqlite::Error::sqlite_error_code);
+    matches!(
+        file_system,
+        Some(io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded)
+    ) || database == Some(ErrorCode::DiskFull)
 }

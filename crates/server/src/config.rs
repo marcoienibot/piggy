@@ -11,7 +11,7 @@ pub struct Config {
     #[arg(long, env = "PIGGY_LISTEN", default_value = "127.0.0.1:4747")]
     pub listen: SocketAddr,
 
-    /// Directory for the database [default: ~/.piggy]
+    /// Directory for the database and the uploaded files [default: ~/.piggy]
     #[arg(long, env = "PIGGY_DATA_DIR")]
     data_dir: Option<PathBuf>,
 

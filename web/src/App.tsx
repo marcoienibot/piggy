@@ -1,5 +1,6 @@
 import { BrowserRouter } from "react-router";
 import { SetUp, SignIn } from "./Auth";
+import { CrashScreen } from "./CrashScreen";
 import { Shell } from "./Shell";
 import { Unreachable } from "./Unreachable";
 import { UpdateBanner } from "./UpdateBanner";
@@ -8,7 +9,9 @@ import { useSession } from "./useSession";
 export function App() {
   return (
     <>
-      <CurrentView />
+      <CrashScreen>
+        <CurrentView />
+      </CrashScreen>
       <UpdateBanner />
     </>
   );
@@ -28,7 +31,7 @@ function CurrentView() {
     case "signed_in":
       return (
         <BrowserRouter>
-          <Shell offline={offline} onSignedOut={() => update("signed_out")} />
+          <Shell offline={offline} onTrouble={check} onSignedOut={() => update("signed_out")} />
         </BrowserRouter>
       );
   }

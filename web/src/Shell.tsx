@@ -1,9 +1,15 @@
 import type { ReactNode } from "react";
 import { Navigate, NavLink, Route, Routes } from "react-router";
+import { DraftList } from "./drafts/DraftList";
+import { DraftPage } from "./drafts/DraftPage";
 import { EmptyPage } from "./EmptyPage";
+import { NoticeProvider } from "./Notice";
 import { Settings } from "./Settings";
+import { SyncStatus } from "./SyncStatus";
+import { useEngine } from "./sync/useSync";
 
-export function Shell(props: { offline: boolean; onSignedOut: () => void }) {
+export function Shell(props: { offline: boolean; onTrouble: () => void; onSignedOut: () => void }) {
+  const stopSync = useEngine(props.offline, props.onTrouble);
   return (
     <div className="shell">
       <nav aria-label="Main">
@@ -25,37 +31,34 @@ export function Shell(props: { offline: boolean; onSignedOut: () => void }) {
         </Tab>
       </nav>
       <main>
-        <p role="status" className="offline">
-          {props.offline && "Offline: Piggy cannot be reached right now."}
-        </p>
-        <Routes>
-          <Route
-            path="/drafts"
-            element={
-              <EmptyPage title="Drafts" heading="No drafts yet">
-                Posts you are working on will be listed here.
-              </EmptyPage>
-            }
-          />
-          <Route
-            path="/scheduled"
-            element={
-              <EmptyPage title="Scheduled" heading="Nothing scheduled">
-                Posts waiting for their time will be listed here.
-              </EmptyPage>
-            }
-          />
-          <Route
-            path="/published"
-            element={
-              <EmptyPage title="Published" heading="Nothing published yet">
-                Posts that went out will be listed here.
-              </EmptyPage>
-            }
-          />
-          <Route path="/settings" element={<Settings onSignedOut={props.onSignedOut} />} />
-          <Route path="*" element={<Navigate to="/drafts" replace />} />
-        </Routes>
+        <SyncStatus offline={props.offline} />
+        <NoticeProvider>
+          <Routes>
+            <Route path="/drafts" element={<DraftList />} />
+            <Route path="/drafts/:id" element={<DraftPage />} />
+            <Route
+              path="/scheduled"
+              element={
+                <EmptyPage title="Scheduled" heading="Nothing scheduled">
+                  Posts waiting for their time will be listed here.
+                </EmptyPage>
+              }
+            />
+            <Route
+              path="/published"
+              element={
+                <EmptyPage title="Published" heading="Nothing published yet">
+                  Posts that went out will be listed here.
+                </EmptyPage>
+              }
+            />
+            <Route
+              path="/settings"
+              element={<Settings stopSync={stopSync} onSignedOut={props.onSignedOut} />}
+            />
+            <Route path="*" element={<Navigate to="/drafts" replace />} />
+          </Routes>
+        </NoticeProvider>
       </main>
     </div>
   );
