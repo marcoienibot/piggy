@@ -1,7 +1,7 @@
 import { useLayoutEffect } from "react";
 import type { NamedChannel } from "../channels/useChannels";
 import type { Rules } from "../rules/useRules";
-import { db, getRow, type Post, type Variant, view } from "../sync/db";
+import { db, getRow, type Post, type Settings, type Variant, view } from "../sync/db";
 import { inOrder } from "../sync/mutations";
 import { isEqual, type MediaById, outgoing } from "./content";
 import { initialSettings } from "./settings/fields";
@@ -50,28 +50,35 @@ export function useSeen(seen: Seen, page: Page) {
   };
 }
 
+/** The channels that the post had when the page opened. */
 const OPENED = "opened";
 
 function note(seen: Seen, page: Page) {
   const isNews = seen.has(OPENED) || Boolean(page.post.origin);
+  const opened = (seen.get(OPENED) ?? page.channels.map(({ id }) => id)) as string[];
+  seen.set(OPENED, opened);
   for (const channel of page.channels) {
+    // The user did not add this one here, so an agent can have chosen even the usual settings.
+    const start = opened.includes(channel.id) ? {} : initialSettings(page.rules, channel);
     for (const [key, value, isShown] of piecesOf(channel, page)) {
-      if (isShown || !(seen.has(key) || (isNews && isBroughtAlong(key, channel, page)))) {
+      if (
+        isShown ||
+        !(seen.has(key) || (isNews && isBroughtAlong(key, channel, page.post, start)))
+      ) {
         seen.set(key, value);
       }
     }
   }
-  seen.set(OPENED, true);
 }
 
-/** Whether it is more than what a channel has that the user adds here. */
-function isBroughtAlong(key: string, channel: NamedChannel, { post, rules }: Page) {
+/** Whether it is more than what a channel starts with. */
+function isBroughtAlong(key: string, channel: NamedChannel, post: Post, start: Settings) {
   const { segments, settings, reminder } = post.variants[channel.id] ?? NO_VARIANT;
   switch (key) {
     case textOf(channel):
       return segments !== null;
     case settingsOf(channel):
-      return reminder !== null || !isEqual(settings, initialSettings(rules, channel));
+      return reminder !== null || !isEqual(settings, start);
     default:
       return false;
   }

@@ -63,7 +63,7 @@ pub struct Create {
 pub struct Update {
     /// The id of the draft.
     draft: Id,
-    /// The `version` that you read. What the user changed since then is kept.
+    /// The `version` that you read, or that your last change gave you. Each one works for one change. What the user changed since then is kept.
     version: Id,
     /// The whole thread in its new order. A post that is not in the list is removed. One that the user removed since then stays away.
     #[serde(default)]
@@ -422,7 +422,7 @@ pub fn update(conn: &Connection, address: &str, agent: &str, update: Update) -> 
     let base = Seen::read(conn, update.version)?.filter(|seen| seen.id == update.draft);
     let Some(base) = base else {
         return Ok(Err(
-            "Piggy does not know this version of the draft. Read the draft again, then change that version."
+            "Piggy does not know this version of the draft, or an agent changed it already. Read the draft again, then change that version."
                 .into(),
         ));
     };
@@ -431,7 +431,18 @@ pub fn update(conn: &Connection, address: &str, agent: &str, update: Update) -> 
         channels: update.channels.unwrap_or_default(),
         remove_channels: update.remove_channels.unwrap_or_default(),
     };
-    merge(conn, address, agent, base, edit)
+    let draft = merge(conn, address, agent, base, edit)?;
+    // An agent that did not get the answer tries again. That would add the same posts twice.
+    if draft
+        .as_ref()
+        .is_ok_and(|draft| draft.version != Some(update.version))
+    {
+        conn.execute(
+            "DELETE FROM seen_draft WHERE version = ?1",
+            [update.version],
+        )?;
+    }
+    Ok(draft)
 }
 
 /// The draft, unless agents have to leave it alone.
@@ -504,6 +515,11 @@ fn merge(conn: &Connection, address: &str, agent: &str, base: Seen, edit: Edit) 
         if channels.iter().any(|(known, ..)| *known == id) {
             return Ok(Err(format!("The channel {id} is there twice.")));
         }
+        if edit.remove_channels.contains(&id) {
+            return Ok(Err(format!(
+                "The channel {id} is in `channels` and in `remove_channels`."
+            )));
+        }
         let mut settings = settings.unwrap_or_default();
         let seen = base.post.variants.get(&id);
         // What the agent only repeats is no change.
@@ -511,7 +527,8 @@ fn merge(conn: &Connection, address: &str, agent: &str, base: Seen, edit: Edit) 
             let seen = seen.and_then(|seen| seen.settings.get(name));
             seen.unwrap_or(&Value::Null) != value
         });
-        if let Err(problem) = settings::check(&stored.channel, &settings) {
+        let seen = seen.map(|seen| &seen.settings);
+        if let Err(problem) = settings::check(&stored.channel, seen, &settings) {
             return Ok(Err(problem));
         }
         let seen = base.own_segments(id).map_or(&[][..], Vec::as_slice);
@@ -560,12 +577,27 @@ fn merge(conn: &Connection, address: &str, agent: &str, base: Seen, edit: Edit) 
     // What the user did with a channel since then counts more.
     let had = |channel: &Id| base.post.channels.contains(channel);
     let add: Vec<Id> = channels.iter().map(|(id, ..)| *id).collect();
+    let mut remove = edit.remove_channels;
+    remove.retain(|channel| {
+        if !had(channel) || !before.channels.contains(channel) {
+            return false;
+        }
+        let none = Variant::default();
+        let [seen, now] =
+            [&base.post, &before].map(|post| post.variants.get(channel).unwrap_or(&none));
+        if seen != now {
+            notes.push(format!(
+                "The user changed something for the channel {channel} in the meantime, so it stays."
+            ));
+        }
+        seen == now
+    });
     notes.extend(post::save_channels(
         conn,
         SaveChannels {
             post: id,
             add: add.into_iter().filter(|channel| !had(channel)).collect(),
-            remove: edit.remove_channels.into_iter().filter(had).collect(),
+            remove,
         },
     )?);
     for (channel, own, settings, reminder) in channels {

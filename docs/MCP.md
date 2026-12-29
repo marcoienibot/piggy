@@ -1,8 +1,9 @@
 # Let AI agents write drafts
 
 Piggy is also an [MCP](https://modelcontextprotocol.io) server. An agent can read your posts and write drafts, and you
-edit and publish them. **An agent cannot publish, schedule, retry, take back or delete anything**, and it cannot connect
-an account. There is no tool for that.
+edit and publish them. **An agent cannot publish, schedule, retry, take back or delete a post**, and it cannot connect
+an account. There is no tool for that. But it can rewrite and shorten a draft, and Piggy keeps no copy of what was there
+before.
 
 ## Connect an agent
 
@@ -57,7 +58,8 @@ things to know:
 - For the order of the posts and the channels there are no copies. The last change counts.
 
 An agent does not see what you wrote for a channel that you took out again. And **it can only choose settings that the
-form of the web app shows you**. Piggy refuses the others, because you would publish something that you did not see.
+form of the web app shows you**. Piggy refuses the others, because you would publish something that you did not see. The
+same goes for a name with an id that you never chose together, such as the name of one community with the id of another.
 
 **A post that is scheduled, published, on its way, or perhaps on its way is read-only** for agents. If publishing certainly
 failed, or if you took the post back, it is a draft again.
@@ -92,6 +94,7 @@ The server keeps no sessions and no connections, so agents that go away leave no
 at once with JSON, and understands MCP 2026-07-28 as well as clients from before that start with `initialize`.
 
 What an agent read is the base of the merge, so Piggy keeps it for a week, at most 200 versions. After that, the agent has to
-read the draft again.
+read the draft again. Each version works for one change, and the answer has the next one. So an agent that did not get an
+answer cannot make the same change twice.
 
 Requests from web pages of another origin are refused, and the cookie of the web app does not open `/mcp`.

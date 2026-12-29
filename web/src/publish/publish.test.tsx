@@ -276,6 +276,18 @@ test.each<[string, Partial<Variant>]>([
   expect(await published()).toEqual([]);
 });
 
+test("the user looks at the settings that an agent chose, also if they are the usual ones", async () => {
+  const facebook = await receive("channel", channelLike({ platform: "facebook" }));
+  const variants = { [facebook]: { segments: null, settings: { type: "post" }, reminder: null } };
+  const post = { ...NO_POST, segments: [segment("Hello")], channels: [facebook], variants };
+  show(`/drafts/${await receive("post", { ...post, origin: "Writer" })}`);
+  await userEvent.click(await button("Publish now on Facebook"));
+  await screen.findByText(/^You have not looked at this version yet/);
+  expect(await published()).toEqual([]);
+  await userEvent.click(await button("Publish now on Facebook"));
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+});
+
 test("what a channel starts with does not have to be looked at", async () => {
   await open("Hello", X);
   await act(() => receive("channel", channelLike({ platform: "facebook" })));

@@ -8,8 +8,12 @@ use serde_json::{Map, Value};
 
 use crate::channel::Channel;
 
-/// Returns what the agent should know, if something is wrong.
-pub fn check(channel: &Channel, settings: &Map<String, Value>) -> Result<(), String> {
+/// Returns what the agent should know, if something is wrong. `seen` is what the draft had.
+pub fn check(
+    channel: &Channel,
+    seen: Option<&Map<String, Value>>,
+    settings: &Map<String, Value>,
+) -> Result<(), String> {
     let known = find(channel.service, &channel.platform).map_or(&[][..], |rules| rules.settings);
     for (name, value) in settings {
         // It goes away, or it is what the user chose the last time.
@@ -24,6 +28,8 @@ pub fn check(channel: &Channel, settings: &Map<String, Value>) -> Result<(), Str
             Some(property) => check_property(name, value, property)?,
             None => check_known(known, name, value)?,
         }
+        let chosen = [Some(&channel.defaults), seen].into_iter().flatten();
+        check_names(name, value, &chosen.collect::<Vec<_>>())?;
     }
     Ok(())
 }
@@ -42,7 +48,12 @@ pub fn rules_for(channel: &Channel) -> Option<Value> {
 pub fn schema_for(channel: &Channel) -> Option<Value> {
     let mut schema = channel.schema.clone()?;
     if let Some(properties) = schema["properties"].as_object_mut() {
-        properties.retain(|name, _| name != TYPE && is_offered(name));
+        let known =
+            find(channel.service, &channel.platform).map_or(&[][..], |rules| rules.settings);
+        properties.retain(|name, property| {
+            let is_known = known.iter().any(|setting| starts_with(setting.path, name));
+            name != TYPE && is_offered(name) && (is_known || fits(property, &Value::Null).is_some())
+        });
     }
     Some(schema)
 }
@@ -89,10 +100,74 @@ fn check_known(known: &[Setting], path: &str, value: &Value) -> Result<(), Strin
     }
 }
 
-/// Checks what only Postiz knows, and what the form shows by its type.
+/// What the form shows of something that the user picked, and what the service goes by.
+const NAMES: [(&str, &str); 3] = [("label", "value"), ("name", "id"), ("subreddit", "id")];
+
+/// Refuses a name for something else. The user would not notice it. `chosen` has settings with names that
+/// are right.
+fn check_names(path: &str, value: &Value, chosen: &[&Map<String, Value>]) -> Result<(), String> {
+    match value {
+        Value::Array(items) => items
+            .iter()
+            .try_for_each(|item| check_names(&format!("{path}[]"), item, chosen)),
+        Value::Object(fields) => {
+            for (name, id) in NAMES {
+                let pair = fields.get(name).zip(fields.get(id));
+                let is_new = pair.is_some_and(|(shown, used)| {
+                    shown != used
+                        && !chosen
+                            .iter()
+                            .any(|settings| has_name(settings, (name, shown), (id, used)))
+                });
+                if is_new {
+                    return Err(format!(
+                        "Piggy shows the user the `{name}` of `{path}`, and not that it stands for this `{id}`. Take both from `last_settings` or from the draft, or let the user choose it in Piggy.{}",
+                        if name == "label" {
+                            " For a new one, use the same text for both."
+                        } else {
+                            ""
+                        }
+                    ));
+                }
+            }
+            fields
+                .iter()
+                .try_for_each(|(name, value)| check_names(&format!("{path}.{name}"), value, chosen))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Whether both are somewhere in there together.
+fn has_name(fields: &Map<String, Value>, name: (&str, &Value), id: (&str, &Value)) -> bool {
+    let has = |(field, value): (&str, &Value)| fields.get(field) == Some(value);
+    let mut inside = fields.values().flat_map(|value| match value {
+        Value::Array(items) => items.iter().collect(),
+        value => vec![value],
+    });
+    (has(name) && has(id))
+        || inside.any(|value| {
+            value
+                .as_object()
+                .is_some_and(|fields| has_name(fields, name, id))
+        })
+}
+
+/// Checks what only Postiz knows.
 fn check_property(name: &str, value: &Value, property: &Value) -> Result<(), String> {
+    match fits(property, value) {
+        Some(true) => Ok(()),
+        Some(false) => Err(format!(
+            "The setting `{name}` does not fit `settings_schema`. Call get_channel_rules."
+        )),
+        None => Err(unknown(name)),
+    }
+}
+
+/// `None` if the form does not show settings of this type.
+fn fits(property: &Value, value: &Value) -> Option<bool> {
     let kind = property["type"].as_str().unwrap_or_default();
-    let is_right = match (property["enum"].as_array(), kind) {
+    Some(match (property["enum"].as_array(), kind) {
         (Some(values), _) => values.contains(value),
         (None, "boolean") => value.is_boolean(),
         (None, "number" | "integer") => value.is_number(),
@@ -100,15 +175,8 @@ fn check_property(name: &str, value: &Value, property: &Value) -> Result<(), Str
         (None, "array") if property["items"]["type"] == "string" => value
             .as_array()
             .is_some_and(|items| items.iter().all(Value::is_string)),
-        _ => return Err(unknown(name)),
-    };
-    if is_right {
-        Ok(())
-    } else {
-        Err(format!(
-            "The setting `{name}` does not fit `settings_schema`. Call get_channel_rules."
-        ))
-    }
+        _ => return None,
+    })
 }
 
 /// Whether the path is about the setting with this name.
@@ -139,7 +207,7 @@ mod tests {
     }
 
     fn try_out(channel: &Channel, settings: &Value) -> Result<(), String> {
-        check(channel, settings.as_object().unwrap())
+        check(channel, None, settings.as_object().unwrap())
     }
 
     #[test]
@@ -165,14 +233,13 @@ mod tests {
             (
                 Postiz,
                 "youtube",
-                json!({ "tags": [{ "value": "1", "label": "Bread" }] }),
+                json!({ "tags": [{ "value": "Bread", "label": "Bread" }] }),
             ),
             (
                 Postiz,
                 "reddit",
                 json!({ "subreddit": [{ "value": {
                 "subreddit": "/r/bread", "title": "A loaf", "type": "self", "is_flair_required": true,
-                "flair": { "id": "1", "name": "Rye" },
             } }] }),
             ),
         ] {
@@ -299,10 +366,7 @@ mod tests {
         }
         let schema = schema_for(&channel).unwrap();
         let names = schema["properties"].as_object().unwrap().keys();
-        assert_eq!(
-            names.collect::<Vec<_>>(),
-            ["loud", "mood", "picture", "words"]
-        );
+        assert_eq!(names.collect::<Vec<_>>(), ["loud", "mood", "words"]);
 
         // What the user chose the last time, and what goes away.
         channel.defaults = good.as_object().unwrap().clone();
@@ -311,6 +375,65 @@ mod tests {
             try_out(&channel, &json!({ "other": [1], "picture": null })),
             Ok(())
         );
+    }
+
+    #[test]
+    fn a_name_belongs_to_what_the_user_chose_with_it() {
+        for (platform, right, wrong, field) in [
+            (
+                "youtube",
+                json!({ "tags": [{ "value": "1", "label": "Bread" }] }),
+                json!({ "tags": [{ "value": "2", "label": "Bread" }] }),
+                "tags[]",
+            ),
+            (
+                "lemmy",
+                json!({ "subreddit": [{ "value": { "subreddit": "Bread", "id": "1" } }] }),
+                json!({ "subreddit": [{ "value": { "subreddit": "Bread", "id": "2" } }] }),
+                "subreddit[].value",
+            ),
+            (
+                "reddit",
+                json!({ "subreddit": [{ "value": { "flair": { "id": "1", "name": "Rye" } } }] }),
+                json!({ "subreddit": [{ "value": { "flair": { "id": "2", "name": "Rye" } } }] }),
+                "subreddit[].value.flair",
+            ),
+        ] {
+            let mut channel = channel(Service::Postiz, platform);
+            let error = try_out(&channel, &right).unwrap_err();
+            assert!(error.contains(&format!("`{field}`")), "{error}");
+
+            // Next to something else that the agent wants.
+            let more = |settings: &Value| {
+                let mut settings = settings.clone();
+                let (_, items) = settings.as_object_mut().unwrap().iter_mut().next().unwrap();
+                let items = items.as_array_mut().unwrap();
+                items.push(items[0].clone());
+                settings
+            };
+            let seen = right.as_object();
+            let try_seen =
+                |settings: &Value| check(&channel, seen, more(settings).as_object().unwrap());
+            assert_eq!(try_seen(&right), Ok(()));
+            assert!(try_seen(&wrong).is_err());
+            channel.defaults = seen.unwrap().clone();
+            assert_eq!(try_out(&channel, &more(&right)), Ok(()));
+            assert!(try_out(&channel, &more(&wrong)).is_err());
+        }
+    }
+
+    #[test]
+    fn the_rules_have_only_what_an_agent_can_choose() {
+        let mut hidden = 0;
+        for rules in CATALOG {
+            let told = rules_for(&channel(rules.service, rules.platform.id)).unwrap();
+            let told = told["settings"].as_array().unwrap();
+            for setting in told {
+                assert!(is_offered(setting["path"].as_str().unwrap()), "{setting}");
+            }
+            hidden += rules.settings.len() - told.len();
+        }
+        assert!(hidden > 0);
     }
 
     #[test]

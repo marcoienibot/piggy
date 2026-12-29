@@ -792,7 +792,14 @@ mod tests {
             })
         );
 
+        // The settings cannot say that there is more.
         submission.segments.pop();
+        let more = json!([{ "text": "One" }, { "text": "Hidden" }]);
+        submission.settings.insert("thread".into(), more);
+        assert_eq!(
+            input(&submission)["metadata"],
+            json!({ "twitter": settings })
+        );
         submission.settings.clear();
         submission.channel.channel.platform = "googlebusiness".into();
         assert_eq!(input(&submission).get("metadata"), None);

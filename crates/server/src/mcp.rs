@@ -212,7 +212,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Says what a channel accepts: text limits, threads, images and videos, and every setting with what it has to look like and when it is `required`. A rule can depend on the post: `{\"is\": [\"type\", [\"story\"]]}` means that the setting `type` is `story`. A path that starts with a dot, like `.type`, starts at the object that holds the setting. The first case that applies counts. `settings[].path` is where the setting goes, so `a.b` is `{\"a\": {\"b\": …}}`, and `[]` stands for each item of a list. `last_settings` are from the user's last post there. Use its choices again, such as a board or who can see the post, unless the user wants something else. But write texts, links and dates for this post.",
+        description = "Says what a channel accepts: text limits, threads, images and videos, and every setting with what it has to look like and when it is `required`. A rule can depend on the post: `{\"is\": [\"type\", [\"story\"]]}` means that the setting `type` is `story`. A path that starts with a dot, like `.type`, starts at the object that holds the setting. The first case that applies counts. `settings[].path` is where the setting goes, so `a.b` is `{\"a\": {\"b\": …}}`, and `[]` stands for each item of a list. `last_settings` are from the user's last post there. Use its choices again, such as a board or who can see the post, unless the user wants something else. You cannot look up ids, so take a name and its id from there together. But write texts, links and dates for this post.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_channel_rules(
@@ -287,7 +287,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Changes a draft. Read it first, and send the `version` that you read. What the user changed in the meantime is merged. If you both changed the same words, theirs stay, and yours is in `other_versions`. This cannot publish, schedule or delete a draft, and it fails for a post that is scheduled, published or may be on its way: tell the user to open it in Piggy.",
+        description = "Changes a draft. Read it first, and send the `version` that you read. For the next change, take the `version` of the answer. What the user changed in the meantime is merged. If you both changed the same words, theirs stay, and yours is in `other_versions`. This cannot publish, schedule or delete a draft, and it fails for a post that is scheduled, published or may be on its way: tell the user to open it in Piggy.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,

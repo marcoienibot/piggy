@@ -544,6 +544,10 @@ async fn an_agent_changes_what_it_wrote() {
             "twice",
         ),
         (
+            json!({ "channels": [{ "id": linkedin }], "remove_channels": [linkedin] }),
+            "in `remove_channels`",
+        ),
+        (
             json!({ "posts": [{ "text": "Hi" }], "channels": [{ "id": linkedin, "settings": { "thread": [] } }] }),
             "a setting `thread`",
         ),
@@ -1102,6 +1106,55 @@ async fn an_agent_does_not_replace_what_it_cannot_see() {
 }
 
 #[tokio::test]
+async fn a_channel_that_the_user_works_on_stays() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    let agent = browser.agent("Writer").await;
+    let [x, linkedin, mastodon] = [
+        browser.channel("twitter").await,
+        browser.channel("linkedin").await,
+        browser.channel("mastodon").await,
+    ];
+    let draft =
+        json!({ "posts": [{ "text": "Hi" }], "channels": [{ "id": x }, { "id": linkedin }] });
+    let draft = agent.call("create_draft", draft).await.unwrap();
+    let post = &draft["id"];
+    let comment = json!({
+        "type": "save_settings", "post": post, "channel": linkedin, "settings": { "firstComment": "Mine" },
+    });
+    let add = json!({ "type": "save_channels", "post": post, "add": [mastodon], "remove": [] });
+    browser.push_all(&[with_id(comment), with_id(add)]).await;
+
+    let change = json!({ "remove_channels": [x, linkedin, mastodon] });
+    let draft = agent.update(&draft, change).await.unwrap();
+    let channels = draft["channels"].as_array().unwrap().iter();
+    let channels: Vec<&Value> = channels.map(|channel| &channel["id"]).collect();
+    assert_eq!(channels, [&linkedin, &mastodon]);
+    assert_eq!(draft["notes"].as_array().unwrap().len(), 1, "{draft}");
+
+    // Now the agent knows what is there. But the user decides who publishes it.
+    let remind =
+        json!({ "type": "save_settings", "post": post, "channel": mastodon, "reminder": true });
+    browser.push(with_id(remind)).await;
+    let change = json!({
+        "remove_channels": [linkedin], "channels": [{ "id": mastodon, "reminder": false }],
+    });
+    let draft = agent.update(&draft, change).await.unwrap();
+    assert_eq!(draft["channels"].as_array().unwrap().len(), 1);
+    assert!(draft["notes"][0].as_str().unwrap().contains("`reminder`"));
+    let variants = browser.post_of(&draft).await["variants"].take();
+    assert_eq!(variants[&mastodon]["reminder"], true);
+
+    // One that the user disconnected.
+    let gone = "UPDATE channel SET data = json_set(data, '$.state', 'gone') RETURNING 1";
+    server.sql(gone).await;
+    let change = json!({ "channels": [{ "id": x }] });
+    let error = agent.update(&draft, change).await.unwrap_err();
+    assert!(error.contains("no channel with the id"), "{error}");
+}
+
+#[tokio::test]
 async fn a_text_that_waits_for_the_user_stays() {
     let server = Server::new();
     let browser = Browser::first(&server).await;
@@ -1169,13 +1222,9 @@ async fn an_agent_describes_what_is_there() {
     let mut shorter = save(draft["id"].as_str().unwrap(), segments, &segments[1..]);
     shorter["alt_texts"] = alt_texts.clone();
     browser.push(shorter).await;
-    let stale = json!({ "posts": [post(one, with("An orange")), post(two, json!([]))] });
-    let after = agent.update(&draft, stale).await.unwrap();
-    let own_file = &after["channels"][0]["posts"][0]["files"][0];
-    assert_eq!(own_file["alt_text"], "An apple");
     // It does not come back in another post either.
-    let moved = json!({ "posts": [post(one, json!([])), post(two, with("An orange"))] });
-    let after = agent.update(&draft, moved).await.unwrap();
+    let stale = json!({ "posts": [post(one, with("An orange")), post(two, with("An orange"))] });
+    let after = agent.update(&draft, stale).await.unwrap();
     assert_eq!(after["posts"][0]["files"], json!([]));
     assert!(after["notes"].to_string().contains("removed the file"));
     let own_file = &after["channels"][0]["posts"][0]["files"][0];
@@ -1267,11 +1316,30 @@ async fn what_agents_saw_is_not_kept_forever() {
     let many = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300)
         INSERT INTO seen_draft SELECT 'old ' || i, '{}', unixepoch() - 60 FROM n RETURNING 1";
     server.sql(many).await;
-    agent.edit(&other, "Another").await.unwrap();
+    let read = json!({ "draft": draft["id"] });
+    agent.call("read_draft", read).await.unwrap();
     assert_eq!(server.sql(count).await, 200);
-    // The two that count are still there.
-    agent.edit(&other, "Another one").await.unwrap();
-    assert!(agent.edit(&draft, "Hello").await.is_err());
+    // The latest ones are still there.
+    agent.edit(&other, "Another").await.unwrap();
+    agent.edit(&draft, "Hello").await.unwrap();
+}
+
+#[tokio::test]
+async fn an_agent_that_tries_again_changes_nothing_twice() {
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let agent = browser.agent("Writer").await;
+    let draft = agent.create("One").await;
+    let same = agent.edit(&draft, "One").await.unwrap();
+    assert_eq!(same["version"], draft["version"]);
+
+    let more =
+        json!({ "posts": [{ "id": draft["posts"][0]["id"], "text": "One" }, { "text": "Two" }] });
+    let after = agent.update(&draft, more.clone()).await.unwrap();
+    let error = agent.update(&draft, more).await.unwrap_err();
+    assert!(error.contains("changed it already"), "{error}");
+    let read = json!({ "draft": draft["id"] });
+    assert_eq!(agent.call("read_draft", read).await.unwrap(), after);
 }
 
 #[tokio::test]
@@ -1281,18 +1349,28 @@ async fn there_are_limits_for_everything_that_grows() {
     let agent = browser.agent("Writer").await;
 
     // Texts that wait for the user.
-    let draft = agent.create("Fresh bread").await;
-    let (post, first) = (&draft["id"], draft["posts"][0]["id"].as_str().unwrap());
-    let change = save(
-        post.as_str().unwrap(),
-        &[segment(first, "Fresh bread")],
-        &[segment(first, "Fresh cake")],
-    );
+    let draft = json!({ "posts": vec![json!({ "text": "Fresh bread" }); 20] });
+    let draft = agent.call("create_draft", draft).await.unwrap();
+    let post = &draft["id"];
+    let all = |text: &str| {
+        let posts = draft["posts"].as_array().unwrap().iter();
+        let all = posts.map(|post| segment(post["id"].as_str().unwrap(), text));
+        all.collect::<Vec<_>>()
+    };
+    let id = post.as_str().unwrap();
+    let change = save(id, &all("Fresh bread"), &all("Fresh cake"));
     browser.push(change).await;
-    for index in 0..20 {
-        let text = format!("Fresh {index}");
-        agent.edit(&draft, &text).await.unwrap();
+    let mut posts = json!(all("Fresh buns"));
+    for post in posts.as_array_mut().unwrap() {
+        post.as_object_mut().unwrap().remove("media_ids");
     }
+    let change = json!({ "posts": posts });
+    let draft = agent.update(&draft, change).await.unwrap();
+    assert_eq!(texts(&draft["other_versions"]), ["Fresh buns"; 20]);
+    // They are in no version, because agents cannot change them.
+    let copies =
+        "SELECT count(*) FROM seen_draft WHERE json_array_length(data, '$.post.copies') > 0";
+    assert_eq!(server.sql(copies).await, 0);
     let refusals = [
         agent.edit(&draft, "Fresh rolls").await.unwrap_err(),
         agent.offer(json!({ "draft": post })).await.unwrap_err(),
