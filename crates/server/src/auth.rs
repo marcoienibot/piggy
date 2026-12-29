@@ -1,7 +1,7 @@
 use std::{
     fmt::Write,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use anyhow::anyhow;
@@ -21,7 +21,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 
-use crate::http::{ApiError, App};
+use crate::{
+    http::{ApiError, App},
+    time::unix_now,
+};
 
 const COOKIE: &str = "piggy_session";
 const DAY: i64 = 24 * 60 * 60;
@@ -370,13 +373,6 @@ fn random_bytes<const N: usize>() -> anyhow::Result<[u8; N]> {
 
 fn hash_token(token: &str) -> [u8; 32] {
     Sha256::digest(token).into()
-}
-
-pub fn unix_now() -> i64 {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("the clock is set after 1970");
-    elapsed.as_secs() as i64
 }
 
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

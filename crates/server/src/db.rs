@@ -10,7 +10,13 @@ use rusqlite::{
     Connection, ToSql,
     types::{Assign, FromSql, FromSqlError, FromSqlResult, ValueRef},
 };
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{
+    Serialize,
+    de::{
+        DeserializeOwned, IntoDeserializer,
+        value::{self, StrDeserializer},
+    },
+};
 use tokio::sync::Mutex;
 
 /// Applied in order. `PRAGMA user_version` counts how many of them a database already has, so never
@@ -18,6 +24,7 @@ use tokio::sync::Mutex;
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_auth.sql"),
     include_str!("../migrations/002_sync.sql"),
+    include_str!("../migrations/003_publishing.sql"),
 ];
 
 /// Opens the database in `data_dir`, and creates both if needed. Only the current user can read them.
@@ -85,6 +92,24 @@ impl<T: DeserializeOwned> FromSql for Json<T> {
         serde_json::from_str(value.as_str()?)
             .map(Self)
             .map_err(FromSqlError::other)
+    }
+}
+
+/// A column that holds the name of an enum variant, as it is in JSON.
+pub struct Name<T>(pub T);
+
+impl<T: Serialize> ToSql for Name<T> {
+    fn to_sql(&self, to: Assign) -> rusqlite::Result<()> {
+        let name = serde_json::to_value(&self.0)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
+        name.as_str().to_sql(to)
+    }
+}
+
+impl<T: DeserializeOwned> FromSql for Name<T> {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        let name: StrDeserializer<value::Error> = value.as_str()?.into_deserializer();
+        T::deserialize(name).map(Self).map_err(FromSqlError::other)
     }
 }
 

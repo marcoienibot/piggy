@@ -1,15 +1,21 @@
 mod auth;
+mod channel;
 mod cleanup;
 mod config;
+mod connection;
 mod db;
+mod delivery;
 mod http;
 mod id;
 mod media;
 mod merge;
 mod post;
+mod publisher;
+mod services;
 mod sync;
 #[cfg(test)]
 mod tests;
+mod time;
 mod web;
 
 use std::{io, sync::Arc, time::Duration};
@@ -52,10 +58,11 @@ async fn main() -> anyhow::Result<()> {
     let address = listener.local_addr()?;
 
     let data_dir = config.data_dir()?;
+    let services = config.services();
     let public_url = config
         .public_url
         .unwrap_or_else(|| PublicUrl::localhost(address.port()));
-    let app = App::new(&data_dir, public_url)?;
+    let app = App::new(&data_dir, public_url, services)?;
     let needs_setup = !app.db.call(|conn| auth::has_owner(conn)).await?;
 
     info!("listening on {address}, open {}", app.public_url.origin());
@@ -73,7 +80,7 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Serves until `stop` resolves, then waits at most `grace` for open requests.
+/// Serves until `stop` resolves, then waits at most `grace` for open requests, also the ones to the services.
 async fn serve(
     listener: TcpListener,
     app: Arc<App>,
@@ -82,18 +89,24 @@ async fn serve(
 ) -> io::Result<()> {
     let (stopping, stopped) = oneshot::channel();
     let router = http::router(app.clone());
+    let publisher = tokio::spawn(publisher::run(app.clone()));
     let server = axum::serve(listener, router).with_graceful_shutdown(async move {
         stop.await;
         // Event streams never finish by themselves.
         app.latest_seq.send_replace(None);
+        app.publisher.stop();
         let _ = stopping.send(());
     });
+    let server = async {
+        server.await?;
+        publisher.await.map_err(io::Error::other)
+    };
     let deadline = async {
         let _ = stopped.await;
         tokio::time::sleep(grace).await;
     };
     tokio::select! {
-        result = server.into_future() => result,
+        result = server => result,
         () = deadline => {
             warn!("some requests did not finish in time");
             Ok(())

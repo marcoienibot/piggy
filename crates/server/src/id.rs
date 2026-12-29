@@ -7,14 +7,21 @@ use rusqlite::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// The id of a synced row or a mutation: a UUIDv7, made by whoever creates it. Stored as text, so that
-/// it can be compared with ids inside JSON.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// The id of a synced row or a mutation: a UUIDv7, made by whoever creates it. The id of a channel is a
+/// hash instead. Stored as text, so that it can be compared with ids inside JSON.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Id(Uuid);
 
 impl Id {
     pub fn new() -> Self {
         Self(Uuid::now_v7())
+    }
+
+    /// The same id for the same hash.
+    pub fn from_hash(hash: &[u8; 32]) -> Self {
+        let mut bytes = [0; 16];
+        bytes.copy_from_slice(&hash[..16]);
+        Self(uuid::Builder::from_custom_bytes(bytes).into_uuid())
     }
 
     pub fn parse(text: &str) -> Option<Self> {

@@ -1,0 +1,256 @@
+//! The accounts at Buffer and Postiz. Their keys stay on the server.
+
+use std::sync::Arc;
+
+use axum::{
+    Json,
+    extract::{
+        Path, State,
+        rejection::{JsonRejection, PathRejection},
+    },
+    http::StatusCode,
+};
+use piggy_rules::Service;
+use rusqlite::{Connection as Database, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use url::Url;
+
+use crate::{
+    channel,
+    db::Name,
+    http::{ApiError, App},
+    id::Id,
+    services::{Account, ApiKey, Cause, Failure, Login, postiz},
+    time::unix_now,
+};
+
+/// What browsers get to see.
+#[derive(Serialize)]
+pub struct Connection {
+    account: Option<String>,
+    url: Option<String>,
+    checked_at: i64,
+    /// Why the last check failed.
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Connections {
+    buffer: Option<Connection>,
+    postiz: Option<Connection>,
+}
+
+#[derive(Deserialize)]
+pub struct Connect {
+    api_key: ApiKey,
+    /// Of Postiz.
+    #[serde(default)]
+    url: String,
+}
+
+#[derive(Deserialize)]
+pub struct Lookup {
+    tool: String,
+    data: Map<String, Value>,
+}
+
+#[derive(Serialize)]
+pub struct Found {
+    output: Value,
+}
+
+pub fn login(conn: &Database, service: Service) -> rusqlite::Result<Option<Login>> {
+    let sql = "SELECT api_key, url FROM connection WHERE service = ?1";
+    let login = conn.query_row(sql, [Name(service)], |row| {
+        let key = row.get(0)?;
+        let url: Option<String> = row.get(1)?;
+        let url = url.and_then(|url| Url::parse(&url).ok());
+        Ok(match (service, url) {
+            (Service::Buffer, _) => Some(Login::Buffer { key }),
+            (Service::Postiz, url) => url.map(|url| Login::Postiz { key, url }),
+        })
+    });
+    Ok(login.optional()?.flatten())
+}
+
+/// When the channels were loaded. `None` if the last try failed.
+pub fn checked_at(conn: &Database, service: Service) -> rusqlite::Result<Option<i64>> {
+    let sql = "SELECT checked_at FROM connection WHERE service = ?1 AND error IS NULL";
+    conn.query_row(sql, [Name(service)], |row| row.get(0))
+        .optional()
+}
+
+/// Notes that the key does not work any more.
+pub fn set_error(conn: &Database, service: Service, error: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE connection SET error = ?2 WHERE service = ?1",
+        (Name(service), error),
+    )?;
+    Ok(())
+}
+
+async fn read(app: &App, service: Service) -> anyhow::Result<Option<Connection>> {
+    let sql = "SELECT account, url, checked_at, error FROM connection WHERE service = ?1";
+    let read = move |conn: &mut Database| {
+        let connection = conn.query_row(sql, [Name(service)], |row| {
+            Ok(Connection {
+                account: row.get(0)?,
+                url: row.get(1)?,
+                checked_at: row.get(2)?,
+                error: row.get(3)?,
+            })
+        });
+        connection.optional()
+    };
+    app.db.call(read).await
+}
+
+/// `GET /api/connections`
+pub async fn list(State(app): State<Arc<App>>) -> Result<Json<Connections>, ApiError> {
+    Ok(Json(Connections {
+        buffer: read(&app, Service::Buffer).await?,
+        postiz: read(&app, Service::Postiz).await?,
+    }))
+}
+
+/// `PUT /api/connections/{service}`: stores the login if it works, and keeps the old one if not.
+pub async fn connect(
+    State(app): State<Arc<App>>,
+    service: Result<Path<Service>, PathRejection>,
+    body: Result<Json<Connect>, JsonRejection>,
+) -> Result<Json<Connection>, ApiError> {
+    let Path(service) = service?;
+    let Json(Connect { api_key, url }) = body?;
+    let key = api_key.trimmed().ok_or_else(no_key)?;
+    // The limit of the old account says nothing about the new one.
+    app.services.forget(service);
+    let login = match service {
+        Service::Buffer => Login::Buffer { key },
+        Service::Postiz => {
+            let url = postiz::find(&app.services, &key, &url).await;
+            let url = url.map_err(|failure| does_not_work(service, failure))?;
+            Login::Postiz { key, url }
+        }
+    };
+    let account = app.services.client(login.clone()).account().await;
+    let account = account.map_err(|failure| does_not_work(service, failure))?;
+    let Account { name, channels } = account;
+    app.write(move |conn| {
+        let (key, url) = match login {
+            Login::Buffer { key } => (key, None),
+            Login::Postiz { key, url } => (key, Some(url.to_string())),
+        };
+        conn.execute(
+            "INSERT OR REPLACE INTO connection (service, api_key, url, account, checked_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            (Name(service), key, url, name, unix_now()),
+        )?;
+        channel::replace(conn, service, channels)
+    })
+    .await?;
+    app.publisher.wake();
+    answer(&app, service).await
+}
+
+fn no_key() -> ApiError {
+    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "Enter the API key.")
+}
+
+fn does_not_work(service: Service, failure: Failure) -> ApiError {
+    let message = match failure.cause {
+        Cause::Unauthorized => format!("{service:?} does not accept this API key."),
+        _ => failure.message,
+    };
+    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
+}
+
+async fn answer(app: &App, service: Service) -> Result<Json<Connection>, ApiError> {
+    let connection = read(app, service).await?;
+    connection.map(Json).ok_or_else(|| not_connected(service))
+}
+
+fn not_connected(service: Service) -> ApiError {
+    ApiError::new(
+        StatusCode::NOT_FOUND,
+        format!("{service:?} is not connected."),
+    )
+}
+
+/// `POST /api/connections/{service}/refresh`: loads the channels again.
+pub async fn refresh(
+    State(app): State<Arc<App>>,
+    service: Result<Path<Service>, PathRejection>,
+) -> Result<Json<Connection>, ApiError> {
+    let Path(service) = service?;
+    let login = app.db.call(move |conn| login(conn, service)).await?;
+    let login = login.ok_or_else(|| not_connected(service))?;
+    let account = app.services.client(login.clone()).account().await;
+    app.write(move |conn| {
+        // The user can connect another account in the meantime.
+        if self::login(conn, service)? != Some(login) {
+            return Ok(());
+        }
+        let (name, error) = match account {
+            Ok(Account { name, channels }) => {
+                channel::replace(conn, service, channels)?;
+                (name, None)
+            }
+            Err(failure) => (None, Some(failure.message)),
+        };
+        conn.execute(
+            "UPDATE connection SET account = coalesce(?2, account), checked_at = ?3, error = ?4
+             WHERE service = ?1",
+            (Name(service), name, unix_now(), error),
+        )?;
+        Ok(())
+    })
+    .await?;
+    answer(&app, service).await
+}
+
+/// `DELETE /api/connections/{service}`: forgets the key. What the service has already still goes out.
+pub async fn disconnect(
+    State(app): State<Arc<App>>,
+    service: Result<Path<Service>, PathRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Path(service) = service?;
+    app.write(move |conn| {
+        conn.execute("DELETE FROM connection WHERE service = ?1", [Name(service)])?;
+        channel::replace(conn, service, Vec::new())
+    })
+    .await?;
+    app.services.forget(service);
+    app.publisher.wake();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /api/channels/{id}/lookup`: lets Postiz look something up for the settings of a post.
+pub async fn look_up(
+    State(app): State<Arc<App>>,
+    id: Result<Path<Id>, PathRejection>,
+    body: Result<Json<Lookup>, JsonRejection>,
+) -> Result<Json<Found>, ApiError> {
+    let Path(id) = id?;
+    let Json(Lookup { tool, data }) = body?;
+    let (channel, login) = app
+        .db
+        .call(move |conn| Ok((channel::read(conn, id)?, login(conn, Service::Postiz)?)))
+        .await?;
+    let channel = channel.filter(|stored| stored.channel.tools.iter().any(|t| t.name == tool));
+    let (Some(channel), Some(Login::Postiz { key, url })) = (channel, login) else {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "This channel cannot look that up.",
+        ));
+    };
+    let postiz = postiz::Postiz {
+        services: &app.services,
+        key,
+        url,
+    };
+    let output = postiz.look_up(&channel.remote_id, &tool, &data).await;
+    let output =
+        output.map_err(|failure| ApiError::new(StatusCode::BAD_GATEWAY, failure.message))?;
+    Ok(Json(Found { output }))
+}

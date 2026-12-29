@@ -47,7 +47,7 @@ impl<'a> Browser<'a> {
     }
 
     /// The whole answer to a push.
-    async fn push_all(&self, mutations: &[Value]) -> Value {
+    pub async fn push_all(&self, mutations: &[Value]) -> Value {
         let body = json!({ "mutations": mutations }).to_string();
         let mut response = self.send(Method::POST, "/api/sync/push", body).await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -85,7 +85,7 @@ pub fn id() -> String {
     Id::new().to_string()
 }
 
-fn with_id(mut change: Value) -> Value {
+pub fn with_id(mut change: Value) -> Value {
     change["id"] = id().into();
     change
 }
@@ -133,6 +133,8 @@ async fn a_post_reaches_the_other_browser() {
     let data = json!({
         "segments": [{ "id": first, "text": "Hi", "media_ids": [] }],
         "copies": [],
+        "channels": [],
+        "variants": {},
         "deleted_at": null,
     });
     assert_eq!(
@@ -638,7 +640,7 @@ async fn a_request_that_was_given_up_still_wakes_the_browsers() {
     let mut latest_seq = server.app.latest_seq.subscribe();
     let (post, first) = (id(), id());
     let mutation = serde_json::from_value(save(&post, &[], &[segment(&first, "Hi")])).unwrap();
-    let mut push = Box::pin(apply(&server.app, vec![mutation]));
+    let mut push = Box::pin(apply(&server.app, vec![mutation], None));
     // Starts it. Then the connection breaks.
     let _ = push.as_mut().now_or_never();
     drop(push);

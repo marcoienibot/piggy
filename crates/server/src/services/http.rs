@@ -1,0 +1,221 @@
+//! Requests to the services.
+
+use std::{
+    io::{self, SeekFrom},
+    time::Duration,
+};
+
+use piggy_rules::Service;
+use reqwest::{
+    Body, Client, Method, RequestBuilder, StatusCode,
+    header::{AUTHORIZATION, CONTENT_LENGTH, HeaderMap, HeaderValue, LOCATION, RETRY_AFTER},
+    redirect, retry,
+};
+use serde_json::Value;
+use tokio::{
+    io::{AsyncReadExt, AsyncSeekExt},
+    sync::OnceCell,
+};
+use tokio_util::io::ReaderStream;
+use url::Url;
+
+use super::{ApiKey, Cause, Failure, File};
+use crate::time::unix_now;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// In bytes. An answer is held in memory.
+const MAX_ANSWER: usize = 16 * 1024 * 1024;
+/// In seconds, if the service does not say when it takes requests again.
+const DEFAULT_WAIT: i64 = 15 * 60;
+/// In seconds. The limits of Buffer are for 30 days at most.
+const LONGEST_WAIT: i64 = 30 * 24 * 60 * 60;
+/// In bytes per second. An upload that is slower than this is given up.
+const SLOWEST_UPLOAD: u64 = 50 * 1024;
+/// In characters, for an error of a service.
+const MAX_REASON: usize = 500;
+
+#[derive(Default)]
+pub struct Http(OnceCell<Client>);
+
+/// An answer that is neither a redirect nor an error of the server.
+pub struct Answer {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub body: String,
+}
+
+impl Http {
+    /// A request with the key in its header, after `prefix`.
+    pub async fn request(
+        &self,
+        method: Method,
+        url: Url,
+        prefix: &str,
+        key: &ApiKey,
+    ) -> Result<RequestBuilder, Failure> {
+        let client = self.0.get_or_try_init(async || client()).await;
+        let client = client.map_err(|error| {
+            tracing::error!("cannot create the HTTP client: {error}");
+            Failure::refused(
+                "Piggy cannot connect to other servers. The server log has the details.",
+            )
+        })?;
+        let mut key = HeaderValue::try_from(format!("{prefix}{}", key.0))
+            .map_err(|_| Failure::refused("This is not an API key."))?;
+        key.set_sensitive(true);
+        Ok(client.request(method, url).header(AUTHORIZATION, key))
+    }
+}
+
+/// Built for the first request, so that a Piggy without a service does not need the memory.
+fn client() -> reqwest::Result<Client> {
+    Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        // A redirect could send the key to another server.
+        .redirect(redirect::Policy::none())
+        // A connection that the service has closed in the meantime would make it unclear whether a post
+        // arrived. The same goes for a second try that nobody asked for.
+        .pool_max_idle_per_host(0)
+        .retry(retry::never())
+        .http1_only()
+        .user_agent(concat!("Piggy/", env!("CARGO_PKG_VERSION")))
+        .build()
+}
+
+/// Sends a request and reads the answer.
+pub async fn send(
+    service: Service,
+    key: &ApiKey,
+    request: RequestBuilder,
+) -> Result<Answer, Failure> {
+    let lost = |error: reqwest::Error| lost(service, &error);
+    let mut response = request.send().await.map_err(lost)?;
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(lost)? {
+        if body.len() + chunk.len() > MAX_ANSWER {
+            return Err(Failure::unclear(format!(
+                "The answer of {service:?} is too long."
+            )));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    // Nothing that a service says about the key can end up in an error or a log.
+    let body = String::from_utf8_lossy(&body).replace(&key.0, "…");
+    let status = response.status();
+    let headers = response.headers().clone();
+    if status == StatusCode::UNAUTHORIZED {
+        return Err(Failure::unauthorized(service));
+    }
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        return Err(Failure::limited(service, unix_now() + wait(&headers)));
+    }
+    if status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT {
+        return Err(Failure::unclear(format!(
+            "{service:?} has a problem at the moment ({status})."
+        )));
+    }
+    if status.is_redirection() {
+        return Err(redirected(service, response.url(), &headers));
+    }
+    Ok(Answer {
+        status,
+        headers,
+        body,
+    })
+}
+
+fn redirected(service: Service, from: &Url, headers: &HeaderMap) -> Failure {
+    let to = headers.get(LOCATION).and_then(|to| to.to_str().ok());
+    let to = to.and_then(|to| Some(from.join(to).ok()?.origin()));
+    let Some(to) = to.filter(|to| *to != from.origin()) else {
+        return Failure::refused(format!("There is no {service:?} at this address."));
+    };
+    let to = to.ascii_serialization();
+    Failure::refused(format!(
+        "The address of {service:?} leads to {to}. Piggy does not send the API key there. If that is the right address, enter it instead."
+    ))
+}
+
+fn lost(service: Service, error: &reqwest::Error) -> Failure {
+    if error.is_connect() {
+        let message = format!("{service:?} cannot be reached at the moment.");
+        Failure::new(Cause::Unreachable, message)
+    } else if error.is_builder() {
+        Failure::refused(format!("The address of {service:?} does not work."))
+    } else if error.is_timeout() {
+        Failure::unclear(format!("{service:?} did not answer in time."))
+    } else {
+        Failure::unclear(format!("The connection to {service:?} was interrupted."))
+    }
+}
+
+/// Streams a part of a file as the body, so that it is never in memory as a whole.
+pub async fn with_file(
+    request: RequestBuilder,
+    file: &File,
+    offset: u64,
+    length: u64,
+) -> Result<RequestBuilder, Failure> {
+    let body = read(file, offset, length).await?;
+    Ok(request.header(CONTENT_LENGTH, length).body(body))
+}
+
+pub async fn read(file: &File, offset: u64, length: u64) -> Result<Body, Failure> {
+    let open = async || {
+        let mut open = tokio::fs::File::open(&file.path).await?;
+        open.seek(SeekFrom::Start(offset)).await?;
+        io::Result::Ok(open)
+    };
+    let open = open().await.map_err(|error| {
+        tracing::error!("cannot read {}: {error}", file.path.display());
+        Failure::refused("An image or video of this post cannot be read on the server.")
+    })?;
+    Ok(Body::wrap_stream(ReaderStream::new(open.take(length))))
+}
+
+/// How long it may take to send this many bytes.
+pub fn upload_time(bytes: u64) -> Duration {
+    Duration::from_secs(bytes / SLOWEST_UPLOAD)
+}
+
+/// How long to wait, in seconds.
+fn wait(headers: &HeaderMap) -> i64 {
+    let wait = headers.get(RETRY_AFTER);
+    let wait = wait.and_then(|wait| wait.to_str().ok()?.trim().parse().ok());
+    wait.unwrap_or(DEFAULT_WAIT).clamp(1, LONGEST_WAIT)
+}
+
+impl Answer {
+    /// The answer as JSON. Nobody knows what happened if it is something else.
+    pub fn json(&self, service: Service) -> Result<Value, Failure> {
+        serde_json::from_str(&self.body).map_err(|_| {
+            Failure::unclear(format!("{service:?} gave an answer that makes no sense."))
+        })
+    }
+
+    /// What the service says about an error, if it does.
+    pub fn reason(&self) -> Option<String> {
+        let body: Value = serde_json::from_str(&self.body).ok()?;
+        let reason = ["message", "msg", "error"].iter().find_map(|key| {
+            let reason = body.get(key)?;
+            match reason {
+                Value::String(text) => Some(text.clone()),
+                Value::Array(texts) => {
+                    let texts: Vec<&str> = texts.iter().filter_map(Value::as_str).collect();
+                    (!texts.is_empty()).then(|| texts.join(" "))
+                }
+                _ => None,
+            }
+        });
+        reason.map(|reason| shorten(&reason))
+    }
+}
+
+/// Services can put a whole stack trace in an error.
+pub fn shorten(text: &str) -> String {
+    let text = text.trim();
+    match text.char_indices().nth(MAX_REASON) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
+    }
+}

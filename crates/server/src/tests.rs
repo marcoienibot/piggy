@@ -1,7 +1,13 @@
 //! Tests of the HTTP interface, through the real router.
 
+mod backups;
+mod channels;
+mod connections;
+mod fake;
 mod media;
+mod publishing;
 mod sync;
+mod unclear;
 
 use std::{
     io::{Read, Write},
@@ -20,11 +26,25 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
+use url::Url;
 
-use crate::{auth::SESSION_LIFETIME, cleanup, http, http::App, serve};
+use crate::{auth::SESSION_LIFETIME, cleanup, http, http::App, serve, services};
 
 const ORIGIN: &str = "http://localhost:4747";
 const PASSWORD: &str = "correct horse battery";
+
+/// Services that nobody can reach. No test talks to the real ones.
+fn services() -> services::Options {
+    let nowhere: Url = "http://127.0.0.1:1".parse().unwrap();
+    services::Options {
+        buffer_api: nowhere.clone(),
+        buffer_uploads: nowhere,
+        answer_timeout: Duration::from_secs(10),
+        upload_part: 48,
+        upload_retry: Duration::ZERO,
+        lookup_delay: 0,
+    }
+}
 
 struct Server {
     app: Arc<App>,
@@ -38,12 +58,16 @@ impl Server {
     }
 
     fn with_public_url(public_url: &str) -> Self {
-        Self::open(tempfile::tempdir().unwrap(), public_url)
+        Self::open(tempfile::tempdir().unwrap(), public_url, services())
     }
 
-    fn open(data_dir: TempDir, public_url: &str) -> Self {
+    fn with_services(services: services::Options) -> Self {
+        Self::open(tempfile::tempdir().unwrap(), ORIGIN, services)
+    }
+
+    fn open(data_dir: TempDir, public_url: &str, services: services::Options) -> Self {
         let public_url = public_url.parse().unwrap();
-        let app = App::new(&data_dir.path().join("data"), public_url).unwrap();
+        let app = App::new(&data_dir.path().join("data"), public_url, services).unwrap();
         Self {
             router: http::router(app.clone()),
             app,
@@ -53,7 +77,11 @@ impl Server {
 
     /// Stops the server and starts it again with the same data.
     fn restart(self) -> Self {
-        Self::open(self.data_dir, ORIGIN)
+        self.restart_with(services())
+    }
+
+    fn restart_with(self, services: services::Options) -> Self {
+        Self::open(self.data_dir, ORIGIN, services)
     }
 
     /// Runs the cleanup, as if the last one was long ago.

@@ -7,7 +7,7 @@ use tsify::Tsify;
 use crate::count::Counting;
 
 /// Who publishes the post.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(target_arch = "wasm32", derive(Tsify))]
 #[serde(rename_all = "lowercase")]
 pub enum Service {
@@ -42,6 +42,8 @@ pub struct Rules {
     pub special_text_limits: Cases<u32>,
     /// Media alone is not enough.
     pub text_required: bool,
+    /// The service drops the text without an error.
+    pub text_ignored: When,
     /// Characters that the text cannot contain.
     pub forbidden_text: Cases<&'static str>,
     /// What can follow the first post. Anything, if no case applies.
@@ -212,11 +214,28 @@ impl Setting {
         }
     }
 
+    /// The setting belongs to one kind of post, which can be without it.
+    pub(crate) const fn optional_if(
+        used: When,
+        path: &'static str,
+        label: &'static str,
+        check: Check,
+    ) -> Self {
+        Self {
+            used,
+            ..Self::optional(path, label, check)
+        }
+    }
+
     pub(crate) const fn rejected_if(self, rejected: When) -> Self {
         Self { rejected, ..self }
     }
 
     pub(crate) const fn ignored_if(self, ignored: When) -> Self {
         Self { ignored, ..self }
+    }
+
+    pub(crate) fn can_be_blank(&self) -> bool {
+        matches!(self.check, Check::Text { min: 0, .. })
     }
 }

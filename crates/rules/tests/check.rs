@@ -354,6 +354,28 @@ fn messages() {
             "On YouTube, the text cannot contain < or >.",
         ),
         (
+            post(
+                "postiz",
+                "facebook",
+                "Hi",
+                &[image()],
+                json!({ "post_type": "story" }),
+            ),
+            TextIgnored,
+            "Facebook will not show the text of this post.",
+        ),
+        (
+            post(
+                "postiz",
+                "tiktok-business",
+                "Hi",
+                &[video()],
+                json!({ "privacy_level": "SELF_ONLY" }),
+            ),
+            MediaUnsupported,
+            "TikTok Business does not accept videos here. Remove 1. Or choose the public privacy level: a video always gets the default one of the account.",
+        ),
+        (
             thread("buffer", "linkedin", json!({})),
             RepliesUnsupported,
             "LinkedIn does not accept a thread here. Move the text into the first post, or remove the other posts.",
@@ -389,6 +411,11 @@ fn messages() {
             post("postiz", "farcaster", "Hi", &[video()], json!({})),
             MediaUnsupported,
             "Farcaster does not accept videos here. Remove 1.",
+        ),
+        (
+            post("postiz", "twitch", "Hi", &[image()], json!({})),
+            MediaUnsupported,
+            "Twitch does not accept attachments here. Remove 1. Postiz would only publish the text.",
         ),
         (
             post("buffer", "bluesky", "Hi", &[image(), video()], json!({})),
@@ -575,7 +602,10 @@ fn messages() {
             .map(|problem| (problem.code, &*problem.message))
             .collect();
         assert_eq!(found, [(code, message)]);
-        let is_warning = matches!(code, SettingIgnored | ManualPublish | UnknownPlatform);
+        let is_warning = matches!(
+            code,
+            SettingIgnored | TextIgnored | ManualPublish | UnknownPlatform
+        );
         assert_eq!(problems[0].severity == Severity::Warning, is_warning);
     }
 }

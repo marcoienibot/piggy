@@ -575,6 +575,7 @@ fn media() {
     let carousel = || json!({ "post_as_images_carousel": true });
     let article = || json!({ "post_type": "article", "article_title": "T", "article_status": "draft" });
     let reddit = || json!({ "subreddit.0.value.type": "image" });
+    let privacy = |level: &str| json!({ "privacy_level": level });
     let images = "i".repeat(36);
     let images = |amount: usize| &images[..amount];
     let rows = vec![
@@ -640,7 +641,6 @@ fn media() {
         ("postiz instagram-standalone", trial(), "v", "vv", vec![MediaTooMany]),
         ("postiz facebook", none(), "v", "vv", vec![MediaTooMany]),
         ("postiz facebook", none(), "ii", "iv", vec![MediaMixed]),
-        ("postiz facebook", postiz_story(), "iv", "", vec![MediaMissing]),
         ("postiz youtube", none(), "v", "vv", vec![MediaTooMany]),
         ("postiz gmb", none(), "i", "ii", vec![MediaTooMany]),
         ("postiz gmb", none(), "", "v", vec![MediaUnsupported]),
@@ -657,6 +657,11 @@ fn media() {
         ("postiz bluesky", none(), "v", "vv", vec![MediaTooMany]),
         ("postiz bluesky", none(), "v", "iv", vec![MediaMixed]),
         ("postiz farcaster", none(), "iiiiii", "v", vec![MediaUnsupported]),
+        ("postiz lemmy", none(), "i", "ii", vec![MediaTooMany]),
+        ("postiz lemmy", none(), "", "v", vec![MediaUnsupported]),
+        ("postiz mewe", none(), "ii", "v", vec![MediaUnsupported]),
+        ("postiz tiktok-business", privacy("SELF_ONLY"), "i", "v", vec![MediaUnsupported]),
+        ("postiz tiktok-business", privacy("PUBLIC_TO_EVERYONE"), "v", "", vec![]),
         ("postiz tumblr", none(), "iv", "vv", vec![MediaTooMany]),
         ("postiz tumblr", none(), images(30), images(31), vec![MediaTooMany]),
     ];
@@ -668,6 +673,14 @@ fn media() {
         post["segments"][0]["media"] = files(bad);
         assert_eq!(codes(&post), expected, "{channel} {bad}");
     }
+
+    let mut story = post("postiz facebook");
+    set(&mut story, &postiz_story());
+    assert_eq!(codes(&story), [TextIgnored, MediaMissing]);
+    story["segments"][0]["media"] = files("iv");
+    assert_eq!(codes(&story), [TextIgnored]);
+    story["segments"][0]["text"] = "".into();
+    assert_eq!(codes(&story), []);
 }
 
 /// Settings that are fine by themselves, but not with the rest of the post.
@@ -698,7 +711,7 @@ fn settings_that_do_not_fit_the_post() {
         ("postiz facebook", "", "", json!({ "text_format_preset_id": "1" }), json!({ "url": "https://a.com" }), vec![SettingIgnored]),
         ("postiz linkedin", "", "i", json!({ "url": "https://a.com" }), json!({ "url": "a.com" }), vec![SettingInvalid]),
         ("postiz facebook", "v", "i", json!({ "title": "T" }), json!({}), vec![SettingIgnored]),
-        ("postiz facebook", "v", "v", json!({ "title": "T" }), json!({ "post_type": "story" }), vec![SettingIgnored]),
+        ("postiz facebook", "v", "v", json!({ "title": "T" }), json!({ "post_type": "story" }), vec![TextIgnored, SettingIgnored]),
         ("postiz tiktok", "v", "i", json!({ "video_made_with_ai": true }), json!({}), vec![SettingIgnored]),
         ("postiz tiktok", "v", "v", json!({}), json!({ "content_posting_method": "UPLOAD" }), vec![ManualPublish]),
     ];
@@ -727,11 +740,12 @@ fn settings_that_do_not_fit_the_post() {
     }
 }
 
-/// <https://docs.postiz.com/general/platforms/overview#threads-and-comments>, and the networks
-/// with a `thread` field in <https://developers.buffer.com/reference.md>.
+/// The networks with a `thread` field in <https://developers.buffer.com/reference.md>, and the
+/// providers with a `comment` method in the code of Postiz, by what they send of a comment.
+/// <https://github.com/gitroomhq/postiz-app/tree/main/libraries/nestjs-libraries/src/integrations/social>
 #[test]
 fn threads_and_comments() {
-    const NONE: [&str; 13] = [
+    const NONE: [&str; 21] = [
         "buffer facebook",
         "buffer gmb",
         "buffer instagram",
@@ -740,18 +754,29 @@ fn threads_and_comments() {
         "buffer substack",
         "buffer tiktok",
         "buffer youtube",
+        "postiz devto",
+        "postiz dribbble",
+        "postiz gmb",
+        "postiz hashnode",
+        "postiz listmonk",
+        "postiz medium",
         "postiz mewe",
         "postiz pinterest",
         "postiz tiktok",
+        "postiz tiktok-business",
         "postiz tumblr",
+        "postiz wordpress",
         "postiz youtube",
     ];
-    const TEXT_ONLY: [&str; 6] = [
+    const TEXT_ONLY: [&str; 9] = [
         "postiz instagram",
         "postiz instagram-standalone",
         "postiz kick",
+        "postiz lemmy",
         "postiz linkedin",
         "postiz linkedin-page",
+        "postiz moltbook",
+        "postiz reddit",
         "postiz twitch",
     ];
     for (channel, ..) in smallest_posts() {
@@ -772,6 +797,16 @@ fn threads_and_comments() {
         assert_eq!(codes(&post), expected, "{channel}");
     }
 
+    // Postiz takes one image for a comment on Facebook, and drops the rest.
+    for (media, expected) in [("ii", Code::MediaTooMany), ("v", Code::MediaUnsupported)] {
+        let mut post = post("postiz facebook");
+        add_reply(&mut post);
+        post["segments"][0]["media"] = files("ii");
+        assert_eq!(codes(&post), []);
+        post["segments"][1]["media"] = files(media);
+        assert_eq!(codes(&post), [expected]);
+    }
+
     let mut article = post("postiz x");
     add_reply(&mut article);
     set(
@@ -784,6 +819,41 @@ fn threads_and_comments() {
     // What is left of an article does not matter once it is a post again.
     set(&mut article, &json!({ "post_type": "post" }));
     assert_eq!(codes(&article), []);
+}
+
+/// The providers of Postiz whose `post` method does not send the media, in the same code as above.
+#[test]
+fn platforms_that_only_take_text() {
+    const TEXT_ONLY: [&str; 8] = [
+        "postiz devto",
+        "postiz hashnode",
+        "postiz kick",
+        "postiz listmonk",
+        "postiz medium",
+        "postiz moltbook",
+        "postiz twitch",
+        "postiz wordpress",
+    ];
+    for (channel, ..) in smallest_posts() {
+        let mut post = post(channel);
+        let refuses_all = ["i", "v"].iter().all(|media| {
+            post["segments"][0]["media"] = files(media);
+            codes(&post).contains(&Code::MediaUnsupported)
+        });
+        assert_eq!(refuses_all, TEXT_ONLY.contains(&channel), "{channel}");
+    }
+    // These send images in other ways.
+    let mut images = vec![post("postiz devto"), post("postiz hashnode")];
+    for post in &mut images {
+        let cover = json!({ "id": "1", "path": "https://example.com/cover.png" });
+        set(post, &json!({ "main_image": cover }));
+    }
+    let mut link = post("postiz medium");
+    link["segments"][0]["text"] = "![Bread](https://example.com/bread.png)".into();
+    images.push(link);
+    for post in images {
+        assert_eq!(codes(&post), []);
+    }
 }
 
 /// The formats and sizes that each service takes, in MB.

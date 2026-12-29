@@ -1,6 +1,6 @@
 //! How changes travel between the browsers and the server. docs/SYNC.md explains it.
 
-use std::{convert::Infallible, sync::Arc, time::Duration};
+use std::{collections::HashSet, convert::Infallible, sync::Arc, time::Duration};
 
 use axum::{
     Extension, Json,
@@ -15,26 +15,19 @@ use axum::{
     },
 };
 use futures_util::stream;
-use rusqlite::{
-    Connection, OptionalExtension, ToSql,
-    types::{Assign, FromSql, FromSqlError, FromSqlResult, ValueRef},
-};
-use serde::{
-    Deserialize, Serialize,
-    de::{
-        IntoDeserializer,
-        value::{self, StrDeserializer},
-    },
-};
+use rusqlite::{Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
     auth::Session,
-    cleanup,
+    channel, cleanup,
+    db::Name,
+    delivery::{self, Publish, Resolve, Restore, Unschedule},
     http::{ApiError, App},
     id::Id,
     media,
-    post::{self, DeletePost, SavePost},
+    post::{self, DeletePost, SaveChannels, SavePost, SaveSettings, SaveVariant},
 };
 
 /// In bytes, for a request with two versions of the longest post, in the longest UTF-8 characters.
@@ -44,45 +37,32 @@ const PAGE_SIZE: i64 = 100;
 const KEEP_ALIVE: Duration = Duration::from_secs(30);
 
 /// The kinds of rows that are synced.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Entity {
     Post,
     Media,
+    Channel,
+    Delivery,
 }
 
 impl Entity {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Post => "post",
-            Self::Media => "media",
-        }
-    }
-
     /// What browsers get to see of a row. `None` if it is gone.
     fn read(self, conn: &Connection, id: Id) -> rusqlite::Result<Option<Value>> {
         match self {
             Self::Post => post::read(conn, id).map(to_json),
             Self::Media => media::read(conn, id).map(to_json),
+            Self::Channel => {
+                let stored = channel::read(conn, id)?;
+                Ok(to_json(stored.map(|stored| stored.channel)))
+            }
+            Self::Delivery => delivery::read(conn, id).map(to_json),
         }
     }
 }
 
 fn to_json(data: Option<impl Serialize>) -> Option<Value> {
     data.map(|data| serde_json::to_value(data).expect("rows can be written as JSON"))
-}
-
-impl ToSql for Entity {
-    fn to_sql(&self, to: Assign) -> rusqlite::Result<()> {
-        self.name().to_sql(to)
-    }
-}
-
-impl FromSql for Entity {
-    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        let name: StrDeserializer<value::Error> = value.as_str()?.into_deserializer();
-        Self::deserialize(name).map_err(FromSqlError::other)
-    }
 }
 
 /// The state of a row, as browsers store it.
@@ -98,6 +78,9 @@ pub struct Row {
 #[derive(Deserialize)]
 pub struct Mutation {
     pub id: Id,
+    /// The browser sent it before, and got no answer.
+    #[serde(default)]
+    pub resent: bool,
     /// `None` if this version of Piggy does not know such a change.
     #[serde(flatten)]
     pub change: Option<Change>,
@@ -117,11 +100,27 @@ pub enum Change {
         base: String,
         text: String,
     },
+    SaveChannels(SaveChannels),
+    SaveVariant(SaveVariant),
+    SaveSettings(SaveSettings),
+    Publish(Publish),
+    Unschedule(Unschedule),
+    ResolveDelivery(Resolve),
+    RestoreDelivery(Restore),
+}
+
+/// How a mutation came.
+#[derive(Clone, Copy)]
+pub struct Push {
+    pub mutation: Id,
+    pub resent: bool,
+    /// The clock of the device, in milliseconds.
+    pub now: Option<i64>,
 }
 
 impl Change {
     /// Returns what to tell the user, if something was refused or left out. Refuses before it writes.
-    fn apply(self, conn: &Connection) -> rusqlite::Result<Option<String>> {
+    fn apply(self, conn: &Connection, push: Push) -> rusqlite::Result<Option<String>> {
         match self {
             Self::SavePost(edit) => post::save(conn, edit),
             Self::DeletePost(deletion) => post::delete(conn, &deletion),
@@ -131,19 +130,45 @@ impl Change {
                 base,
                 text,
             } => media::save_alt_text(conn, media, post, &base, &text),
+            Self::SaveChannels(edit) => post::save_channels(conn, edit),
+            Self::SaveVariant(edit) => post::save_variant(conn, edit),
+            Self::SaveSettings(edit) => post::save_settings(conn, edit),
+            Self::Publish(request) => delivery::publish(conn, request, push),
+            Self::Unschedule(request) => delivery::unschedule(conn, request),
+            Self::ResolveDelivery(answer) => delivery::resolve(conn, &answer),
+            Self::RestoreDelivery(lost) => delivery::restore(conn, lost, push).map(|()| None),
         }
     }
 
-    /// The rows that this may change.
-    fn rows(&self) -> Vec<(Entity, Id)> {
-        match self {
-            Self::SavePost(SavePost { post, .. }) | Self::DeletePost(DeletePost { post, .. }) => {
-                vec![(Entity::Post, *post)]
-            }
+    /// The rows that this names. The browser wants to know their state even if they did not change.
+    fn rows(&self, conn: &Connection) -> rusqlite::Result<Vec<(Entity, Id)>> {
+        let post = match self {
+            Self::SavePost(SavePost { post, .. })
+            | Self::DeletePost(DeletePost { post, .. })
+            | Self::SaveChannels(SaveChannels { post, .. })
+            | Self::SaveVariant(SaveVariant { post, .. })
+            | Self::SaveSettings(SaveSettings { post, .. }) => *post,
             Self::SaveAltText { media, post, .. } => {
-                vec![(Entity::Media, *media), (Entity::Post, *post)]
+                return Ok(vec![(Entity::Media, *media), (Entity::Post, *post)]);
             }
-        }
+            Self::Publish(Publish { post, .. })
+            | Self::Unschedule(Unschedule { post, .. })
+            | Self::ResolveDelivery(Resolve { post, .. }) => {
+                let deliveries = delivery::ids_of_post(conn, *post)?.into_iter();
+                let deliveries = deliveries.map(|id| (Entity::Delivery, id));
+                return Ok([(Entity::Post, *post)]
+                    .into_iter()
+                    .chain(deliveries)
+                    .collect());
+            }
+            Self::RestoreDelivery(lost) => {
+                // Also the one that the server knows better.
+                let mut ids = delivery::ids_of_post(conn, lost.post())?;
+                ids.push(lost.id());
+                return Ok(ids.into_iter().map(|id| (Entity::Delivery, id)).collect());
+            }
+        };
+        Ok(vec![(Entity::Post, post)])
     }
 }
 
@@ -157,38 +182,63 @@ pub struct Outcome {
 #[derive(Serialize)]
 pub struct Applied {
     pub results: Vec<Outcome>,
-    /// The state of every row that the changes name.
+    /// The state of every row that the changes name or changed.
     pub rows: Vec<Row>,
 }
 
-/// Applies changes in order. A refused change does not stop the others.
-pub async fn apply(app: &App, mutations: Vec<Mutation>) -> anyhow::Result<Applied> {
-    app.write(move |conn| {
-        let mut results = Vec::new();
-        let mut touched = Vec::new();
-        for Mutation { id, change } in mutations {
-            for row in change.iter().flat_map(Change::rows) {
-                if !touched.contains(&row) {
-                    touched.push(row);
+/// Applies changes in order. A refused change does not stop the others. `now` is the clock of the
+/// device, in milliseconds.
+pub async fn apply(
+    app: &App,
+    mutations: Vec<Mutation>,
+    now: Option<i64>,
+) -> anyhow::Result<Applied> {
+    let applied = app
+        .write(move |conn| {
+            let before = latest_seq(conn)?;
+            let mut results = Vec::new();
+            let mut rows = Vec::new();
+            for Mutation { id, resent, change } in mutations {
+                if let Some(change) = &change {
+                    rows.extend(change.rows(conn)?);
                 }
+                let push = Push {
+                    mutation: id,
+                    resent,
+                    now,
+                };
+                let error = apply_once(conn, change, push)?;
+                results.push(Outcome { id, error });
             }
-            let error = apply_once(conn, id, change)?;
-            results.push(Outcome { id, error });
-        }
-        let rows = touched
-            .into_iter()
-            .map(|(entity, id)| read_row(conn, entity, id))
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(Applied { results, rows })
-    })
-    .await
+            rows.extend(changed_since(conn, before, i64::MAX)?);
+            let mut seen = HashSet::new();
+            rows.retain(|row| seen.insert(*row));
+            let rows = read_rows(conn, rows)?;
+            Ok(Applied { results, rows })
+        })
+        .await?;
+    let is_delivery = |row: &Row| row.entity == Entity::Delivery;
+    if applied.rows.iter().any(is_delivery) {
+        app.publisher.wake();
+    }
+    Ok(applied)
+}
+
+/// The oldest changes after `seq`.
+fn changed_since(conn: &Connection, seq: i64, limit: i64) -> rusqlite::Result<Vec<(Entity, Id)>> {
+    conn.prepare("SELECT entity, row_id FROM change WHERE seq > ?1 ORDER BY seq LIMIT ?2")?
+        .query_map((seq, limit), |row| {
+            Ok((row.get::<_, Name<_>>(0)?.0, row.get(1)?))
+        })?
+        .collect()
 }
 
 fn apply_once(
     conn: &Connection,
-    id: Id,
     change: Option<Change>,
+    push: Push,
 ) -> rusqlite::Result<Option<String>> {
+    let id = push.mutation;
     let answered = conn
         .query_row("SELECT error FROM mutation WHERE id = ?1", [id], |row| {
             row.get(0)
@@ -198,7 +248,7 @@ fn apply_once(
         return Ok(error);
     }
     let error = match change {
-        Some(change) => change.apply(conn)?,
+        Some(change) => change.apply(conn, push)?,
         None => Some("The server does not know this kind of change. Update Piggy.".into()),
     };
     conn.execute(
@@ -208,12 +258,18 @@ fn apply_once(
     Ok(error)
 }
 
+/// Whether the server remembers a mutation.
+pub fn is_applied(conn: &Connection, mutation: Id) -> rusqlite::Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM mutation WHERE id = ?1)";
+    conn.query_row(sql, [mutation], |row| row.get(0))
+}
+
 /// Gives a row a new seq, so that browsers fetch it. Call this for every row that changes, inside
 /// [`App::write`].
 pub fn touch(conn: &Connection, entity: Entity, id: Id) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT OR REPLACE INTO change (entity, row_id) VALUES (?1, ?2)",
-        (entity, id),
+        (Name(entity), id),
     )?;
     Ok(())
 }
@@ -229,7 +285,7 @@ pub fn read_row(conn: &Connection, entity: Entity, id: Id) -> rusqlite::Result<R
     let seq = conn
         .query_row(
             "SELECT seq FROM change WHERE entity = ?1 AND row_id = ?2",
-            (entity, id),
+            (Name(entity), id),
             |row| row.get(0),
         )
         .optional()?;
@@ -241,18 +297,26 @@ pub fn read_row(conn: &Connection, entity: Entity, id: Id) -> rusqlite::Result<R
     })
 }
 
+fn read_rows(conn: &Connection, rows: Vec<(Entity, Id)>) -> rusqlite::Result<Vec<Row>> {
+    let rows = rows.into_iter();
+    rows.map(|(entity, id)| read_row(conn, entity, id))
+        .collect()
+}
+
 #[derive(Deserialize)]
-pub struct Push {
+pub struct PushBody {
     mutations: Vec<Mutation>,
+    /// The clock of the device, in milliseconds. It may be wrong, but it tells the age of a mutation.
+    now: Option<i64>,
 }
 
 /// `POST /api/sync/push`
 pub async fn push(
     State(app): State<Arc<App>>,
-    body: Result<Json<Push>, JsonRejection>,
+    body: Result<Json<PushBody>, JsonRejection>,
 ) -> Result<Json<Applied>, ApiError> {
-    let Json(Push { mutations }) = body?;
-    Ok(Json(apply(&app, mutations).await?))
+    let Json(PushBody { mutations, now }) = body?;
+    Ok(Json(apply(&app, mutations, now).await?))
 }
 
 #[derive(Deserialize)]
@@ -284,14 +348,7 @@ pub async fn pull(
             if idle && since <= latest {
                 session.set_synced(conn, since)?;
             }
-            let changed: Vec<(Entity, Id)> = conn
-                .prepare("SELECT entity, row_id FROM change WHERE seq > ?1 ORDER BY seq LIMIT ?2")?
-                .query_map((since, PAGE_SIZE), |row| Ok((row.get(0)?, row.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            let rows: Vec<Row> = changed
-                .into_iter()
-                .map(|(entity, id)| read_row(conn, entity, id))
-                .collect::<rusqlite::Result<_>>()?;
+            let rows = read_rows(conn, changed_since(conn, since, PAGE_SIZE)?)?;
             let seq = rows.last().map_or(latest, |row| row.seq);
             Ok(Pulled { rows, seq })
         })
@@ -300,6 +357,7 @@ pub async fn pull(
     // restored, and the cleanup adds changes that could hide it.
     if pulled.rows.is_empty() && pulled.seq == since {
         cleanup::run_if_due(&app).await;
+        app.publisher.wake();
     }
     Ok(Json(pulled))
 }
@@ -308,6 +366,8 @@ pub async fn pull(
 pub async fn events(State(app): State<Arc<App>>) -> impl IntoResponse {
     let mut latest_seq = app.latest_seq.subscribe();
     latest_seq.mark_changed();
+    // From now on, somebody wants to know what became of posts.
+    app.publisher.wake();
     let events = stream::unfold(latest_seq, |mut latest_seq| async {
         latest_seq.changed().await.ok()?;
         let seq = (*latest_seq.borrow_and_update())?;
