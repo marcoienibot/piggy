@@ -94,8 +94,11 @@ function kindOf(channel: NamedChannel, path: string, check: Check, required: boo
   if (check === "boolean") {
     return required ? "yes-no" : "flag";
   }
-  if (check === "number" || check === "url") {
+  if (check === "number" || check === "url" || check === "date") {
     return check;
+  }
+  if (check === "date_time") {
+    return "moment";
   }
   if (typeof check !== "object") {
     return null;
@@ -106,8 +109,8 @@ function kindOf(channel: NamedChannel, path: string, check: Check, required: boo
   if ("url_with_number" in check) {
     return "url";
   }
-  if ("after" in check || /Date$/.test(path)) {
-    return channel.service === "buffer" ? "moment" : "date";
+  if ("after" in check) {
+    return "moment";
   }
   if ("text" in check) {
     return (check.text.max ?? 0) > 300 ? "long" : "text";

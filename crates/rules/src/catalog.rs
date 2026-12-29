@@ -487,7 +487,7 @@ pub static CATALOG: &[Rules] = &[
                 Is("type", &["event"]),
                 "detailsEvent.startDate",
                 "start date",
-                NOT_EMPTY,
+                Check::DateTime,
             ),
             Setting::only_if(
                 Is("type", &["event"]),
@@ -511,7 +511,7 @@ pub static CATALOG: &[Rules] = &[
                 Is("type", &["offer"]),
                 "detailsOffer.startDate",
                 "start date",
-                NOT_EMPTY,
+                Check::DateTime,
             ),
             Setting::only_if(
                 Is("type", &["offer"]),
@@ -785,8 +785,8 @@ pub static CATALOG: &[Rules] = &[
             // The table on the page of the provider marks the dates as optional, but its notes
             // and the overview say that events need them.
             Setting::only_if(GOOGLE_EVENT, "eventTitle", "event title", NOT_EMPTY),
-            Setting::only_if(GOOGLE_EVENT, "eventStartDate", "start date", NOT_EMPTY),
-            Setting::only_if(GOOGLE_EVENT, "eventEndDate", "end date", NOT_EMPTY),
+            Setting::only_if(GOOGLE_EVENT, "eventStartDate", "start date", Check::Date),
+            Setting::only_if(GOOGLE_EVENT, "eventEndDate", "end date", Check::Date),
             Setting::optional("offerRedeemUrl", "link to redeem the offer", URL),
         ],
         ..postiz(GOOGLE, Some(1_500))

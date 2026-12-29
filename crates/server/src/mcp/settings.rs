@@ -41,7 +41,12 @@ pub fn check(
             Some(property) => check_property(name, value, property)?,
             None => check_known(known, name, value)?,
         }
-        check_names(name, value, &chosen)?;
+        // Postiz has a list of the tags for some platforms, and agents cannot see it.
+        let has_tags = channel
+            .tools
+            .iter()
+            .any(|tool| tool.name.starts_with("tags"));
+        check_names(name, value, &chosen, has_tags)?;
     }
     Ok(())
 }
@@ -123,17 +128,23 @@ fn check_known(known: &[Setting], path: &str, value: &Value) -> Result<(), Strin
 const NAMES: [(&str, &str); 3] = [("label", "value"), ("name", "id"), ("subreddit", "id")];
 
 /// Refuses a name for something else. The user would not notice it. `chosen` has settings with names that
-/// are right.
-fn check_names(path: &str, value: &Value, chosen: &[&Map<String, Value>]) -> Result<(), String> {
+/// are right. Tags without a list are their own names.
+fn check_names(
+    path: &str,
+    value: &Value,
+    chosen: &[&Map<String, Value>],
+    has_tags: bool,
+) -> Result<(), String> {
     match value {
         Value::Array(items) => items
             .iter()
-            .try_for_each(|item| check_names(&format!("{path}[]"), item, chosen)),
+            .try_for_each(|item| check_names(&format!("{path}[]"), item, chosen, has_tags)),
         Value::Object(fields) => {
             for (name, id) in NAMES {
                 let pair = fields.get(name).zip(fields.get(id));
+                let is_tag = name == "label";
                 let is_new = pair.is_some_and(|(shown, used)| {
-                    shown != used
+                    (shown != used || (is_tag && has_tags))
                         && !chosen
                             .iter()
                             .any(|settings| has_name(settings, (name, shown), (id, used)))
@@ -141,7 +152,7 @@ fn check_names(path: &str, value: &Value, chosen: &[&Map<String, Value>]) -> Res
                 if is_new {
                     return Err(format!(
                         "Piggy shows the user the `{name}` of `{path}`, and not that it stands for this `{id}`. Take both from `last_settings` or from the draft, or let the user choose it in Piggy.{}",
-                        if name == "label" {
+                        if is_tag && !has_tags {
                             " For a new one, use the same text for both."
                         } else {
                             ""
@@ -149,9 +160,9 @@ fn check_names(path: &str, value: &Value, chosen: &[&Map<String, Value>]) -> Res
                     ));
                 }
             }
-            fields
-                .iter()
-                .try_for_each(|(name, value)| check_names(&format!("{path}.{name}"), value, chosen))
+            fields.iter().try_for_each(|(name, value)| {
+                check_names(&format!("{path}.{name}"), value, chosen, has_tags)
+            })
         }
         _ => Ok(()),
     }
@@ -440,6 +451,21 @@ mod tests {
             assert_eq!(try_out(&channel, &more(&right)), Ok(()));
             assert!(try_out(&channel, &more(&wrong)).is_err());
         }
+    }
+
+    #[test]
+    fn an_agent_does_not_invent_a_tag_where_there_is_a_list() {
+        let mut channel = channel(Service::Postiz, "devto");
+        let tags = json!({ "tags": [{ "value": "rust", "label": "rust" }] });
+        assert_eq!(try_out(&channel, &tags), Ok(()));
+        let tool = json!({ "name": "tags", "description": "", "params": [] });
+        channel.tools = vec![serde_json::from_value(tool).unwrap()];
+        let error = try_out(&channel, &tags).unwrap_err();
+        assert!(!error.contains("the same text"), "{error}");
+        let of_user = json!([{ "value": 7, "label": "rust" }, { "value": 8, "label": "bread" }]);
+        channel.defaults.insert("tags".into(), of_user);
+        let tags = json!({ "tags": [{ "value": 7, "label": "rust" }] });
+        assert_eq!(try_out(&channel, &tags), Ok(()));
     }
 
     #[test]

@@ -252,7 +252,7 @@ fn posts_with_more_settings() -> Vec<(&'static str, &'static str, Value)> {
             "subreddit": "rust", "title": "Ti", "type": "link", "url": "https://a.com",
             "is_flair_required": true, "flair": { "id": "1", "name": "News" },
         } }] })),
-        ("postiz gmb", "", json!({ "topicType": "EVENT", "eventTitle": "T", "eventStartDate": "1", "eventEndDate": "2" })),
+        ("postiz gmb", "", json!({ "topicType": "EVENT", "eventTitle": "T", "eventStartDate": "2026-03-10", "eventEndDate": "2026-03-11" })),
         ("postiz gmb", "", json!({ "callToActionType": "BOOK", "callToActionUrl": "https://a.com" })),
         ("postiz mewe", "", json!({ "postType": "group", "group": "1" })),
         ("postiz farcaster", "", json!({ "subreddit": [{ "value": { "id": "1" } }] })),
@@ -414,6 +414,10 @@ fn settings() {
     });
     let article = || json!({ "post_type": "article", "article_title": "T", "article_status": "draft" });
 
+    let google_event = || json!({
+        "topicType": "EVENT", "eventTitle": "T", "eventStartDate": "2026-03-10", "eventEndDate": "2026-03-11",
+    });
+
     // Without one of the fields it needs.
     let object = |keys: &str, but: &str| -> Value {
         keys.split(' ').filter(|key| *key != but).map(|key| (key.to_owned(), json!(1))).collect()
@@ -428,6 +432,10 @@ fn settings() {
         ("buffer gmb", event(), "detailsEvent.title", letters(58), letters(59), SettingTooLong),
         ("buffer gmb", event(), "detailsEvent.title", letters(1), json!(""), SettingMissing),
         ("buffer gmb", event(), "detailsEvent.endDate", json!("2026-03-10T15:00:00.001Z"), json!("2026-03-10T15:00:00.000Z"), SettingInvalid),
+        ("buffer gmb", event(), "detailsEvent.startDate", json!("2026-03-10T15:00Z"), json!("Saturday, 6 pm"), SettingInvalid),
+        ("buffer gmb", event(), "detailsEvent.startDate", json!("2026-03-10T15:00:00.5Z"), json!("2026-03-10T15:00:00"), SettingInvalid),
+        ("buffer gmb", event(), "detailsEvent.endDate", json!("2026-03-10T17:00:00-05:00"), json!("2026-03-11"), SettingInvalid),
+        ("buffer gmb", offer(), "detailsOffer.startDate", json!("2026-03-10T15:00:00Z"), json!("2026-03-10T15:00:00+1"), SettingInvalid),
         ("buffer gmb", offer(), "detailsOffer.title", letters(58), letters(59), SettingTooLong),
         ("buffer gmb", offer(), "detailsOffer.endDate", json!("2026-03-10T14:00:00-05:00"), json!("2026-03-09T15:00:00Z"), SettingInvalid),
         ("buffer gmb", json!({
@@ -465,6 +473,8 @@ fn settings() {
         ("postiz x", none(), "community", json!("https://x.com/i/communities/1493446837214187523"), json!("https://x.com/i/communities/rust"), SettingInvalid),
         ("postiz x", none(), "community", json!("https://x.com/i/communities/1"), json!("https://x.com/i/communities/"), SettingInvalid),
         ("postiz x", article(), "article_status", json!("draft"), json!("ready"), SettingInvalid),
+        ("postiz gmb", google_event(), "eventStartDate", json!("2026-03-10"), json!("2026-03-10T15:00:00Z"), SettingInvalid),
+        ("postiz gmb", google_event(), "eventEndDate", json!("2026-03-12"), json!("3 March 2026"), SettingInvalid),
         // These mean nothing for the other type of post.
         ("postiz x", article(), "who_can_reply_post", json!("nobody"), json!(null), Empty),
         ("postiz x", none(), "article_status", json!("ready"), json!(null), Empty),

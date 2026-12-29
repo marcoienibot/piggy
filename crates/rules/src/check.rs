@@ -617,6 +617,12 @@ impl<'a> Checker<'a> {
                     missing.join(", ")
                 ))
             }
+            Check::Date if !has_shape(text, "0000-00-00") => {
+                invalid(format!("The {label} must look like 2026-03-10."))
+            }
+            Check::DateTime | Check::After(_) if !is_date_time(text) => invalid(format!(
+                "The {label} must have a time and a time zone, such as 2026-03-10T15:00:00Z."
+            )),
             Check::After(path) => {
                 let is_after = lookup(&self.post.settings, parent, path)
                     .iter()
@@ -627,7 +633,11 @@ impl<'a> Checker<'a> {
                     invalid(format!("The {label} must be later than the start."))
                 }
             }
-            Check::OneOf(_) | Check::Url | Check::UrlWithNumber(_) => None,
+            Check::OneOf(_)
+            | Check::Url
+            | Check::UrlWithNumber(_)
+            | Check::Date
+            | Check::DateTime => None,
         }
     }
 
@@ -824,6 +834,29 @@ pub(crate) fn is_empty(value: &Value) -> bool {
 
 fn is_set(value: &Value) -> bool {
     !is_empty(value) && *value != Value::Bool(false)
+}
+
+/// Every 0 in the shape stands for a digit.
+fn has_shape(text: &str, shape: &str) -> bool {
+    let is_right = |(char, shape): (u8, u8)| match shape {
+        b'0' => char.is_ascii_digit(),
+        _ => char == shape,
+    };
+    text.len() == shape.len() && text.bytes().zip(shape.bytes()).all(is_right)
+}
+
+fn is_date_time(text: &str) -> bool {
+    let Some((date, time)) = text.split_once('T') else {
+        return false;
+    };
+    let zone = time.find(['Z', '+', '-']).unwrap_or(time.len());
+    let (time, zone) = time.split_at(zone);
+    let (time, fraction) = time.split_once('.').unwrap_or((time, "0"));
+    has_shape(date, "0000-00-00")
+        && (has_shape(time, "00:00") || has_shape(time, "00:00:00"))
+        && !fraction.is_empty()
+        && fraction.bytes().all(|char| char.is_ascii_digit())
+        && (zone == "Z" || has_shape(zone, "+00:00") || has_shape(zone, "-00:00"))
 }
 
 /// Compares two dates as text, which works for dates such as `2026-03-10T15:00:00Z`, with or

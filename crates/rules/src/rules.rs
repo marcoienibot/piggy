@@ -172,7 +172,11 @@ pub enum Check {
     /// Something that the user picks, such as a tag or a song, with the fields that it must have.
     /// The service checks what is in them.
     Object(&'static [&'static str]),
-    /// Later than another date and time.
+    /// A day, such as `2026-03-10`.
+    Date,
+    /// With a time zone, such as `2026-03-10T15:00:00Z`.
+    DateTime,
+    /// A `DateTime` that is later than another one.
     After(&'static str),
 }
 
