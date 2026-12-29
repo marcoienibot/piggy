@@ -110,23 +110,28 @@ test("a very long text that has nothing in common with the old one is one edit",
   const text = (word: string) =>
     Array.from({ length: 5_000 }, (_, index) => `${word}${index}`).join(" ");
   expect(corrections(text("a"), text("b"))).toHaveLength(1);
-  // One very long word must not take long either.
-  const start = performance.now();
+  // One very long word must not take long either. This counts the time of this process only, so that it does not
+  // matter what else the computer does.
+  const start = process.cpuUsage();
+  const spent = () => {
+    const { user, system } = process.cpuUsage(start);
+    return (user + system) / 1_000;
+  };
   expect(corrections("a".repeat(100_000), "a.".repeat(50_000))).toHaveLength(1);
-  expect(performance.now() - start).toBeLessThan(1_000);
+  expect(spent()).toBeLessThan(1_000);
   // Nor many parentheses that are never closed.
   const open = `https://example.com/${"(a".repeat(50_000)}`;
   expect(corrections(open, `${open}b`).length).toBeGreaterThan(0);
-  expect(performance.now() - start).toBeLessThan(2_000);
+  expect(spent()).toBeLessThan(2_000);
   // Nor Thai, which has no spaces, but marks above and below its letters.
   const thai = `${"ที่นี่มีน้ำ".repeat(1_000)} teh `.repeat(5);
   const edits = corrections(thai, thai.replaceAll("teh", "the"));
   expect(follow(edits, thai, `${thai}x`)).toHaveLength(5);
-  expect(performance.now() - start).toBeLessThan(3_000);
+  expect(spent()).toBeLessThan(3_000);
   // More words than a function can have arguments.
   const long = `${"a ".repeat(100_000)}@piggy`;
   expect(corrections("a", long)).toHaveLength(1);
-});
+}, 60_000);
 
 test("edits follow the words around them, and give way to newer words", () => {
   const from = "Teh cat sat on teh mat";
