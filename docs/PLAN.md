@@ -1,0 +1,129 @@
+# Piggy: plan
+
+Piggy is a self-hosted, local-first web app for writing a post once and publishing it to many social networks. It never talks to a social network itself: it publishes through **Buffer** (GraphQL API) and a **self-hosted Postiz** (REST API) on the same machine.
+
+## Decisions
+
+| Topic | Decision | Why |
+|---|---|---|
+| Users | One owner per instance, one password | The owner's Claude/ChatGPT subscription may only serve the owner (see [Terms](#terms-of-service)). Multi-user would break that. |
+| Server | Rust, axum, SQLite, one binary with the web build embedded | Few resources, one file to deploy. |
+| Web | TypeScript, React, Vite, Dexie (IndexedDB), installable PWA | Mature offline tooling. |
+| Post rules | One Rust crate, used natively by the server and as WASM in the browser | Counters must work offline and agree with the server. |
+| Sync | Server-ordered change log and a client outbox (the Linear model), not a CRDT | One user, few concurrent edits. Text conflicts are merged or kept as a copy, never dropped. |
+| Scheduling | Buffer and Postiz own the timers | Piggy hands over the post as soon as it is scheduled, so Piggy can be down at publish time. |
+| AI | Runs the official `claude` and `codex` CLIs, already signed in on the server | Uses the subscription. Piggy never reads or stores their credentials. |
+| Provider detection | Our own small trait, no library | It is one status command per CLI. The crates that exist only scan `PATH`, which does not show whether the user is signed in. |
+
+Targets: under 30 MB RSS when idle, and no background work when nothing is due. AI runs start a CLI process (about 170 MB while it runs, 2 to 5 s), so at most one runs at a time and the rest queue.
+
+## Layout
+
+```
+crates/rules    platform catalog, character counting, validation. No I/O. Also builds to WASM.
+crates/server   axum app: auth, sync, media, publishing, AI, MCP, embedded web build
+web/            the PWA
+docs/           this plan, deployment, terms
+```
+
+Root `Cargo.toml` is a workspace with `members = ["crates/*"]`.
+
+## Data model
+
+All ids are UUIDv7 made by whoever creates the row, so the browser can create rows offline.
+
+- `post`: shared content as an ordered list of segments (`id`, `text`, `media_ids`; more than one segment is a thread), selected channel ids, `scheduled_at`, `status`, `origin` (`user` or the name of the MCP token), `deleted_at`.
+- `variant` (`post_id`, `channel_id`): content override (`null` means "follow the shared text") and the platform settings, such as a subreddit or a YouTube title.
+- `channel`: `service` (`buffer` | `postiz`), remote id, platform, name, avatar, the limits the service reported, settings schema, state.
+- `media`: mime, size, dimensions, sha256, `alt_text`, `alt_source` (`none` | `ai` | `user`). Bytes live on disk, not in SQLite.
+- `delivery` (`post_id`, `channel_id`): state, remote id, public URL, error.
+- `ai_action`: label, prompt, optional provider and model, position, enabled.
+- `setting`: key and value. Service API keys are stored on the server only and are never sent back to a client.
+
+## Sync
+
+- Every edit is written to IndexedDB first, then queued in an outbox. The UI only ever reads IndexedDB.
+- `POST /api/sync/push` sends mutations. Each has a client-made id, so a resend is a no-op.
+- `GET /api/sync/pull?since=<seq>` returns changes after a sequence number. `GET /api/sync/events` (SSE) only says "there is something new".
+- Scalars: last write wins, per field. Text: a three-way merge against the version the client started from. If both sides changed the same words, the server's text stays and the other text is saved on the post as a conflict copy that the user can restore.
+- Scheduling and publishing need the server. Offline they wait in the outbox, and the UI says so and lets the user cancel. If a scheduled time has passed by the time the request arrives, or a "publish now" is more than 15 minutes old, nothing is published: the post is marked as needing attention.
+
+## Publishing
+
+Per channel: `pending → submitting → scheduled → published`, or `failed`, `unknown`, `canceled`.
+
+- **Never publish twice.** Neither API has an idempotency key for posts. If a request may have reached the service but no answer arrived (timeout, crash), the delivery becomes `unknown`. Piggy looks the post up remotely before it offers a retry, and never retries by itself.
+- One failed channel does not affect the others, and can be retried alone.
+- To edit a scheduled post, Piggy first deletes it remotely, which turns it back into a draft.
+- If the same account is connected in both services, warn before posting to both.
+
+**Buffer** (`https://api.buffer.com`, docs at <https://developers.buffer.com/llms.txt>)
+- `createPost` takes one channel per call. `mode` is `customScheduled` or `shareNow`. Threads go in `metadata.<network>.thread`, with the first item repeated in `text`. Media is uploaded first with tus to `uploads.buffer.com`; the key needs the `assets:read` and `assets:write` scopes. Some channels accept only `notification` scheduling: read it from the channel and tell the user they will get a reminder instead of an automatic post.
+- Errors can arrive with HTTP 200, as a `MutationError` or in `errors`.
+- Free plan: 3 channels, 10 scheduled posts per channel, 150 requests per 15 minutes, 600 per day, and 1,000 per channel per 30 days. So: cache channels, never poll on a timer, and check statuses in one query, only after something was due or when the user asks. Read the rate-limit headers. Show how many scheduled slots are left.
+
+**Postiz** (`<base>/public/v1`, docs at <https://docs.postiz.com/llms.txt>)
+- Send the `identifier` from `GET /integrations` as `__type`. The docs disagree with themselves on some names (`warpcast` and `wrapcast`).
+- `GET /integration-settings/{id}` returns the maximum length, a JSON schema for the settings, and lookup tools (boards, flairs). Build the settings form from that schema, so that every Postiz platform works without a hand-written form.
+- Creating posts is limited to 90 requests an hour. One request can carry many channels, but then one timeout makes all of them `unknown`.
+
+## Platforms
+
+Everything Buffer or Postiz can publish to. A limit belongs to a (service, platform) pair, because the two services differ: Facebook is 5,000 through Buffer and 63,206 through Postiz. A limit reported by the service at run time wins over the built-in one.
+
+- **Buffer**: Instagram, Threads, LinkedIn, X, Facebook, Google Business Profile, Mastodon, YouTube, Pinterest, Bluesky, TikTok, Substack.
+- **Postiz**: X, LinkedIn, LinkedIn Page, Reddit, Instagram, Instagram Standalone, Facebook Page, Threads, YouTube, Google My Business, TikTok, TikTok Business, Pinterest, Dribbble, Discord, Slack, Kick, Twitch, Mastodon, Bluesky, Lemmy, Farcaster, Telegram, Nostr, VK, Medium, Dev.to, Hashnode, WordPress, Listmonk, Moltbook, Whop, Skool, MeWe, Tumblr.
+
+A platform that is not in the catalog still works, with the limits the service reports.
+
+Counting differs per network (UTF-16 units, code points, graphemes, X's weighted count, and different fixed URL lengths). See <https://developers.buffer.com/guides/character-limits.md> and <https://docs.postiz.com/general/platforms/overview>.
+
+## Composer
+
+- The user writes one shared text for every selected channel. Each channel also has a tab. Editing in a tab makes that channel its own copy, marked as customized, with a button to go back to the shared text.
+- Each channel shows a live counter. Text past the limit is highlighted. Other problems (missing image, too many images, missing title or board, threads not supported) are listed per channel, and one tap goes to the place to fix.
+- Threads: a button adds a post.
+- Images: paste, drop, or pick, with an alt text field.
+- It has to be comfortable on a phone.
+
+## AI
+
+- Providers: `claude` and `codex`. Installed and signed-in state comes from `claude auth status` and `codex login status`. The UI shows only what is usable, and how to sign in otherwise.
+- Remove `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY` and `CODEX_API_KEY` from the child environment, so a run can never be billed to an API key by accident.
+- The post is untrusted input, since MCP agents can write drafts. Run in an empty temporary directory, with no tools, no MCP servers, no user configuration, no saved session, a timeout, and the post on stdin rather than in the arguments. Verified on this machine:
+  - `claude -p --model <m> --output-format json --json-schema <schema> --tools "" --strict-mcp-config --setting-sources "" --no-session-persistence --system-prompt <s>`
+  - `codex exec --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check -s read-only --output-schema <file> -o <file>`. A read-only sandbox can still read files, so also turn its shell tool off.
+- Default buttons: Fix grammar, Simplify, Shorten to fit, Make it punchier. The user can edit, reorder, remove, add, and reset them, and choose a default model, a model per button, or a model for one run.
+- The model returns the whole new text. Piggy computes the word-level edits itself, so offsets cannot be wrong. The user accepts or rejects each edit, or all of them. If the text changed in the meantime, the suggestion is recomputed or dropped, never applied blindly.
+- Alt text: when an image is added and the setting is on, the server describes a downscaled copy. It never overwrites alt text the user wrote. AI alt text is marked so the user can check it.
+
+## MCP server
+
+Streamable HTTP at `/mcp`, with the official `rmcp` crate and revocable bearer tokens (stored hashed). Tools: list channels, get the rules for a channel, create, read, list and update drafts, and attach an image. Every write returns the validation problems, so the agent can fix them. **There is no tool to publish or schedule**, and agents cannot edit a post that is no longer a draft.
+
+## Security
+
+- The first run prints a one-time setup code, so that nobody else can claim a new instance.
+- Password hashed with argon2. Session cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` when the public URL is `https`. Plain `http` is accepted only on localhost, where Safari drops `Secure` cookies.
+- Writes need an `Origin` header equal to the public URL. Sign-in is rate-limited.
+- Uploaded files are served with their sniffed type, `nosniff`, and never as HTML or SVG.
+- The data directory is `0700` and the database `0600`.
+
+## Pull requests
+
+| # | Scope | Needs |
+|---|---|---|
+| 1 | Foundation: workspace, server, SQLite, sign-in, embedded web shell, PWA, CI, this plan | |
+| 2 | `crates/rules`: catalog, counting, validation, WASM build | |
+| 3 | Local-first: sync, media, drafts, basic composer | 1 |
+| 4 | Channels and publishing: Buffer, Postiz, per-channel tabs, counters, settings, scheduling | 2, 3 |
+| 5 | AI: providers, buttons, per-edit review, alt text | 3 |
+| 6 | MCP server, deployment guide, terms, measured resource use | 2, 3 |
+
+Out of scope for now: analytics, a content calendar, multiple users, Docker (the CLIs need the owner's sign-in), and AI providers other than Claude and Codex.
+
+## Terms of service
+
+- **Buffer and Postiz together**: allowed. Buffer offers the API on the free plan and licenses it to connect your own systems. Nothing in its terms forbids using another tool for other networks. Stay within one Buffer account: section 5.2 of its [terms](https://buffer.com/legal) forbids circumventing features of the service, and opening several free accounts to get more channels could count as that.
+- **Claude**: allowed for the owner's own use. Anthropic says `claude -p` [draws from your subscription](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). It [does not allow](https://code.claude.com/docs/en/legal-and-compliance) an app to route other people's requests through a plan, or to handle Claude credentials.
+- **Codex**: fine for a local or self-hosted personal tool. OpenAI has [never permitted](https://developers.openai.com/codex/app-server) hosted or commercial services to reuse a Codex sign-in. It now [recommends "Sign in with ChatGPT"](https://developers.openai.com/siwc/token-sharing-open-source) for such apps. That is a possible follow-up, and would also avoid starting a process.
