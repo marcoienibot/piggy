@@ -260,6 +260,40 @@ test("an undo comes after everything that was typed before it", async () => {
   await expectStored("One and", "Two");
 });
 
+test("a deletion comes after everything that was typed before it, and knows it", async () => {
+  const one = segment("Hello");
+  const id = await openDraft(one);
+  await receive(id, { segments: [{ ...one, text: "Hello " }] });
+  const text = await screen.findByDisplayValue("Hello ", { normalizer: (text) => text });
+  for (const value of ["Hello w", "Hello world"]) {
+    fireEvent.change(text, { target: { value } });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  await screen.findByRole("button", { name: "Undo" });
+  // Otherwise the server would say that the draft was changed on another device.
+  const changes = (await db.outbox.toArray()).map(({ change }) => change);
+  expect(changes).toMatchObject([
+    { type: "save_post", segments: [{ text: "Hello world" }] },
+    { type: "delete_post", segments: [{ text: "Hello world" }] },
+  ]);
+});
+
+test("the other version of an alt text can be used", async () => {
+  const media = newId();
+  const one = { ...segment("Look"), media_ids: [media] };
+  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "Cow" };
+  await finishPull(db, 0, { rows: [{ entity: "media", id: media, seq: 1, data }], seq: 0 });
+  const id = await openDraft(one);
+  await receive(id, { segments: [one], copies: [{ id: newId(), of: media, text: "Boar" }] });
+  await screen.findByDisplayValue("Cow");
+  fireEvent.click(await screen.findByRole("button", { name: "Use this version" }));
+  await screen.findByDisplayValue("Boar");
+  // A second change after this one could bring the draft back.
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  await screen.findByRole("button", { name: "Undo" });
+  expect(await posts()).toMatchObject([{ copies: [], deleted_at: expect.any(Number) }]);
+});
+
 test("typing an alt text does not load the image again", async () => {
   await openDraft(segment("Look"));
   const createUrl = vi.spyOn(URL, "createObjectURL");

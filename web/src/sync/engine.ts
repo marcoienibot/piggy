@@ -43,6 +43,8 @@ export class Engine {
 
   /** Whether the server may have changes that are not stored here. */
   #behind = true;
+  /** Whether the server may have lost changes since the last pull. An upload could hide that. */
+  #unchecked = true;
   #cursor = -1;
   #upload: { id: string; abort: AbortController } | undefined;
   #connection = new AbortController();
@@ -87,11 +89,16 @@ export class Engine {
 
   /** Tries everything again now, on a new connection: the old one may be dead without a sign. */
   reconnect() {
-    this.#behind = true;
+    this.#checkAgain();
     this.#connection.abort();
     for (const bell of [this.#exchangeBell, this.#uploadBell, this.#listenBell]) {
       bell.ring({ endPause: true });
     }
+  }
+
+  #checkAgain() {
+    this.#behind = true;
+    this.#unchecked = true;
   }
 
   /** Sends what is waiting without collecting more of it first. */
@@ -128,7 +135,7 @@ export class Engine {
       await this.#push(signal);
       await this.#pull(signal);
     } catch (error) {
-      this.#behind = true;
+      this.#checkAgain();
       throw error;
     }
   }
@@ -172,12 +179,16 @@ export class Engine {
       // An event may have set it in the meantime.
       this.#behind ||= hasMore;
     }
+    if (this.#unchecked) {
+      this.#unchecked = false;
+      this.#uploadBell.ring();
+    }
   }
 
   async #uploadAll(signal: AbortSignal) {
     const failed = new Set<string>();
     let trouble: unknown;
-    for (;;) {
+    while (!this.#unchecked) {
       const next = await nextUpload(this.#db, failed);
       if (!next) {
         break;
@@ -230,7 +241,7 @@ export class Engine {
         .listen(onSeq, AbortSignal.any([signal, connection.signal]))
         // Whatever the reason, the session check that follows finds out what to tell the user.
         .catch(() => {});
-      this.#behind = true;
+      this.#checkAgain();
       if (!signal.aborted && !connection.signal.aborted) {
         this.#onTrouble();
         pause = nextPause(pause);

@@ -58,7 +58,9 @@ function AltText(props: {
 }) {
   const { id, post, text, version } = props;
   const stored = useMemo(() => ({ value: text, version }), [text, version]);
-  const { value, edit } = useEdited(stored, (from, to) => saveAltText(db, id, post, from, to));
+  const { value, edit } = useEdited(stored, (from, to, dropCopies: string[] = []) =>
+    saveAltText(db, id, post, from, to, dropCopies),
+  );
   const fieldId = useId();
 
   return (
@@ -77,11 +79,7 @@ function AltText(props: {
         <CopyNotice
           key={copy.id}
           text={copy.text}
-          onUse={async () => {
-            if (await edit(() => copy.text)) {
-              props.onDropCopy(copy.id);
-            }
-          }}
+          onUse={() => edit(() => copy.text, [copy.id])}
           onDiscard={() => props.onDropCopy(copy.id)}
         />
       ))}

@@ -51,13 +51,13 @@ function Draft({ id }: { id: string }) {
     <>
       <div className="page-header">
         <PageHeading title="Draft" />
-        {post && (
+        {row && post && (
           <button
             type="button"
             className="button secondary"
             onClick={() => {
               navigate("/drafts");
-              deleteDraft(id, post);
+              deleteDraft(row);
             }}
           >
             Delete

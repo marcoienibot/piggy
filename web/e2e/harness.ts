@@ -1,6 +1,6 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -71,6 +71,20 @@ export class TestServer {
     const database = new DatabaseSync(join(this.#dataDir, "data", "piggy.db"));
     database.exec(sql);
     database.close();
+  }
+
+  /** Copies the database. `restoreBackup` puts the copy in its place. */
+  backUp() {
+    this.sql(`VACUUM INTO '${join(this.#dataDir, "backup.db")}'`);
+  }
+
+  async restoreBackup() {
+    await this.kill();
+    const database = join(this.#dataDir, "data", "piggy.db");
+    await rm(`${database}-wal`, { force: true });
+    await rm(`${database}-shm`, { force: true });
+    await rename(join(this.#dataDir, "backup.db"), database);
+    await this.run();
   }
 
   async stop() {

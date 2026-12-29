@@ -264,35 +264,49 @@ test("a server that lost its data gets the drafts back from a browser", async ()
 });
 
 test("after a backup was restored, no words are lost that were written since", async () => {
-  const laptop = await device();
-  const [id, other] = [newId(), newId()];
-  await laptop.write(id, "Monday morning");
-  await laptop.sent();
-  server.sql("CREATE TABLE backup AS SELECT * FROM post");
+  const { phone, laptop, id } = await twoDevicesWith("Monday morning");
+  const media = await attach(phone, id, new File([PNG], "pig.png", { type: "image/png" }));
+  await saveAltText(phone.db, media, id, "", "A pig");
+  await phone.sent();
+  const altText = async ({ db }: Device) => view(await getRow(db, "media", media))?.alt_text;
+  await expectSoon(async () => expect(await altText(laptop)).toBe("A pig"));
+  server.backUp();
   await laptop.write(id, "Tuesday morning");
+  await saveAltText(laptop.db, media, id, "A pig", "A cow today");
+  const other = newId();
+  await laptop.write(other, "Hello dog");
   await laptop.sent();
-  await laptop.write(other, "Another draft");
-  await laptop.sent();
-  await expectSoon(async () => expect((await laptop.db.meta.get("cursor"))?.value).toBe(3));
+  await expectSoon(async () => {
+    const cursor = (await laptop.db.meta.get("cursor"))?.value;
+    expect(cursor).toBe(
+      (await laptop.db.rows.toArray()).reduce((n, row) => Math.max(n, row.seq), 0),
+    );
+  });
+
+  // The laptop never showed the image, so it only has the alt text.
+  expect(await laptop.db.blobs.count()).toBe(0);
+  phone.stop();
   laptop.goOffline();
   await laptop.write(id, "Tuesday evening");
-  await server.kill();
-  server.sql(
-    `DELETE FROM post; INSERT INTO post SELECT * FROM backup;
-     DELETE FROM mutation; DELETE FROM change; DELETE FROM sqlite_sequence;
-     INSERT INTO change (entity, row_id) SELECT 'post', id FROM post`,
-  );
-  await server.run();
+  await saveAltText(laptop.db, media, id, "A cow today", "A cow tomorrow");
+  // Two tabs that did not see the change of the other one.
+  const dog = (await laptop.post(other))?.segments ?? [];
+  const write = (text: string) => dog.map((segment) => ({ ...segment, text }));
+  await savePost(laptop.db, other, dog, write("Hello cat"));
+  await savePost(laptop.db, other, dog, write("Goodbye dog"));
+  await server.restoreBackup();
   laptop.goOnline();
+  await laptop.sent();
 
-  const phone = await device();
+  const tablet = await device();
   await expectSoon(async () => {
-    expect(await phone.post(id)).toMatchObject({
-      segments: [{ text: "Monday morning" }],
-      copies: [{ text: "Tuesday evening" }],
-    });
-    expect(await phone.texts(other)).toEqual(["Another draft"]);
+    expect(await tablet.texts(id)).toEqual(["Monday morning"]);
+    const copies = (await tablet.post(id))?.copies.map(({ text }) => text);
+    expect(copies).toEqual(["Tuesday evening", "A cow tomorrow"]);
+    expect(await altText(tablet)).toBe("A pig");
+    expect(await tablet.texts(other)).toEqual(["Goodbye cat"]);
   });
+  expect(await laptop.db.failures.count()).toBe(0);
 });
 
 test("a push whose answer was lost is sent again and applied once", async () => {

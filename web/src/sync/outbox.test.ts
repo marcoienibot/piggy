@@ -167,8 +167,11 @@ test("a change that waits does not lose its words when the server lost what it b
   await finishPull(db, 5, { rows: [], seq: 4 });
   await finishPull(db, 0, { rows: [wirePost(4, text("Monday morning"))], seq: 4 });
   expect(await shown()).toMatchObject({ segments: text("Tuesday night"), copies: [copy] });
+  // First what the server had, and then the changes that build on it.
   expect(await takeBatch(db, 100)).toMatchObject([
-    { base: [], segments: text("Tuesday night"), add_copies: [copy] },
+    { base: [], segments: text("Tuesday morning"), add_copies: [copy] },
+    { base: text("Tuesday morning"), segments: text("Tuesday evening"), add_copies: [] },
+    { base: text("Tuesday evening"), segments: text("Tuesday night") },
   ]);
 });
 
@@ -345,6 +348,45 @@ test("an image is removed after its alt text was sent, and names it", async () =
     { type: "save_post", segments: text("ab", media), alt_texts: {} },
     { type: "save_alt_text", text: "A boar" },
     { type: "save_post", segments: text("ab"), alt_texts: { [media]: "A boar" } },
+  ]);
+});
+
+test("an image that came back with an undo is removed after its alt text was sent", async () => {
+  const media = newId();
+  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+  const image: WireRow = { entity: "media", id: media, seq: 2, data };
+  const [one] = text("One") as [Segment];
+  const two: Segment = { id: newId(), text: "Two", media_ids: [media] };
+  await finishPull(db, 0, { rows: [wirePost(3, [one]), image], seq: 3 });
+  await restoreSegment(db, POST, two, 1, []);
+  await saveAltText(db, media, POST, "", "A pig");
+  await savePost(db, POST, [one, two], [one]);
+  expect(await takeBatch(db, 100)).toMatchObject([
+    { type: "save_post", segments: [one, two] },
+    { type: "save_alt_text" },
+    { type: "save_post", segments: [one] },
+  ]);
+});
+
+test("an alt text does not overtake a deletion that waits for a file", async () => {
+  const media = newId();
+  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+  const image: WireRow = { entity: "media", id: media, seq: 2, data };
+  await finishPull(db, 0, { rows: [wirePost(1, text("a", media)), image], seq: 2 });
+  const other = await attach(text("a", media), (other) => text("a", media, other));
+  const both = text("a", media, other);
+  const files = await filesOf(db, both);
+  await deletePost(db, POST, { segments: both, copies: [] });
+  await restorePost(db, POST, both, files);
+  await saveAltText(db, media, POST, "", "A pig");
+  expect(await takeBatch(db, 100)).toEqual([]);
+
+  await finishUpload(db, { entity: "media", id: other, seq: 3, data });
+  expect((await takeBatch(db, 100)).map(({ type }) => type)).toEqual([
+    "save_post",
+    "delete_post",
+    "save_post",
+    "save_alt_text",
   ]);
 });
 

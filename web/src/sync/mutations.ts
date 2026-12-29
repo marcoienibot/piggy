@@ -1,5 +1,4 @@
 import {
-  type Copy,
   type Db,
   type Entities,
   type Entity,
@@ -40,7 +39,6 @@ export function savePost(
   from: Segment[],
   to: Segment[],
   dropCopies: string[] = [],
-  addCopies: Copy[] = [],
 ): Promise<number> {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
     const [before, after] = [mediaOf(from), mediaOf(to)];
@@ -53,12 +51,7 @@ export function savePost(
     if (
       last?.change.type === "save_post" &&
       isSame(last.change.segments, from) &&
-      // The server has to get the alt text of an image that it knows before the removal of the image.
-      !(await hasLaterAltText(
-        db,
-        last.n,
-        mediaOf(last.change.base).filter((media) => removed.includes(media)),
-      ))
+      !(await hasLaterAltText(db, last.n, last.change.base, removed))
     ) {
       last.change.segments = to;
       Object.assign(last.change.alt_texts, altTexts);
@@ -72,7 +65,7 @@ export function savePost(
         base: from,
         segments: to,
         alt_texts: altTexts,
-        add_copies: addCopies,
+        add_copies: [],
         drop_copies: dropCopies,
       });
     }
@@ -114,8 +107,13 @@ export function saveAltText(
   post: string,
   from: string,
   to: string,
+  dropCopies: string[] = [],
 ): Promise<number> {
-  return db.transaction("rw", db.rows, db.outbox, async () => {
+  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+    const segments = view(await getRow(db, "post", post))?.segments;
+    if (dropCopies.length > 0 && segments) {
+      await savePost(db, post, segments, segments, dropCopies);
+    }
     const last = await lastUnsent(db, "media", media);
     if (
       last?.change.type === "save_alt_text" &&
@@ -216,7 +214,6 @@ export function saveWithFiles(
   from: Segment[],
   to: Segment[],
   files: KeptFile[],
-  addCopies: Copy[] = [],
 ) {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
     const texts: [media: string, text: string][] = [];
@@ -230,7 +227,7 @@ export function saveWithFiles(
         texts.push([file.id, alt_text]);
       }
     }
-    await savePost(db, id, from, to, [], addCopies);
+    await savePost(db, id, from, to);
     for (const [media, text] of texts.filter(([, text]) => text)) {
       await saveAltText(db, media, id, "", text);
     }
@@ -266,11 +263,16 @@ async function altTextsOf(db: Db, images: string[]) {
   return altTexts;
 }
 
-/** Whether the alt text of one of these images waits behind the change `n`. */
-async function hasLaterAltText(db: Db, n: number, images: string[]) {
+/**
+ * Whether the alt text of one of these images waits behind the change `n`. The server has to get it
+ * before the removal of the image, unless it never gets to know the image.
+ */
+async function hasLaterAltText(db: Db, n: number, base: Segment[], images: string[]) {
   for (const image of images) {
+    const isKnown = mediaOf(base).includes(image) || (await getRow(db, "media", image))?.server;
     const waiting = await db.outbox.where("[entity+row]").equals(["media", image]).toArray();
-    if (waiting.some(({ n: later, change }) => later > n && change.type === "save_alt_text")) {
+    const isLater = ({ n: other, change }: Waiting) => other > n && change.type === "save_alt_text";
+    if (isKnown && waiting.some(isLater)) {
       return true;
     }
   }

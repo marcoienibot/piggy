@@ -38,14 +38,13 @@ export function useEdited<T, Extra extends unknown[]>(
 
   useEffect(() => () => setUnsaved(latest.current, null), []);
 
-  /** Returns whether the change could be stored. */
-  function edit(change: (current: T) => T, ...extra: Extra): Promise<boolean> {
+  function edit(change: (current: T) => T, ...extra: Extra) {
     const now = latest.current;
     const to = change(now.value);
     now.value = to;
     setValue(to);
     now.saving++;
-    return inOrder(async () => {
+    inOrder(async () => {
       let problem: string | null = null;
       try {
         // If the save before this one failed, this one also covers what that did not store.
@@ -57,7 +56,6 @@ export function useEdited<T, Extra extends unknown[]>(
       }
       setUnsaved(now, problem);
       now.saving--;
-      return problem === null;
     });
   }
 

@@ -68,7 +68,7 @@ function DraftItem({ row, post }: { row: Row<"post">; post: Post }) {
         type="button"
         className="icon-button"
         aria-label={`Delete draft: ${preview.slice(0, 60)}`}
-        onClick={() => deleteDraft(row.id, post)}
+        onClick={() => deleteDraft(row)}
       >
         <Icon path="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v5M14 11v5" />
       </button>

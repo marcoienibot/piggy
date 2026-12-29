@@ -221,6 +221,10 @@ async fn a_text_that_cannot_be_merged_becomes_a_copy() {
     // Nor is it kept if it becomes the text that won.
     let row = edit(&phone, &post, "Good night all", "Good evening").await;
     assert_eq!(texts(&row), (vec!["Good evening"], vec![]));
+    edit(&phone, &post, "", "Good night all").await;
+    let row = edit(&laptop, &post, "Good evening", "Good night all").await;
+    assert_eq!(texts(&row), (vec!["Good night all"], vec![]));
+    edit(&laptop, &post, "Good night all", "Good evening").await;
     let row = edit(&phone, &post, "", "Good night all").await;
 
     // The user puts the copy back.

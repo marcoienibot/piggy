@@ -2,18 +2,20 @@ import {
   type Db,
   type Entity,
   emptyRow,
+  getRow,
   type Mutation,
   type Post,
   putRow,
   type Row,
   rowsOf,
-  view,
+  type SaveAltText,
+  type SavePost,
+  type Upload,
   type Waiting,
   type WireRow,
 } from "./db";
 import { newId } from "./ids";
-import { filesOf, saveWithFiles } from "./mutations";
-import { isSame, uses, without } from "./segments";
+import { isSame, mediaOf, uses, without } from "./segments";
 
 /**
  * What the engine reads from and writes to IndexedDB. Each function is one transaction, so that a
@@ -44,6 +46,8 @@ export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
       waiting.filter(({ change }) => change.type === "upload").map(({ row }) => row),
     );
     const held = new Set<string>();
+    // Posts with changes that build on one that needs a file.
+    const stuck = new Set<string>();
     const batch: Mutation[] = [];
     let length = 0;
     for (const [index, entry] of waiting.entries()) {
@@ -51,7 +55,7 @@ export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
       if (held.has(entry.row)) {
         continue;
       }
-      if (change.type === "upload") {
+      if (change.type === "upload" || (change.type === "save_alt_text" && stuck.has(change.post))) {
         held.add(entry.row);
         continue;
       }
@@ -63,6 +67,9 @@ export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
         const isLast = !waiting.slice(index + 1).some(({ row }) => row === entry.row);
         if (!isLast || (isSame(segments, change.base) && change.drop_copies.length === 0)) {
           held.add(entry.row);
+          if (!isLast) {
+            stuck.add(entry.row);
+          }
           continue;
         }
         now = { ...change, segments };
@@ -213,25 +220,61 @@ export function refuseUpload(db: Db, id: string, error: string): Promise<void> {
 }
 
 /**
- * The server may not have these drafts any more, or older texts. It creates the ones it does not have,
- * and keeps a text that differs from its own as a copy. That includes what is waiting: merged into an
- * older text, a change would lose the words it started from.
+ * The server may not have these drafts any more, or older versions of them. So it gets what it had once
+ * more: it creates the drafts that are missing, and keeps a text that differs from its own as a copy.
+ * What is waiting was written after that, so it is sent after that.
  */
 async function sendDraftsAgain(db: Db) {
+  const waiting = await db.outbox.orderBy("n").toArray();
+  await db.outbox.clear();
   for (const row of (await rowsOf(db, "post").toArray()) as Row<"post">[]) {
-    const { id, server } = row;
-    const post = view(row);
-    // What the server never had is waiting from its first word on.
-    if (!server || !post || post.deleted_at) {
+    const { id: post, server } = row;
+    if (!server || (server.deleted_at && !row.local)) {
       continue;
     }
-    await db.outbox.where("[entity+row]").equals(["post", id]).delete();
-    const files = await filesOf(db, post.segments);
-    for (const { id } of files) {
-      await db.outbox.where("[entity+row]").equals(["media", id]).delete();
-      await db.rows.delete(["media", id]);
+    const { segments, copies } = server;
+    const media = mediaOf(segments);
+    for (const id of media) {
+      const file = await db.blobs.get(id);
+      if (file) {
+        await sendAgain(db, "media", id, { type: "upload", name: file.name ?? "image" });
+      }
     }
-    await saveWithFiles(db, id, [], post.segments, files, post.copies);
+    await sendAgain(db, "post", post, {
+      type: "save_post",
+      post,
+      base: [],
+      segments,
+      alt_texts: {},
+      add_copies: copies,
+      drop_copies: [],
+    });
+    for (const id of media) {
+      const text = (await getRow(db, "media", id))?.server?.alt_text;
+      if (text) {
+        await sendAgain(db, "media", id, {
+          type: "save_alt_text",
+          media: id,
+          post,
+          base: "",
+          text,
+        });
+      }
+    }
+  }
+  await db.outbox.bulkAdd(waiting.map(({ n, ...entry }) => entry));
+}
+
+async function sendAgain(
+  db: Db,
+  entity: Entity,
+  id: string,
+  change: SavePost | SaveAltText | Upload,
+) {
+  await db.outbox.add({ entity, row: id, change: { id: newId(), ...change }, sent: false });
+  const row = await db.rows.get([entity, id]);
+  if (row && !row.local) {
+    await putRow(db, { ...row, local: row.server });
   }
 }
 

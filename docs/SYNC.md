@@ -77,10 +77,11 @@ All tabs share IndexedDB. One of them, the one the user looked at last, does the
 cursor. The browser asks again until `rows` is empty.
 
 An empty page with a `seq` lower than `since` means that the server lost changes, for example because a backup
-was restored. The browser then starts over from 0, and sends every draft it has as a `save_post` with an empty
-`base`: missing drafts are created, and texts that differ become copies. This replaces what was waiting for those
-drafts. After every interruption the browser pulls before it pushes, so that it notices this first. It cannot
-notice it once the server has reached its cursor again.
+was restored. The browser then starts over from 0. It first sends what the server had once more: every draft as a
+`save_post` with an empty `base`, its files and its alt texts. So missing drafts are created, and texts that
+differ become copies. What was waiting in the outbox follows after that. To notice the loss in time, the browser
+pulls before it pushes or uploads anything after every interruption. It cannot notice it once the server has
+reached its cursor again.
 
 `GET /api/sync/events` streams the latest seq: once on connecting and after every change. So a browser that
 missed some only has to compare the number with its cursor.

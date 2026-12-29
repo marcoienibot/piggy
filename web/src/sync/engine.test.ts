@@ -24,7 +24,7 @@ const refusal = (status: number, error: string) => Response.json({ error }, { st
 /** Runs the engine against a server that has no events and nothing to pull. */
 function run(
   push: (mutations: Mutation[]) => Response | Promise<Response>,
-  pull = () => ({ rows: [], seq: 0 }),
+  pull: () => object | Promise<object> = () => ({ rows: [], seq: 0 }),
   upload: (id: string, signal: AbortSignal) => Response | Promise<Response> = () =>
     refusal(500, ""),
 ) {
@@ -37,7 +37,7 @@ function run(
       case "/api/sync/push":
         return push(JSON.parse(String(init?.body)).mutations);
       case "/api/sync/pull":
-        return Response.json(pull());
+        return Response.json(await pull());
       default:
         return new Promise<Response>((_, reject) => {
           init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
@@ -150,6 +150,19 @@ test("a file that does not get through does not stop the next one", async () => 
   );
   expect(uploads).toEqual([first.media, second.media]);
   expect((await getRow(db, "media", second.media))?.server).toBeTruthy();
+});
+
+test("files wait for the first pull, which shows if the server lost changes", async () => {
+  const media = newId();
+  await db.blobs.put({ id: media, blob: new Blob(["bytes"], { type: "image/png" }) });
+  await savePost(db, newId(), [], [{ id: newId(), text: "", media_ids: [media] }]);
+  let answer = (_: object) => {};
+  const upload = vi.fn(() => refusal(415, "Not an image."));
+  run(accept, () => new Promise((resolve) => (answer = resolve)), upload);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(upload).not.toHaveBeenCalled();
+  answer({ rows: [], seq: 0 });
+  await vi.waitFor(() => expect(upload).toHaveBeenCalled());
 });
 
 test("deleting a draft stops the upload of its file", async () => {

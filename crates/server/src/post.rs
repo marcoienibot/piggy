@@ -81,6 +81,8 @@ impl Post {
         let is_edit_of_copy =
             theirs != base && mine != base && self.copies.iter().any(|copy| is_copy(copy, base));
         if !is_edit_of_copy && let Some(merged) = merge::text(base, theirs, mine) {
+            // The user can also type what a copy says.
+            self.copies.retain(|copy| !is_copy(copy, &merged));
             return merged;
         }
         // The new copy gets a new id, even if there was one with the same text. So nobody can discard it
