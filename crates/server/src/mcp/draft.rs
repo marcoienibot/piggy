@@ -4,7 +4,7 @@
 //! the base. Call everything here inside [`crate::http::App::write`], so that a draft cannot go out between
 //! the check and the change.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use piggy_rules::Severity;
 use rmcp::schemars::{self, JsonSchema};
@@ -244,7 +244,7 @@ impl Seen {
         let post = Post {
             // They are not merged, and there can be a lot of them.
             copies: vec![],
-            ..without_other_channels(post)
+            ..post
         };
         let mut alt_texts = BTreeMap::new();
         for file in post.all_segments().flat_map(|segment| &segment.media_ids) {
@@ -294,7 +294,11 @@ fn without_other_channels(mut post: Post) -> Post {
     let channels = &post.channels;
     post.variants
         .retain(|channel, _| channels.contains(channel));
-    post
+    let mut copies = std::mem::take(&mut post.copies);
+    copies.retain(|copy| {
+        post.all_segments().any(|segment| segment.id == copy.of) || post.uses(copy.of)
+    });
+    Post { copies, ..post }
 }
 
 pub fn list(
@@ -350,6 +354,7 @@ pub fn read(conn: &Connection, address: &str, id: Id) -> Answer<Draft> {
     if post.deleted_at.is_some() {
         return Ok(Err(DELETED.into()));
     }
+    let post = without_other_channels(post);
     let locked = delivery::may_be_out(conn, id)?.then_some(LOCKED);
     let files = |segments: &[Segment]| view(conn, segments);
     let mut channels = Vec::new();
@@ -411,10 +416,8 @@ pub fn create(conn: &Connection, address: &str, agent: &str, draft: Create) -> A
 }
 
 pub fn update(conn: &Connection, address: &str, agent: &str, update: Update) -> Answer<Draft> {
-    match read_unlocked(conn, update.draft)? {
-        Err(reason) => return Ok(Err(reason)),
-        Ok(post) if post.copies.len() >= MAX_COPIES => return Ok(Err(TOO_MANY_COPIES.into())),
-        Ok(_) => {}
+    if let Err(reason) = read_unlocked(conn, update.draft)? {
+        return Ok(Err(reason));
     }
     let base = Seen::read(conn, update.version)?.filter(|seen| seen.id == update.draft);
     let Some(base) = base else {
@@ -438,6 +441,7 @@ fn read_unlocked(conn: &Connection, id: Id) -> Answer<Post> {
         // Any change would bring it back.
         Some(post) if post.deleted_at.is_some() => Err(DELETED.into()),
         Some(_) if delivery::may_be_out(conn, id)? => Err(LOCKED.into()),
+        Some(post) if post.copies.len() >= MAX_COPIES => Err(TOO_MANY_COPIES.into()),
         Some(post) => Ok(post),
     })
 }
@@ -458,8 +462,14 @@ struct Edit {
 /// A thread as an agent wants it.
 struct Texts {
     segments: Vec<Segment>,
-    /// By file, if the agent wrote one.
-    alt_texts: BTreeMap<Id, String>,
+    alt_texts: Vec<AltText>,
+}
+
+/// One that an agent changed.
+struct AltText {
+    segment: Id,
+    file: Id,
+    text: String,
 }
 
 /// Merges what an agent changed since `base` with what the draft is now.
@@ -510,26 +520,40 @@ fn merge(conn: &Connection, address: &str, agent: &str, base: Seen, edit: Edit) 
             Err(problem) => return Ok(Err(problem)),
         }
     }
+    let own_texts = channels.iter().filter_map(|(_, own, ..)| own.as_ref());
+    let mut described = HashMap::new();
+    for AltText { file, text, .. } in texts.iter().chain(own_texts).flat_map(|one| &one.alt_texts) {
+        if described
+            .insert(*file, text)
+            .is_some_and(|other| other != text)
+        {
+            return Ok(Err(format!(
+                "There are different alt texts for the file {file}. It has the same one everywhere."
+            )));
+        }
+    }
 
     let before = post::read(conn, id)?.unwrap_or_default();
     let mut notes = Vec::new();
-    let mut alt_texts = BTreeMap::new();
+    let mut alt_texts = Vec::new();
     let seen_alt_texts = || base.alt_texts.clone().into_iter().collect();
-    let texts = texts
-        .map(|texts| without_removed(texts, &base.post.segments, &before.segments, &mut notes));
+    let texts = texts.map(|texts| {
+        without_removed(
+            texts,
+            &base.post.segments,
+            &before.segments,
+            &before,
+            &mut notes,
+        )
+    });
     // Without any, the user replaced everything that the agent knows.
     if let Some(texts) = texts.filter(|texts| !texts.segments.is_empty()) {
         alt_texts.extend(texts.alt_texts);
         notes.extend(post::save(
             conn,
             SavePost {
-                post: id,
-                base: base.post.segments.clone(),
-                segments: texts.segments,
                 alt_texts: seen_alt_texts(),
-                add_copies: vec![],
-                drop_copies: vec![],
-                origin: None,
+                ..edit_of(id, base.post.segments.clone(), texts.segments)
             },
         )?);
     }
@@ -563,9 +587,11 @@ fn merge(conn: &Connection, address: &str, agent: &str, base: Seen, edit: Edit) 
                 ));
                 None
             }
-            (Some(seen), Some(now)) => Some(without_removed(own, seen, now, &mut notes))
-                .filter(|own| !own.segments.is_empty()),
-            (None, _) => Some(own),
+            (Some(seen), Some(now)) => {
+                Some(without_removed(own, seen, now, &before, &mut notes))
+                    .filter(|own| !own.segments.is_empty())
+            }
+            (None, _) => Some(without_removed(own, &[], &[], &before, &mut notes)),
         });
         if let Some(own) = own {
             alt_texts.extend(own.alt_texts);
@@ -593,19 +619,57 @@ fn merge(conn: &Connection, address: &str, agent: &str, base: Seen, edit: Edit) 
             },
         )?);
     }
-    for (file, text) in alt_texts {
+    for AltText { file, text, .. } in alt_texts {
         let seen = base.alt_texts.get(&file).map_or("", String::as_str);
-        if text != seen {
-            notes.extend(media::save_alt_text(conn, file, id, seen, &text)?);
-        }
+        notes.extend(save_alt_text(conn, id, file, seen, &text)?);
     }
 
     let after = post::read(conn, id)?.unwrap_or_default();
+    // A browser that goes on with a text that lost is done with the copy of it. An agent is not.
+    let mut lost = before.copies.clone();
+    lost.retain(|copy| !after.copies.contains(copy));
+    if !lost.is_empty() {
+        let segments = after.segments.clone();
+        let edit = SavePost {
+            add_copies: lost,
+            ..edit_of(id, segments.clone(), segments)
+        };
+        notes.extend(post::save(conn, edit)?);
+    }
     let is_new = |copy: &&post::ConflictCopy| !before.copies.contains(copy);
     if after.copies.iter().any(|copy| is_new(&copy)) {
         notes.push("The user changed the same words in the meantime. The draft has their text, and yours is in `other_versions`, where the user can choose it.".into());
     }
     finish(conn, address, agent, id, notes)
+}
+
+fn edit_of(post: Id, base: Vec<Segment>, segments: Vec<Segment>) -> SavePost {
+    SavePost {
+        post,
+        base,
+        segments,
+        alt_texts: HashMap::new(),
+        add_copies: vec![],
+        drop_copies: vec![],
+        origin: None,
+    }
+}
+
+/// Returns what the agent should know, if the text was left out.
+fn save_alt_text(
+    conn: &Connection,
+    post: Id,
+    file: Id,
+    seen: &str,
+    text: &str,
+) -> rusqlite::Result<Option<String>> {
+    // The web app does not show one for a video, and Postiz would get it.
+    if media::read(conn, file)?.is_some_and(|media| media.is_video()) {
+        return Ok(Some(
+            "Only images have an alt text, so the one of the video was left out.".into(),
+        ));
+    }
+    media::save_alt_text(conn, file, post, seen, text)
 }
 
 /// Marks the draft as one that an agent worked on, and returns what it is now.
@@ -621,12 +685,13 @@ fn finish(
     Ok(draft.map(|draft| Draft { notes, ..draft }))
 }
 
-/// Leaves out the posts that the user removed after the agent read them. A browser would bring them back,
-/// because there it is the user who wrote in them.
+/// Leaves out the posts and files that the user removed after the agent read them. A browser would bring
+/// them back, because there it is the user who changed them. `seen` and `now` are the same text of `draft`.
 fn without_removed(
     mut texts: Texts,
     seen: &[Segment],
     now: &[Segment],
+    draft: &Post,
     notes: &mut Vec<String>,
 ) -> Texts {
     texts.segments.retain(|segment| {
@@ -639,6 +704,25 @@ fn without_removed(
             ));
         }
         !is_removed
+    });
+    for segment in &mut texts.segments {
+        let was_here = seen.iter().find(|other| other.id == segment.id);
+        segment.media_ids.retain(|file| {
+            let is_in =
+                |segments: &[Segment]| segments.iter().any(|one| one.media_ids.contains(file));
+            let is_removed = !draft.uses(*file) || (is_in(seen) && !is_in(now));
+            if is_removed && !was_here.is_some_and(|before| before.media_ids.contains(file)) {
+                notes.push(format!(
+                    "The user removed the file {file} in the meantime, so it stays away."
+                ));
+            }
+            !is_removed
+        });
+    }
+    let segments = &texts.segments;
+    texts.alt_texts.retain(|AltText { segment, file, .. }| {
+        let mut segments = segments.iter();
+        segments.any(|one| one.id == *segment && one.media_ids.contains(file))
     });
     texts
 }
@@ -684,9 +768,10 @@ fn to_texts(posts: Vec<PostEdit>, seen: &[Segment], base: &Seen) -> Result<Texts
         return Err(format!("A draft can have at most {MAX_TEXT} characters."));
     }
     let mut ids = HashSet::new();
-    let mut alt_texts = BTreeMap::new();
+    let mut alt_texts = Vec::new();
     let mut segments = Vec::new();
     for PostEdit { id, text, files } in posts {
+        let segment = id.unwrap_or_else(Id::new);
         let known = id.map(|id| {
             let known = seen.iter().find(|segment| segment.id == id);
             known.filter(|_| ids.insert(id)).ok_or_else(|| {
@@ -698,17 +783,22 @@ fn to_texts(posts: Vec<PostEdit>, seen: &[Segment], base: &Seen) -> Result<Texts
             None => known.map_or(vec![], |segment| segment.media_ids.clone()),
             Some(files) => {
                 let mut media_ids = Vec::new();
-                for FileEdit { id, alt_text } in files {
-                    if !base.alt_texts.contains_key(&id) || media_ids.contains(&id) {
+                for FileEdit { id: file, alt_text } in files {
+                    let seen = base.alt_texts.get(&file);
+                    if seen.is_none() || media_ids.contains(&file) {
                         return Err(format!(
-                            "There is no file with the id {id} in this draft, or it is there twice. Call attach_file to add a file."
+                            "There is no file with the id {file} in this draft, or it is there twice. Call attach_file to add a file."
                         ));
                     }
-                    if let Some(alt_text) = alt_text {
-                        check_alt_text(&alt_text)?;
-                        alt_texts.insert(id, alt_text);
+                    if let Some(text) = alt_text.filter(|text| Some(text) != seen) {
+                        check_alt_text(&text)?;
+                        alt_texts.push(AltText {
+                            segment,
+                            file,
+                            text,
+                        });
                     }
-                    media_ids.push(id);
+                    media_ids.push(file);
                 }
                 if media_ids.len() > MAX_FILES {
                     return Err(TOO_MANY_FILES.into());
@@ -717,7 +807,7 @@ fn to_texts(posts: Vec<PostEdit>, seen: &[Segment], base: &Seen) -> Result<Texts
             }
         };
         segments.push(Segment {
-            id: id.unwrap_or_else(Id::new),
+            id: segment,
             text: text.replace("\r\n", "\n"),
             media_ids,
         });
@@ -790,18 +880,8 @@ pub fn attach(
         segments
     };
     let mut notes = Vec::new();
-    notes.extend(post::save(
-        conn,
-        SavePost {
-            post: id,
-            segments: with_file(&post.segments),
-            base: post.segments,
-            alt_texts: Default::default(),
-            add_copies: vec![],
-            drop_copies: vec![],
-            origin: None,
-        },
-    )?);
+    let segments = with_file(&post.segments);
+    notes.extend(post::save(conn, edit_of(id, post.segments, segments))?);
     for (channel, own) in post.variants {
         if let Some(own) = own.segments {
             notes.extend(post::save_variant(
@@ -817,7 +897,7 @@ pub fn attach(
         }
     }
     if let Some(alt_text) = alt_text {
-        notes.extend(media::save_alt_text(conn, file, id, "", alt_text)?);
+        notes.extend(save_alt_text(conn, id, file, "", alt_text)?);
     }
     finish(conn, address, agent, id, notes)
 }

@@ -98,12 +98,17 @@ pub async fn upload(
     media::add(app.clone(), file, &headers, body, ticket.alt_text.is_none()).await?;
 
     let address = app.public_url.origin().to_owned();
+    let dir = app.media.clone();
     app.write(move |conn| match check(conn, &ticket)? {
         Ok((agent, posts)) => {
             let alt_text = ticket.alt_text.as_deref();
             draft::attach(conn, &address, &agent, ticket.draft, &posts, file, alt_text)
         }
-        Err(reason) => Ok(Err(reason)),
+        Err(reason) => {
+            // Also before the AI gets to describe it.
+            media::forget(conn, &dir, file)?;
+            Ok(Err(reason))
+        }
     })
     .await?
     .map(Json)

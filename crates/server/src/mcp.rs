@@ -168,7 +168,7 @@ struct ChannelRules {
     /// `None` if Piggy does not know the platform.
     rules: Option<Value>,
     reminders: Reminders,
-    /// The choices of the user's last post there.
+    /// From the user's last post there.
     #[serde(skip_serializing_if = "Map::is_empty")]
     last_settings: Map<String, Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -212,7 +212,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Says what a channel accepts: text limits, threads, images and videos, and every setting with what it has to look like and when it is `required`. A rule can depend on the post: `{\"is\": [\"type\", [\"story\"]]}` means that the setting `type` is `story`. A path that starts with a dot, like `.type`, starts at the object that holds the setting. The first case that applies counts. `settings[].path` is where the setting goes, so `a.b` is `{\"a\": {\"b\": …}}`, and `[]` stands for each item of a list. `last_settings` are the user's choices for their last post there: use them again, unless the user wants something else.",
+        description = "Says what a channel accepts: text limits, threads, images and videos, and every setting with what it has to look like and when it is `required`. A rule can depend on the post: `{\"is\": [\"type\", [\"story\"]]}` means that the setting `type` is `story`. A path that starts with a dot, like `.type`, starts at the object that holds the setting. The first case that applies counts. `settings[].path` is where the setting goes, so `a.b` is `{\"a\": {\"b\": …}}`, and `[]` stands for each item of a list. `last_settings` are from the user's last post there. Use its choices again, such as a board or who can see the post, unless the user wants something else. But write texts, links and dates for this post.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_channel_rules(

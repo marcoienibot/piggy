@@ -11,7 +11,7 @@ use tokio::sync::oneshot;
 use super::{
     ai::{SUBSCRIPTION, says},
     fake::Fake,
-    media::{PNG, upload_png},
+    media::{MP4, PNG, upload_png},
     publishing::{connect, later, publish},
     sync::{Browser, delete, id, save, segment, with_id},
     *,
@@ -1075,9 +1075,18 @@ async fn an_agent_does_not_replace_what_it_cannot_see() {
         .push_all(&[of_channel(text), of_channel(comment), of_channel(out)])
         .await;
 
+    let mut late = of_channel(json!({ "type": "save_variant", "base": [own] }));
+    late["segments"] = json!([segment(own["id"].as_str().unwrap(), "Written by hand")]);
+    browser.push(late.clone()).await;
+    late["id"] = json!(id());
+    late["segments"] = json!([segment(own["id"].as_str().unwrap(), "Written at night")]);
+    browser.push(late).await;
+    let copies = browser.post_of(&json!({ "id": post })).await["copies"].take();
+    assert_eq!(texts(&copies), ["Written at night"]);
+
     let draft = json!({ "draft": post });
     let draft = agent.call("read_draft", draft).await.unwrap();
-    assert!(!draft.to_string().contains("care"), "{draft}");
+    assert!(!draft.to_string().contains("Written"), "{draft}");
     let channel = json!({
         "id": linkedin, "posts": [{ "text": "Written fast" }], "settings": { "firstComment": "Other" },
     });
@@ -1086,9 +1095,108 @@ async fn an_agent_does_not_replace_what_it_cannot_see() {
         .await
         .unwrap();
     let channel = &draft["channels"][0];
-    assert_eq!(texts(&channel["posts"]), ["Written with care"]);
+    assert_eq!(texts(&channel["posts"]), ["Written by hand"]);
     assert_eq!(channel["settings"], json!({ "firstComment": "Mine" }));
-    assert_eq!(texts(&draft["other_versions"]), ["Written fast"]);
+    let versions = texts(&draft["other_versions"]);
+    assert_eq!(versions, ["Written at night", "Written fast"]);
+}
+
+#[tokio::test]
+async fn a_text_that_waits_for_the_user_stays() {
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let agent = browser.agent("Writer").await;
+    let draft = agent.create("On Thursday").await;
+    let (post, first) = (
+        draft["id"].as_str().unwrap(),
+        draft["posts"][0]["id"].as_str().unwrap(),
+    );
+    let from = |text| segment(first, text);
+    // Two devices of the user, of which one goes back to what the agent knows.
+    for (base, text) in [
+        ("On Thursday", "On Friday"),
+        ("On Friday", "On Saturday"),
+        ("On Friday", "On Thursday"),
+    ] {
+        browser.push(save(post, &[from(base)], &[from(text)])).await;
+    }
+    let after = agent.edit(&draft, "On Sunday").await.unwrap();
+    assert_eq!(texts(&after["posts"]), ["On Saturday"]);
+    let mut versions = texts(&after["other_versions"]);
+    versions.sort_unstable();
+    assert_eq!(versions, ["On Sunday", "On Thursday"]);
+}
+
+#[tokio::test]
+async fn an_agent_describes_what_is_there() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    let agent = browser.agent("Writer").await;
+    let x = browser.channel("twitter").await;
+    let draft = json!({
+        "posts": [{ "text": "One" }, { "text": "Two" }],
+        "channels": [{ "id": x, "posts": [{ "text": "For X" }] }],
+    });
+    let draft = agent.call("create_draft", draft).await.unwrap();
+    let attach = json!({ "draft": draft["id"], "alt_text": "A pear" });
+    let draft = agent.attach(attach).await;
+    let file = &draft["posts"][0]["files"][0]["id"];
+    let [one, two] = [0, 1].map(|index| draft["posts"][index]["id"].as_str().unwrap());
+    let own = &draft["channels"][0]["posts"][0]["id"];
+    let post = |id: &str, files: Value| json!({ "id": id, "text": "Hi", "files": files });
+    let with = |text: &str| json!([{ "id": file, "alt_text": text }]);
+    let change = |alt_text: &str, own_alt_text: &str| {
+        json!({
+            "posts": [post(one, with(alt_text)), post(two, json!([]))],
+            "channels": [{ "id": x, "posts": [post(own.as_str().unwrap(), with(own_alt_text))] }],
+        })
+    };
+
+    let error = agent.update(&draft, change("An apple", "A plum")).await;
+    assert!(error.unwrap_err().contains("different alt texts"));
+    // The old one is no wish.
+    let draft = agent
+        .update(&draft, change("An apple", "A pear"))
+        .await
+        .unwrap();
+    assert_eq!(draft["posts"][0]["files"][0]["alt_text"], "An apple");
+
+    // The user removes the first post, but the image is still in the text for X.
+    let raw = browser.post_of(&draft).await;
+    let segments = raw["segments"].as_array().unwrap();
+    let alt_texts = json!({ file.as_str().unwrap(): "An apple" });
+    let mut shorter = save(draft["id"].as_str().unwrap(), segments, &segments[1..]);
+    shorter["alt_texts"] = alt_texts.clone();
+    browser.push(shorter).await;
+    let stale = json!({ "posts": [post(one, with("An orange")), post(two, json!([]))] });
+    let after = agent.update(&draft, stale).await.unwrap();
+    let own_file = &after["channels"][0]["posts"][0]["files"][0];
+    assert_eq!(own_file["alt_text"], "An apple");
+    // It does not come back in another post either.
+    let moved = json!({ "posts": [post(one, json!([])), post(two, with("An orange"))] });
+    let after = agent.update(&draft, moved).await.unwrap();
+    assert_eq!(after["posts"][0]["files"], json!([]));
+    assert!(after["notes"].to_string().contains("removed the file"));
+    let own_file = &after["channels"][0]["posts"][0]["files"][0];
+    assert_eq!(own_file["alt_text"], "An apple");
+
+    // Nobody would see the text for a video.
+    let video = json!({ "draft": draft["id"], "posts": [two], "alt_text": "A film" });
+    let path = agent.offer(video).await.unwrap();
+    let mut response = agent.send_file(&path, MP4).await;
+    let draft = json_body(&mut response).await;
+    let video = &draft["posts"][0]["files"][0];
+    assert_eq!(
+        (&video["mime"], &video["alt_text"]),
+        (&json!("video/mp4"), &json!(""))
+    );
+    assert!(draft["notes"].to_string().contains("Only images"));
+    let files = json!([{ "id": video["id"], "alt_text": "A film" }]);
+    let change = json!({ "posts": [post(two, files)] });
+    let draft = agent.update(&draft, change).await.unwrap();
+    assert_eq!(draft["posts"][0]["files"][0]["alt_text"], "");
+    assert!(draft["notes"].to_string().contains("Only images"));
 }
 
 #[tokio::test]
@@ -1119,6 +1227,10 @@ async fn a_file_can_arrive_too_late() {
     let post = browser.post_of(&json!({ "id": post })).await;
     assert_eq!(post["segments"][0]["media_ids"], json!([]));
     assert_eq!(post["origin"], Value::Null);
+    // Nothing is left that the AI could describe.
+    assert_eq!(browser.rows("media").await, []);
+    let files = server.data_dir.path().join("data/media");
+    assert_eq!(std::fs::read_dir(files).unwrap().count(), 0);
 
     // Nobody can use an address that was forgotten somewhere.
     let draft = agent.create("Hi").await;
@@ -1181,8 +1293,13 @@ async fn there_are_limits_for_everything_that_grows() {
         let text = format!("Fresh {index}");
         agent.edit(&draft, &text).await.unwrap();
     }
-    let error = agent.edit(&draft, "Fresh rolls").await.unwrap_err();
-    assert!(error.contains("choose between them"), "{error}");
+    let refusals = [
+        agent.edit(&draft, "Fresh rolls").await.unwrap_err(),
+        agent.offer(json!({ "draft": post })).await.unwrap_err(),
+    ];
+    for refusal in refusals {
+        assert!(refusal.contains("choose between them"), "{refusal}");
+    }
 
     // Files, which are easier to count in another post.
     let draft = json!({ "posts": [{ "text": "One" }, { "text": "Two" }] });

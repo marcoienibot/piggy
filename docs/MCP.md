@@ -42,15 +42,15 @@ else: not the web app, your keys, or the settings. Revoke it in the settings whe
 | `read_draft` | A post with everything in it, its `version`, and what is wrong on each channel. |
 | `list_drafts` | The drafts, the last changed first. |
 | `update_draft` | Changes a draft, starting from the `version` that the agent read. |
-| `attach_file` | Adds an image or a video, with an alt text. |
+| `attach_file` | Adds an image with an alt text, or a video. |
 
 Every change answers with the problems on each chosen channel, from the same rules as the web app, so the agent can fix
 them. It appears in open browsers at once.
 
 **An agent does not overwrite what you wrote since it read the draft.** Changes in different places are merged. If you both
 changed the same words, yours stay, and the text of the agent becomes a copy below the post that you can put back or
-discard. Channels, settings and posts that you changed or removed in the meantime stay the way you want them. Two things
-to know:
+discard. Channels, settings, posts and files that you changed or removed in the meantime stay the way you want them. Two
+things to know:
 
 - What counts is what reached Piggy. If you were offline and an agent changed the same words first, its text stays, and
   yours becomes the copy, as with two devices of your own.

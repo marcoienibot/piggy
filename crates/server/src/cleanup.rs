@@ -10,7 +10,7 @@ use crate::{
     delivery,
     http::App,
     id::Id,
-    media::MediaDir,
+    media::{self, MediaDir},
     sync::{Entity, latest_seq, touch},
     time::unix_now,
 };
@@ -37,7 +37,7 @@ pub async fn run_if_due(app: &App) {
 }
 
 /// Call this in a transaction.
-fn run(conn: &Connection, media: &MediaDir) -> rusqlite::Result<()> {
+fn run(conn: &Connection, dir: &MediaDir) -> rusqlite::Result<()> {
     let now = unix_now();
     // Every signed-in browser has all changes up to here, and has no older one of its own to send.
     let horizon: i64 = conn.query_row(
@@ -46,7 +46,7 @@ fn run(conn: &Connection, media: &MediaDir) -> rusqlite::Result<()> {
         |row| row.get(0),
     )?;
 
-    let posts = delete(
+    let posts = ids(
         conn,
         "DELETE FROM post WHERE deleted_at < ?1 AND ?2 >=
             (SELECT seq FROM change WHERE entity = 'post' AND row_id = post.id)
@@ -75,23 +75,19 @@ fn run(conn: &Connection, media: &MediaDir) -> rusqlite::Result<()> {
                 json_each(segment.value, '$.media') AS media)",
         [latest_seq(conn)?],
     )?;
-    let files = delete(
+    let files = ids(
         conn,
-        "DELETE FROM media WHERE unused_seq <= ?1 RETURNING id",
+        "SELECT id FROM media WHERE unused_seq <= ?1",
         [horizon],
     )?;
     for file in files {
-        touch(conn, Entity::Media, file)?;
-        // Before the commit: after a crash in between, the next cleanup finds the row again.
-        if let Err(error) = media.remove(file) {
-            warn!("cannot delete the file {file}: {error}");
-        }
+        media::forget(conn, dir, file)?;
     }
     Ok(())
 }
 
-/// Runs a `DELETE … RETURNING id`.
-fn delete(conn: &Connection, sql: &str, params: impl Params) -> rusqlite::Result<Vec<Id>> {
+/// The ids that a statement returns.
+fn ids(conn: &Connection, sql: &str, params: impl Params) -> rusqlite::Result<Vec<Id>> {
     conn.prepare(sql)?
         .query_map(params, |row| row.get(0))?
         .collect()
