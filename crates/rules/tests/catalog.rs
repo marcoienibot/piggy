@@ -271,7 +271,7 @@ fn posts_with_more_settings() -> Vec<(&'static str, &'static str, Value)> {
 /// The path of every setting, except for the objects that only hold others.
 fn paths(value: &Value, path: &str) -> Vec<String> {
     // What the user picks is one setting.
-    if ["linkAttachment", "audio", "tags.0"].contains(&path) || path.ends_with("flair") {
+    if ["audio", "tags.0"].contains(&path) || path.ends_with("flair") {
         return vec![path.to_owned()];
     }
     let inside = |(key, value): (String, &Value)| match path {
@@ -310,7 +310,6 @@ fn every_setting_that_a_post_needs() {
         "postiz medium tags",
         "postiz devto tags",
         "postiz instagram audio",
-        "buffer facebook linkAttachment",
     ];
     for (channel, media, settings) in [smallest_posts(), posts_with_more_settings()].concat() {
         let mut valid = post(channel);
@@ -369,7 +368,6 @@ fn every_value_that_a_setting_accepts() {
         ("postiz tiktok", "privacy_level", "PUBLIC_TO_EVERYONE MUTUAL_FOLLOW_FRIENDS FOLLOWER_OF_CREATOR SELF_ONLY"),
         ("postiz tiktok", "autoAddMusic", "yes no"),
         ("postiz twitch", "messageType", "message announcement"),
-        ("postiz twitch", "announcementColor", "primary blue green orange purple"),
         ("postiz wordpress", "status", "publish draft pending private"),
         ("postiz mewe", "postType", "timeline"),
     ];
@@ -384,6 +382,11 @@ fn every_value_that_a_setting_accepts() {
         let mut post = post("postiz gmb");
         set(&mut post, &json!({ "callToActionType": button, "callToActionUrl": "https://a.com" }));
         assert_eq!(problems(&post), [], "{button}");
+    }
+    for color in ["primary", "blue", "green", "orange", "purple"] {
+        let mut post = post("postiz twitch");
+        set(&mut post, &json!({ "messageType": "announcement", "announcementColor": color }));
+        assert_eq!(problems(&post), [], "{color}");
     }
     for kind in ["image", "video", "media"] {
         let mut post = post("postiz reddit");
@@ -429,13 +432,14 @@ fn settings() {
         ("buffer gmb", offer(), "detailsOffer.endDate", json!("2026-03-10T14:00:00-05:00"), json!("2026-03-09T15:00:00Z"), SettingInvalid),
         ("buffer gmb", json!({
             "type": "offer", "detailsOffer.title": "T", "detailsOffer.startDate": "2026-03-10T15:00:00.000+01:00",
-        }), "detailsOffer.endDate", json!("2026-03-10T15:00:01+01:00"), json!("2026-03-10T14:59:59+01:00"), SettingInvalid),
+        }), "detailsOffer.endDate", json!("2026-03-10T15:01+01:00"), json!("2026-03-10T15:00+01:00"), SettingInvalid),
         ("buffer instagram", none(), "type", json!("story"), json!("video"), SettingInvalid),
         ("buffer instagram", none(), "shouldShareToFeed", json!(true), json!("yes"), SettingInvalid),
         ("buffer instagram", none(), "firstComment", letters(2_200), letters(2_201), SettingTooLong),
         ("buffer instagram", none(), "collaborators", json!(["a", "b", "c", "d", "e"]), json!(["a", "b", "c", "d", "e", "f"]), SettingTooLong),
         ("buffer instagram", none(), "collaborators", json!(["a"]), json!("a"), SettingInvalid),
         ("buffer instagram", json!({ "collaborators": ["a"] }), "collaborators.0", json!("b"), json!(false), SettingInvalid),
+        ("buffer instagram", json!({ "collaborators": ["a"] }), "collaborators.0", json!("b"), json!("  "), SettingTooShort),
         ("buffer instagram", none(), "audio", object(song, ""), object(song, "audioId"), SettingInvalid),
         ("buffer instagram", none(), "audio", object(song, ""), object(song, "title"), SettingInvalid),
         ("buffer instagram", none(), "audio", object(song, ""), object(song, "duration"), SettingInvalid),
@@ -504,7 +508,7 @@ fn settings() {
         ("postiz dribbble", none(), "team", json!("https://a.com"), json!("a.com"), SettingInvalid),
         ("postiz slack", none(), "channel", json!("1"), json!(" "), SettingMissing),
         ("postiz twitch", none(), "messageType", json!("announcement"), json!("shout"), SettingInvalid),
-        ("postiz twitch", none(), "announcementColor", json!("purple"), json!("red"), SettingInvalid),
+        ("postiz twitch", json!({ "messageType": "announcement" }), "announcementColor", json!("purple"), json!("red"), SettingInvalid),
         ("postiz lemmy", none(), "subreddit.0.value.subreddit", letters(2), letters(1), SettingTooShort),
         ("postiz lemmy", none(), "subreddit.0.value.title", letters(2), letters(1), SettingTooShort),
         ("postiz lemmy", none(), "subreddit.0.value.url", json!(""), json!("a.com"), SettingInvalid),
@@ -512,6 +516,8 @@ fn settings() {
         ("postiz medium", none(), "title", letters(2), letters(1), SettingTooShort),
         ("postiz medium", none(), "subtitle", letters(2), letters(1), SettingTooShort),
         ("postiz medium", none(), "canonical", json!("https://a.com"), json!("a.com"), SettingInvalid),
+        // Postiz only sends the label.
+        ("postiz youtube", json!({ "tags": tags(1, "a") }), "tags.0.value", json!(""), json!("1"), Empty),
         ("postiz medium", json!({ "tags": tags(1, "a") }), "tags.0", object("value label", ""), object("value label", "label"), SettingInvalid),
         ("postiz medium", none(), "tags", tags(4, "rust"), tags(5, "rust"), SettingTooLong),
         ("postiz devto", none(), "title", letters(2), letters(1), SettingTooShort),
@@ -682,15 +688,16 @@ fn settings_that_do_not_fit_the_post() {
         ("buffer instagram", "v", "v", json!({ "audio": { "audioId": "1", "title": "Song", "duration": 1, "type": "music" } }), json!({ "stickerFields.music": "Song" }), vec![SettingRejected]),
         ("buffer tiktok", "i", "v", json!({ "title": "T" }), json!({}), vec![SettingIgnored]),
         ("postiz instagram", "v", "v", json!({ "audio.id": "1" }), json!({ "post_type": "story" }), vec![SettingRejected]),
-        ("postiz twitch", "", "", json!({ "announcementColor": "blue" }), json!({ "messageType": "message" }), vec![SettingIgnored]),
+        ("postiz twitch", "", "", json!({ "messageType": "announcement", "announcementColor": "blue" }), json!({ "messageType": null }), vec![SettingIgnored]),
+        ("buffer tiktok", "i", "i", json!({ "isBrandOrganic": true }), json!({ "isBrandedContent": true }), vec![SettingIgnored]),
         ("postiz linkedin", "", "i", url.clone(), json!({}), vec![SettingIgnored]),
         ("postiz linkedin-page", "", "i", url.clone(), json!({}), vec![SettingIgnored]),
         ("postiz facebook", "", "i", url, json!({}), vec![SettingIgnored]),
         ("postiz facebook", "", "i", json!({ "text_format_preset_id": "1" }), json!({}), vec![SettingIgnored]),
         ("postiz facebook", "", "", json!({ "text_format_preset_id": "1" }), json!({ "url": "https://a.com" }), vec![SettingIgnored]),
-        ("postiz facebook", "", "v", json!({ "made_with_ai": true }), json!({}), vec![SettingIgnored]),
-        ("postiz facebook", "i", "i", json!({ "made_with_ai": true }), json!({ "post_type": "story" }), vec![SettingIgnored]),
         ("postiz linkedin", "", "i", json!({ "url": "https://a.com" }), json!({ "url": "a.com" }), vec![SettingInvalid]),
+        ("postiz facebook", "v", "i", json!({ "title": "T" }), json!({}), vec![SettingIgnored]),
+        ("postiz facebook", "v", "v", json!({ "title": "T" }), json!({ "post_type": "story" }), vec![SettingIgnored]),
         ("postiz tiktok", "v", "i", json!({ "video_made_with_ai": true }), json!({}), vec![SettingIgnored]),
         ("postiz tiktok", "v", "v", json!({}), json!({ "content_posting_method": "UPLOAD" }), vec![ManualPublish]),
     ];

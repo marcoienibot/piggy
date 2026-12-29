@@ -80,17 +80,16 @@ fn host_length(text: &str, any_script: bool) -> Option<usize> {
         });
         if label.is_empty() && !previous_label.is_empty() {
             // Without a scheme, only the ending can be in another script.
-            let ending = prefix(&text[start..], |c| !c.is_ascii() && !c.is_whitespace());
-            return is_tld(ending).then_some(start + ending.len()).or(found);
+            return ending(&text[start..])
+                .map(|ending| start + ending.len())
+                .or(found);
         }
         if label.is_empty() || label.starts_with(['-', '_']) {
             return found;
         }
-        // In `https://example.comはこちら` the domain ends where the ASCII letters end.
-        let ascii = prefix(label, |c| c.is_ascii() && c != '_');
         if !previous_label.is_empty()
             && !previous_label.contains('_')
-            && let Some(ending) = [label, ascii].into_iter().find(|ending| is_tld(ending))
+            && let Some(ending) = ending(label)
         {
             let end = start + ending.len();
             let next = text[end..].chars().next();
@@ -108,10 +107,26 @@ fn host_length(text: &str, any_script: bool) -> Option<usize> {
     }
 }
 
-fn is_tld(label: &str) -> bool {
-    let is_punycode = |start: &str| start.eq_ignore_ascii_case("xn--");
-    label.get(..4).is_some_and(is_punycode)
-        || TLDS.binary_search(&&*label.to_ascii_lowercase()).is_ok()
+/// The longest known ending at the start of the text. It can be followed by other letters, because
+/// `https://example.comはこちら` has no space after the link, but not by ASCII ones.
+fn ending(text: &str) -> Option<&str> {
+    let ascii = prefix(text, |c| c == '-' || c.is_ascii_alphanumeric());
+    if ascii
+        .get(..4)
+        .is_some_and(|start| start.eq_ignore_ascii_case("xn--"))
+    {
+        return Some(ascii);
+    }
+    // No ending in the list is longer than 24 characters.
+    text.char_indices()
+        .take(24)
+        .map(|(at, c)| text.split_at(at + c.len_utf8()))
+        .filter(|(_, rest)| {
+            !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || "@+-".contains(c))
+        })
+        .map(|(ending, _)| ending)
+        .filter(|ending| TLDS.binary_search(&&*ending.to_ascii_lowercase()).is_ok())
+        .last()
 }
 
 fn port_length(text: &str) -> usize {

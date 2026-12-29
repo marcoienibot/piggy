@@ -167,6 +167,7 @@ pub enum Check {
     /// The combined length of this field in every item of a list.
     MaxTotal(&'static str, u32),
     /// Something that the user picks, such as a tag or a song, with the fields that it must have.
+    /// The service checks what is in them.
     Object(&'static [&'static str]),
     /// Later than another date and time.
     After(&'static str),

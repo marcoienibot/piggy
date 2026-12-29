@@ -180,10 +180,13 @@ const fn between(min: u32, max: u32) -> Check {
 /// `linkAttachment` and media exclude each other.
 /// <https://developers.buffer.com/types/CreatePostInput.md>
 const LINK_ATTACHMENT: Setting =
-    Setting::optional("linkAttachment", "link preview", Check::Object(&["url"]))
-        .rejected_if(HasMedia);
-const LINK_ATTACHMENT_URL: Setting =
-    Setting::optional("linkAttachment.url", "address of the link preview", URL);
+    Setting::optional("linkAttachment", "link preview", Check::Object(&[])).rejected_if(HasMedia);
+const LINK_ATTACHMENT_URL: Setting = Setting::only_if(
+    All(&[Set("linkAttachment"), Not(&HasMedia)]),
+    "linkAttachment.url",
+    "address of the link preview",
+    URL,
+);
 
 /// What Piggy assumes about a platform that is not in the catalog.
 pub(crate) const fn unknown(service: Service) -> Rules {
@@ -351,7 +354,7 @@ pub static CATALOG: &[Rules] = &[
                 "promotional content label",
                 Check::Boolean,
             )
-            .ignored_if(Not(&Automatic)),
+            .ignored_if(Any(&[Not(&Automatic), True("isBrandedContent")])),
         ],
         reminders: true,
         ..buffer(TIKTOK, Some(4_000), Utf16)
@@ -517,6 +520,15 @@ pub static CATALOG: &[Rules] = &[
                     ..ANY_MEDIA
                 },
             ),
+            (
+                X_ARTICLE,
+                MediaRule {
+                    max_images: Some(4),
+                    max_videos: Some(0),
+                    hint: "Replies to an article only take images.",
+                    ..ANY_MEDIA
+                },
+            ),
             (Always, UP_TO_4_IMAGES_OR_ONE_VIDEO),
         ],
         settings: &[
@@ -655,8 +667,10 @@ pub static CATALOG: &[Rules] = &[
                 Set("url"),
                 TextOver(130),
             ])),
-            Setting::optional("made_with_ai", "AI label", Check::Boolean)
-                .ignored_if(Any(&[HasVideo, Is("post_type", &["story"])])),
+            Setting::optional("title", "video title", text(0))
+                .ignored_if(Any(&[Not(&HasVideo), Is("post_type", &["story"])])),
+            // The docs say that videos and stories ignore it, but the code of Postiz labels them.
+            Setting::optional("made_with_ai", "AI label", Check::Boolean),
         ],
         ..postiz(FACEBOOK, Some(63_206))
     },
@@ -854,7 +868,7 @@ pub static CATALOG: &[Rules] = &[
                 "announcement color",
                 Check::OneOf(&["primary", "blue", "green", "orange", "purple"]),
             )
-            .ignored_if(Is("messageType", &["message"])),
+            .ignored_if(Not(&Is("messageType", &["announcement"]))),
         ],
         ..postiz(platform("twitch", "Twitch"), Some(500))
     },
@@ -1021,7 +1035,7 @@ pub static CATALOG: &[Rules] = &[
 ];
 
 const X_ARTICLE: When = Is("post_type", &["article"]);
-/// The replies to an article are normal posts.
+/// The replies to an article are normal posts, but Postiz does not accept a video in them.
 const X_ARTICLE_TEXT: When = All(&[X_ARTICLE, FirstPost]);
 const GOOGLE_EVENT: When = Is("topicType", &["EVENT"]);
 

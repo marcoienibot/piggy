@@ -346,7 +346,7 @@ impl Checker<'_> {
                 Kind::Video => rule.max_videos,
                 Kind::Document => rule.max_documents,
             };
-            if max == Some(0) {
+            if max == Some(0) || rule.max == Some(0) {
                 // The user has to remove it anyway.
                 continue;
             }
@@ -526,7 +526,7 @@ impl Checker<'_> {
                 max,
                 forbidden,
             } => {
-                let used = length(value);
+                let used = if is_empty(value) { 0 } else { length(value) };
                 if used < min {
                     return Some((
                         Code::SettingTooShort,
@@ -597,7 +597,7 @@ impl Checker<'_> {
                 })
             }
             Check::Object(keys) => {
-                let is_missing = |key: &&&str| value.get(**key).is_none_or(is_empty);
+                let is_missing = |key: &&&str| value.get(**key).is_none_or(Value::is_null);
                 let missing: Vec<_> = keys.iter().filter(is_missing).copied().collect();
                 if missing.is_empty() {
                     return None;
@@ -824,10 +824,12 @@ fn is_after(end: &Value, start: &Value) -> bool {
         let time = date.find('T')?;
         let (local, zone) = date.split_at(time + date[time..].find(['Z', '+', '-'])?);
         let (seconds, fraction) = local.split_once('.').unwrap_or((local, ""));
-        Some((
-            zone.to_owned(),
-            [seconds, fraction.trim_end_matches('0')].map(String::from),
-        ))
+        // Zeros at the end can be left out.
+        let time = [
+            seconds.trim_end_matches(":00"),
+            fraction.trim_end_matches('0'),
+        ];
+        Some((zone.to_owned(), time.map(String::from)))
     };
     match (parts(end), parts(start)) {
         (Some((end_zone, end)), Some((start_zone, start))) if end_zone == start_zone => end > start,

@@ -165,6 +165,15 @@ fn replies_to_an_article_have_their_own_limits() {
         problems,
         [(Code::TextTooLong, Some(1)), (Code::MediaTooMany, Some(1))]
     );
+    // Postiz refuses the whole thread if there is a video.
+    let mut post = thread(
+        "postiz",
+        "x",
+        json!({ "post_type": "article", "article_title": "Title", "article_status": "published" }),
+    );
+    assert_eq!(codes(post.clone()), []);
+    post["segments"][1]["media"] = json!([video()]);
+    assert_eq!(codes(post), [Code::MediaUnsupported]);
 }
 
 /// An unset field of a form is `undefined` in JavaScript, or `null` once it is JSON.
@@ -260,6 +269,16 @@ fn a_problem_says_which_item_of_a_list_is_wrong() {
             (Code::SettingMissing, "subreddit.1.value.url"),
             (Code::SettingMissing, "subreddit.1.value.flair"),
         ]
+    );
+}
+
+#[test]
+fn a_file_that_has_to_go_has_one_problem() {
+    let drawing = json!({ "mime": "image/svg+xml", "bytes": 1000 });
+    let ghost = json!({ "type": "ghost_post" });
+    assert_eq!(
+        codes(post("buffer", "threads", "Hi", &[drawing], ghost)),
+        [Code::MediaUnsupported]
     );
 }
 
