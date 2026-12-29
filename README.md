@@ -9,6 +9,8 @@ runs as a single small binary, and installs on your phone and your computer.
 What it does so far:
 
 - **Write** drafts with threads, images and videos on all your devices, also offline.
+- **Let an AI help**: buttons such as “Fix grammar” and “Shorten to fit” suggest edits that you accept or
+  reject one by one, and images get alt texts. This uses your own Claude or ChatGPT plan.
 - **Choose channels** and see for each one how much room is left, what does not fit and what is missing.
   A channel can have a text and settings of its own.
 - **Publish** now or later. Piggy shows what became of a post on every channel, does not send it again when
@@ -36,6 +38,8 @@ prints the address to open and a one-time setup code.
 | `--listen` | `PIGGY_LISTEN` | `127.0.0.1:4747` |
 | `--data-dir` | `PIGGY_DATA_DIR` | `~/.piggy` |
 | `--public-url` | `PIGGY_PUBLIC_URL` | `http://localhost:<port>` |
+| `--claude-path` | `PIGGY_CLAUDE_PATH` | searched in `PATH` and the usual places |
+| `--codex-path` | `PIGGY_CODEX_PATH` | searched in `PATH` and the usual places |
 
 The public URL is the address you open in the browser. To use Piggy from another device, put it behind
 a reverse proxy with HTTPS and set the public URL to that address. `RUST_LOG` sets the log level.
@@ -51,6 +55,23 @@ Piggy publishes through one of them, or both. Open the settings of Piggy and ent
 
 The keys stay on your server, and no browser gets them back. When you add an account to one of the
 services, use “Test and refresh” in the settings to see it in Piggy.
+
+## AI
+
+Piggy uses the [Claude](https://code.claude.com/docs) or [Codex](https://developers.openai.com/codex/cli)
+program on the server, with your own subscription. Install one of them, and sign in as the user that runs
+Piggy:
+
+```sh
+claude auth login
+codex login
+```
+
+The settings of Piggy then show the models you can use. Piggy does not touch your sign-in, never uses an
+API key, and gives the AI no tools. The AI gets the post or the image, and what the programs themselves add:
+Claude the email address of your account, and Codex your own `~/.codex/AGENTS.md`. If your plan has usage
+credits turned on, a run can spend them once the limit of the plan is reached. You can turn them off in your
+account.
 
 ## Develop
 
@@ -78,7 +99,8 @@ cd web && npm run format && npm run typecheck && npm test && npm run test:e2e
 ```
 
 `npm run test:e2e` runs the sync code of several browsers against the server in `target/debug` and the same
-fake services, so build the server first. [docs/SYNC.md](docs/SYNC.md) explains how the two sides talk to each other.
+fake services, so build the server first. The tests replace the AI programs with scripts and never use your
+plan. [docs/SYNC.md](docs/SYNC.md) explains how the two sides talk to each other.
 
 ## Platform rules
 

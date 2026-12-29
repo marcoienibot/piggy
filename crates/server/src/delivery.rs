@@ -3,7 +3,7 @@
 //! Only `publisher.rs` talks to the services. The changes here are what the user asks for, and they
 //! work while a service cannot be reached.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use piggy_rules::{Report, Service, Severity};
 use rusqlite::{Connection, OptionalExtension};
@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{
+    ai::alt_text,
     channel::{self, Channel, Stored},
     connection,
     db::{Json, Name},
@@ -91,6 +92,13 @@ pub struct Content {
     pub segments: Vec<Segment>,
     /// Without what is blank or not used. See [`piggy_rules::clean`].
     pub settings: Map<String, Value>,
+}
+
+impl Content {
+    fn alt_texts(&self) -> impl Iterator<Item = (Id, String)> {
+        let files = self.segments.iter().flat_map(|segment| &segment.media);
+        files.map(|file| (file.id, file.alt_text.clone()))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -403,6 +411,22 @@ pub fn is_open(conn: &Connection, post: Id) -> rusqlite::Result<bool> {
     conn.query_row(sql, [post], |row| row.get(0))
 }
 
+/// Whether the post that has this image is on its way, and stays as it is until then.
+pub fn is_locked(conn: &Connection, image: Id) -> rusqlite::Result<bool> {
+    // The JSON has an id nowhere else.
+    let sql = "SELECT EXISTS (SELECT 1 FROM delivery LEFT JOIN post ON post.id = post_id
+        WHERE state IN ('pending', 'submitting', 'scheduled', 'unknown')
+            AND (instr(content, ?1) OR instr(segments, ?1) OR instr(variants, ?1)))";
+    conn.query_row(sql, [image], |row| row.get(0))
+}
+
+/// Whether this image went out.
+pub fn is_published(conn: &Connection, image: Id) -> rusqlite::Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM delivery
+        WHERE state = 'published' AND instr(content, ?1))";
+    conn.query_row(sql, [image], |row| row.get(0))
+}
+
 /// What a channel would get if the post were published now.
 pub struct Preview {
     pub content: Content,
@@ -497,6 +521,8 @@ pub fn publish(
     let now = unix_now();
     let age = (push.now.unwrap_or_else(unix_now_ms) - publish.requested_at).max(0) / 1000;
     let mut errors = Vec::new();
+    // The alt texts that go out, if anything does.
+    let mut sent = None;
     for request in publish.deliveries {
         let Request {
             channel: channel_id,
@@ -524,7 +550,8 @@ pub fn publish(
         }
 
         let (content, _) = check(conn, &channel, content, reminder)?;
-        let preview = preview(conn, &post, channel_id, &channel)?;
+        let mut preview = preview(conn, &post, channel_id, &channel)?;
+        ignore_unseen_ai(conn, &mut preview.content, &content)?;
         let is_what_the_user_saw = preview.content == content && preview.reminder == reminder;
         let problem = if publish.at.is_none() && age > MAX_AGE {
             Some(TOO_LATE.into())
@@ -571,10 +598,36 @@ pub fn publish(
             let attempt = delivery.attempt();
             delivery.doubt.get_or_insert(attempt);
         }
+        if state.is_live() {
+            sent.get_or_insert_with(HashMap::new)
+                .extend(delivery.content.alt_texts());
+        }
         write(conn, id, &delivery)?;
         touch(conn, Entity::Delivery, id)?;
     }
+    if let Some(sent) = sent {
+        alt_text::freeze(conn, &post, &sent)?;
+    }
     Ok(sentences(errors))
+}
+
+/// The AI can write an alt text after the user pressed the button. That is not a change that they have to look
+/// at, because it does not go out.
+fn ignore_unseen_ai(conn: &Connection, now: &mut Content, seen: &Content) -> rusqlite::Result<()> {
+    let seen: HashMap<Id, String> = seen.alt_texts().collect();
+    for file in now
+        .segments
+        .iter_mut()
+        .flat_map(|segment| &mut segment.media)
+    {
+        let Some(alt_text) = seen.get(&file.id) else {
+            continue;
+        };
+        if media::read(conn, file.id)?.is_some_and(|media| !media.is_described_by_user()) {
+            file.alt_text.clone_from(alt_text);
+        }
+    }
+    Ok(())
 }
 
 const TOO_LATE: &str = "You wanted to publish this a while ago, but Piggy could not do it then. Publish it again if you still want to.";
@@ -795,5 +848,11 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
     };
     write(conn, id, &delivery)?;
     touch(conn, Entity::Delivery, id)?;
+    // The backup can have alt texts of the AI that did not go out. After that, the user can have asked for one.
+    if delivery.state != State::Published
+        && let Some(post) = post::read(conn, delivery.post)?
+    {
+        alt_text::freeze(conn, &post, &delivery.content.alt_texts().collect())?;
+    }
     count_slot(conn, took_slot, &delivery)
 }

@@ -78,6 +78,52 @@ export async function request(method: string, path: string, options: RequestOpti
   }
 }
 
+/** Reads a stream of events until it ends. Gives up when nothing arrives for `timeout`. */
+export async function readEvents(
+  method: string,
+  path: string,
+  { body, signal, timeout, fetch = globalThis.fetch }: RequestOptions & { timeout: number },
+  onData: (data: string) => void,
+) {
+  const silence = new AbortController();
+  let timer = setTimeout(() => silence.abort(), timeout);
+  try {
+    const signals = signal ? [signal, silence.signal] : [silence.signal];
+    const response = await fetch(path, {
+      method,
+      headers: body && { "Content-Type": "application/json" },
+      body: body && JSON.stringify(body),
+      cache: "no-store",
+      signal: AbortSignal.any(signals),
+    });
+    const isStream = response.headers.get("Content-Type")?.startsWith("text/event-stream");
+    if (!response.ok || !isStream || !response.body) {
+      throw await refusal(response);
+    }
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let unread = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) {
+        return;
+      }
+      clearTimeout(timer);
+      timer = setTimeout(() => silence.abort(), timeout);
+      const lines = (unread + value).split("\n");
+      unread = lines.pop() ?? "";
+      for (const line of lines) {
+        if (line.startsWith("data:")) {
+          onData(line.slice("data:".length));
+        }
+      }
+    }
+  } catch (error) {
+    throw error instanceof Refused ? error : new Unreachable();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** The error to throw for an answer that is not the expected one. */
 export async function refusal(response: Response) {
   const error = (await json(response))?.error;

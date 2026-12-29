@@ -28,6 +28,8 @@ pub async fn run_if_due(app: &App) {
         }
         *last = Some(Instant::now());
     }
+    // A stop can have interrupted it. Not at the start, for the same reason as the cleanup.
+    app.ai.wake();
     let media = app.media.clone();
     if let Err(error) = app.write(move |conn| run(conn, &media)).await {
         warn!("cleanup failed: {error:#}");

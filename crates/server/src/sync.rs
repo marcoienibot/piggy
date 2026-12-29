@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
+    ai::settings::{self as ai_settings, Action, Settings},
     auth::Session,
     channel, cleanup,
     db::Name,
@@ -44,6 +45,8 @@ pub enum Entity {
     Media,
     Channel,
     Delivery,
+    AiAction,
+    AiSettings,
 }
 
 impl Entity {
@@ -57,6 +60,8 @@ impl Entity {
                 Ok(to_json(stored.map(|stored| stored.channel)))
             }
             Self::Delivery => delivery::read(conn, id).map(to_json),
+            Self::AiAction => ai_settings::read_action(conn, id).map(to_json),
+            Self::AiSettings => ai_settings::read_synced(conn, id).map(to_json),
         }
     }
 }
@@ -99,6 +104,9 @@ pub enum Change {
         post: Id,
         base: String,
         text: String,
+        /// The browser sends again what the AI wrote, because a backup was restored.
+        #[serde(default)]
+        by_ai: bool,
     },
     SaveChannels(SaveChannels),
     SaveVariant(SaveVariant),
@@ -107,6 +115,15 @@ pub enum Change {
     Unschedule(Unschedule),
     ResolveDelivery(Resolve),
     RestoreDelivery(Restore),
+    SaveAiAction {
+        action: Id,
+        #[serde(flatten)]
+        changes: Action,
+    },
+    ResetAiAction {
+        action: Id,
+    },
+    SaveAiSettings(Settings),
 }
 
 /// How a mutation came.
@@ -129,7 +146,9 @@ impl Change {
                 post,
                 base,
                 text,
+                by_ai: false,
             } => media::save_alt_text(conn, media, post, &base, &text),
+            Self::SaveAltText { media, text, .. } => media::restore_ai_text(conn, media, &text),
             Self::SaveChannels(edit) => post::save_channels(conn, edit),
             Self::SaveVariant(edit) => post::save_variant(conn, edit),
             Self::SaveSettings(edit) => post::save_settings(conn, edit),
@@ -137,6 +156,13 @@ impl Change {
             Self::Unschedule(request) => delivery::unschedule(conn, request),
             Self::ResolveDelivery(answer) => delivery::resolve(conn, &answer),
             Self::RestoreDelivery(lost) => delivery::restore(conn, lost, push).map(|()| None),
+            Self::SaveAiAction { action, changes } => {
+                ai_settings::save_action(conn, action, changes)
+            }
+            Self::ResetAiAction { action } => {
+                ai_settings::reset_action(conn, action).map(|()| None)
+            }
+            Self::SaveAiSettings(changes) => ai_settings::save(conn, changes),
         }
     }
 
@@ -167,6 +193,10 @@ impl Change {
                 ids.push(lost.id());
                 return Ok(ids.into_iter().map(|id| (Entity::Delivery, id)).collect());
             }
+            Self::SaveAiAction { action, .. } | Self::ResetAiAction { action } => {
+                return Ok(vec![(Entity::AiAction, *action)]);
+            }
+            Self::SaveAiSettings(_) => return Ok(vec![(Entity::AiSettings, Id::NIL)]),
         };
         Ok(vec![(Entity::Post, post)])
     }

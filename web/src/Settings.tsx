@@ -1,5 +1,6 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useState } from "react";
+import { AiSettings } from "./ai/AiSettings";
 import { signOut, Unreachable } from "./api";
 import { changes } from "./changes";
 import { ChannelList } from "./channels/ChannelList";
@@ -19,6 +20,7 @@ export function Settings(props: Props) {
       <PageHeading title="Settings" />
       <Connections />
       <ChannelList />
+      <AiSettings />
       <section className="panel">
         <h2>This browser</h2>
         <p>

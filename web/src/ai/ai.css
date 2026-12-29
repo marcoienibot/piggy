@@ -1,0 +1,177 @@
+.ai {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+/* Focused by script when a step ends. It is not a control. */
+.ai:focus {
+  outline: none;
+}
+
+.ai-status {
+  overflow-wrap: anywhere;
+}
+
+/* One line that scrolls, so that it leaves room for the text on a phone. */
+.ai-actions {
+  display: flex;
+  gap: 0.5rem;
+  width: 100%;
+  margin: -3px;
+  padding: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ai-actions > * {
+  flex: none;
+  width: auto;
+}
+
+.ai-actions .button {
+  padding-inline: 0.875rem;
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+select {
+  min-height: 2.75rem;
+  max-width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--background);
+  color: inherit;
+  font: inherit;
+}
+
+/* The suggestions */
+
+.suggestions {
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--background);
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.edit {
+  padding: 0.125rem 0;
+  border-radius: 0.25rem;
+  cursor: pointer;
+  /* Not under the status line, nor under the buttons. */
+  scroll-margin: 4rem 0 24rem;
+}
+
+.edit.current {
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.edit del {
+  color: var(--error);
+}
+
+.edit ins {
+  color: var(--saved);
+  font-weight: 600;
+  text-decoration-thickness: 2px;
+}
+
+/* In reach of a thumb, however long the text is. */
+.decision {
+  position: sticky;
+  bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom));
+  display: grid;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+/* Only the edit, so that the warning below it can always be seen. */
+.decision [role="status"] p:first-child {
+  max-height: 6rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.choices {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.choices .button {
+  flex: 1;
+  padding-inline: 0.5rem;
+}
+
+.ai-alt-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.ai-alt-text:focus {
+  outline: none;
+}
+
+/* In the settings */
+
+.ai-providers,
+.ai-buttons {
+  display: grid;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+.ai-buttons li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.ai-buttons li > strong {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.ai-buttons form {
+  padding-block: 0.5rem;
+}
+
+.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2.75rem;
+}
+
+.checkbox input {
+  flex: none;
+  width: 1.25rem;
+  min-height: 1.25rem;
+  accent-color: var(--accent);
+}
+
+@media (min-width: 48rem) {
+  .ai-actions {
+    flex-wrap: wrap;
+  }
+
+  .decision {
+    bottom: 0;
+  }
+}

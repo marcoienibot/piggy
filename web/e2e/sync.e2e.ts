@@ -539,7 +539,7 @@ test("an image added offline is uploaded before the post uses it", async () => {
     });
   });
   const [first] = phone.requests.filter((request) => !request.startsWith("GET"));
-  expect(first).toBe(`PUT /api/media/${media}`);
+  expect(first).toBe(`PUT /api/media/${media}?describe=false`);
   // The image stays in this browser, so that it can be seen offline.
   expect((await phone.db.blobs.get(media))?.blob.size).toBe(PNG.length);
 });

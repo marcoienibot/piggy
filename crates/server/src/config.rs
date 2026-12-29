@@ -4,7 +4,7 @@ use anyhow::Context;
 use clap::Parser;
 use url::{Host, Url};
 
-use crate::services;
+use crate::{ai, services};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -38,6 +38,9 @@ pub struct Config {
         hide = true
     )]
     buffer_uploads: Url,
+
+    #[command(flatten)]
+    pub ai: ai::Options,
 }
 
 impl Config {

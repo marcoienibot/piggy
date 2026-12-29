@@ -8,7 +8,7 @@ import { NO_CHANNELS, type Post, type Row, view } from "../sync/db";
 import { ChannelPicker } from "./ChannelPicker";
 import { ChannelTabs, panelProps } from "./ChannelTabs";
 import { type Finding, findingsOf, measure, targetFor } from "./check";
-import type { MediaById } from "./content";
+import { type MediaById, withoutNewsOfAi } from "./content";
 import { DeliveryPanel } from "./DeliveryPanel";
 import { focusOn, focusOnTab } from "./focus";
 import { HiddenTexts } from "./HiddenTexts";
@@ -31,7 +31,16 @@ export function PostEditor(props: {
 }) {
   const { id, row, progress, channels } = props;
   const post = useMemo(() => view(row) ?? NO_POST, [row]);
-  const media = useMediaOf(post);
+  const files = useMediaOf(post);
+  // The server may not know yet that the post is on its way, and send an alt text of the AI.
+  const media = useMemo(
+    () =>
+      withoutNewsOfAi(
+        files,
+        progress.filter(isOpen).map(({ content }) => content),
+      ),
+    [files, progress],
+  );
   const { rules, error } = useRules();
   const live = progress.filter(isLive);
   const shown = progress.filter((one) => isLive(one) || needsAttention(one, post));
@@ -131,8 +140,8 @@ function Editor({ id, row, post, channels, published, media, rules, seen }: Edit
       <div className="composer" {...(channels.length > 0 && panelProps(tab))}>
         {target && open.isNews && (
           <p role="alert" className="warning">
-            This was changed since you last looked at it, for example on another device. Check it,
-            and then publish.
+            This was changed since you last looked at it, for example on another device or by the
+            AI. Check it, and then publish.
           </p>
         )}
         {target && <OwnText id={id} post={post} target={target} />}

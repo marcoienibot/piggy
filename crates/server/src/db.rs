@@ -25,6 +25,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_auth.sql"),
     include_str!("../migrations/002_sync.sql"),
     include_str!("../migrations/003_publishing.sql"),
+    include_str!("../migrations/004_ai.sql"),
 ];
 
 /// Opens the database in `data_dir`, and creates both if needed. Only the current user can read them.

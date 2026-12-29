@@ -13,9 +13,9 @@ Piggy is a self-hosted, local-first web app for writing a post once and publishi
 | Sync | Server-ordered change log and a client outbox (the Linear model), not a CRDT | One user, few concurrent edits. Text conflicts are merged or kept as a copy, never dropped. |
 | Scheduling | Buffer and Postiz own the timers | Piggy hands over the post as soon as it is scheduled, so Piggy can be down at publish time. |
 | AI | Runs the official `claude` and `codex` CLIs, already signed in on the server | Uses the subscription. Piggy never reads or stores their credentials. |
-| Provider detection | Our own small trait, no library | It is one status command per CLI. The crates that exist only scan `PATH`, which does not show whether the user is signed in. |
+| Provider detection | Our own small module per provider, no library | It is one or two commands per CLI. The crates that exist only scan `PATH`, which does not show whether the user is signed in. |
 
-Targets: under 30 MB RSS when idle, and no background work when nothing is due. AI runs start a CLI process (about 170 MB while it runs, 2 to 5 s), so at most one runs at a time and the rest queue.
+Targets: under 30 MB RSS when idle, and no background work when nothing is due. AI runs start a CLI process (120 to 150 MB while it runs, up to 460 MB for a 40-megapixel image, 2 to 5 s), so at most one runs at a time and the rest queue.
 
 ## Layout
 
@@ -36,9 +36,10 @@ All ids are UUIDv7 made by whoever creates the row, so the browser can create ro
 - Variant, inside the post, by channel: content override (`null` means "follow the shared text") and the platform settings, such as a subreddit or a YouTube title.
 - `connection`: `service` (`buffer` | `postiz`), API key, address. The key is stored on the server only and is never sent back to a client.
 - `channel`: `service`, remote id, platform, name, the limits the service reported, settings schema, state.
-- `media`: mime, size, dimensions, sha256, `alt_text`, `alt_source` (`none` | `ai` | `user`). Bytes live on disk, not in SQLite.
+- `media`: mime, size, dimensions, sha256, `alt_text`, `alt_source` (`none` | `pending` | `ai` | `user`), why the AI wrote none. Bytes live on disk, not in SQLite.
 - `delivery` (`post_id`, `channel_id`): state, time, exactly what was handed over, remote id, public URL, error.
-- `ai_action`: label, prompt, optional provider and model, position, enabled.
+- `ai_action`: what the user changed about an AI button (label, prompt, model, position, removed). The defaults are in the web app, so they can still get better.
+- `ai_settings`: default model, whether images get alt texts.
 - `setting`: key and value.
 
 ## Sync
@@ -104,14 +105,20 @@ Counting differs per network (UTF-16 units, code points, graphemes, X's weighted
 
 ## AI
 
-- Providers: `claude` and `codex`. Installed and signed-in state comes from `claude auth status` and `codex login status`. The UI shows only what is usable, and how to sign in otherwise.
-- Remove `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY` and `CODEX_API_KEY` from the child environment, so a run can never be billed to an API key by accident.
-- The post is untrusted input, since MCP agents can write drafts. Run in an empty temporary directory, with no tools, no MCP servers, no user configuration, no saved session, a timeout, and the post on stdin rather than in the arguments. Verified on this machine:
-  - `claude -p --model <m> --output-format json --json-schema <schema> --tools "" --strict-mcp-config --setting-sources "" --no-session-persistence --system-prompt <s>`
-  - `codex exec --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check -s read-only --output-schema <file> -o <file>`. A read-only sandbox can still read files, so also turn its shell tool off.
+- Providers: `claude` and `codex`. Whether they are signed in, with what, and which models they have comes from the handshake of the official SDK (`claude`), and from `codex login status` and `codex debug models`. None of these uses the plan. `codex exec` ignores the owner's configuration, which also says where the sign-in is, so Piggy names the place (file, then keyring) both to check it and to use it. The UI shows only what is usable, and how to sign in otherwise.
+- The runs must use the subscription. The child gets an allow-list of environment variables, because dozens of them switch a CLI to an API key, a cloud or another server. Before every run Piggy also checks what the CLI is signed in with, and refuses everything but a subscription. No option prevents that a plan with usage credits turned on spends them after its limit: the owner decides that in the account. Piggy leaves out the models that can cost credits before that.
+- The post is untrusted input, since MCP agents can write drafts. The CLIs run in an empty temporary directory, with no tools, no MCP servers, no user configuration, no saved session, a timeout, and the post on stdin. That takes more than their options for it, which `ai/claude.rs` and `ai/codex.rs` explain:
+  - `claude` without tools still replaces `@path` in a prompt with the content of that file, and both CLIs know commands or skills that a text can name. So attachments are turned off, and the post is sent as JSON that has no `@` and no `$`.
+  - `codex` in a read-only sandbox still has a shell that reads files, and gets the apps that are connected to the ChatGPT account. All of its features are turned off by name, and it gets a model catalog that says that the model has no tools.
+  - If a CLI reports a tool anyway, for example after an update, the run is stopped and the user is told.
+  - Two things cannot be turned off. `claude` tells the model the email address of the account, so Piggy refuses an answer that has it, unless the author wrote it. `codex` adds the owner's own `~/.codex/AGENTS.md` to the prompt, if there is one. A post could still get them out in other words, so the user should read an answer before publishing it.
+- Every run is a process group. It is stopped on cancel, on timeout and at shutdown, with everything it started. It gets two seconds for that, because it could be renewing its sign-in.
 - Default buttons: Fix grammar, Simplify, Shorten to fit, Make it punchier. The user can edit, reorder, remove, add, and reset them, and choose a default model, a model per button, or a model for one run.
-- The model returns the whole new text. Piggy computes the word-level edits itself, so offsets cannot be wrong. The user accepts or rejects each edit, or all of them. If the text changed in the meantime, the suggestion is recomputed or dropped, never applied blindly.
-- Alt text: when an image is added and the setting is on, the server describes a downscaled copy. It never overwrites alt text the user wrote. AI alt text is marked so the user can check it.
+- The model returns the whole new text. Piggy computes the edits itself, so offsets cannot be wrong, and groups them, so that one correction is one decision. Links, mentions, hashtags and line breaks change as a whole or not at all. The user accepts or rejects each edit, or all of them. If the text changed in the meantime, the edits move with it, and those whose words changed are dropped.
+- The buttons work on the text of the open tab, and an accepted edit is saved like typing there. So in the tab of a channel only that channel gets it.
+- "Shorten to fit" knows the limit of the open tab, and in the tab "All" the tightest one of the channels that use the shared text. Models count characters and platforms do not, because of links and emoji for example, so the limit is converted for this text. The answer is counted by `crates/rules`, and the user sees if it is still too long, also before they accept it.
+- Alt text: when an image arrives on the server without one and the setting is on, the server describes it. The CLI gets the original file and scales it down itself, so Piggy never decodes an image. Images over 50 MB or 64 megapixels are left out, because the CLI needs up to 10 bytes of memory per pixel. What the user writes always wins. AI alt text is marked so the user can check it, and can be written again.
+- A post never waits for the AI, and its alt texts never change once the user has pressed the button. [SYNC.md](SYNC.md#media) says how. Next to the button, Piggy says if the AI is not done yet.
 
 ## MCP server
 

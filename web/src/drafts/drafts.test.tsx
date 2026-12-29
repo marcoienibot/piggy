@@ -16,7 +16,14 @@ import {
 import { newId } from "../sync/ids";
 import { inOrder, savePost } from "../sync/mutations";
 import { finishPull, finishPush, takeBatch } from "../sync/outbox";
-import { closeBrowser, fetchMock, openBrowser, rememberSignedIn, session } from "../testing";
+import {
+  closeBrowser,
+  fetchMock,
+  openBrowser,
+  rememberSignedIn,
+  session,
+  storedImage,
+} from "../testing";
 
 beforeEach(() => {
   openBrowser();
@@ -315,7 +322,7 @@ test("a deletion does not name a copy that appeared after the click", async () =
 test("the other version of an alt text can be used", async () => {
   const media = newId();
   const one = { ...segment("Look"), media_ids: [media] };
-  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "Cow" };
+  const data = storedImage("Cow");
   await finishPull(
     db,
     { since: 0 },
@@ -351,7 +358,7 @@ test("an image of another device appears when the server answers again", async (
     const id = await openDraft(one);
     fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
     await receive(id, { segments: [{ ...one, media_ids: [media] }] });
-    const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "A pig" };
+    const data = storedImage("A pig");
     await finishPull(
       db,
       { since: 0 },

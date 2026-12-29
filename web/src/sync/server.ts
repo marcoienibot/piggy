@@ -1,4 +1,4 @@
-import { json, type RequestOptions, refusal, request, Unreachable } from "../api";
+import { json, type RequestOptions, readEvents, refusal, request, Unreachable } from "../api";
 import type { Mutation, WireRow } from "./db";
 import type { PullAnswer, PushAnswer } from "./outbox";
 
@@ -34,10 +34,15 @@ export class Server {
     return { rows, seq };
   }
 
-  async upload(id: string, blob: Blob, signal: AbortSignal): Promise<WireRow<"media">> {
+  async upload(
+    id: string,
+    blob: Blob,
+    describe: boolean,
+    signal: AbortSignal,
+  ): Promise<WireRow<"media">> {
     // A connection slower than 20 kB/s is as good as dead.
     const timeout = 60_000 + Math.ceil(blob.size / 20);
-    const path = `/api/media/${id}`;
+    const path = `/api/media/${id}${describe ? "" : "?describe=false"}`;
     const answer = await this.#json("PUT", path, { body: blob, signal, timeout });
     const row = answer as unknown as WireRow<"media">;
     if (row.id !== id || !row.data) {
@@ -48,37 +53,8 @@ export class Server {
 
   /** Calls `onSeq` with the latest seq, now and after every change, until the connection ends. */
   async listen(onSeq: (seq: number) => void, signal: AbortSignal) {
-    const silence = new AbortController();
-    let timer = setTimeout(() => silence.abort(), SILENCE_MS);
-    try {
-      const response = await this.fetch("/api/sync/events", {
-        cache: "no-store",
-        signal: AbortSignal.any([signal, silence.signal]),
-      });
-      const isStream = response.headers.get("Content-Type")?.startsWith("text/event-stream");
-      if (!response.ok || !isStream || !response.body) {
-        throw await refusal(response);
-      }
-      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-      let unread = "";
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) {
-          return;
-        }
-        clearTimeout(timer);
-        timer = setTimeout(() => silence.abort(), SILENCE_MS);
-        const lines = (unread + value).split("\n");
-        unread = lines.pop() ?? "";
-        for (const line of lines) {
-          if (line.startsWith("data:")) {
-            onSeq(Number(line.slice("data:".length)));
-          }
-        }
-      }
-    } finally {
-      clearTimeout(timer);
-    }
+    const options = { signal, timeout: SILENCE_MS, fetch: this.fetch };
+    await readEvents("GET", "/api/sync/events", options, (data) => onSeq(Number(data)));
   }
 
   async #json(method: string, path: string, options: RequestOptions) {

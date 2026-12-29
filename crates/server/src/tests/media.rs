@@ -6,6 +6,7 @@ use super::{
     sync::{Browser, delete, id, save},
     *,
 };
+use crate::{id::Id, media::MediaDir};
 
 /// The start of a PNG file with 3 x 2 pixels, which is all that Piggy looks at.
 const PNG: &[u8] =
@@ -47,7 +48,8 @@ async fn an_image_can_be_uploaded_and_shown() {
     let image = id();
     let row = upload_png(&browser, &image).await;
     let data = json!({
-        "mime": "image/png", "size": PNG.len(), "width": 3, "height": 2, "alt_text": "",
+        "mime": "image/png", "size": PNG.len(), "width": 3, "height": 2,
+        "alt_text": "", "alt_source": "none", "alt_problem": null,
     });
     assert_eq!(
         row,
@@ -205,6 +207,16 @@ async fn a_browser_whose_session_expired_does_not_hold_the_cleanup_back() {
         .await;
     server.clean_up().await;
     assert_eq!(files(&server), [""; 0]);
+}
+
+#[test]
+fn files_have_absolute_paths() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let here = std::env::current_dir().unwrap();
+    let root: PathBuf = here.components().skip(1).map(|_| "..").collect();
+    let relative = root.join(data_dir.path().strip_prefix("/").unwrap());
+    let media = MediaDir::open(&relative).unwrap();
+    assert!(media.file(Id::new()).is_absolute());
 }
 
 #[tokio::test]

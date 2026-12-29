@@ -205,6 +205,7 @@ export class Engine {
         const row = await this.#server.upload(
           next.id,
           next.blob,
+          next.describe,
           AbortSignal.any([signal, abort.signal]),
         );
         signal.throwIfAborted();

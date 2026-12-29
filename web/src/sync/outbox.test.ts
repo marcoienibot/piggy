@@ -1,12 +1,25 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { Db, getRow, NO_CHANNELS, type Post, type Segment, view, type WireRow } from "./db";
+import { storedImage } from "../testing";
+import {
+  AI_SETTINGS,
+  Db,
+  getRow,
+  NO_CHANNELS,
+  type Post,
+  type Segment,
+  view,
+  type WireRow,
+} from "./db";
 import { newId } from "./ids";
 import {
   deletePost,
   filesOf,
+  resetAiAction,
   restorePost,
   restoreSegment,
+  saveAiAction,
+  saveAiSettings,
   saveAltText,
   savePost,
 } from "./mutations";
@@ -137,7 +150,7 @@ test("sends the drafts again when the server lost changes", async () => {
     { ...wirePost(6, text("after the backup", media)), id: onlyHere },
     { entity: "post", id: deleted, seq: 7, data: gone },
   ];
-  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "A pig" };
+  const data = storedImage("A pig");
   const image: WireRow = { entity: "media", id: media, seq: 9, data };
   await finishPull(
     db,
@@ -195,7 +208,7 @@ test("a push shows that the server lost changes, also if no pull followed it", a
 
 test("a deleted draft keeps what was done to its image when the server lost changes", async () => {
   const media = newId();
-  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "A pig" };
+  const data = storedImage("A pig");
   const image: WireRow = { entity: "media", id: media, seq: 2, data };
   await finishPull(db, { since: 0 }, { rows: [wirePost(1, text("a", media)), image], seq: 2 });
   await db.blobs.put({ id: media, blob: new Blob(["bytes"], { type: "image/png" }) });
@@ -213,7 +226,7 @@ test("a deleted draft keeps what was done to its image when the server lost chan
 
 test("an image that was removed stays removed when the server lost changes", async () => {
   const media = newId();
-  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "A pig" };
+  const data = storedImage("A pig");
   const image: WireRow = { entity: "media", id: media, seq: 2, data };
   await finishPull(db, { since: 0 }, { rows: [wirePost(3, text("a", media)), image], seq: 3 });
   await db.blobs.put({ id: media, blob: new Blob(["bytes"], { type: "image/png" }) });
@@ -231,7 +244,7 @@ test("an image that was removed stays removed when the server lost changes", asy
 
 test("a file that the server lost is uploaded again, although its post was never sent", async () => {
   const media = await attach([], (media) => text("a", media));
-  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+  const data = storedImage();
   await finishUpload(db, { entity: "media", id: media, seq: 2, data });
   await saveAltText(db, media, POST, "", "A pig");
   await finishPull(db, { since: 0 }, { rows: [], seq: 2 });
@@ -247,9 +260,25 @@ test("a file that the server lost is uploaded again, although its post was never
   expect(view(await getRow(db, "media", media))?.alt_text).toBe("A pig");
 });
 
+test("an upload says whether the AI may describe the image", async () => {
+  const media = await attach([], (media) => text("a", media));
+  expect((await nextUpload(db))?.describe).toBe(true);
+  await saveAltText(db, media, POST, "", "A pig");
+  expect((await nextUpload(db))?.describe).toBe(false);
+});
+
+test("a file waits until the server knows what the user chose for the AI", async () => {
+  await attach([], (media) => text("a", media));
+  await saveAiSettings(db, { describe_images: false });
+  expect(await nextUpload(db)).toBeUndefined();
+  const batch = await takeBatch(db, 100);
+  await finishPush(db, { results: batch.map(({ id }) => accept(id)), rows: [] });
+  expect(await nextUpload(db)).toBeDefined();
+});
+
 test("an undo keeps the alt text of an image that the server lost", async () => {
   const media = newId();
-  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "A pig" };
+  const data = storedImage("A pig");
   const image: WireRow = { entity: "media", id: media, seq: 2, data };
   // The removal of the image has been sent already.
   await finishPull(db, { since: 0 }, { rows: [wirePost(3, text("a")), image], seq: 3 });
@@ -269,7 +298,7 @@ test("an undo keeps the alt text of an image that the server lost", async () => 
 
 test("a video leaves the browser once the server has it, also if its answer was lost", async () => {
   const media = await attach([], (media) => text("a", media));
-  const data = { mime: "video/mp4", size: 5, width: null, height: null, alt_text: "" };
+  const data = { ...storedImage(), mime: "video/mp4" };
   await finishPull(
     db,
     { since: 0 },
@@ -307,7 +336,7 @@ test("words go ahead and the file follows after its upload", async () => {
   expect(again).toHaveLength(2);
 
   expect((await nextUpload(db))?.id).toBe(media);
-  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+  const data = storedImage();
   await finishUpload(db, { entity: "media", id: media, seq: 3, data });
   expect(await takeBatch(db, 100)).toMatchObject([
     words,
@@ -378,7 +407,7 @@ test("undoing the removal of a segment that another device changed keeps both te
 
 test("an image can be removed after undoing the deletion of its draft", async () => {
   const media = newId();
-  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+  const data = storedImage();
   const image: WireRow = { entity: "media", id: media, seq: 2, data };
   await finishPull(db, { since: 0 }, { rows: [wirePost(1, text("a", media)), image], seq: 2 });
   await db.blobs.put({ id: media, blob: new Blob(["bytes"], { type: "image/png" }) });
@@ -398,7 +427,7 @@ test("an undo brings back the alt text of an image that arrived on the server wi
   const media = await attach(text("a"), (media) => text("a", media));
   await saveAltText(db, media, POST, "", "A pig");
   // The upload got through, but its answer did not.
-  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+  const data = storedImage();
   await finishPull(
     db,
     { since: 1 },
@@ -446,7 +475,7 @@ test("a file that was removed again is not uploaded", async () => {
 
 test("an image is removed after its alt text was sent, and names it", async () => {
   const media = newId();
-  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "A pig" };
+  const data = storedImage("A pig");
   const image: WireRow = { entity: "media", id: media, seq: 2, data };
   await finishPull(db, { since: 0 }, { rows: [wirePost(1, text("a", media)), image], seq: 2 });
   await savePost(db, POST, text("a", media), text("ab", media));
@@ -461,7 +490,7 @@ test("an image is removed after its alt text was sent, and names it", async () =
 
 test("an image that came back with an undo is removed after its alt text was sent", async () => {
   const media = newId();
-  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+  const data = storedImage();
   const image: WireRow = { entity: "media", id: media, seq: 2, data };
   const [one] = text("One") as [Segment];
   const two: Segment = { id: newId(), text: "Two", media_ids: [media] };
@@ -478,7 +507,7 @@ test("an image that came back with an undo is removed after its alt text was sen
 
 test("nothing waits for the file of a draft that was deleted and came back", async () => {
   const media = newId();
-  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+  const data = storedImage();
   const image: WireRow = { entity: "media", id: media, seq: 2, data };
   await finishPull(db, { since: 0 }, { rows: [wirePost(1, text("a", media)), image], seq: 2 });
   const other = await attach(text("a", media), (other) => text("a", media, other));
@@ -514,7 +543,7 @@ test("a change of another tab that does not know a file does not remove it", asy
   const words = { base: text("Look"), segments: text("Look here") };
   expect(await takeBatch(db, 100)).toMatchObject([words]);
 
-  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+  const data = storedImage();
   await finishUpload(db, { entity: "media", id: media, seq: 2, data });
   expect(await takeBatch(db, 100)).toMatchObject([
     { base: text("Look"), segments: text("Look", media) },
@@ -525,7 +554,7 @@ test("a change of another tab that does not know a file does not remove it", asy
 
 test("a file that is removed again after other changes stays removed", async () => {
   const old = newId();
-  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+  const data = storedImage();
   const image: WireRow = { entity: "media", id: old, seq: 1, data };
   await finishPull(db, { since: 0 }, { rows: [image, wirePost(2, text("a", old))], seq: 2 });
   const media = await attach(text("a", old), (media) => text("a", old, media));
@@ -552,7 +581,7 @@ test("files of two tabs that do not know each other wait side by side", async ()
   // Otherwise the engine would never stop sending.
   expect(await takeBatch(db, 100)).toEqual([]);
 
-  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+  const data = storedImage();
   await finishUpload(db, { entity: "media", id: first, seq: 3, data });
   await finishUpload(db, { entity: "media", id: second, seq: 4, data });
   expect(await takeBatch(db, 100)).toMatchObject([
@@ -563,7 +592,7 @@ test("files of two tabs that do not know each other wait side by side", async ()
 
 test("a file stays removed when its upload finishes between two batches", async () => {
   const old = newId();
-  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+  const data = storedImage();
   const image: WireRow = { entity: "media", id: old, seq: 1, data };
   await finishPull(db, { since: 0 }, { rows: [image, wirePost(2, text("a", old))], seq: 2 });
   const media = await attach(text("a", old), (media) => text("a", old, media));
@@ -595,7 +624,7 @@ test("each file that waits is added by one change", async () => {
 
 test("words do not wait for a file while an image with a new alt text is removed", async () => {
   const media = newId();
-  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+  const data = storedImage();
   const image: WireRow = { entity: "media", id: media, seq: 2, data };
   await finishPull(db, { since: 0 }, { rows: [wirePost(1, text("a", media)), image], seq: 2 });
   const video = await attach(text("a", media), (video) => text("a", media, video));
@@ -611,7 +640,7 @@ test("words do not wait for a file while an image with a new alt text is removed
 
 test("an alt text that changes after a deletion was undone does not change what the deletion saw", async () => {
   const media = newId();
-  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+  const data = storedImage();
   const image: WireRow = { entity: "media", id: media, seq: 2, data };
   await finishPull(db, { since: 0 }, { rows: [wirePost(1, text("a", media)), image], seq: 2 });
   await saveAltText(db, media, POST, "", "A pig");
@@ -628,7 +657,7 @@ test("an alt text that changes after a deletion was undone does not change what 
 
 test("a video is not stored twice", async () => {
   const media = await attach([], (media) => text("Look", media));
-  const data = { mime: "video/mp4", size: 5, width: null, height: null, alt_text: "" };
+  const data = { ...storedImage(), mime: "video/mp4" };
   await finishUpload(db, { entity: "media", id: media, seq: 1, data });
   expect(await db.blobs.count()).toBe(0);
   expect(view(await getRow(db, "media", media))).toEqual(data);
@@ -682,4 +711,81 @@ test("the answer to several changes of a post stores it once", async () => {
     rows: [wirePost(2, text("ab"))],
   });
   expect(put).toHaveBeenCalledOnce();
+});
+
+test("a server that lost changes gets the texts of the AI and the settings again", async () => {
+  const [media, action] = [newId(), newId()];
+  const rows: WireRow[] = [
+    wirePost(1, text("a", media)),
+    { entity: "media", id: media, seq: 2, data: storedImage("A pig", "ai") },
+    { entity: "ai_action", id: action, seq: 3, data: { label: "Shout", position: 5 } },
+    { entity: "ai_settings", id: AI_SETTINGS, seq: 4, data: { model: "claude/opus" } },
+  ];
+  await finishPull(db, { since: 0 }, { rows, seq: 4 });
+  // Changed after that, so it is sent after that.
+  await saveAiAction(db, action, { label: "Scream" });
+  await finishPull(db, { since: 4 }, { rows: [], seq: 0 });
+
+  const batch = await takeBatch(db, 100);
+  expect(batch.map(({ id, ...change }) => change).slice(1)).toEqual([
+    { type: "save_alt_text", media, post: POST, base: "", text: "A pig", by_ai: true },
+    { type: "save_ai_action", action, label: "Shout", position: 5 },
+    { type: "save_ai_settings", model: "claude/opus" },
+    { type: "save_ai_action", action, label: "Scream" },
+  ]);
+});
+
+test("a button that was reset is empty until the server has forgotten it", async () => {
+  const action = newId();
+  const shown = async () => view(await getRow(db, "ai_action", action));
+  await saveAiAction(db, action, { label: "Shout", position: 5 });
+  await saveAiAction(db, action, { label: "Scream" });
+  expect(await shown()).toEqual({ label: "Scream", position: 5 });
+  await resetAiAction(db, action);
+  expect(await shown()).toEqual({});
+  const batch = await takeBatch(db, 100);
+  const row: WireRow = { entity: "ai_action", id: action, seq: 3, data: null };
+  await finishPush(db, { results: batch.map(({ id }) => accept(id)), rows: [row] });
+  expect(await shown()).toBeNull();
+});
+
+test("the AI settings change one by one", async () => {
+  await saveAiSettings(db, { model: "claude/opus" });
+  await saveAiSettings(db, { describe_images: false });
+  const settings = view(await getRow(db, "ai_settings", AI_SETTINGS));
+  expect(settings).toEqual({ model: "claude/opus", describe_images: false });
+});
+
+test("an undo does not claim the text of the AI for the user", async () => {
+  const media = newId();
+  const data = storedImage("A pig", "ai");
+  const row: WireRow = { entity: "media", id: media, seq: 2, data };
+  await finishPull(db, { since: 0 }, { rows: [wirePost(1, text("a", media)), row], seq: 2 });
+  await db.blobs.put({ id: media, blob: new Blob(["bytes"], { type: "image/png" }) });
+  expect(await filesOf(db, text("a", media))).toMatchObject([{ id: media, alt_text: "" }]);
+});
+
+test("an undo prefers the text of the user to one that the AI wrote in the meantime", async () => {
+  const media = await attach([], (media) => text("a", media));
+  await saveAltText(db, media, POST, "", "My pig");
+  const files = await filesOf(db, text("a", media));
+  // The file reached the server, but this browser did not get the answer before the undo.
+  const row: WireRow = { entity: "media", id: media, seq: 2, data: storedImage("A pig", "ai") };
+  await db.outbox.clear();
+  await finishPull(db, { since: 0 }, { rows: [wirePost(1, text("a", media)), row], seq: 2 });
+  await restorePost(db, POST, text("a", media), files);
+  expect(view(await getRow(db, "media", media))).toMatchObject({ alt_text: "My pig" });
+});
+
+test("what the user writes does not become part of a text of the AI that is sent again", async () => {
+  const media = newId();
+  const row: WireRow = { entity: "media", id: media, seq: 2, data: storedImage("A pig", "ai") };
+  await finishPull(db, { since: 0 }, { rows: [wirePost(1, text("a", media)), row], seq: 2 });
+  await finishPull(db, { since: 2 }, { rows: [], seq: 0 });
+  await saveAltText(db, media, POST, "A pig", "My pig");
+  const batch = await takeBatch(db, 100);
+  expect(batch.map(({ id, ...change }) => change).slice(1)).toEqual([
+    { type: "save_alt_text", media, post: POST, base: "", text: "A pig", by_ai: true },
+    { type: "save_alt_text", media, post: POST, base: "A pig", text: "My pig" },
+  ]);
 });

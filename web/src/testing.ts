@@ -1,7 +1,7 @@
 import { File } from "node:buffer";
 import { cleanup } from "@testing-library/react";
 import { vi } from "vitest";
-import { db } from "./sync/db";
+import { db, type Media } from "./sync/db";
 
 /** Answers what the app asks the server. Sync has tests of its own and waits for an answer until it stops. */
 export const fetchMock = vi.fn<(path: string, init: RequestInit) => Promise<Response>>();
@@ -39,3 +39,16 @@ export function rememberSignedIn() {
 }
 
 export const session = (state: string) => Response.json({ state });
+
+/** An image as the server knows it. */
+export function storedImage(alt_text = "", alt_source: Media["alt_source"] = "user"): Media {
+  return {
+    mime: "image/png",
+    size: 5,
+    width: 1,
+    height: 1,
+    alt_text,
+    alt_source: alt_text ? alt_source : "none",
+    alt_problem: null,
+  };
+}

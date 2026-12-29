@@ -91,6 +91,21 @@ export function contentOf(
   };
 }
 
+/**
+ * The files with the alt texts that these had, where the AI wrote another one since then. The server does not
+ * publish that one, and drops it. So it is not a change that the user has to know about.
+ */
+export function withoutNewsOfAi(media: MediaById, contents: Content[]): MediaById {
+  const files = contents.flatMap(({ segments }) => segments.flatMap(({ media }) => media));
+  const seen = new Map(files.map(({ id, alt_text }) => [id, alt_text]));
+  return new Map(
+    [...media].map(([id, file]) => {
+      const alt_text = file.alt_source === "user" ? file.alt_text : seen.get(id);
+      return [id, { ...file, alt_text: alt_text ?? file.alt_text }];
+    }),
+  );
+}
+
 /** Whether the channel would get something else now than what it got, or was asked to get. */
 export function isChanged(
   rules: Rules,

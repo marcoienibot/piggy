@@ -9,19 +9,24 @@ use std::{
 use axum::{
     Json,
     body::Body,
-    extract::{Path as UrlPath, Request, State, rejection::PathRejection},
+    extract::{
+        Path as UrlPath, Query, Request, State,
+        rejection::{PathRejection, QueryRejection},
+    },
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use futures_util::StreamExt;
 use rusqlite::{Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tower_http::services::ServeFile;
 
 use crate::{
+    ai::alt_text,
+    delivery,
     http::{ApiError, App},
     id::Id,
     post,
@@ -43,6 +48,22 @@ pub struct Media {
     width: Option<i64>,
     height: Option<i64>,
     pub alt_text: String,
+    /// `none`, `pending` while the AI is writing it, `ai`, or `user`, also if the user left it empty.
+    alt_source: String,
+    /// Why the AI wrote none.
+    alt_problem: Option<String>,
+}
+
+impl Media {
+    /// Whether the user wrote the alt text, or left it empty.
+    pub fn is_described_by_user(&self) -> bool {
+        self.alt_source == "user"
+    }
+
+    /// Only what the user wrote has to be kept. The AI can write its texts again.
+    pub fn has_alt_text_of_user(&self) -> bool {
+        self.is_described_by_user() && !self.alt_text.is_empty()
+    }
 }
 
 impl Media {
@@ -81,7 +102,8 @@ impl MediaDir {
     pub fn open(data_dir: &Path) -> io::Result<Self> {
         let path = data_dir.join("media");
         std::fs::create_dir_all(&path)?;
-        Ok(Self(path))
+        // The AI programs run in another directory.
+        Ok(Self(std::path::absolute(path)?))
     }
 
     pub fn file(&self, id: Id) -> PathBuf {
@@ -128,7 +150,7 @@ impl MediaDir {
 
 pub fn read(conn: &Connection, id: Id) -> rusqlite::Result<Option<Media>> {
     conn.query_row(
-        "SELECT mime, size, width, height, alt_text FROM media WHERE id = ?1",
+        "SELECT mime, size, width, height, alt_text, alt_source, alt_problem FROM media WHERE id = ?1",
         [id],
         |row| {
             Ok(Media {
@@ -137,6 +159,8 @@ pub fn read(conn: &Connection, id: Id) -> rusqlite::Result<Option<Media>> {
                 width: row.get(2)?,
                 height: row.get(3)?,
                 alt_text: row.get(4)?,
+                alt_source: row.get(5)?,
+                alt_problem: row.get(6)?,
             })
         },
     )
@@ -154,7 +178,8 @@ pub fn mark_used(conn: &Connection, id: Id) -> rusqlite::Result<()> {
 }
 
 /// Merges an edit of the alt text that started from `base`. A text that loses becomes a copy on the
-/// post. Brings a deleted post back. Returns what to tell the user, if the edit was refused.
+/// post, but a text of the AI always loses, without a trace. Brings a deleted post back. Returns what to
+/// tell the user, if the edit was refused.
 pub fn save_alt_text(
     conn: &Connection,
     id: Id,
@@ -182,16 +207,24 @@ pub fn save_alt_text(
         ));
     }
     let mut post = before.clone();
-    let alt_text = post.merge_text(id, base, &media.alt_text, mine);
-    if alt_text != media.alt_text || post != before {
+    let is_by_user = media.is_described_by_user();
+    let alt_text = if is_by_user {
+        post.merge_text(id, base, &media.alt_text, mine)
+    } else if mine == base {
+        return Ok(None);
+    } else {
+        mine.to_owned()
+    };
+    let is_new = alt_text != media.alt_text || !is_by_user;
+    if is_new || post != before {
         post.deleted_at = None;
     }
     if post != before {
         post::write(conn, post_id, &post)?;
     }
-    if alt_text != media.alt_text {
+    if is_new {
         conn.execute(
-            "UPDATE media SET alt_text = ?2 WHERE id = ?1",
+            "UPDATE media SET alt_text = ?2, alt_source = 'user', alt_problem = NULL WHERE id = ?1",
             (id, alt_text),
         )?;
         touch(conn, Entity::Media, id)?;
@@ -199,23 +232,57 @@ pub fn save_alt_text(
     Ok(None)
 }
 
+/// Puts back what the AI wrote before the server lost it. It never replaces another text, nor changes a post
+/// that is on its way.
+pub fn restore_ai_text(conn: &Connection, id: Id, text: &str) -> rusqlite::Result<Option<String>> {
+    if delivery::is_locked(conn, id)? {
+        return Ok(None);
+    }
+    let restored = conn.execute(
+        "UPDATE media SET alt_text = ?2, alt_source = 'ai', alt_problem = NULL
+         WHERE id = ?1 AND alt_text = '' AND alt_source != 'user'",
+        (id, text),
+    )?;
+    if restored > 0 {
+        touch(conn, Entity::Media, id)?;
+    }
+    Ok(None)
+}
+
+#[derive(Deserialize)]
+pub struct Upload {
+    /// `false` if the browser knows of an alt text, which follows after the image.
+    #[serde(default = "yes")]
+    describe: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
 /// `PUT /api/media/{id}`: streams the body to a file. Sending a file again changes nothing.
 pub async fn upload(
     State(app): State<Arc<App>>,
     id: Result<UrlPath<Id>, PathRejection>,
+    query: Result<Query<Upload>, QueryRejection>,
     headers: HeaderMap,
     body: Body,
 ) -> Result<Json<Row>, ApiError> {
     let UrlPath(id) = id?;
+    let Query(Upload { describe }) = query?;
     let announced = headers.get(header::CONTENT_LENGTH);
     let announced = announced.and_then(|length| length.to_str().ok()?.parse().ok());
     if announced.is_some_and(|size: u64| size > MAX_SIZE) {
         return Err(too_large());
     }
+    add(app, id, body, describe).await.map(Json)
+}
 
+/// Stores a file, wherever it comes from. The AI may `describe` an image.
+async fn add(app: Arc<App>, id: Id, body: Body, describe: bool) -> Result<Row, ApiError> {
     let upload = app.media.upload()?;
     let file = upload.reopen()?;
-    let (size, sha256) = receive(body, file, MAX_SIZE).await?;
+    let received = receive(body, file, MAX_SIZE).await?;
     // Answered after the last byte: browsers report an earlier answer as a lost connection.
     let Some(mime) = sniff(&head(upload.path()).await?) else {
         return Err(ApiError::new(
@@ -224,11 +291,10 @@ pub async fn upload(
         ));
     };
 
-    let dir = app.media.clone();
-    let row = app
-        .write(move |conn| store(conn, &dir, upload, id, mime, size, sha256))
-        .await??;
-    Ok(Json(row))
+    let store_app = app.clone();
+    Ok(app
+        .write(move |conn| store(conn, &store_app, upload, id, mime, received, describe))
+        .await??)
 }
 
 /// Writes the body to the file, and returns its size and hash.
@@ -264,12 +330,12 @@ async fn receive(body: Body, file: File, max_size: u64) -> Result<(u64, [u8; 32]
 /// The inner error is one of the file system.
 fn store(
     conn: &Connection,
-    dir: &MediaDir,
+    app: &App,
     upload: NamedTempFile,
     id: Id,
     mime: &str,
-    size: u64,
-    sha256: [u8; 32],
+    (size, sha256): (u64, [u8; 32]),
+    describe: bool,
 ) -> rusqlite::Result<io::Result<Row>> {
     if read(conn, id)?.is_none() {
         let is_image = mime.starts_with("image/");
@@ -278,13 +344,16 @@ fn store(
             .flatten()
             .map(|size| (size.width as i64, size.height as i64))
             .unzip();
-        if let Err(error) = dir.keep(upload, id) {
+        if let Err(error) = app.media.keep(upload, id) {
             return Ok(Err(error));
         }
         conn.execute(
             "INSERT INTO media (id, mime, size, width, height, sha256) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             (id, mime, size as i64, width, height, sha256),
         )?;
+        if is_image && describe {
+            alt_text::expect(app, conn, id)?;
+        }
         touch(conn, Entity::Media, id)?;
     }
     read_row(conn, Entity::Media, id).map(Ok)
