@@ -26,7 +26,7 @@ interface Page {
 
 /**
  * Notes what is on the page. What appears there for the first time counts as seen, but not a text or
- * settings that a channel brings with it after the page opened.
+ * settings that a channel brings with it after the page opened, or that an agent wrote.
  */
 export function useSeen(seen: Seen, page: Page) {
   useLayoutEffect(() => note(seen, page));
@@ -53,10 +53,10 @@ export function useSeen(seen: Seen, page: Page) {
 const OPENED = "opened";
 
 function note(seen: Seen, page: Page) {
-  const isOpened = seen.has(OPENED);
+  const isNews = seen.has(OPENED) || Boolean(page.post.origin);
   for (const channel of page.channels) {
     for (const [key, value, isShown] of piecesOf(channel, page)) {
-      if (isShown || !(seen.has(key) || (isOpened && isBroughtAlong(key, channel, page)))) {
+      if (isShown || !(seen.has(key) || (isNews && isBroughtAlong(key, channel, page)))) {
         seen.set(key, value);
       }
     }

@@ -54,6 +54,11 @@ export function PostEditor(props: {
   const seen = useRef<Seen>(new Map());
   return (
     <>
+      {post.origin && canEdit && (
+        <p className="warning">
+          <strong>{post.origin}</strong> wrote this draft. Read it before you publish it.
+        </p>
+      )}
       <DeliveryPanel {...{ id, post, progress, channels, media, rules }} />
       {!isLocked && <ChannelPicker {...{ id, post, channels, progress, rules }} />}
       {!canEdit && <OutgoingView {...{ progress: shown, channels }} />}
@@ -140,8 +145,10 @@ function Editor({ id, row, post, channels, published, media, rules, seen }: Edit
       <div className="composer" {...(channels.length > 0 && panelProps(tab))}>
         {target && open.isNews && (
           <p role="alert" className="warning">
-            This was changed since you last looked at it, for example on another device or by the
-            AI. Check it, and then publish.
+            {post.origin
+              ? "You have not looked at this version yet."
+              : "This was changed since you last looked at it, for example on another device or by the AI."}{" "}
+            Check it, and then publish.
           </p>
         )}
         {target && <OwnText id={id} post={post} target={target} />}

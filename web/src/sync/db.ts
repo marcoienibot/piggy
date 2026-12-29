@@ -22,6 +22,8 @@ export interface Post {
   channels: string[];
   /** What is different on a channel, by channel. It stays when the channel is deselected. */
   variants: Record<string, Variant>;
+  /** The agent that created it, by the name of its token. Nothing if the user did. */
+  origin?: string | null;
 }
 
 export interface Variant {
@@ -176,6 +178,8 @@ export interface SavePost {
   /** Copies that the server may have lost. */
   add_copies: Copy[];
   drop_copies: string[];
+  /** Of a post that the server may have lost. */
+  origin?: string | null;
 }
 
 export interface DeletePost {
