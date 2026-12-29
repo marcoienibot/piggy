@@ -3,7 +3,7 @@ import { cleanup } from "@testing-library/react";
 import { vi } from "vitest";
 import { db } from "./sync/db";
 
-/** Answers what the app asks the server. Sync has tests of its own and gets no answer. */
+/** Answers what the app asks the server. Sync has tests of its own and waits for an answer until it stops. */
 export const fetchMock = vi.fn<(path: string, init: RequestInit) => Promise<Response>>();
 
 /** A signed-out browser at the start page, with what jsdom lacks. */
@@ -12,7 +12,11 @@ export function openBrowser() {
   history.replaceState(null, "", "/");
   fetchMock.mockReset();
   vi.stubGlobal("fetch", (path: string, init: RequestInit) =>
-    path.startsWith("/api/sync/") ? new Promise(() => {}) : fetchMock(path, init),
+    path.startsWith("/api/sync/")
+      ? new Promise((_, reject) => {
+          init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        })
+      : fetchMock(path, init),
   );
   // The files of jsdom cannot be stored in the fake IndexedDB.
   vi.stubGlobal("File", File);

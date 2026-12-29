@@ -1,10 +1,13 @@
 import { useState } from "react";
+import { changes } from "./changes";
 import { db, type Failure } from "./sync/db";
+import { useUnsaved } from "./sync/unsaved";
 import { useSyncState } from "./sync/useSync";
 
 /** Tells whether the user's work has reached the server, and what became of the work that cannot. */
 export function SyncStatus({ offline }: { offline: boolean }) {
   const state = useSyncState();
+  const unsaved = useUnsaved();
   if (!state) {
     return null;
   }
@@ -12,15 +15,21 @@ export function SyncStatus({ offline }: { offline: boolean }) {
 
   let kind = "saved";
   let text = "Saved on the server";
-  if (waiting > 0) {
+  if (unsaved) {
+    kind = "failed";
+    text = `Your last change is not saved, because this browser could not store it. Copy your text before you leave this page. (${unsaved})`;
+  } else if (waiting > 0) {
     kind = offline || trouble ? "waiting" : "saving";
-    const changes = waiting === 1 ? "1 change is" : `${waiting} changes are`;
+    const kept = `${changes(waiting, "is", "are")} kept in this browser`;
     text = "Saving…";
     if (offline) {
-      text = `Offline: ${changes} kept in this browser until Piggy can be reached.`;
+      text = `Offline: ${kept} until Piggy can be reached.`;
     } else if (trouble) {
-      text = `${changes} kept in this browser. ${trouble}`;
+      text = `${kept}. ${trouble}`;
     }
+  } else if (failures.length > 0) {
+    kind = "failed";
+    text = `${changes(failures.length, "was", "were")} not saved. The top of this page says why.`;
   } else if (offline) {
     kind = "waiting";
     text = "Offline: everything you wrote so far is on the server.";
@@ -28,7 +37,9 @@ export function SyncStatus({ offline }: { offline: boolean }) {
 
   return (
     <>
-      <p className={`sync-status ${kind}`}>{text}</p>
+      <p className={`sync-status ${kind}`} role={unsaved && "alert"}>
+        {text}
+      </p>
       {/* Only what the user should know at once. "Saving…" would be read out on every keystroke. */}
       <p role="status" className="visually-hidden">
         {offline

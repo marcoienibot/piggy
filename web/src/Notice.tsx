@@ -1,6 +1,7 @@
 import { createContext, type ReactNode, use, useEffect, useState } from "react";
 
-const VISIBLE_MS = 10_000;
+/** How long an undo is offered. */
+export const UNDO_MS = 10_000;
 
 interface Notice {
   text: string;
@@ -19,7 +20,7 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (notice) {
-      const timer = setTimeout(() => setNotice(null), VISIBLE_MS);
+      const timer = setTimeout(() => setNotice(null), UNDO_MS);
       return () => clearTimeout(timer);
     }
   }, [notice]);

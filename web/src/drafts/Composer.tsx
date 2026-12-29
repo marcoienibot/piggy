@@ -1,24 +1,15 @@
 import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { useNotify } from "../Notice";
-import { type Copy, db, getRow, type Post, type Row, type Segment, view } from "../sync/db";
+import { UNDO_MS, useNotify } from "../Notice";
+import { type Copy, db, type Post, type Row, type Segment, view } from "../sync/db";
 import { newId } from "../sync/ids";
-import { addMedia, savePost } from "../sync/mutations";
+import { filesOf, restoreSegment, savePost } from "../sync/mutations";
+import { keepFilesOnServer } from "../sync/outbox";
 import { keepStorage } from "../sync/useSync";
 import { CopyNotice } from "./CopyNotice";
 import { MAX_MEDIA, MAX_SEGMENTS, problemWith } from "./limits";
 import { SegmentEditor } from "./SegmentEditor";
-import { unsavedMessage, useEdited } from "./useEdited";
-
-interface NewFile {
-  id: string;
-  file: File;
-}
-
-interface Extra {
-  files?: NewFile[];
-  dropCopies?: string[];
-}
+import { useEdited } from "./useEdited";
 
 /** Edits a draft. There is nothing to save by hand: every change is stored when it happens. */
 export function Composer({ id, row }: { id: string; row: Row<"post"> | null }) {
@@ -26,7 +17,13 @@ export function Composer({ id, row }: { id: string; row: Row<"post"> | null }) {
     () => ({ value: segmentsOf(view(row)), version: row?.version ?? 0 }),
     [row],
   );
-  const { value: segments, edit, error } = useEdited(stored, save);
+  const { value: segments, edit } = useEdited(
+    stored,
+    (from: Segment[], to: Segment[], dropCopies: string[] = []) => {
+      keepStorage();
+      return savePost(db, id, from, to, dropCopies);
+    },
+  );
   const [problems, setProblems] = useState<string[]>([]);
   const fields = useRef(new Map<string, HTMLTextAreaElement>());
   const notify = useNotify();
@@ -38,27 +35,11 @@ export function Composer({ id, row }: { id: string; row: Row<"post"> | null }) {
     }
   }, []);
 
-  async function save(
-    from: Segment[],
-    to: Segment[],
-    { files = [], dropCopies = [] }: Extra = {},
-  ): Promise<number> {
-    keepStorage();
-    return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
-      for (const { id, file } of files) {
-        if (!(await getRow(db, "media", id))) {
-          await addMedia(db, id, file);
-        }
-      }
-      return savePost(db, id, from, to, dropCopies);
-    });
-  }
-
-  function editSegment(segmentId: string, change: Partial<Segment>, extra?: Extra) {
+  function editSegment(segmentId: string, change: Partial<Segment>, dropCopies?: string[]) {
     edit(
       (segments) =>
         segments.map((segment) => (segment.id === segmentId ? { ...segment, ...change } : segment)),
-      extra,
+      dropCopies,
     );
   }
 
@@ -72,16 +53,14 @@ export function Composer({ id, row }: { id: string; row: Row<"post"> | null }) {
     } else if (files.length > 0) {
       try {
         // Before the post refers to them: a browser can be unable to store files, but not texts.
-        await db.blobs.bulkPut(files.map(({ id, file }) => ({ id, blob: file })));
+        await db.blobs.bulkPut(files.map(({ id, file }) => ({ id, blob: file, name: file.name })));
         const added = files.map(({ id }) => id);
-        edit(
-          (segments) =>
-            segments.map((segment) =>
-              segment.id === segmentId
-                ? { ...segment, media_ids: [...segment.media_ids, ...added] }
-                : segment,
-            ),
-          { files },
+        edit((segments) =>
+          segments.map((segment) =>
+            segment.id === segmentId
+              ? { ...segment, media_ids: [...segment.media_ids, ...added] }
+              : segment,
+          ),
         );
       } catch (error) {
         problems.push(
@@ -125,23 +104,25 @@ export function Composer({ id, row }: { id: string; row: Row<"post"> | null }) {
   }
 
   function removeSegment(removed: Segment, index: number) {
-    const files = filesOnlyHere(removed.media_ids);
+    const files = filesOf(db, [removed]);
+    if (removed.media_ids.length > 0) {
+      keepFilesOnServer(db, UNDO_MS).catch(console.error);
+    }
     edit((segments) => segments.filter(({ id }) => id !== removed.id));
     if (removed.text || removed.media_ids.length > 0) {
       notify({
         text: "Post removed from the thread",
-        undo: async () =>
-          edit((segments) => segments.toSpliced(index, 0, removed), { files: await files }),
+        undo: async () => restoreSegment(db, id, removed, index, await files),
       });
     }
   }
 
   function applyCopy(copy: Copy) {
-    editSegment(copy.of, { text: copy.text }, { dropCopies: [copy.id] });
+    editSegment(copy.of, { text: copy.text }, [copy.id]);
   }
 
   function dropCopy(copyId: string) {
-    edit((segments) => segments, { dropCopies: [copyId] });
+    edit((segments) => segments, [copyId]);
   }
 
   const copies = view(row)?.copies ?? [];
@@ -159,9 +140,6 @@ export function Composer({ id, row }: { id: string; row: Row<"post"> | null }) {
       onDrop={drop}
     >
       <p role="alert" className="error">
-        {error && unsavedMessage(error)}
-      </p>
-      <p role="alert" className="error">
         {problems.join(" ")}
       </p>
       {copies
@@ -171,9 +149,7 @@ export function Composer({ id, row }: { id: string; row: Row<"post"> | null }) {
             key={copy.id}
             text={copy.text}
             onUse={() =>
-              edit((segments) => [...segments, { ...blankSegment(), text: copy.text }], {
-                dropCopies: [copy.id],
-              })
+              edit((segments) => [...segments, { ...blankSegment(), text: copy.text }], [copy.id])
             }
             onDiscard={() => dropCopy(copy.id)}
           />
@@ -218,19 +194,6 @@ export function Composer({ id, row }: { id: string; row: Row<"post"> | null }) {
 
 function blankSegment(): Segment {
   return { id: newId(), text: "", media_ids: [] };
-}
-
-/** Files that no server has yet. Piggy forgets them as soon as no draft uses them. */
-async function filesOnlyHere(ids: string[]): Promise<NewFile[]> {
-  const files: NewFile[] = [];
-  for (const id of ids) {
-    const row = await getRow(db, "media", id);
-    const file = (await db.blobs.get(id))?.blob;
-    if (row && !row.server && file instanceof File) {
-      files.push({ id, file });
-    }
-  }
-  return files;
 }
 
 function segmentsOf(post: Post | null) {

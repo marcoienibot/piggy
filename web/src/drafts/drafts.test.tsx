@@ -204,15 +204,80 @@ test("a file that the browser cannot store does not get into the draft", async (
 });
 
 test("warns loudly when the browser cannot store a change, and stores it with the next one", async () => {
-  await openDraft(segment("a"));
+  const one = segment("a");
+  const id = await openDraft(one);
   const put = vi.spyOn(db.rows, "put").mockRejectedValueOnce(new Error("Quota exceeded"));
   const text = screen.getByRole("textbox", { name: "Text" });
   await userEvent.type(text, "b");
   await screen.findByText(/^Your last change is not saved.*Quota exceeded/);
   put.mockRestore();
+  // What only the screen has must not be replaced.
+  await receive(id, { segments: [{ ...one, text: "a from elsewhere" }] });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(text).toHaveProperty("value", "ab");
+  expect(screen.queryByText("Saved on the server")).toBeNull();
+
   await userEvent.type(text, "c");
   await expectStored("abc");
   await vi.waitFor(() => expect(screen.queryByText(/^Your last change is not saved/)).toBeNull());
+});
+
+test("an undo from an editor that is closed keeps what was written since", async () => {
+  await openDraft(segment("One"), segment("Two"));
+  await userEvent.click(await screen.findByRole("button", { name: "Remove post 2" }));
+  await expectStored("One");
+  await userEvent.click(screen.getByRole("link", { name: "Drafts" }));
+  await userEvent.click(await screen.findByRole("link", { name: /^One/ }));
+  await userEvent.type(await screen.findByDisplayValue("One"), " and more");
+  await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await expectStored("One and more", "Two");
+  await screen.findByDisplayValue("Two");
+  screen.getByDisplayValue("One and more");
+});
+
+test("typing an alt text does not load the image again", async () => {
+  await openDraft(segment("Look"));
+  const createUrl = vi.spyOn(URL, "createObjectURL");
+  const file = new File(["bytes"], "pig.png", { type: "image/png" });
+  fireEvent.drop(screen.getByRole("textbox", { name: "Text" }), {
+    dataTransfer: { files: [file] },
+  });
+  await userEvent.type(await screen.findByLabelText("Alt text"), "A pig");
+  await screen.findByRole("img", { name: "A pig" });
+  expect(createUrl).toHaveBeenCalledOnce();
+});
+
+test("an image of another device appears when the server answers again", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  try {
+    const [one, media] = [segment("Look"), newId()];
+    const id = await openDraft(one);
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    await receive(id, { segments: [{ ...one, media_ids: [media] }] });
+    const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "A pig" };
+    await finishPull(db, 0, { rows: [{ entity: "media", id: media, seq: 2, data }], seq: 0 });
+    await screen.findByText(/^This image is not on this device yet/);
+    await vi.waitFor(() => expect(fetchMock.mock.lastCall?.[0]).toBe(`/api/media/${media}`));
+
+    fetchMock.mockImplementation(async () => new Response("bytes"));
+    await vi.advanceTimersByTimeAsync(10_000);
+    await screen.findByRole("img", { name: "A pig" });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a thread and a post with more than this app would add can still be edited", async () => {
+  const segments = Array.from({ length: 101 }, (_, index) => segment(`Post ${index}`));
+  const media_ids = Array.from({ length: 51 }, () => newId());
+  await openDraft({ ...segment("First"), media_ids }, ...segments);
+  await userEvent.type(await screen.findByDisplayValue("First"), "!");
+  await vi.waitFor(async () => {
+    const [post] = await posts();
+    expect(post?.segments[0]).toMatchObject({ text: "First!", media_ids });
+    expect(post?.segments).toHaveLength(102);
+  });
+  expect(screen.queryByRole("button", { name: "Add a post to the thread" })).toBeNull();
 });
 
 test("shows a change that the server refused until the user dismisses it", async () => {
@@ -231,7 +296,9 @@ test("shows a change that the server refused until the user dismisses it", async
   render(<App />);
   await screen.findByText("It is too long.");
   screen.getByText("Long");
+  screen.getByText(/^1 change was not saved/);
   await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
   await vi.waitFor(() => expect(screen.queryByText("It is too long.")).toBeNull());
+  await screen.findByText("Saved on the server");
   expect(await db.failures.count()).toBe(0);
 });

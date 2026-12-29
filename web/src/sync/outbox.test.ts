@@ -1,13 +1,21 @@
 // @vitest-environment node
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Db, getRow, type Post, type Segment, view, type WireRow } from "./db";
 import { newId } from "./ids";
-import { addMedia, deletePost, saveAltText, savePost } from "./mutations";
+import {
+  deletePost,
+  filesOf,
+  restorePost,
+  restoreSegment,
+  saveAltText,
+  savePost,
+} from "./mutations";
 import {
   finishPull,
   finishPush,
   finishUpload,
   getPosition,
+  keepFilesOnServer,
   nextUpload,
   refuseUpload,
   takeBatch,
@@ -42,10 +50,8 @@ const accept = (id: string) => ({ id, error: null });
 async function attach(from: Segment[], to: (media: string) => Segment[]) {
   const media = newId();
   const file = new File(["bytes"], "pig.png", { type: "image/png" });
-  await db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
-    await addMedia(db, media, file);
-    await savePost(db, POST, from, to(media));
-  });
+  await db.blobs.put({ id: media, blob: file, name: file.name });
+  await savePost(db, POST, from, to(media));
   return media;
 }
 
@@ -89,10 +95,12 @@ test("the server's version shows up when nothing is waiting any more", async () 
 
 test("a refused change is undone and kept for the user", async () => {
   await finishPull(db, 0, { rows: [wirePost(1, text("theirs"))], seq: 1 });
-  await deletePost(db, POST, text("theirs"));
+  const copies = [{ id: newId(), of: SEGMENT, text: "seen" }];
+  await deletePost(db, POST, { segments: text("theirs"), copies });
   const [change] = await takeBatch(db, 100);
   const error = "Somebody changed it.";
   await finishPush(db, { results: [{ id: change?.id ?? "", error }], rows: [] });
+  expect(change).toMatchObject({ copies: [copies[0]?.id] });
   expect(await shown()).toMatchObject({ deleted_at: null });
   expect(await db.failures.toArray()).toEqual([{ id: change?.id, error, change }]);
 });
@@ -122,18 +130,29 @@ test("a row that is gone disappears, unless it has changes that wait", async () 
   expect(await db.rows.count()).toBe(0);
 });
 
-test("starts over when the server lost changes, and keeps what only this browser has", async () => {
-  const id = newId();
-  const onlyHere: WireRow = { ...wirePost(9, text("after the backup")), id };
-  await finishPull(db, 0, { rows: [wirePost(8, text("a")), onlyHere], seq: 9 });
+test("sends the drafts again when the server lost changes", async () => {
+  const [onlyHere, deleted, media] = [newId(), newId(), newId()];
+  const lost: WireRow[] = [
+    { ...wirePost(6, text("after the backup", media)), id: onlyHere },
+    { entity: "post", id: deleted, seq: 7, data: { segments: [], copies: [], deleted_at: 1 } },
+  ];
+  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "A pig" };
+  const image: WireRow = { entity: "media", id: media, seq: 9, data };
+  await finishPull(db, 0, { rows: [wirePost(5, text("newer")), ...lost, image], seq: 9 });
+  await db.blobs.put({ id: media, blob: new Blob(["bytes"], { type: "image/png" }) });
 
-  expect(await finishPull(db, 9, { rows: [], seq: 5 })).toBe(true);
-  expect(await getPosition(db)).toMatchObject({ since: 0 });
-  await finishPull(db, 0, { rows: [wirePost(4, text("from the backup"))], seq: 5 });
-  expect((await shown())?.segments).toEqual(text("from the backup"));
-  expect((await getRow(db, "post", id))?.server).toMatchObject({
-    segments: text("after the backup"),
-  });
+  expect(await finishPull(db, 9, { rows: [], seq: 4 })).toBe(true);
+  expect(await getPosition(db)).toEqual({ since: 0, idle: false });
+  await finishPull(db, 0, { rows: [wirePost(4, text("from the backup"))], seq: 4 });
+  // Without a base, a text that differs from the server's ends up as a copy there.
+  expect((await shown())?.segments).toEqual(text("newer"));
+  const waiting = (await db.outbox.toArray()).map(({ change }) => change);
+  expect(waiting).toMatchObject([
+    { type: "save_post", post: POST, base: [], segments: text("newer") },
+    { type: "upload" },
+    { type: "save_post", post: onlyHere, base: [], segments: text("after the backup", media) },
+    { type: "save_alt_text", media, base: "", text: "A pig" },
+  ]);
 });
 
 test("an answer to an old question does not move the cursor", async () => {
@@ -175,13 +194,44 @@ test("words go ahead and the file follows after its upload", async () => {
   expect(await db.blobs.count()).toBe(1);
 });
 
-test("a deletion after an unsent file keeps its place in the order", async () => {
+test("a deletion does not wait for a file, and undoing it brings the file back", async () => {
   await savePost(db, POST, [], text("a"));
   await takeBatch(db, 100);
   const media = await attach(text("a"), (media) => text("ab", media));
-  await deletePost(db, POST, text("ab", media));
-  // Sending the words first would need a change after the deletion, which would undo it.
-  expect(await takeBatch(db, 100)).toHaveLength(1);
+  await saveAltText(db, media, POST, "", "A pig");
+  const files = await filesOf(db, text("ab", media));
+  await deletePost(db, POST, { segments: text("ab", media), copies: [] });
+
+  expect(await takeBatch(db, 100)).toMatchObject([
+    { segments: text("a") },
+    { base: text("a"), segments: text("ab") },
+    { type: "delete_post" },
+  ]);
+  expect(await nextUpload(db)).toBeUndefined();
+  expect(await db.blobs.count()).toBe(0);
+
+  await restorePost(db, POST, text("ab", media), files);
+  expect(await shown()).toMatchObject({ segments: text("ab", media), deleted_at: null });
+  expect((await nextUpload(db))?.id).toBe(media);
+  expect(view(await getRow(db, "media", media))?.alt_text).toBe("A pig");
+  const [last] = (await db.outbox.toArray()).slice(-2);
+  expect(last?.change).toMatchObject({ base: text("ab"), segments: text("ab", media) });
+});
+
+test("undoing the removal of a segment keeps what was written since", async () => {
+  const [one] = text("One") as [Segment];
+  const two: Segment = { id: newId(), text: "Two", media_ids: [] };
+  await savePost(db, POST, [], [one, two]);
+  await savePost(db, POST, [one, two], [one]);
+  await savePost(db, POST, [one], text("One and new words"));
+  await restoreSegment(db, POST, two, 1, []);
+  expect((await shown())?.segments).toEqual([...text("One and new words"), two]);
+
+  // Another device may have brought it back, with more text.
+  const now = [one, { ...two, text: "Two and more" }];
+  await savePost(db, POST, [one, two], now);
+  await restoreSegment(db, POST, two, 1, []);
+  expect((await shown())?.segments).toEqual(now);
 });
 
 test("a refused file is taken out of the post, and the words stay", async () => {
@@ -192,6 +242,7 @@ test("a refused file is taken out of the post, and the words stay", async () => 
   expect(await takeBatch(db, 100)).toMatchObject([{ segments: text("Look") }]);
   expect(await db.failures.toArray()).toMatchObject([
     { error: "Not an image.", change: { type: "upload", name: "pig.png" } },
+    { change: { type: "save_alt_text", text: "A pig" } },
   ]);
   expect(await db.blobs.count()).toBe(0);
   expect(await getRow(db, "media", media)).toBeUndefined();
@@ -206,10 +257,7 @@ test("a file that was removed again is not uploaded", async () => {
 });
 
 test("a video is not stored twice", async () => {
-  const media = newId();
-  await db.transaction("rw", db.rows, db.outbox, db.blobs, () =>
-    addMedia(db, media, new File(["bytes"], "pig.mp4", { type: "video/mp4" })),
-  );
+  const media = await attach([], (media) => text("Look", media));
   const data = { mime: "video/mp4", size: 5, width: null, height: null, alt_text: "" };
   await finishUpload(db, { entity: "media", id: media, seq: 1, data });
   expect(await db.blobs.count()).toBe(0);
@@ -239,4 +287,25 @@ test("using a copy removes it", async () => {
   await savePost(db, POST, text("theirs"), text("mine"), [copy.id]);
   expect(await shown()).toMatchObject({ segments: text("mine"), copies: [] });
   expect(await takeBatch(db, 100)).toMatchObject([{ drop_copies: [copy.id] }]);
+});
+
+test("is not idle while an undo can still bring back a file", async () => {
+  expect(await getPosition(db)).toMatchObject({ idle: true });
+  await keepFilesOnServer(db, 10_000);
+  expect(await getPosition(db)).toMatchObject({ idle: false });
+  await keepFilesOnServer(db, -1);
+  expect(await getPosition(db)).toMatchObject({ idle: true });
+});
+
+test("the answer to several changes of a post stores it once", async () => {
+  await savePost(db, POST, [], text("a"));
+  await takeBatch(db, 100);
+  await savePost(db, POST, text("a"), text("ab"));
+  const batch = await takeBatch(db, 100);
+  const put = vi.spyOn(db.rows, "put");
+  await finishPush(db, {
+    results: batch.map(({ id }) => accept(id)),
+    rows: [wirePost(2, text("ab"))],
+  });
+  expect(put).toHaveBeenCalledOnce();
 });

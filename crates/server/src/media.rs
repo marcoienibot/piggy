@@ -25,7 +25,7 @@ use crate::{
     http::{ApiError, App},
     id::Id,
     post,
-    sync::{Entity, Row, latest_seq, read_row, touch},
+    sync::{Entity, Row, read_row, touch},
 };
 
 /// The web app checks this too, before it stores a file.
@@ -33,6 +33,8 @@ const MAX_SIZE: u64 = 1024 * 1024 * 1024;
 /// How long an upload may stand still. Browsers that disappear do not always close the connection.
 const STALLED: Duration = Duration::from_secs(60);
 const UPLOAD_PREFIX: &str = "upload-";
+/// In characters.
+const MAX_ALT_TEXT: usize = 100_000;
 
 #[derive(Serialize)]
 pub struct Media {
@@ -114,17 +116,18 @@ pub fn read(conn: &Connection, id: Id) -> rusqlite::Result<Option<Media>> {
     .optional()
 }
 
-/// Takes back that the cleanup found the file unused.
+/// Notes that a post uses the file, and takes back that the cleanup found it unused.
 pub fn mark_used(conn: &Connection, id: Id) -> rusqlite::Result<()> {
     conn.execute(
-        "UPDATE media SET unused_seq = NULL WHERE id = ?1 AND unused_seq IS NOT NULL",
+        "UPDATE media SET used = 1, unused_seq = NULL
+         WHERE id = ?1 AND (used = 0 OR unused_seq IS NOT NULL)",
         [id],
     )?;
     Ok(())
 }
 
 /// Merges an edit of the alt text that started from `base`. A text that loses becomes a copy on the
-/// post. Returns what to tell the user, if the edit was refused.
+/// post. Brings a deleted post back. Returns what to tell the user, if the edit was refused.
 pub fn save_alt_text(
     conn: &Connection,
     id: Id,
@@ -132,17 +135,30 @@ pub fn save_alt_text(
     base: &str,
     mine: &str,
 ) -> rusqlite::Result<Option<String>> {
-    if mine.chars().count() > post::MAX_TEXT {
-        let error = format!("A text can have at most {} characters.", post::MAX_TEXT);
-        return Ok(Some(error));
+    if mine.chars().count() > MAX_ALT_TEXT {
+        return Ok(Some(format!(
+            "An alt text can have at most {MAX_ALT_TEXT} characters."
+        )));
     }
     let (Some(media), Some(before)) = (read(conn, id)?, post::read(conn, post_id)?) else {
         return Ok(Some(
             "This alt text was not saved, because the image is no longer on the server.".into(),
         ));
     };
+    // Browsers send the alt text of a new image before the post that uses it.
+    let was_used: bool = conn.query_row("SELECT used FROM media WHERE id = ?1", [id], |row| {
+        row.get(0)
+    })?;
+    if was_used && !before.segments.iter().any(|s| s.media_ids.contains(&id)) {
+        return Ok(Some(
+            "This alt text was not saved, because the image was removed from the post.".into(),
+        ));
+    }
     let mut post = before.clone();
     let alt_text = post.merge_text(id, base, &media.alt_text, mine);
+    if alt_text != media.alt_text || post != before {
+        post.deleted_at = None;
+    }
     if post != before {
         post::write(conn, post_id, &post)?;
     }
@@ -182,11 +198,9 @@ pub async fn upload(
     };
 
     let dir = app.media.clone();
-    let (row, seq) = app
-        .db
-        .call(move |conn| store(conn, &dir, upload, id, mime, size, sha256))
+    let row = app
+        .write(move |conn| store(conn, &dir, upload, id, mime, size, sha256))
         .await??;
-    app.announce(seq);
     Ok(Json(row))
 }
 
@@ -222,16 +236,15 @@ async fn receive(body: Body, file: File, max_size: u64) -> Result<(u64, [u8; 32]
 
 /// The inner error is one of the file system.
 fn store(
-    conn: &mut Connection,
+    conn: &Connection,
     dir: &MediaDir,
     upload: NamedTempFile,
     id: Id,
     mime: &str,
     size: u64,
     sha256: [u8; 32],
-) -> rusqlite::Result<io::Result<(Row, i64)>> {
-    let transaction = conn.transaction()?;
-    if read(&transaction, id)?.is_none() {
+) -> rusqlite::Result<io::Result<Row>> {
+    if read(conn, id)?.is_none() {
         let is_image = mime.starts_with("image/");
         let dimensions = is_image.then(|| imagesize::size(upload.path()).ok());
         let (width, height) = dimensions
@@ -241,16 +254,13 @@ fn store(
         if let Err(error) = dir.keep(upload, id) {
             return Ok(Err(error));
         }
-        transaction.execute(
+        conn.execute(
             "INSERT INTO media (id, mime, size, width, height, sha256) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             (id, mime, size as i64, width, height, sha256),
         )?;
-        touch(&transaction, Entity::Media, id)?;
+        touch(conn, Entity::Media, id)?;
     }
-    let row = read_row(&transaction, Entity::Media, id)?;
-    let seq = latest_seq(&transaction)?;
-    transaction.commit()?;
-    Ok(Ok((row, seq)))
+    read_row(conn, Entity::Media, id).map(Ok)
 }
 
 /// `GET /api/media/{id}`. Supports ranges, without which Safari plays no video.

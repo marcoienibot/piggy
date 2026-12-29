@@ -9,7 +9,7 @@ use std::{
 use axum::{
     Json, Router,
     extract::{
-        Request, State,
+        DefaultBodyLimit, Request, State,
         rejection::{JsonRejection, PathRejection, QueryRejection},
     },
     http::{HeaderValue, StatusCode, header},
@@ -17,7 +17,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{any, get, post},
 };
-use rusqlite::ErrorCode;
+use rusqlite::{Connection, ErrorCode};
 use tokio::sync::watch;
 use tracing::error;
 
@@ -49,7 +49,10 @@ impl App {
         let mut conn = db::open(data_dir)?;
         let media = MediaDir::open(data_dir)?;
         media.remove_unfinished()?;
-        let latest_seq = cleanup::run(&mut conn, &media)?;
+        let transaction = conn.transaction()?;
+        cleanup::run(&transaction, &media)?;
+        let latest_seq = sync::latest_seq(&transaction)?;
+        transaction.commit()?;
         Ok(Arc::new(Self {
             db: Db::new(conn),
             public_url,
@@ -61,22 +64,38 @@ impl App {
         }))
     }
 
-    /// Tells the browsers that there are changes up to `seq`. Call this after every transaction that
-    /// changed synced rows.
-    pub fn announce(&self, seq: i64) {
-        self.latest_seq.send_if_modified(|latest| match latest {
-            Some(latest) if *latest < seq => {
-                *latest = seq;
-                true
-            }
-            _ => false,
-        });
+    /// Runs `work` in a transaction, and wakes the browsers if it touched synced rows. Everything that
+    /// changes synced rows goes through this.
+    pub async fn write<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,
+    ) -> anyhow::Result<T> {
+        let latest_seq = self.latest_seq.clone();
+        // All in one call, because a request whose client leaves is dropped, but not its blocking work.
+        let work = move |conn: &mut Connection| {
+            let transaction = conn.transaction()?;
+            let result = work(&transaction)?;
+            let seq = sync::latest_seq(&transaction)?;
+            transaction.commit()?;
+            latest_seq.send_if_modified(|latest| match latest {
+                Some(latest) if *latest < seq => {
+                    *latest = seq;
+                    true
+                }
+                _ => false,
+            });
+            Ok(result)
+        };
+        self.db.call(work).await
     }
 }
 
 pub fn router(app: Arc<App>) -> Router {
     let signed_in_only = Router::new()
-        .route("/sync/push", post(sync::push))
+        .route(
+            "/sync/push",
+            post(sync::push).layer(DefaultBodyLimit::max(sync::MAX_PUSH)),
+        )
         .route("/sync/pull", get(sync::pull))
         .route("/sync/events", get(sync::events))
         .route("/media/{id}", get(media::download).put(media::upload))

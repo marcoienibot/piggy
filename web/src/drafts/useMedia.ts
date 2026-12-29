@@ -3,28 +3,37 @@ import { useEffect, useState } from "react";
 import { request } from "../api";
 import { db, getRow, view } from "../sync/db";
 
+const RETRY_MS = 10_000;
+
 /** An image or a video, and an address that shows it. */
 export function useMedia(id: string) {
-  const stored = useLiveQuery(async () => {
-    const row = await getRow(db, "media", id);
-    return { row, media: view(row), blob: (await db.blobs.get(id))?.blob };
-  }, [id]);
-  const media = stored?.media;
+  const row = useLiveQuery(() => getRow(db, "media", id), [id]);
+  // On its own, because every read makes a new blob, which the page would have to load again.
+  const stored = useLiveQuery(async () => ({ blob: (await db.blobs.get(id))?.blob }), [id]);
+  const media = view(row);
   const blob = stored?.blob;
   const isVideo = media?.mime.startsWith("video/") ?? false;
-  const isUploaded = Boolean(stored?.row?.server);
+  const isUploaded = Boolean(row?.server);
 
   // Images are kept, so that a draft is complete offline. A video can be too big for that.
-  const isMissing = isUploaded && !isVideo && !blob;
+  const isMissing = isUploaded && !isVideo && stored !== undefined && !blob;
   useEffect(() => {
     if (!isMissing) {
       return;
     }
     const gone = new AbortController();
-    const load = () => fetchImage(id, gone.signal).catch(() => {});
+    let timer: ReturnType<typeof setTimeout>;
+    const load = async () => {
+      await fetchImage(id, gone.signal).catch(() => {});
+      if (!gone.signal.aborted) {
+        timer = setTimeout(load, RETRY_MS);
+      }
+    };
     load();
-    window.addEventListener("online", load, { signal: gone.signal });
-    return () => gone.abort();
+    return () => {
+      gone.abort();
+      clearTimeout(timer);
+    };
   }, [id, isMissing]);
 
   const [url, setUrl] = useState<string>();
@@ -37,7 +46,7 @@ export function useMedia(id: string) {
     setUrl(isVideo && isUploaded ? `/api/media/${id}` : undefined);
   }, [blob, id, isVideo, isUploaded]);
 
-  return { row: stored?.row, media, url, isVideo, isUploaded, isStored: Boolean(blob) };
+  return { row, media, url, isVideo, isUploaded, isMissing };
 }
 
 async function fetchImage(id: string, signal: AbortSignal) {

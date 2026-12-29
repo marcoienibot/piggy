@@ -37,6 +37,8 @@ use crate::{
     post::{self, Segment},
 };
 
+/// In bytes, for a request with two versions of the longest post, in the longest UTF-8 characters.
+pub const MAX_PUSH: usize = 10_000_000;
 const PAGE_SIZE: i64 = 100;
 /// Keeps proxies from closing a quiet connection, and shows both ends when the other one is gone.
 const KEEP_ALIVE: Duration = Duration::from_secs(30);
@@ -120,6 +122,9 @@ pub enum Change {
         post: Id,
         /// What the user saw.
         segments: Vec<Segment>,
+        /// The conflict copies that the user saw.
+        #[serde(default)]
+        copies: Vec<Id>,
     },
     SaveAltText {
         media: Id,
@@ -140,7 +145,11 @@ impl Change {
                 segments,
                 drop_copies,
             } => post::save(conn, post, &base, segments, &drop_copies),
-            Self::DeletePost { post, segments } => post::delete(conn, post, &segments),
+            Self::DeletePost {
+                post,
+                segments,
+                copies,
+            } => post::delete(conn, post, &segments, &copies),
             Self::SaveAltText {
                 media,
                 post,
@@ -177,34 +186,27 @@ pub struct Applied {
     pub rows: Vec<Row>,
 }
 
-/// Applies changes in order and wakes the browsers. A refused change does not stop the others.
+/// Applies changes in order. A refused change does not stop the others.
 pub async fn apply(app: &App, mutations: Vec<Mutation>) -> anyhow::Result<Applied> {
-    let (applied, seq) = app
-        .db
-        .call(move |conn| {
-            let transaction = conn.transaction()?;
-            let mut results = Vec::new();
-            let mut touched = Vec::new();
-            for Mutation { id, change } in mutations {
-                for row in change.iter().flat_map(Change::rows) {
-                    if !touched.contains(&row) {
-                        touched.push(row);
-                    }
+    app.write(move |conn| {
+        let mut results = Vec::new();
+        let mut touched = Vec::new();
+        for Mutation { id, change } in mutations {
+            for row in change.iter().flat_map(Change::rows) {
+                if !touched.contains(&row) {
+                    touched.push(row);
                 }
-                let error = apply_once(&transaction, id, change)?;
-                results.push(Outcome { id, error });
             }
-            let rows = touched
-                .into_iter()
-                .map(|(entity, id)| read_row(&transaction, entity, id))
-                .collect::<rusqlite::Result<_>>()?;
-            let seq = latest_seq(&transaction)?;
-            transaction.commit()?;
-            Ok((Applied { results, rows }, seq))
-        })
-        .await?;
-    app.announce(seq);
-    Ok(applied)
+            let error = apply_once(conn, id, change)?;
+            results.push(Outcome { id, error });
+        }
+        let rows = touched
+            .into_iter()
+            .map(|(entity, id)| read_row(conn, entity, id))
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Applied { results, rows })
+    })
+    .await
 }
 
 fn apply_once(
@@ -225,13 +227,14 @@ fn apply_once(
         None => Some("The server does not know this kind of change. Update Piggy.".into()),
     };
     conn.execute(
-        "INSERT INTO mutation (id, seq, error) VALUES (?1, ?2, ?3)",
-        (id, latest_seq(conn)?, &error),
+        "INSERT INTO mutation (id, error) VALUES (?1, ?2)",
+        (id, &error),
     )?;
     Ok(error)
 }
 
-/// Gives a row a new seq, so that browsers fetch it. Call this for every row that changes.
+/// Gives a row a new seq, so that browsers fetch it. Call this for every row that changes, inside
+/// [`App::write`].
 pub fn touch(conn: &Connection, entity: Entity, id: Id) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT OR REPLACE INTO change (entity, row_id) VALUES (?1, ?2)",

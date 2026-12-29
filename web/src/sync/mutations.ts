@@ -4,13 +4,15 @@ import {
   type Entity,
   emptyRow,
   getRow,
-  type Media,
+  type Post,
   putRow,
   type Segment,
+  type StoredFile,
   view,
   type Waiting,
 } from "./db";
 import { newId } from "./ids";
+import { isSame, mediaOf, without } from "./segments";
 
 /**
  * Every change the user makes goes through one of these functions. Each stores the change where the
@@ -19,7 +21,8 @@ import { newId } from "./ids";
 
 /**
  * `from` is what the editor showed before the change. It can be older than what is stored, and is
- * what lets the server tell this change apart from the changes of others.
+ * what lets the server tell this change apart from the changes of others. To add a file, put it into
+ * `blobs` and then use its id.
  */
 export function savePost(
   db: Db,
@@ -28,7 +31,11 @@ export function savePost(
   to: Segment[],
   dropCopies: string[] = [],
 ): Promise<number> {
-  return db.transaction("rw", db.rows, db.outbox, async () => {
+  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+    const known = mediaOf(from);
+    for (const media of mediaOf(to).filter((media) => !known.includes(media))) {
+      await queueUpload(db, media);
+    }
     const last = await lastUnsent(db, "post", id);
     if (last?.change.type === "save_post" && isSame(last.change.segments, from)) {
       last.change.segments = to;
@@ -53,14 +60,23 @@ export function savePost(
   });
 }
 
-/** `savePost` brings the post back. */
-export function deletePost(db: Db, id: string, segments: Segment[]): Promise<number> {
+/** `post` is what the user saw. `restorePost` brings it back. */
+export function deletePost(
+  db: Db,
+  id: string,
+  { segments, copies }: Pick<Post, "segments" | "copies">,
+): Promise<number> {
   return db.transaction("rw", db.rows, db.outbox, async () => {
-    await queue(db, "post", id, { id: newId(), type: "delete_post", post: id, segments });
-    return updateLocal(db, "post", id, (post) => ({
-      copies: [],
-      ...post,
+    await queue(db, "post", id, {
+      id: newId(),
+      type: "delete_post",
+      post: id,
       segments,
+      copies: copies.map(({ id }) => id),
+    });
+    return updateLocal(db, "post", id, () => ({
+      segments,
+      copies,
       deleted_at: Math.floor(Date.now() / 1000),
     }));
   });
@@ -97,22 +113,89 @@ export function saveAltText(
   });
 }
 
-/** Stores a file until it can be uploaded. Use the id in a `savePost` in the same transaction. */
-export async function addMedia(db: Db, id: string, file: File) {
-  if (!(await db.blobs.get(id))) {
-    await db.blobs.add({ id, blob: file });
-  }
-  await queue(db, "media", id, { id: newId(), type: "upload", name: file.name });
-  await updateLocal(
-    db,
-    "media",
-    id,
-    (): Media => ({ mime: file.type, size: file.size, width: null, height: null, alt_text: "" }),
-  );
+/** A file with what is needed to add it again. */
+export interface KeptFile extends StoredFile {
+  alt_text: string;
 }
 
-export function isSame(a: Segment[], b: Segment[]) {
-  return JSON.stringify(a) === JSON.stringify(b);
+/**
+ * The files of a post that are stored here. Take them before a change that removes them: a file that is
+ * not on the server yet is gone from here soon after.
+ */
+export function filesOf(db: Db, segments: Segment[]): Promise<KeptFile[]> {
+  return db.transaction("r", db.rows, db.blobs, async () => {
+    const files: KeptFile[] = [];
+    for (const id of mediaOf(segments)) {
+      const media = view(await getRow(db, "media", id));
+      const stored = await db.blobs.get(id);
+      if (media && stored) {
+        files.push({ ...stored, alt_text: media.alt_text });
+      }
+    }
+    return files;
+  });
+}
+
+export function restorePost(db: Db, id: string, segments: Segment[], files: KeptFile[]) {
+  // For the server, the files are new.
+  const from = without(segments, new Set(files.map(({ id }) => id)));
+  return saveWithFiles(db, id, from, segments, files);
+}
+
+/** Puts a post back into a thread, unless it is there again. */
+export function restoreSegment(
+  db: Db,
+  id: string,
+  segment: Segment,
+  index: number,
+  files: KeptFile[],
+) {
+  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+    const now = view(await getRow(db, "post", id))?.segments ?? [];
+    if (!now.some(({ id }) => id === segment.id)) {
+      await saveWithFiles(db, id, now, now.toSpliced(index, 0, segment), files);
+    }
+  });
+}
+
+/** `savePost`, after adding the files again that are gone by now. */
+export function saveWithFiles(
+  db: Db,
+  id: string,
+  from: Segment[],
+  to: Segment[],
+  files: KeptFile[],
+) {
+  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+    const texts: [media: string, text: string][] = [];
+    for (const { alt_text, ...file } of files) {
+      if (!(await getRow(db, "media", file.id))) {
+        await db.blobs.put(file);
+        texts.push([file.id, alt_text]);
+      }
+    }
+    await savePost(db, id, from, to);
+    for (const [media, text] of texts.filter(([, text]) => text)) {
+      await saveAltText(db, media, id, "", text);
+    }
+  });
+}
+
+/** Does nothing if the file is known already, for example because another device added it. */
+async function queueUpload(db: Db, id: string) {
+  const stored = await db.blobs.get(id);
+  if (!stored || (await getRow(db, "media", id))) {
+    return;
+  }
+  const { blob, name = "image" } = stored;
+  await queue(db, "media", id, { id: newId(), type: "upload", name });
+  await updateLocal(db, "media", id, () => ({
+    mime: blob.type,
+    size: blob.size,
+    width: null,
+    height: null,
+    alt_text: "",
+  }));
 }
 
 async function queue(db: Db, entity: Entity, row: string, change: Waiting["change"]) {

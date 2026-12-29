@@ -1,4 +1,5 @@
 import { type ClipboardEvent, type RefCallback, useRef } from "react";
+import { Icon } from "../Icon";
 import type { Copy, Segment } from "../sync/db";
 import { CopyNotice } from "./CopyNotice";
 import { GrowingTextarea } from "./GrowingTextarea";
@@ -118,13 +119,5 @@ export function SegmentEditor(props: Props) {
         Add images or videos
       </button>
     </section>
-  );
-}
-
-function Icon({ path }: { path: string }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d={path} />
-    </svg>
   );
 }

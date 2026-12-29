@@ -325,6 +325,15 @@ nav a:focus-visible {
   background: var(--accent);
 }
 
+.sync-status.failed {
+  color: var(--error);
+  font-weight: 600;
+}
+
+.sync-status.failed::before {
+  background: var(--error);
+}
+
 .failures {
   display: grid;
   gap: 1rem;

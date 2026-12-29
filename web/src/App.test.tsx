@@ -1,5 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { Table } from "dexie";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { db } from "./sync/db";
@@ -169,7 +170,7 @@ test("warns before signing out with changes that only this browser has", async (
   render(<App />);
   await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
-  await screen.findByText(/^1 change has not reached the server/);
+  await screen.findByText(/^1 change is not saved on the server/);
   await userEvent.click(screen.getByRole("button", { name: "Stay signed in" }));
   expect(await db.rows.count()).toBe(1);
 
@@ -179,6 +180,45 @@ test("warns before signing out with changes that only this browser has", async (
   await heading("Sign in");
   expect(await db.rows.count()).toBe(0);
   expect(await db.outbox.count()).toBe(0);
+});
+
+test("warns before signing out with a change that the server refused", async () => {
+  rememberSignedIn();
+  fetchMock.mockResolvedValue(session("signed_in"));
+  const change = { id: newId(), type: "upload" as const, name: "pig.png" };
+  await db.failures.add({ id: change.id, error: "Not an image.", change });
+  render(<App />);
+  await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await screen.findByText(/^1 change is not saved on the server/);
+});
+
+test("signing out keeps what another tab wrote in the meantime", async () => {
+  rememberSignedIn();
+  fetchMock.mockResolvedValue(session("signed_in"));
+  render(<App />);
+  await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  fetchMock.mockImplementation(async () => {
+    await savePost(db, newId(), [], [{ id: newId(), text: "Precious", media_ids: [] }]);
+    return done();
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await heading("Sign in");
+  await screen.findByText(/^1 change is still waiting in this browser/);
+  expect(await db.rows.count()).toBe(1);
+});
+
+test("leaves the app even if the drafts cannot be deleted", async () => {
+  rememberSignedIn();
+  fetchMock.mockResolvedValue(session("signed_in"));
+  render(<App />);
+  await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  fetchMock.mockResolvedValue(done());
+  vi.spyOn(db.tables[0] as Table, "clear").mockRejectedValueOnce(new Error("Disk error"));
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await heading("Sign in");
+  await screen.findByText(/^You are signed out, but this browser did not delete.*Disk error/);
+  expect(localStorage.getItem("piggy.signed-in")).toBeNull();
 });
 
 test("says on the sign-in page that changes are waiting", async () => {
@@ -234,8 +274,10 @@ test("keeps trying while the server cannot be reached", async () => {
     render(<App />);
     await heading("Cannot reach Piggy");
 
-    vi.advanceTimersByTime(30_000);
-    await heading("Sign in");
+    await vi.waitFor(() => {
+      vi.advanceTimersByTime(30_000);
+      screen.getByRole("heading", { name: "Sign in" });
+    });
   } finally {
     vi.useRealTimers();
   }

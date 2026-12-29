@@ -6,12 +6,13 @@ import {
   type Post,
   putRow,
   type Row,
-  type Segment,
+  rowsOf,
   type Waiting,
   type WireRow,
 } from "./db";
 import { newId } from "./ids";
-import { isSame } from "./mutations";
+import { filesOf, saveWithFiles } from "./mutations";
+import { isSame, uses, without } from "./segments";
 
 /**
  * What the engine reads from and writes to IndexedDB. Each function is one transaction, so that a
@@ -36,8 +37,8 @@ const MAX_BATCH_LENGTH = 500_000;
  * Words never wait for a file. The post goes without it, and a second change adds it later.
  */
 export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
-  return db.transaction("rw", db.outbox, async () => {
-    const waiting = await db.outbox.orderBy("n").toArray();
+  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+    const waiting = await waitingChanges(db);
     const uploading = new Set(
       waiting.filter(({ change }) => change.type === "upload").map(({ row }) => row),
     );
@@ -85,7 +86,7 @@ export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
 
 export function finishPush(db: Db, { results, rows }: PushAnswer): Promise<void> {
   return db.transaction("rw", [db.rows, db.outbox, db.blobs, db.failures], async () => {
-    const touched: [Entity, string][] = [];
+    const touched = new Map<string, Entity>();
     for (const { id, error } of results) {
       const entry = await db.outbox.get({ "change.id": id });
       // Another tab may have handled the same answer already.
@@ -93,24 +94,39 @@ export function finishPush(db: Db, { results, rows }: PushAnswer): Promise<void>
         continue;
       }
       await db.outbox.delete(entry.n);
-      touched.push([entry.entity, entry.row]);
+      touched.set(entry.row, entry.entity);
       if (error !== null) {
         await db.failures.put({ id, error, change: entry.change });
       }
     }
-    await storeRows(db, rows);
-    for (const [entity, id] of touched) {
+    for (const id of await storeRows(db, rows)) {
+      touched.delete(id);
+    }
+    for (const [id, entity] of touched) {
       await settle(db, entity, id);
     }
   });
 }
 
-/** `idle` promises the server that no change from before `since` is still waiting here. */
+const UNDO_UNTIL = "undo-until";
+
+/** Call this before offering to undo a change that takes a file out of a post. */
+export async function keepFilesOnServer(db: Db, ms: number) {
+  await db.meta.put({ key: UNDO_UNTIL, value: Date.now() + ms });
+}
+
+/**
+ * `idle` promises the server that nothing here can still refer to what was removed before `since`: no
+ * change that waits, and none that the user can bring back with one click.
+ */
 export function getPosition(db: Db): Promise<{ since: number; idle: boolean }> {
-  return db.transaction("r", db.meta, db.outbox, async () => ({
-    since: await getCursor(db),
-    idle: (await db.outbox.count()) === 0,
-  }));
+  return db.transaction("r", db.meta, db.outbox, async () => {
+    const undoUntil = (await db.meta.get(UNDO_UNTIL))?.value as number | undefined;
+    return {
+      since: await getCursor(db),
+      idle: (await db.outbox.count()) === 0 && Date.now() > (undoUntil ?? 0),
+    };
+  });
 }
 
 /** Returns whether there may be more to pull. */
@@ -122,6 +138,7 @@ export function finishPull(db: Db, since: number, { rows, seq }: PullAnswer): Pr
     const startOver = rows.length === 0 && seq < since;
     if (startOver) {
       await db.rows.toCollection().modify({ seq: 0 });
+      await sendDraftsAgain(db);
     }
     await storeRows(db, rows);
     await db.meta.put({ key: "cursor", value: startOver ? 0 : seq });
@@ -129,25 +146,40 @@ export function finishPull(db: Db, since: number, { rows, seq }: PullAnswer): Pr
   });
 }
 
-/** The next file to upload. Forgets files that were removed from their post in the meantime. */
-export function nextUpload(db: Db): Promise<{ id: string; blob: Blob | undefined } | undefined> {
+/** The next file to upload, except those in `skip`. */
+export function nextUpload(
+  db: Db,
+  skip: Set<string> = new Set(),
+): Promise<{ id: string; blob: Blob | undefined } | undefined> {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
-    const waiting = await db.outbox.orderBy("n").toArray();
-    for (const { row: id, change } of waiting) {
-      if (change.type !== "upload") {
-        continue;
-      }
-      if (isNeeded(waiting, id)) {
-        return { id, blob: (await db.blobs.get(id))?.blob };
-      }
-      await forgetMedia(db, id);
-    }
+    const next = (await waitingChanges(db)).find(
+      ({ row, change }) => change.type === "upload" && !skip.has(row),
+    );
+    return next && { id: next.row, blob: (await db.blobs.get(next.row))?.blob };
   });
 }
 
+/** The outbox in its order, after forgetting the files that no draft needs any more. */
+async function waitingChanges(db: Db): Promise<Waiting[]> {
+  const waiting = await db.outbox.orderBy("n").toArray();
+  const useless = waiting.filter(
+    ({ row, change }) => change.type === "upload" && !isNeeded(waiting, row),
+  );
+  if (useless.length === 0) {
+    return waiting;
+  }
+  for (const { row } of useless) {
+    await forgetMedia(db, row);
+  }
+  return db.outbox.orderBy("n").toArray();
+}
+
 export function isNeeded(waiting: Waiting[], media: string) {
+  const isDeleted = (post: string) =>
+    waiting.findLast(({ row }) => row === post)?.change.type === "delete_post";
   return waiting.some(
-    ({ change }) => change.type === "save_post" && uses(change.segments, new Set([media])),
+    ({ row, change }) =>
+      change.type === "save_post" && uses(change.segments, new Set([media])) && !isDeleted(row),
   );
 }
 
@@ -162,35 +194,39 @@ export function finishUpload(db: Db, row: WireRow<"media">): Promise<void> {
   });
 }
 
-/** Takes the file out of every post here, since the server will never have it. */
+/** The server will never have the file, so the posts here have to do without it. */
 export function refuseUpload(db: Db, id: string, error: string): Promise<void> {
   return db.transaction("rw", [db.rows, db.outbox, db.blobs, db.failures], async () => {
-    const upload = await uploadsOf(db, id).first();
-    if (!upload) {
-      return;
+    const waiting = await db.outbox.where("[entity+row]").equals(["media", id]).toArray();
+    for (const { change } of waiting) {
+      if (change.type === "upload") {
+        await db.failures.put({ id: change.id, error, change });
+      } else if (change.type === "save_alt_text" && change.text) {
+        const error = "Its image was not uploaded.";
+        await db.failures.put({ id: change.id, error, change });
+      }
     }
-    await db.failures.put({ id: upload.change.id, error, change: upload.change });
     await forgetMedia(db, id);
-
-    const media = new Set([id]);
-    const posts = new Set<string>();
-    for (const entry of await db.outbox.toArray()) {
-      if (entry.change.type === "save_post" && !entry.sent) {
-        entry.change.base = without(entry.change.base, media);
-        entry.change.segments = without(entry.change.segments, media);
-        await db.outbox.put(entry);
-        posts.add(entry.row);
-      }
-    }
-    for (const post of posts) {
-      const row = await db.rows.get(["post", post]);
-      const local = row?.local as Post | undefined;
-      if (row && local && uses(local.segments, media)) {
-        row.local = { ...local, segments: without(local.segments, media) };
-        await putRow(db, row);
-      }
-    }
   });
+}
+
+/**
+ * The server may not have these drafts any more, or older texts. It creates the ones it does not have,
+ * and keeps a text that differs from its own as a copy.
+ */
+async function sendDraftsAgain(db: Db) {
+  for (const { id, server, local } of (await rowsOf(db, "post").toArray()) as Row<"post">[]) {
+    // Whatever is waiting already creates the draft again.
+    if (!server || server.deleted_at || local) {
+      continue;
+    }
+    const files = await filesOf(db, server.segments);
+    for (const { id } of files) {
+      await db.outbox.where("[entity+row]").equals(["media", id]).delete();
+      await db.rows.delete(["media", id]);
+    }
+    await saveWithFiles(db, id, [], server.segments, files);
+  }
 }
 
 async function getCursor(db: Db) {
@@ -204,19 +240,41 @@ function uploadsOf(db: Db, media: string) {
     .filter(({ change }) => change.type === "upload");
 }
 
+/** Drops a file that is not on the server, and takes it out of every post here. */
 async function forgetMedia(db: Db, id: string) {
   await db.outbox.where("[entity+row]").equals(["media", id]).delete();
   await settle(db, "media", id);
+
+  const media = new Set([id]);
+  for (const entry of await db.outbox.toArray()) {
+    const { change } = entry;
+    if (change.type !== "save_post" || entry.sent || !uses(change.segments, media)) {
+      continue;
+    }
+    change.base = without(change.base, media);
+    change.segments = without(change.segments, media);
+    await db.outbox.put(entry);
+    const row = await db.rows.get(["post", entry.row]);
+    if (row?.local) {
+      const local = row.local as Post;
+      row.local = { ...local, segments: without(local.segments, media) };
+      await putRow(db, row);
+    }
+  }
 }
 
-async function storeRows(db: Db, rows: WireRow[]) {
+/** Returns the ids of the rows that were older here. */
+async function storeRows(db: Db, rows: WireRow[]): Promise<string[]> {
+  const stored: string[] = [];
   for (const { entity, id, seq, data } of rows) {
     const row = (await db.rows.get([entity, id])) ?? emptyRow(entity, id);
     // The answer to a push and the next pull bring the same row twice.
     if (seq > row.seq || (seq === row.seq && row.local)) {
       await settleRow(db, { ...row, seq, server: data });
+      stored.push(id);
     }
   }
+  return stored;
 }
 
 async function settle(db: Db, entity: Entity, id: string) {
@@ -241,15 +299,4 @@ async function settleRow(db: Db, row: Row) {
   if (entity === "media") {
     await db.blobs.delete(id);
   }
-}
-
-function uses(segments: Segment[], media: Set<string>) {
-  return segments.some((segment) => segment.media_ids.some((id) => media.has(id)));
-}
-
-function without(segments: Segment[], media: Set<string>): Segment[] {
-  return segments.map((segment) => ({
-    ...segment,
-    media_ids: segment.media_ids.filter((id) => !media.has(id)),
-  }));
 }

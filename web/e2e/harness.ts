@@ -8,7 +8,7 @@ import { vi } from "vitest";
 import { Db, getRow, type Segment, view } from "../src/sync/db";
 import { Engine } from "../src/sync/engine";
 import { newId } from "../src/sync/ids";
-import { savePost } from "../src/sync/mutations";
+import { deletePost, savePost } from "../src/sync/mutations";
 
 const PASSWORD = "correct horse battery";
 
@@ -188,6 +188,13 @@ export class Device {
       (text, index): Segment => ({ id: newId(), media_ids: [], ...from[index], text }),
     );
     await savePost(this.db, id, from, to);
+  }
+
+  async delete(id: string) {
+    const post = await this.post(id);
+    if (post) {
+      await deletePost(this.db, id, post);
+    }
   }
 
   async waiting() {

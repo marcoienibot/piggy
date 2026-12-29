@@ -1,10 +1,17 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useState } from "react";
 import { signOut, Unreachable } from "./api";
+import { changes } from "./changes";
 import { PageHeading } from "./PageHeading";
-import { db, wipe } from "./sync/db";
+import { db, unsavedChanges, wipe } from "./sync/db";
 
-export function Settings(props: { stopSync: () => void; onSignedOut: () => void }) {
+interface Props {
+  stopSync: () => void;
+  /** `problem` is what the user should know about the drafts in this browser. */
+  onSignedOut: (problem?: string) => void;
+}
+
+export function Settings(props: Props) {
   return (
     <>
       <PageHeading title="Settings" />
@@ -37,17 +44,19 @@ function StorageNote() {
   );
 }
 
-function Session({ stopSync, onSignedOut }: { stopSync: () => void; onSignedOut: () => void }) {
-  const waiting = useLiveQuery(() => db.outbox.count());
+function Session({ stopSync, onSignedOut }: Props) {
+  const unsaved = useLiveQuery(() => unsavedChanges(db)) ?? [];
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const isWarning = asking && unsaved.length > 0;
 
   async function submit() {
     if (busy) {
       return;
     }
-    if (!asking && (await db.outbox.count()) > 0) {
+    if (!asking && (await unsavedChanges(db)).length > 0) {
       setAsking(true);
       return;
     }
@@ -67,17 +76,16 @@ function Session({ stopSync, onSignedOut }: { stopSync: () => void; onSignedOut:
     // An answer that arrives late must not bring back what is deleted here.
     stopSync();
     try {
-      await wipe(db);
+      // It does nothing if another tab wrote something in the meantime. That waits for the next sign-in.
+      await wipe(db, isWarning ? unsaved : []);
       onSignedOut();
     } catch (error) {
-      setBusy(false);
-      setError(
-        `You are signed out, but this browser did not delete your drafts. Delete the data of this site in the browser's settings. (${error})`,
+      onSignedOut(
+        `You are signed out, but this browser did not delete your drafts. Delete the data of this site in the settings of the browser. (${error})`,
       );
     }
   }
 
-  const isWarning = asking && Boolean(waiting);
   let label = isWarning ? "Sign out and delete them" : "Sign out";
   if (busy) {
     label = "Signing out…";
@@ -89,8 +97,8 @@ function Session({ stopSync, onSignedOut }: { stopSync: () => void; onSignedOut:
       <div role="alert" className="error">
         {isWarning && (
           <p>
-            {waiting === 1 ? "1 change has" : `${waiting} changes have`} not reached the server yet.
-            If you sign out now, you lose {waiting === 1 ? "it" : "them"} for good.
+            {changes(unsaved.length, "is", "are")} not saved on the server. If you sign out now,
+            this work is lost for good.
           </p>
         )}
         {error && <p>{error}</p>}

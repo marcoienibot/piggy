@@ -2,7 +2,7 @@ import { Dexie } from "dexie";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Db, getRow, view, wipe } from "../src/sync/db";
 import { newId } from "../src/sync/ids";
-import { addMedia, deletePost, saveAltText, savePost } from "../src/sync/mutations";
+import { saveAltText, savePost } from "../src/sync/mutations";
 import { runInOneTab } from "../src/sync/tabs";
 import { Device, expectSoon, TestServer } from "./harness";
 
@@ -48,10 +48,8 @@ async function attach({ db }: Device, id: string, file: File) {
   const row = view(await getRow(db, "post", id));
   const from = row?.segments ?? [{ id: newId(), text: "", media_ids: [] }];
   const to = from.map((segment) => ({ ...segment, media_ids: [media] }));
-  await db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
-    await addMedia(db, media, file);
-    await savePost(db, id, from, to);
-  });
+  await db.blobs.put({ id: media, blob: file, name: file.name });
+  await savePost(db, id, from, to);
   return media;
 }
 
@@ -120,7 +118,7 @@ test("an edit survives that the other device deleted the draft", async () => {
   const { phone, laptop, id } = await twoDevicesWith("Hello");
   laptop.goOffline();
   await laptop.write(id, "Hello world");
-  await deletePost(phone.db, id, (await phone.post(id))?.segments ?? []);
+  await phone.delete(id);
   await expectSoon(async () => expect((await phone.post(id))?.deleted_at).not.toBeNull());
   await phone.sent();
   laptop.goOnline();
@@ -136,7 +134,7 @@ test("a draft with words the user never saw is not deleted, and the user is told
   laptop.goOffline();
   await phone.write(id, "Hello world");
   await phone.sent();
-  await deletePost(laptop.db, id, (await laptop.post(id))?.segments ?? []);
+  await laptop.delete(id);
   const other = newId();
   await laptop.write(other, "Written after the deletion");
   laptop.goOnline();
@@ -151,6 +149,54 @@ test("a draft with words the user never saw is not deleted, and the user is told
   await expectSoon(async () =>
     expect(await phone.texts(other)).toEqual(["Written after the deletion"]),
   );
+});
+
+test("a deletion does not hide a text that lost and that the user never saw", async () => {
+  const { phone, laptop, id } = await twoDevicesWith("Good day");
+  phone.goOffline();
+  await phone.write(id, "Good night");
+  await laptop.write(id, "Good evening");
+  await laptop.sent();
+  laptop.goOffline();
+  phone.goOnline();
+  await phone.sent();
+  await laptop.delete(id);
+  laptop.goOnline();
+  await laptop.sent();
+
+  expect(await laptop.post(id)).toMatchObject({
+    copies: [{ text: "Good night" }],
+    deleted_at: null,
+  });
+  expect(await laptop.db.failures.count()).toBe(1);
+});
+
+test("a server that lost its data gets the drafts back from a browser", async () => {
+  const { phone, laptop, id } = await twoDevicesWith("Hello");
+  const media = await attach(phone, id, new File([PNG], "pig.png", { type: "image/png" }));
+  await saveAltText(phone.db, media, id, "", "A pig");
+  await phone.sent();
+  await expectSoon(async () => {
+    const image = view(await getRow(laptop.db, "media", media));
+    expect(image?.alt_text).toBe("A pig");
+  });
+  laptop.goOffline();
+  await server.kill();
+  server.sql(
+    "DELETE FROM post; DELETE FROM media; DELETE FROM change; DELETE FROM sqlite_sequence",
+  );
+  await server.run();
+  phone.goOnline();
+
+  const tablet = await device();
+  await expectSoon(async () => {
+    expect((await tablet.post(id))?.segments).toMatchObject([
+      { text: "Hello", media_ids: [media] },
+    ]);
+    expect(view(await getRow(tablet.db, "media", media))?.alt_text).toBe("A pig");
+  });
+  expect((await tablet.post(id))?.copies).toEqual([]);
+  expect(await phone.db.failures.count()).toBe(0);
 });
 
 test("a push whose answer was lost is sent again and applied once", async () => {
@@ -180,7 +226,7 @@ test("a refusal whose answer was lost still reaches the user", async () => {
   laptop.goOffline();
   await phone.write(id, "Hello world");
   await phone.sent();
-  await deletePost(laptop.db, id, (await laptop.post(id))?.segments ?? []);
+  await laptop.delete(id);
   let lost = 0;
   laptop.loseAnswer = (path) => path === "/api/sync/push" && lost++ === 0;
   laptop.goOnline();
@@ -329,7 +375,7 @@ test("signing out deletes everything, and other tabs cannot bring it back", asyn
   expect(await tab.rows.count()).toBe(1);
 
   phone.stop();
-  await wipe(phone.db);
+  expect(await wipe(phone.db, [])).toBe(true);
   expect(replaced).toHaveBeenCalledOnce();
   await expect(savePost(tab, newId(), [], [])).rejects.toThrow();
   expect(await phone.db.rows.count()).toBe(0);

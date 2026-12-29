@@ -1,5 +1,6 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { Link, useNavigate } from "react-router";
+import { Icon } from "../Icon";
 import { PageHeading } from "../PageHeading";
 import { db, type Post, type Row, rowsOf, view } from "../sync/db";
 import { createdAt, newId } from "../sync/ids";
@@ -69,9 +70,7 @@ function DraftItem({ row, post }: { row: Row<"post">; post: Post }) {
         aria-label={`Delete draft: ${preview.slice(0, 60)}`}
         onClick={() => deleteDraft(row.id, post)}
       >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v5M14 11v5" />
-        </svg>
+        <Icon path="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v5M14 11v5" />
       </button>
     </li>
   );

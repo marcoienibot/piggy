@@ -27,59 +27,52 @@ pub async fn run_if_due(app: &App) {
         *last = Instant::now();
     }
     let media = app.media.clone();
-    match app.db.call(move |conn| run(conn, &media)).await {
-        Ok(seq) => app.announce(seq),
-        Err(error) => warn!("cleanup failed: {error:#}"),
+    if let Err(error) = app.write(move |conn| run(conn, &media)).await {
+        warn!("cleanup failed: {error:#}");
     }
 }
 
-/// Returns the latest seq.
-pub fn run(conn: &mut Connection, media: &MediaDir) -> rusqlite::Result<i64> {
+/// Call this in a transaction.
+pub fn run(conn: &Connection, media: &MediaDir) -> rusqlite::Result<()> {
     let now = unix_now();
-    let transaction = conn.transaction()?;
     // Every signed-in browser has all changes up to here, and has no older one of its own to send.
-    let horizon: i64 = transaction.query_row(
+    let horizon: i64 = conn.query_row(
         "SELECT coalesce(min(synced_seq), ?2) FROM session WHERE expires_at > ?1",
         (now, i64::MAX),
         |row| row.get(0),
     )?;
 
-    transaction.execute("DELETE FROM mutation WHERE seq < ?1", [horizon])?;
-
     let posts = delete(
-        &transaction,
+        conn,
         "DELETE FROM post WHERE deleted_at < ?1 AND ?2 >=
             (SELECT seq FROM change WHERE entity = 'post' AND row_id = post.id)
          RETURNING id",
         (now - KEEP_DELETED_POSTS, horizon),
     )?;
     for post in posts {
-        touch(&transaction, Entity::Post, post)?;
+        touch(conn, Entity::Post, post)?;
     }
 
     // `media::mark_used` takes this back when a post uses the file again.
-    transaction.execute(
+    conn.execute(
         "UPDATE media SET unused_seq = ?1 WHERE unused_seq IS NULL AND id NOT IN
             (SELECT media_id.value FROM post, json_each(post.segments) AS segment,
                 json_each(segment.value, '$.media_ids') AS media_id)",
-        [latest_seq(&transaction)?],
+        [latest_seq(conn)?],
     )?;
     let files = delete(
-        &transaction,
+        conn,
         "DELETE FROM media WHERE unused_seq <= ?1 RETURNING id",
         [horizon],
     )?;
     for file in files {
-        touch(&transaction, Entity::Media, file)?;
+        touch(conn, Entity::Media, file)?;
         // Before the commit: after a crash in between, the next cleanup finds the row again.
         if let Err(error) = media.remove(file) {
             warn!("cannot delete the file {file}: {error}");
         }
     }
-
-    let seq = latest_seq(&transaction)?;
-    transaction.commit()?;
-    Ok(seq)
+    Ok(())
 }
 
 /// Runs a `DELETE … RETURNING id`.

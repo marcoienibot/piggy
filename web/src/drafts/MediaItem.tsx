@@ -4,7 +4,7 @@ import { saveAltText } from "../sync/mutations";
 import { CopyNotice } from "./CopyNotice";
 import { GrowingTextarea } from "./GrowingTextarea";
 import { MAX_TEXT } from "./limits";
-import { unsavedMessage, useEdited } from "./useEdited";
+import { useEdited } from "./useEdited";
 import { useMedia } from "./useMedia";
 
 export function MediaItem(props: {
@@ -14,7 +14,7 @@ export function MediaItem(props: {
   onRemove: () => void;
   onDropCopy: (id: string) => void;
 }) {
-  const { row, media, url, isVideo, isUploaded, isStored } = useMedia(props.id);
+  const { row, media, url, isVideo, isUploaded, isMissing } = useMedia(props.id);
   if (!row || !media) {
     return null;
   }
@@ -22,9 +22,9 @@ export function MediaItem(props: {
   return (
     <li className="media-item">
       <div className="media-frame">
-        {!url && !isStored && (
+        {isMissing && (
           <p className="muted">
-            This {kind} is not on this device yet. It appears when Piggy can be reached.
+            This image is not on this device yet. It appears when Piggy can be reached.
           </p>
         )}
         {url && isVideo && (
@@ -58,9 +58,7 @@ function AltText(props: {
 }) {
   const { id, post, text, version } = props;
   const stored = useMemo(() => ({ value: text, version }), [text, version]);
-  const { value, edit, error } = useEdited(stored, (from, to) =>
-    saveAltText(db, id, post, from, to),
-  );
+  const { value, edit } = useEdited(stored, (from, to) => saveAltText(db, id, post, from, to));
   const fieldId = useId();
 
   return (
@@ -75,9 +73,6 @@ function AltText(props: {
           placeholder="Describe the image for people who cannot see it"
         />
       </div>
-      <p role="alert" className="error">
-        {error && unsavedMessage(error)}
-      </p>
       {props.copies.map((copy) => (
         <CopyNotice
           key={copy.id}

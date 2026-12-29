@@ -73,13 +73,16 @@ export class Engine {
       },
       error: console.error,
     });
-    await Promise.all([
-      this.#repeat("exchange", () => this.#exchange(signal), this.#exchangeBell, signal),
-      this.#repeat("upload", () => this.#uploadAll(signal), this.#uploadBell, signal),
-      this.#listen(signal),
-    ]);
-    outbox.unsubscribe();
-    clearTimeout(timer);
+    try {
+      await Promise.all([
+        this.#repeat("exchange", () => this.#exchange(signal), this.#exchangeBell, signal),
+        this.#repeat("upload", () => this.#uploadAll(signal), this.#uploadBell, signal),
+        this.#listen(signal),
+      ]);
+    } finally {
+      outbox.unsubscribe();
+      clearTimeout(timer);
+    }
   }
 
   /** Tries everything again now, on a new connection: the old one may be dead without a sign. */
@@ -163,10 +166,12 @@ export class Engine {
   }
 
   async #uploadAll(signal: AbortSignal) {
+    const failed = new Set<string>();
+    let trouble: unknown;
     for (;;) {
-      const next = await nextUpload(this.#db);
+      const next = await nextUpload(this.#db, failed);
       if (!next) {
-        return;
+        break;
       }
       const abort = new AbortController();
       this.#upload = { id: next.id, abort };
@@ -184,12 +189,19 @@ export class Engine {
       } catch (error) {
         if (isFinal(error)) {
           await refuseUpload(this.#db, next.id, error.message);
-        } else if (signal.aborted || !abort.signal.aborted) {
+        } else if (signal.aborted) {
           throw error;
+        } else if (!abort.signal.aborted) {
+          // The others may get through. A large file can fail again and again.
+          failed.add(next.id);
+          trouble ??= error;
         }
       } finally {
         this.#upload = undefined;
       }
+    }
+    if (trouble) {
+      throw trouble;
     }
   }
 
@@ -221,19 +233,21 @@ export class Engine {
 /** What a loop waits for. A ring while nobody waits is remembered. */
 class Bell {
   #rung = false;
+  #endPause = false;
   #paused = false;
   #wake = () => {};
 
   ring({ endPause = false } = {}) {
     this.#rung = true;
+    this.#endPause ||= endPause;
     if (endPause || !this.#paused) {
       this.#wake();
     }
   }
 
-  /** Waits for a ring. With a `pause`, waits that long, whether it rings or not. */
+  /** Waits for a ring. With a `pause`, waits that long, and only a ring with `endPause` ends it. */
   async wait(signal: AbortSignal, pause: number) {
-    if (!signal.aborted && (pause > 0 || !this.#rung)) {
+    if (!signal.aborted && !this.#endPause && (pause > 0 || !this.#rung)) {
       this.#paused = pause > 0;
       let timer: ReturnType<typeof setTimeout> | undefined;
       await new Promise<void>((resolve) => {
@@ -249,6 +263,7 @@ class Bell {
       this.#paused = false;
     }
     this.#rung = false;
+    this.#endPause = false;
   }
 }
 

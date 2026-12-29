@@ -68,6 +68,8 @@ export interface DeletePost {
   type: "delete_post";
   post: string;
   segments: Segment[];
+  /** The ids of the conflict copies that the user saw. */
+  copies: string[];
 }
 
 export interface SaveAltText {
@@ -95,6 +97,13 @@ export interface Waiting {
   sent: boolean;
 }
 
+/** A file that the user added, or an image that came from the server and has no name. */
+export interface StoredFile {
+  id: string;
+  blob: Blob;
+  name?: string;
+}
+
 /** A change that the server did not take over completely. */
 export interface Failure {
   id: string;
@@ -106,7 +115,7 @@ export class Db extends Dexie {
   /** All entities, also those that only a newer version of the app knows. */
   rows!: Table<Row, [Entity, string]>;
   outbox!: EntityTable<Waiting, "n">;
-  blobs!: EntityTable<{ id: string; blob: Blob }, "id">;
+  blobs!: EntityTable<StoredFile, "id">;
   failures!: EntityTable<Failure, "id">;
   meta!: EntityTable<{ key: string; value: unknown }, "key">;
 
@@ -157,12 +166,32 @@ export async function putRow(db: Db, row: Row) {
   return row.version;
 }
 
-/** Removes everything Piggy stored in this browser. */
-export async function wipe(db: Db) {
-  await db.transaction("rw", db.tables, () => Promise.all(db.tables.map((table) => table.clear())));
+/** Names every change that only this browser has: the row of one that waits, the id of a refused one. */
+export async function unsavedChanges(db: Db): Promise<string[]> {
+  const waiting = await db.outbox.toArray();
+  const failures = await db.failures.toArray();
+  return [...waiting.map(({ row }) => row), ...failures.map(({ id }) => id)];
+}
+
+/**
+ * Removes everything Piggy stored in this browser. Returns false, and removes nothing, if that would
+ * also lose changes that are not in `expected`.
+ */
+export async function wipe(db: Db, expected: string[]): Promise<boolean> {
+  const isWiped = await db.transaction("rw", db.tables, async () => {
+    if ((await unsavedChanges(db)).some((id) => !expected.includes(id))) {
+      return false;
+    }
+    await Promise.all(db.tables.map((table) => table.clear()));
+    return true;
+  });
+  if (!isWiped) {
+    return false;
+  }
   // A tab that the system froze cannot let go of the database. It is empty by now, so do not wait.
   await Promise.race([
     db.delete({ disableAutoOpen: false }),
     new Promise((resolve) => setTimeout(resolve, 2_000)),
   ]);
+  return true;
 }

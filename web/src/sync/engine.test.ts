@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Db, getRow, type Mutation } from "./db";
 import { Engine } from "./engine";
 import { newId } from "./ids";
-import { savePost } from "./mutations";
+import { deletePost, savePost } from "./mutations";
 
 let db: Db;
 let stop: AbortController;
@@ -22,8 +22,17 @@ afterEach(async () => {
 const refusal = (status: number, error: string) => Response.json({ error }, { status });
 
 /** Runs the engine against a server that has no events and nothing to pull. */
-function run(push: (mutations: Mutation[]) => Response, pull = () => ({ rows: [], seq: 0 })) {
+function run(
+  push: (mutations: Mutation[]) => Response | Promise<Response>,
+  pull = () => ({ rows: [], seq: 0 }),
+  upload: (id: string, signal: AbortSignal) => Response | Promise<Response> = () =>
+    refusal(500, ""),
+) {
   const fetch = async (path: RequestInfo | URL, init?: RequestInit) => {
+    const [, media] = String(path).split("/api/media/");
+    if (media && init?.signal) {
+      return upload(media, init.signal);
+    }
     switch (String(path).split("?")[0]) {
       case "/api/sync/push":
         return push(JSON.parse(String(init?.body)).mutations);
@@ -101,6 +110,63 @@ test("writing does not cause more attempts while the server has trouble", async 
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   expect(push).toHaveBeenCalledOnce();
+});
+
+test("a reconnect during an attempt that fails leads to a new one at once", async () => {
+  await write(newId(), "text");
+  let fail = () => {};
+  const failure = new Promise<Response>((resolve) => {
+    fail = () => resolve(refusal(500, "Something went wrong."));
+  });
+  let attempts = 0;
+  const engine = run((mutations) => (attempts++ === 0 ? failure : accept(mutations)));
+  await vi.waitFor(() => expect(attempts).toBe(1));
+  engine.reconnect();
+  fail();
+  await isDone();
+});
+
+/** A post with a file that waits for its upload. */
+async function writeWithFile() {
+  const [post, media] = [newId(), newId()];
+  await db.blobs.put({ id: media, blob: new Blob(["bytes"], { type: "image/png" }) });
+  const segments = [{ id: newId(), text: "Look", media_ids: [media] }];
+  await savePost(db, post, [], segments);
+  return { post, media, segments };
+}
+
+test("a file that does not get through does not stop the next one", async () => {
+  const [first, second] = [await writeWithFile(), await writeWithFile()];
+  const uploads: string[] = [];
+  run(accept, undefined, (id) => {
+    uploads.push(id);
+    const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+    return id === first.media
+      ? refusal(500, "Something went wrong.")
+      : Response.json({ entity: "media", id, seq: 1, data });
+  });
+  await vi.waitFor(async () =>
+    expect((await db.meta.get("trouble:upload"))?.value).toBe("Something went wrong."),
+  );
+  expect(uploads).toEqual([first.media, second.media]);
+  expect((await getRow(db, "media", second.media))?.server).toBeTruthy();
+});
+
+test("deleting a draft stops the upload of its file", async () => {
+  const { post, media, segments } = await writeWithFile();
+  let uploading: AbortSignal | undefined;
+  run(accept, undefined, (_, signal) => {
+    uploading = signal;
+    return new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason));
+    });
+  });
+  await vi.waitFor(() => expect(uploading).toBeDefined());
+  await deletePost(db, post, { segments, copies: [] });
+  await isDone();
+  expect(uploading?.aborted).toBe(true);
+  expect(await getRow(db, "media", media)).toBeUndefined();
+  expect(await db.failures.count()).toBe(0);
 });
 
 test("an answer that arrives after the stop is ignored", async () => {

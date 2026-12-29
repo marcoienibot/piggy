@@ -15,6 +15,8 @@ CREATE TABLE media (
     height INTEGER,
     sha256 BLOB NOT NULL,
     alt_text TEXT NOT NULL DEFAULT '',
+    -- 1 once a post has used this.
+    used INTEGER NOT NULL DEFAULT 0,
     -- The latest seq when the cleanup first found that no post uses this.
     unused_seq INTEGER
 ) STRICT;
@@ -27,11 +29,10 @@ CREATE TABLE change (
     UNIQUE (entity, row_id)
 ) STRICT;
 
--- The answers to mutations, for a browser that sends them again.
+-- The answers to mutations, for a browser that sends them again. Kept for good: a browser can come back
+-- after any time.
 CREATE TABLE mutation (
     id TEXT PRIMARY KEY,
-    -- The latest seq when it was applied.
-    seq INTEGER NOT NULL,
     error TEXT
 ) STRICT, WITHOUT ROWID;
 

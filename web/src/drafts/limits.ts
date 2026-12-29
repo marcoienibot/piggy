@@ -10,7 +10,7 @@ export const ACCEPTED_TYPES = [
 ];
 const MAX_BYTES = 2 ** 30;
 
-/** The server refuses more. Keep in step with crates/server/src/post.rs. */
+/** Far below what the server refuses: two devices that both add something can end up with more. */
 export const MAX_SEGMENTS = 100;
 export const MAX_MEDIA = 50;
 export const MAX_TEXT = 100_000;

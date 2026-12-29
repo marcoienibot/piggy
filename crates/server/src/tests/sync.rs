@@ -1,9 +1,11 @@
 //! Browsers here are sessions that push and pull, and keep nothing. What they store is up to each test.
 
-use futures_util::StreamExt;
+use std::slice::from_ref;
+
+use futures_util::{FutureExt, StreamExt};
 
 use super::{media::upload_png, *};
-use crate::id::Id;
+use crate::{id::Id, sync::apply};
 
 impl Server {
     pub fn browser(&self, cookie: &str) -> Browser<'_> {
@@ -199,8 +201,19 @@ async fn a_text_that_cannot_be_merged_becomes_a_copy() {
     assert_eq!(texts(&row), (vec!["Good evening"], vec!["Good night"]));
     assert_eq!(row["data"]["copies"][0]["of"], *post);
 
-    // The phone goes on before it has the answer.
-    let row = edit(&phone, &post, "Good night", "Good night all").await;
+    // The phone goes on before it has the answer, while the laptop discards what it saw.
+    let mut discard = save(
+        &post,
+        &[segment(&post, "Good evening")],
+        &[segment(&post, "Good evening")],
+    );
+    discard["drop_copies"] = json!([row["data"]["copies"][0]["id"]]);
+    edit(&phone, &post, "Good night", "Good night all").await;
+    let (_, row) = laptop.push(discard).await;
+    assert_eq!(texts(&row), (vec!["Good evening"], vec!["Good night all"]));
+
+    // The same text is not kept twice.
+    let row = edit(&phone, &post, "", "Good night all").await;
     assert_eq!(texts(&row), (vec!["Good evening"], vec!["Good night all"]));
 
     // The user puts the copy back.
@@ -240,6 +253,34 @@ async fn a_changed_post_is_not_deleted_and_an_edit_brings_a_deleted_one_back() {
 }
 
 #[tokio::test]
+async fn a_post_with_an_unseen_image_or_copy_is_not_deleted() {
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let (post, image) = (id(), id());
+    let one = segment(&post, "One");
+    upload_png(&browser, &image).await;
+    edit(&browser, &post, "", "One").await;
+
+    let mut with_image = one.clone();
+    with_image["media_ids"] = json!([image]);
+    browser
+        .push(save(&post, from_ref(&one), from_ref(&with_image)))
+        .await;
+    let (error, _) = browser.push(delete(&post, &[one])).await;
+    assert!(error.as_str().unwrap().contains("not deleted"), "{error}");
+
+    let row = edit(&browser, &post, "", "Two").await;
+    let mut deletion = delete(&post, &[with_image]);
+    let (error, _) = browser.push(deletion.clone()).await;
+    assert!(error.as_str().unwrap().contains("not deleted"), "{error}");
+    deletion["id"] = id().into();
+    deletion["copies"] = json!([row["data"]["copies"][0]["id"]]);
+    let (error, row) = browser.push(deletion).await;
+    assert_eq!(error, Value::Null);
+    assert!(row["data"]["deleted_at"].is_i64());
+}
+
+#[tokio::test]
 async fn undoing_a_deletion_needs_no_edit() {
     let server = Server::new();
     let browser = Browser::first(&server).await;
@@ -255,22 +296,28 @@ async fn a_refused_change_does_not_stop_the_others() {
     let server = Server::new();
     let browser = Browser::first(&server).await;
     let (post, first) = (id(), id());
-    let too_long = "x".repeat(100_001);
+    let too_long = "x".repeat(500_001);
     let answer = browser
         .push_all(&[
             save(&post, &[], &[segment(&first, "One")]),
-            save(&post, &[], &[segment(&first, &too_long)]),
+            save(
+                &post,
+                &[],
+                &[segment(&first, &too_long), segment(&id(), &too_long)],
+            ),
             with_id(json!({ "type": "publish_to_the_moon", "post": post })),
             with_id(json!({ "type": "save_post", "post": "../../piggy.db" })),
+            save(&post, &[], &[segment(&first, "One"), segment(&first, "1")]),
             save(&post, &[segment(&first, "One")], &[segment(&first, "Two")]),
         ])
         .await;
     let errors: Vec<_> = answer["results"].as_array().unwrap().iter().collect();
     assert_eq!(errors[0]["error"], Value::Null);
-    assert!(errors[1]["error"].as_str().unwrap().contains("100000"));
+    assert!(errors[1]["error"].as_str().unwrap().contains("1000000"));
     assert!(errors[2]["error"].as_str().unwrap().contains("Update"));
     assert!(errors[3]["error"].as_str().unwrap().contains("Update"));
-    assert_eq!(errors[4]["error"], Value::Null);
+    assert!(errors[4]["error"].as_str().unwrap().contains("twice"));
+    assert_eq!(errors[5]["error"], Value::Null);
     assert_eq!(texts(&answer["rows"][0]), (vec!["Two"], vec![]));
 }
 
@@ -313,6 +360,13 @@ async fn changes_written_by_older_versions_are_understood() {
                 "media_ids": [image],
             }],
         },
+        {
+            "id": "0198c5a0-0000-7000-8000-000000000004",
+            "type": "delete_post",
+            "post": "0198c5a0-0000-7000-8000-00000000000b",
+            "segments": [],
+            "copies": ["0198c5a0-0000-7000-8000-00000000000d"],
+        },
     ]);
     let answer = browser.push_all(version_1.as_array().unwrap()).await;
     for result in answer["results"].as_array().unwrap() {
@@ -346,6 +400,67 @@ async fn alt_texts_are_merged_too() {
     assert_eq!(answer["rows"][0]["data"]["alt_text"], "A boar");
     assert_eq!(texts(&answer["rows"][1]), (vec!["Look"], vec!["A cow"]));
     assert_eq!(answer["rows"][1]["data"]["copies"][0]["of"], *image);
+}
+
+#[tokio::test]
+async fn an_alt_text_brings_a_deleted_post_back_and_is_refused_without_its_image() {
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let (post, image) = (id(), id());
+    let without_image = [segment(&post, "Look")];
+    let mut with_image = without_image.clone();
+    with_image[0]["media_ids"] = json!([image]);
+    let alt = |base: &str, text: &str| {
+        with_id(json!({
+            "type": "save_alt_text", "media": image, "post": post, "base": base, "text": text,
+        }))
+    };
+    upload_png(&browser, &image).await;
+    browser.push(save(&post, &[], &with_image)).await;
+    browser.push(delete(&post, &with_image)).await;
+
+    let deleted = browser.push_all(&[alt("", "")]).await;
+    assert!(deleted["rows"][1]["data"]["deleted_at"].is_i64());
+    let edited = browser.push_all(&[alt("", "A pig")]).await;
+    assert_eq!(edited["rows"][1]["data"]["deleted_at"], Value::Null);
+
+    browser.push(save(&post, &with_image, &without_image)).await;
+    let (error, row) = browser.push(alt("A pig", "A boar")).await;
+    assert!(error.as_str().unwrap().contains("removed"), "{error}");
+    assert_eq!(row["data"]["alt_text"], "A pig");
+}
+
+#[tokio::test]
+async fn a_merge_never_makes_a_post_that_cannot_be_edited() {
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let post = id();
+    let threads: Vec<Vec<Value>> = (0..2)
+        .map(|_| (0..600).map(|_| segment(&id(), "")).collect())
+        .collect();
+    browser.push(save(&post, &[], &threads[0])).await;
+    let (error, row) = browser.push(save(&post, &[], &threads[1])).await;
+    assert!(error.as_str().unwrap().contains("1000 posts"), "{error}");
+    assert_eq!(row["data"]["segments"], json!(threads[0]));
+}
+
+#[tokio::test]
+async fn the_longest_post_can_be_edited() {
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let post = id();
+    // Characters of four bytes.
+    let text = "🐷".repeat(1_000_000);
+    let edited = text.replacen('🐷', "🐽", 1);
+    edit(&browser, &post, "", &text).await;
+    assert_eq!(
+        texts(&edit(&browser, &post, &text, &edited).await).0,
+        [edited]
+    );
+
+    let body = Body::from(vec![b' '; 10_000_001]);
+    let response = browser.send(Method::POST, "/api/sync/push", body).await;
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
 }
 
 #[tokio::test]
@@ -430,7 +545,23 @@ async fn events_tell_the_latest_seq_at_once_and_after_changes() {
 }
 
 #[tokio::test]
-async fn deleted_posts_and_old_mutations_go_when_every_browser_knows() {
+async fn a_request_that_was_given_up_still_wakes_the_browsers() {
+    let server = Server::new();
+    let mut latest_seq = server.app.latest_seq.subscribe();
+    let (post, first) = (id(), id());
+    let mutation = serde_json::from_value(save(&post, &[], &[segment(&first, "Hi")])).unwrap();
+    let mut push = Box::pin(apply(&server.app, vec![mutation]));
+    // Starts it. Then the connection breaks.
+    let _ = push.as_mut().now_or_never();
+    drop(push);
+
+    let changed = tokio::time::timeout(Duration::from_secs(5), latest_seq.changed());
+    changed.await.expect("the browsers wake up").unwrap();
+    assert_eq!(*latest_seq.borrow(), Some(1));
+}
+
+#[tokio::test]
+async fn deleted_posts_go_when_every_browser_knows_and_mutations_stay() {
     let server = Server::new();
     let laptop = Browser::first(&server).await;
     let phone = Browser::sign_in(&server).await;
@@ -447,12 +578,11 @@ async fn deleted_posts_and_old_mutations_go_when_every_browser_knows() {
     // The phone may still have an edit that brings the post back.
     let server = server.restart();
     assert_eq!(server.sql("SELECT count(*) FROM post").await, 1);
-    assert_eq!(server.sql("SELECT count(*) FROM mutation").await, 2);
 
     server.browser(&phone).catch_up().await;
     let server = server.restart();
     assert_eq!(server.sql("SELECT count(*) FROM post").await, 0);
-    assert_eq!(server.sql("SELECT count(*) FROM mutation").await, 1);
+    assert_eq!(server.sql("SELECT count(*) FROM mutation").await, 2);
     let (rows, _) = server.browser(&laptop).pull(2, false).await;
     assert_eq!(rows[0]["id"], *post);
     assert_eq!(rows[0]["data"], Value::Null);
