@@ -560,6 +560,19 @@ test("files of two tabs that do not know each other wait side by side", async ()
   ]);
 });
 
+test("each file that waits is added by one change", async () => {
+  const first = await attach([], (media) => text("Look", media));
+  const second = await attach(text("Look", first), (media) => text("Look", first, media));
+  // A tab that does not know the second file.
+  await savePost(db, POST, text("Look", first), text("Look here", first));
+  await takeBatch(db, 100);
+  const waiting = (await db.outbox.toArray()).filter(({ sent }) => !sent);
+  const added = waiting.flatMap(({ change }) =>
+    change.type === "save_post" ? [change.segments[0]?.media_ids] : [],
+  );
+  expect(added).toEqual([[second], [first]]);
+});
+
 test("words do not wait for a file while an image with a new alt text is removed", async () => {
   const media = newId();
   const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };

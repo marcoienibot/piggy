@@ -544,7 +544,9 @@ test("an image added offline is uploaded before the post uses it", async () => {
   expect((await phone.db.blobs.get(media))?.blob.size).toBe(PNG.length);
 });
 
-test("an upload goes on after the connection was lost", { timeout: 30_000 }, async () => {
+test("an upload goes on after the connection was lost, also without events", {
+  timeout: 30_000,
+}, async () => {
   const { phone, id } = await twoDevicesWith("Look");
   phone.stop();
   await attach(phone, id, new File([PNG], "pig.png", { type: "image/png" }));
@@ -552,7 +554,7 @@ test("an upload goes on after the connection was lost", { timeout: 30_000 }, asy
   const events = new AbortController();
   let uploads = 0;
   phone.fetch = async (path, init) => {
-    if (path === "/api/sync/events" && !events.signal.aborted) {
+    if (path === "/api/sync/events") {
       return fetch(path, { ...init, signal: events.signal });
     }
     if (String(path).startsWith("/api/media/") && ++uploads === 1) {
@@ -562,7 +564,7 @@ test("an upload goes on after the connection was lost", { timeout: 30_000 }, asy
     return fetch(path, init);
   };
   phone.start();
-  // It tries again after 5 seconds, although the server has nothing new to tell.
+  // It tries again after 5 seconds. A proxy may never let events through.
   await vi.waitFor(async () => expect(await phone.waiting()).toBe(0), 10_000);
   expect(uploads).toBe(2);
 });

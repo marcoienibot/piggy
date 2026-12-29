@@ -221,7 +221,6 @@ export function isNeeded(waiting: Waiting[], media: string) {
 
 export function finishUpload(db: Db, row: WireRow<"media">): Promise<void> {
   return db.transaction("rw", [db.rows, db.outbox, db.blobs, db.meta], async () => {
-    await uploadsOf(db, row.id).delete();
     await storeRows(db, [row]);
   });
 }

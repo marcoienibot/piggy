@@ -5,7 +5,7 @@ import { App } from "../App";
 import { SyncStatus } from "../SyncStatus";
 import { type Copy, db, type Post, type Row, rowsOf, type Segment, view } from "../sync/db";
 import { newId } from "../sync/ids";
-import { savePost } from "../sync/mutations";
+import { inOrder, savePost } from "../sync/mutations";
 import { finishPull, finishPush, takeBatch } from "../sync/outbox";
 import { closeBrowser, fetchMock, openBrowser, rememberSignedIn, session } from "../testing";
 
@@ -285,6 +285,22 @@ test("a deletion comes after everything that was typed before it, and knows it",
     { type: "save_post", segments: [{ text: "Hello world" }] },
     { type: "delete_post", segments: [{ text: "Hello world" }] },
   ]);
+});
+
+test("a deletion does not name a copy that appeared after the click", async () => {
+  const one = segment("Hello");
+  const id = await openDraft(one);
+  let release = () => {};
+  inOrder(() => new Promise<void>((resolve) => (release = resolve)));
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  await receive(id, { segments: [one], copies: [{ id: newId(), of: one.id, text: "Bye" }] });
+  // Another tab goes on with it.
+  await savePost(db, id, [one], [{ ...one, text: "Hello you" }]);
+  release();
+  await screen.findByRole("button", { name: "Undo" });
+  // So the server refuses to delete it.
+  const last = await db.outbox.orderBy("n").last();
+  expect(last?.change).toMatchObject({ type: "delete_post", copies: [] });
 });
 
 test("the other version of an alt text can be used", async () => {

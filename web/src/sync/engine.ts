@@ -232,7 +232,7 @@ export class Engine {
       this.#connection = connection;
       const onSeq = (seq: number) => {
         pause = 0;
-        if (this.#unchecked || seq !== this.#cursor) {
+        if (seq !== this.#cursor) {
           this.#behind = true;
           this.#exchangeBell.ring();
         }
@@ -242,6 +242,7 @@ export class Engine {
         // Whatever the reason, the session check that follows finds out what to tell the user.
         .catch(() => {});
       this.#checkAgain();
+      this.#exchangeBell.ring();
       if (!signal.aborted && !connection.signal.aborted) {
         this.#onTrouble();
         pause = nextPause(pause);
