@@ -296,7 +296,11 @@ pub async fn pull(
             Ok(Pulled { rows, seq })
         })
         .await?;
-    cleanup::run_if_due(&app).await;
+    // Only after a browser that had everything already. The others still have to notice if a backup was
+    // restored, and the cleanup adds changes that could hide it.
+    if pulled.rows.is_empty() && pulled.seq == since {
+        cleanup::run_if_due(&app).await;
+    }
     Ok(Json(pulled))
 }
 

@@ -17,7 +17,7 @@ const INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 /// In seconds.
 const KEEP_DELETED_POSTS: i64 = 30 * 24 * 60 * 60;
 
-/// Runs at most once a day. Called after a browser synced, so that an idle server does not need a timer.
+/// Runs at most once a day. Called when a browser is up to date, so that an idle server needs no timer.
 pub async fn run_if_due(app: &App) {
     {
         let mut last = lock(&app.last_cleanup);

@@ -220,13 +220,15 @@ async fn a_start_removes_unfinished_uploads_only() {
 async fn cleanup_runs_once_a_day_when_a_browser_syncs() {
     let server = Server::new();
     let browser = Browser::first(&server).await;
+    // The first cleanup after the start.
+    browser.catch_up().await;
     upload_png(&browser, &id()).await;
     browser.catch_up().await;
     assert_eq!(files(&server).len(), 1);
 
     let yesterday = Instant::now().checked_sub(Duration::from_secs(86_400));
     *server.app.last_cleanup.lock().unwrap() = yesterday;
-    browser.pull(0, false).await;
+    browser.catch_up().await;
     assert_eq!(files(&server), [""; 0]);
 }
 
@@ -234,6 +236,8 @@ async fn cleanup_runs_once_a_day_when_a_browser_syncs() {
 async fn a_browser_sees_that_a_backup_was_restored_before_the_cleanup_adds_changes() {
     let server = Server::new();
     let browser = Browser::first(&server).await;
+    // The first cleanup after the start.
+    browser.catch_up().await;
     upload_png(&browser, &id()).await;
     browser.catch_up().await;
     let (_, latest) = browser.pull(0, false).await;
@@ -241,8 +245,14 @@ async fn a_browser_sees_that_a_backup_was_restored_before_the_cleanup_adds_chang
 
     // The backup lacks the last change of the browser. Deleting the unused file would hide that.
     let server = server.restart();
-    let (rows, seq) = server.browser(&cookie).pull(latest + 1, true).await;
-    assert_eq!(rows.len(), 0);
-    assert_eq!(seq, latest);
+    let browser = server.browser(&cookie);
+    // Twice, because an answer can get lost.
+    for _ in 0..2 {
+        assert_eq!(browser.pull(latest + 1, true).await, (vec![], latest));
+    }
+    let (rows, seq) = browser.pull(0, false).await;
+    assert_eq!((rows.len(), seq), (1, latest));
+    assert_eq!(files(&server).len(), 1);
+    assert_eq!(browser.pull(latest, true).await, (vec![], latest));
     assert_eq!(files(&server), [""; 0]);
 }

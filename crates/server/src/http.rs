@@ -36,7 +36,7 @@ pub struct App {
     pub setup_code: String,
     pub rate_limit: Mutex<RateLimit>,
     pub media: MediaDir,
-    /// `None` after a start, so that the first browser that syncs starts a cleanup.
+    /// `None` after a start, so that the first browser that is up to date starts a cleanup.
     pub last_cleanup: Mutex<Option<Instant>>,
     /// Wakes the browsers. `None` when the server stops, which ends their event streams.
     pub latest_seq: watch::Sender<Option<i64>>,
