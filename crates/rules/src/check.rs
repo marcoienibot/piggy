@@ -1,5 +1,7 @@
 //! Checks a post against the rules of its channel.
 
+use std::ops::Range;
+
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 #[cfg(target_arch = "wasm32")]
@@ -617,11 +619,11 @@ impl<'a> Checker<'a> {
                     missing.join(", ")
                 ))
             }
-            Check::Date if !has_shape(text, "0000-00-00") => {
-                invalid(format!("The {label} must look like 2026-03-10."))
-            }
+            Check::Date if !is_date(text) => invalid(format!(
+                "The {label} must be a real date that looks like 2026-03-10."
+            )),
             Check::DateTime | Check::After(_) if !is_date_time(text) => invalid(format!(
-                "The {label} must have a time and a time zone, such as 2026-03-10T15:00:00Z."
+                "The {label} must be a real date with a time and a time zone, such as 2026-03-10T15:00:00Z."
             )),
             Check::After(path) => {
                 let is_after = lookup(&self.post.settings, parent, path)
@@ -845,6 +847,30 @@ fn has_shape(text: &str, shape: &str) -> bool {
     text.len() == shape.len() && text.bytes().zip(shape.bytes()).all(is_right)
 }
 
+fn is_date(text: &str) -> bool {
+    if !has_shape(text, "0000-00-00") {
+        return false;
+    }
+    let number = |range: Range<usize>| text[range].parse::<u32>().unwrap_or(0);
+    let year = number(0..4);
+    let is_leap_year =
+        year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days = match number(5..7) {
+        2 if is_leap_year => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    };
+    (1..=days).contains(&number(8..10))
+}
+
+fn is_time(text: &str) -> bool {
+    (has_shape(text, "00:00") || has_shape(text, "00:00:00"))
+        && &text[..2] < "24"
+        && text.split(':').all(|part| part < "60")
+}
+
 fn is_date_time(text: &str) -> bool {
     let Some((date, time)) = text.split_once('T') else {
         return false;
@@ -852,11 +878,14 @@ fn is_date_time(text: &str) -> bool {
     let zone = time.find(['Z', '+', '-']).unwrap_or(time.len());
     let (time, zone) = time.split_at(zone);
     let (time, fraction) = time.split_once('.').unwrap_or((time, "0"));
-    has_shape(date, "0000-00-00")
-        && (has_shape(time, "00:00") || has_shape(time, "00:00:00"))
+    is_date(date)
+        && is_time(time)
         && !fraction.is_empty()
         && fraction.bytes().all(|char| char.is_ascii_digit())
-        && (zone == "Z" || has_shape(zone, "+00:00") || has_shape(zone, "-00:00"))
+        && (zone == "Z"
+            || zone
+                .get(1..)
+                .is_some_and(|zone| has_shape(zone, "00:00") && is_time(zone)))
 }
 
 /// Compares two dates as text, which works for dates such as `2026-03-10T15:00:00Z`, with or

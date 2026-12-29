@@ -1,8 +1,9 @@
 import { useLayoutEffect } from "react";
 import type { NamedChannel } from "../channels/useChannels";
-import { db, getRow, type Post, type Settings, view } from "../sync/db";
+import type { Rules } from "../rules/useRules";
+import { db, getRow, type Post, type Segment, type Settings, view } from "../sync/db";
 import { inOrder } from "../sync/mutations";
-import { isEqual, isReminder, type MediaById, outgoing } from "./content";
+import { contentOf, isEqual, isReminder, type MediaById, type Outgoing, outgoing } from "./content";
 
 /**
  * What the user had in front of them the last time, in the pieces in which the page shows it. Only one
@@ -16,6 +17,7 @@ interface Page {
   /** The version of the server that the post is based on. */
   seq: number;
   media: MediaById;
+  rules?: Rules;
   channels: NamedChannel[];
   /** The open tab. `null`: the text that the channels share. */
   tab: string | null;
@@ -48,30 +50,50 @@ export function useSeen(seen: Seen, page: Page) {
   };
 }
 
-const OPENED = "opened";
-
 function note(seen: Seen, page: Page) {
-  const { post, tab } = page;
-  const isFirst = !seen.has(OPENED);
-  seen.set(OPENED, true);
+  const { post, media, tab, rules } = page;
   if (tab === null) {
     seen.set(SHARED_TEXT, post.segments);
+    for (const [key, value] of altTextsOf(post.segments, media)) {
+      seen.set(key, value);
+    }
   }
   for (const channel of page.channels) {
-    for (const { key, value, isShown, isUsual } of piecesOf(channel, page)) {
-      const isNoNews = isFirst && (isUsual || !post.origin);
-      if (isShown || (!seen.has(key) && (isNoNews || key.startsWith(ALT_TEXT)))) {
+    for (const { key, value, isShown, isUsual, group } of piecesOf(channel, page)) {
+      const isNoNews = !seen.has(group) && (isUsual || !post.origin);
+      if (isShown || (!seen.has(key) && (isNoNews || group === "alt texts"))) {
         seen.set(key, value);
       }
     }
   }
+  seen.set("texts", true);
+  if (rules) {
+    seen.set("settings", true);
+  }
 }
 
-/** The user knows what a channel starts with that they add. */
-export function noteStart(seen: Seen, channel: NamedChannel, settings: Settings) {
-  const key = settingsOf(channel);
-  if (!seen.has(key)) {
-    seen.set(key, { settings, reminder: isReminder(channel, null) });
+/**
+ * The user ticked a channel, or took it out, on this page. They know the shared text, and what a channel
+ * starts with is no news to them. What it had before can be.
+ */
+export function noteChoice(
+  seen: Seen,
+  { post, media, rules }: Pick<Page, "post" | "media" | "rules">,
+  channel: NamedChannel,
+  start: Settings | null,
+) {
+  seen.set(choiceOf(channel), start !== null);
+  if (!start) {
+    return;
+  }
+  const before = post.variants[channel.id];
+  if (!before?.segments) {
+    seen.set(textOf(channel), seen.get(SHARED_TEXT));
+  }
+  if (rules && !(before && seen.has(settingsOf(channel)))) {
+    const reminder = isReminder(channel, null);
+    const sent = { segments: post.segments, settings: start, reminder };
+    seen.set(settingsOf(channel), whatCounts(rules, channel, sent, media));
   }
 }
 
@@ -81,40 +103,59 @@ interface Piece {
   isShown: boolean;
   /** Whether nobody chose it for this channel. */
   isUsual: boolean;
+  /**
+   * The first time, there is nothing to compare it with. The settings come later than the texts, because
+   * the page has to load the rules first. A file and its alt text can always arrive late.
+   */
+  group: "texts" | "settings" | "alt texts";
 }
 
 const SHARED_TEXT = "text";
-/** A file and its alt text can arrive after the text that shows it. */
-const ALT_TEXT = "alt text ";
+const choiceOf = ({ id }: NamedChannel) => `choice ${id}`;
+const textOf = ({ id }: NamedChannel) => `text ${id}`;
 const settingsOf = ({ id }: NamedChannel) => `settings ${id}`;
 
-function piecesOf(channel: NamedChannel, { post, media, tab }: Page): Piece[] {
-  const { segments, settings, reminder } = outgoing(post, channel);
+function piecesOf(channel: NamedChannel, { post, media, rules, tab }: Page): Piece[] {
+  const sent = outgoing(post, channel);
   const own = post.variants[channel.id];
   const isOpen = tab === channel.id;
-  const hasOwnText = Boolean(own?.segments);
-  const isTextShown = isOpen || (tab === null && !hasOwnText);
-  // The texts of several channels can have the same image, and it has only one alt text.
-  const altTexts = segments.flatMap(({ media_ids }) =>
-    media_ids.flatMap((id): Piece[] => {
+  const isTextShown = isOpen || (tab === null && !own?.segments);
+  const pieces: Piece[] = [
+    { key: choiceOf(channel), value: true, isShown: isOpen, isUsual: true, group: "texts" },
+    {
+      key: textOf(channel),
+      value: sent.segments,
+      isShown: isTextShown,
+      isUsual: !own?.segments,
+      group: "texts",
+    },
+  ];
+  for (const [key, value] of altTextsOf(sent.segments, media)) {
+    pieces.push({ key, value, isShown: isTextShown, isUsual: true, group: "alt texts" });
+  }
+  if (rules) {
+    const value = whatCounts(rules, channel, sent, media);
+    const isUsual = isEqual(value.settings, {}) && (own?.reminder ?? null) === null;
+    const key = settingsOf(channel);
+    pieces.push({ key, value, isShown: isOpen, isUsual, group: "settings" });
+  }
+  return pieces;
+}
+
+/** Without the settings that mean nothing now, because the form does not show them either. */
+function whatCounts(rules: Rules, channel: NamedChannel, sent: Outgoing, media: MediaById) {
+  return {
+    settings: contentOf(rules, channel, sent, media).settings,
+    reminder: sent.reminder,
+  };
+}
+
+/** The texts of several channels can have the same image, and it has only one alt text. */
+function altTextsOf(segments: Segment[], media: MediaById): [key: string, value: string][] {
+  return segments.flatMap(({ media_ids }) =>
+    media_ids.flatMap((id): [string, string][] => {
       const file = media.get(id);
-      const key = `${ALT_TEXT}${id}`;
-      return file ? [{ key, value: file.alt_text, isShown: isTextShown, isUsual: true }] : [];
+      return file ? [[`alt text ${id}`, file.alt_text]] : [];
     }),
   );
-  return [
-    {
-      key: hasOwnText ? `text ${channel.id}` : SHARED_TEXT,
-      value: segments,
-      isShown: isTextShown,
-      isUsual: !hasOwnText,
-    },
-    {
-      key: settingsOf(channel),
-      value: { settings, reminder },
-      isShown: isOpen,
-      isUsual: isEqual(settings, {}) && (own?.reminder ?? null) === null,
-    },
-    ...altTexts,
-  ];
 }

@@ -14,8 +14,8 @@ export function ChannelPicker(props: {
   channels: Channels;
   progress: Progress[];
   rules?: Rules;
-  /** Gets what the channel starts with. */
-  onAdd: (channel: NamedChannel, settings: Settings) => void;
+  /** Gets the settings that the channel starts with, or `null` if the user took it out. */
+  onChoose: (channel: NamedChannel, start: Settings | null) => void;
 }) {
   const { id, post, channels, progress, rules } = props;
   const known = [...channels.values()].filter(({ state }) => state !== "gone");
@@ -31,9 +31,7 @@ export function ChannelPicker(props: {
 
   function toggle(channel: NamedChannel, isSelected: boolean) {
     const settings = initialSettings(rules, channel);
-    if (isSelected) {
-      props.onAdd(channel, settings);
-    }
+    props.onChoose(channel, isSelected ? settings : null);
     inOrder(() =>
       isSelected ? addChannel(db, id, channel.id, settings) : removeChannel(db, id, channel.id),
     ).catch(console.error);

@@ -121,9 +121,9 @@ function CommunityFields(props: {
   const isReddit = channel.platform === "reddit" && hasTool(channel, "restrictions");
   const tool = isReddit ? "restrictions" : undefined;
   const rules = useLookup(channel.id, tool, { subreddit }).output as Rules | undefined;
+  const { allow = ["self", "link", "media"], flairs: known = [] } = rules ?? {};
   // Without an answer from Postiz, the flair that was chosen is all there is to show.
-  const { allow = ["self", "link", "media"], flairs = community.flair ? [community.flair] : [] } =
-    rules ?? {};
+  const flairs = known.length > 0 || !community.flair ? known : [community.flair];
   const allowed = props.fields.map((field) =>
     field.path === `${path}.type`
       ? { ...field, options: field.options?.filter(({ value }) => allow.includes(`${value}`)) }

@@ -1378,6 +1378,26 @@ async fn an_image_can_be_in_several_places() {
         }))
     };
 
+    // The agent describes it, and the user takes that back.
+    let files = json!([{ "id": draft["posts"][0]["id"], "text": "Hi", "files": with("A roll") }]);
+    let after = agent
+        .update(&draft, json!({ "posts": files }))
+        .await
+        .unwrap();
+    let mut back = describe("A loaf");
+    back["base"] = json!("A roll");
+    browser.push(back).await;
+    let read = json!({ "draft": post });
+    let again = agent.call("read_draft", read).await.unwrap();
+    assert_eq!(again["posts"], draft["posts"]);
+    let error = agent
+        .update(&draft, json!({ "posts": files }))
+        .await
+        .unwrap_err();
+    assert!(error.contains("changed it already"), "{error}");
+    assert_ne!(after["version"], again["version"]);
+    let draft = again;
+
     // The user describes it, and the agent takes out the channel that has it.
     browser.push(describe("A dark loaf")).await;
     let change = json!({ "remove_channels": [x] });

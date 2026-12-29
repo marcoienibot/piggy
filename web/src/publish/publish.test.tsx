@@ -319,6 +319,33 @@ test("does not publish to a channel that the user did not see here", async () =>
   await vi.waitFor(async () => expect(await published()).toHaveLength(1));
 });
 
+test("a channel that the user took out does not come back unseen", async () => {
+  const { id, channels } = await open("Hello", X, LINKEDIN);
+  const [x = "", linkedin = ""] = channels;
+  const mastodon = await receive("channel", channelLike({ platform: "mastodon" }));
+  await userEvent.click(await screen.findByRole("checkbox", { name: /^LinkedIn/ }));
+  await userEvent.click(await screen.findByRole("checkbox", { name: /^Mastodon/ }));
+  await vi.waitFor(async () => expect((await storedPost(id))?.channels).toEqual([x, mastodon]));
+  await sendAll();
+  const post = (await storedPost(id)) ?? NO_POST;
+  await act(() => receive("post", { ...post, channels: [x, linkedin] }, id));
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await screen.findByText(/^This was changed since you last looked at it/);
+  expect((await tab(/^LinkedIn/)).getAttribute("aria-selected")).toBe("true");
+  expect(await published()).toEqual([]);
+});
+
+test("the user can take a channel out and choose it again", async () => {
+  await open("Hello", X, channelLike({ platform: "facebook" }));
+  await userEvent.click(await tab(/^X/));
+  const facebook = await screen.findByRole("checkbox", { name: "Facebook Acme" });
+  await userEvent.click(facebook);
+  await button("Publish now on X");
+  await userEvent.click(facebook);
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+});
+
 test("what a channel starts with does not have to be looked at", async () => {
   await open("Hello", X);
   await act(() => receive("channel", channelLike({ platform: "facebook" })));
@@ -785,14 +812,14 @@ test("the form shows every setting that goes out", async () => {
     channelLike({ service: "postiz", platform: "googlebusiness" }),
     channelLike({ platform: "googlebusiness" }),
   );
-  // Postiz does not say which flairs there are.
+  // Postiz does not know the flair any more.
   fetchMock.mockImplementation(async (path) =>
-    path.endsWith("/lookup") ? Response.error() : session("signed_in"),
+    path.endsWith("/lookup") ? Response.json({ output: { flairs: [] } }) : session("signed_in"),
   );
   const flair = { id: "1", name: "Farm" };
   const all = [
     { subreddit: [{ value: { subreddit: "pigs", title: "A pig", type: "self", flair } }] },
-    { topicType: "EVENT", eventStartDate: "2026-03-01T10:00:00Z", eventEndDate: "2026-03-02" },
+    { topicType: "EVENT", eventStartDate: "2026-02-30", eventEndDate: "2026-03-02" },
     { type: "event", detailsEvent: { startDate: "In spring", endDate: "2026-03-01T10:00:00Z" } },
   ];
   for (const [index, settings] of all.entries()) {
@@ -806,7 +833,8 @@ test("the form shows every setting that goes out", async () => {
   const input = (path: string) =>
     document.querySelector<HTMLInputElement>(`[data-setting="${path}"] input`);
   await show(postiz);
-  expect(input("eventStartDate")?.value).toBe("2026-03-01T10:00:00Z");
+  expect(input("eventStartDate")?.value).toBe("2026-02-30");
+  expect(input("eventStartDate")?.type).toBe("text");
   expect(input("eventEndDate")?.type).toBe("date");
   await show(buffer);
   expect(input("detailsEvent.startDate")?.value).toBe("In spring");

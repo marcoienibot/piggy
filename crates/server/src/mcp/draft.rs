@@ -235,13 +235,12 @@ struct Summary {
 #[derive(Serialize, Deserialize)]
 struct Seen {
     id: Id,
-    /// So a version never comes back, also if the draft has the same content again.
+    /// Of the latest change of the post or its files. So a version never comes back, also if the draft has
+    /// the same content again.
     seq: i64,
     post: Post,
     alt_texts: BTreeMap<Id, String>,
 }
-
-const SEQ: &str = "SELECT coalesce(max(seq), 0) FROM change WHERE entity = 'post' AND row_id = ?1";
 
 impl Seen {
     fn new(conn: &Connection, id: Id, post: Post) -> rusqlite::Result<Self> {
@@ -250,15 +249,22 @@ impl Seen {
             copies: vec![],
             ..post
         };
+        let mut last_change = conn.prepare(
+            "SELECT coalesce(max(seq), 0) FROM change WHERE entity = ?1 AND row_id = ?2",
+        )?;
+        let mut last_change =
+            |entity: &str, id| last_change.query_row((entity, id), |row| row.get(0));
+        let mut seq: i64 = last_change("post", id)?;
         let mut alt_texts = BTreeMap::new();
         for file in post.all_segments().flat_map(|segment| &segment.media_ids) {
             if let Some(media) = media::read(conn, *file)? {
                 alt_texts.insert(*file, media.alt_text);
+                seq = seq.max(last_change("media", *file)?);
             }
         }
         Ok(Self {
             id,
-            seq: conn.query_row(SEQ, [id], |row| row.get(0))?,
+            seq,
             post,
             alt_texts,
         })
