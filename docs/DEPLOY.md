@@ -1,0 +1,226 @@
+# Run Piggy on a server
+
+This guide is for a Linux server with systemd, such as Debian or Ubuntu. Piggy itself needs very little: about 15 MB of
+memory, one file for the program and one directory for the data. The AI features need more, see
+[step 5](#5-sign-in-to-claude-or-codex).
+
+You need a domain name that points to the server, because browsers want HTTPS for an app that works offline. It can
+be an address that only exists in your own network or VPN, as long as it has a certificate. But then agents on the
+web, such as claude.ai, cannot reach the [MCP server](MCP.md).
+
+## 1. Build and install the program
+
+There are no ready-made downloads yet. [Build it](../README.md#build-and-run) on the server, or on another Linux
+machine with the same processor architecture and the same or an older version of the distribution. It needs a C
+compiler, and this guide uses `sqlite3` later (`sudo apt install build-essential sqlite3`). The result is a single file
+with the web app inside:
+
+```sh
+sudo install -m 755 target/release/piggy /usr/local/bin/piggy
+```
+
+## 2. Start it as a service
+
+Piggy gets a user of its own, whose home directory is `/var/lib/piggy`.
+
+```sh
+sudo useradd --system --home-dir /var/lib/piggy --shell /usr/sbin/nologin piggy
+sudo install -m 644 deploy/piggy.service /etc/systemd/system/piggy.service
+sudo systemctl edit piggy
+```
+
+The last command opens an editor for your own settings. Enter the address at which you will open Piggy:
+
+```ini
+[Service]
+Environment=PIGGY_PUBLIC_URL=https://piggy.example.com
+```
+
+Then start it, and note the setup code that it prints:
+
+```sh
+sudo systemctl enable --now piggy
+sudo journalctl -u piggy
+```
+
+[`deploy/piggy.service`](../deploy/piggy.service) lets Piggy write only to `/var/lib/piggy` and to temporary files of
+its own, and takes away what it does not need. It listens only on `127.0.0.1:4747`, so nobody can reach it without the
+proxy of the next step. The README lists [all settings](../README.md#build-and-run).
+
+## 3. Put HTTPS in front
+
+**[Caddy](https://caddyserver.com/docs/install)** gets the certificate by itself. This is the whole `/etc/caddy/Caddyfile`:
+
+```caddy
+piggy.example.com {
+	encode
+	reverse_proxy 127.0.0.1:4747
+}
+```
+
+Nothing else is needed: Caddy has no limit for uploads, and passes the stream on that tells browsers about changes.
+
+**nginx** needs a few settings. Without them, it refuses files over 1 MB, stores every upload on its own disk first, and
+sends the web app without compression:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name piggy.example.com;
+    ssl_certificate     /etc/letsencrypt/live/piggy.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/piggy.example.com/privkey.pem;
+
+    # The limit of Piggy.
+    client_max_body_size 1g;
+    gzip on;
+    gzip_types text/javascript text/css application/wasm;
+
+    location / {
+        proxy_pass http://127.0.0.1:4747;
+        proxy_http_version 1.1;
+        proxy_request_buffering off;
+        # Piggy waits up to 90 seconds for Buffer and Postiz.
+        proxy_read_timeout 100s;
+    }
+}
+```
+
+nginx buffers answers, which would hold back the streams that tell browsers about changes. Piggy turns that off for them
+with the header `X-Accel-Buffering`, so leave `proxy_ignore_headers` alone.
+
+Now open the address, enter the setup code, and choose a password.
+
+## 4. Connect Buffer or Postiz
+
+Enter the keys in the settings of Piggy, see [the README](../README.md#connect-buffer-and-postiz).
+
+**Postiz on the same server** has [a guide of its own](https://docs.postiz.com/self-host/installation/docker-compose). It is
+much larger than Piggy: it runs PostgreSQL, Redis and Temporal, and
+[needs](https://docs.postiz.com/self-host/installation/system-requirements) at least 2 vCPUs, 2 GB of RAM and 20 GB of
+disk, better 4 vCPUs and 8 GB. In Piggy, enter its local address, `http://localhost:4007` with the ports of that guide,
+so that the key never leaves the server. Docker opens published ports to the internet, past many firewalls. If a proxy
+on the same server is in front of Postiz too, write `127.0.0.1:4007:5000` instead of `4007:5000` in its compose file.
+
+## 5. Sign in to Claude or Codex
+
+This is only for the AI buttons and alt texts. [Agents that write drafts](MCP.md) need nothing on the server.
+
+Piggy runs one of these programs at a time, for some seconds. That needs up to 150 MB of memory for a text. For a photo
+with 40 megapixels, it is 270 MB with Claude and 460 MB with Codex. So a server with 512 MB may be too small to describe
+photos with Codex. You can turn that off in the settings of Piggy, under "AI".
+
+Install one of them, or both, for all users:
+
+- `claude`: from the [package repository of Anthropic](https://code.claude.com/docs/en/setup#install-with-linux-package-managers)
+  for apt, dnf or apk, which puts it in `/usr/bin`.
+- `codex`: download the file for your architecture from the [releases](https://github.com/openai/codex/releases/latest),
+  such as `codex-x86_64-unknown-linux-musl.tar.gz`, and install it:
+  `sudo install -m 755 codex-x86_64-unknown-linux-musl /usr/local/bin/codex`.
+
+Piggy finds them there. For another place, set `PIGGY_CLAUDE_PATH` or `PIGGY_CODEX_PATH` with `systemctl edit piggy`, but not
+to a home directory in `/home`, which the service cannot read.
+
+Then sign in as the user of the service. Both print an address that you can open on any device:
+
+```sh
+cd /
+sudo -u piggy -H claude auth login
+sudo -u piggy -H codex login --device-auth
+```
+
+For Codex, first turn on "device code login" in the [security settings of ChatGPT](https://learn.chatgpt.com/docs/auth).
+The sign-ins are stored in `/var/lib/piggy`, outside of the data of Piggy, so they are not in the backups below. The settings
+of Piggy now show the models. Installed like this, neither program updates itself: update them with the system.
+
+## 6. Install the app on your phone
+
+Open the address in the browser and sign in.
+
+- **iPhone and iPad**: in Safari, tap Share, then "Add to Home Screen", and leave "Open as Web App" on.
+- **Android**: in Chrome, open the menu, then "Install and create shortcut", and "Install". Other versions call it "Add to
+  Home screen".
+
+The app keeps your drafts on the phone, so that you can write without a connection. On an iPhone, the installed app and
+Safari do not share them, so sign in once more in the app.
+
+## Backups
+
+Everything is in `/var/lib/piggy/data`: the database with your posts, and the images and videos in `media`. Stop Piggy
+for the copy, so that both fit together:
+
+```sh
+sudo systemctl stop piggy
+sudo sh -c 'umask 077; tar -C /var/lib/piggy -czf "/root/piggy-$(date +%F-%H%M).tar.gz" data'
+sudo systemctl start piggy
+```
+
+This does no harm. Browsers go on offline for these seconds, and scheduled posts go out on time, because Buffer and Postiz
+have them already. Do not copy the files while Piggy runs. The latest changes are in another file than the database, and
+images can come and go in between.
+
+**Keep backups as safe as a password.** They contain the keys of Buffer and Postiz.
+
+### Restore
+
+```sh
+sudo systemctl stop piggy
+sudo mv /var/lib/piggy/data /var/lib/piggy/data.$(date +%F-%H%M)
+sudo tar -C /var/lib/piggy -xzf /root/piggy-2026-01-31-0900.tar.gz
+sudo chown -R piggy:piggy /var/lib/piggy/data
+sudo -u piggy sqlite3 /var/lib/piggy/data/piggy.db "DELETE FROM token;"
+sudo systemctl start piggy
+```
+
+The line with `sqlite3` signs out the [agents](MCP.md). Otherwise one of them could write before your browsers are back,
+and tokens that you revoked after the backup would work again. Now, in this order:
+
+1. **Open Piggy in every browser that you use**, before you write or publish anything. Browsers have a copy of the texts,
+   and of what became of each post. They bring back what the backup does not know, also what you deleted since. Begin
+   with the one that you used last. It can say "Saved on the server" before it has noticed the restore, so go on once
+   another browser or a private window shows what you wrote after the backup. A browser that wrote something offline can
+   otherwise hide from the others that there was a restore.
+2. **Look at Buffer and Postiz before you publish something from after the backup again.** Piggy never publishes a post
+   twice that it knows about. But if no browser remembers that a post went out, it looks like a draft again.
+   [SYNC.md](SYNC.md#publishing) has the details.
+3. **Create new tokens** for your agents. The password of Piggy, and the keys of Buffer and Postiz, are those of the
+   backup too.
+4. **Look for missing pictures and videos.** A browser only brings back the files that it has shown. The others are
+   still in `media` in the old data, without a file extension. Copy them, add the right one, such as `.jpg`, and add
+   them to the post again.
+5. **Delete the old data** once you miss nothing, for example `sudo rm -r /var/lib/piggy/data.2026-02-01-1030`. It still
+   has your keys and all files.
+
+## Updates
+
+Make a backup, then build the new version and replace the program and the service. What you entered with `systemctl edit`
+stays:
+
+```sh
+git pull
+wasm-pack build crates/rules --target web
+(cd web && npm ci && npm run build)
+cargo build --release
+sudo install -m 755 target/release/piggy /usr/local/bin/piggy
+sudo install -m 644 deploy/piggy.service /etc/systemd/system/piggy.service
+sudo systemctl daemon-reload
+sudo systemctl restart piggy
+```
+
+Piggy updates its database at the start. An older version refuses to open it then, so going back needs the backup.
+
+Where Piggy is still open, it offers to reload into the new version. Do that in every browser and on every phone before you
+go on: an older web app does not know what is new, such as the warning about drafts of agents.
+
+## If something does not work
+
+- `sudo journalctl -u piggy -e` shows the log. `Environment=RUST_LOG=debug` makes it longer.
+- **"Piggy does not accept changes from this address"**: `PIGGY_PUBLIC_URL` is not what the address bar shows.
+- **You forgot the password**: remove it, and Piggy prints a new setup code at the next start. This signs out all browsers,
+  and keeps the posts, connections and tokens.
+
+  ```sh
+  sudo systemctl stop piggy
+  sudo -u piggy sqlite3 /var/lib/piggy/data/piggy.db "DELETE FROM owner; DELETE FROM session;"
+  sudo systemctl start piggy
+  sudo journalctl -u piggy -e
+  ```
