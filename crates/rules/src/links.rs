@@ -5,8 +5,9 @@
 //! Mastodon uses the same library. Buffer does not say how it finds links on the other networks.
 
 //!
-//! Some rare differences from twitter-text are left alone: it ends a `t.co` link after its code,
-//! and it refuses domain labels over 63 characters and links over 4,096.
+//! Some rare differences from twitter-text are left alone. It ends a `t.co` link after its code,
+//! refuses domain labels over 63 characters and links over 4,096, sees only `bar.example.com` in
+//! `foo_bar.example.com`, and knows the capitals of endings such as `.рф`.
 
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -77,6 +78,11 @@ fn host_length(text: &str, any_script: bool) -> Option<usize> {
                 || is_latin_accent(c)
                 || (any_script && !c.is_ascii() && !c.is_whitespace())
         });
+        if label.is_empty() && !previous_label.is_empty() {
+            // Without a scheme, only the ending can be in another script.
+            let ending = prefix(&text[start..], |c| !c.is_ascii() && !c.is_whitespace());
+            return is_tld(ending).then_some(start + ending.len()).or(found);
+        }
         if label.is_empty() || label.starts_with(['-', '_']) {
             return found;
         }
@@ -131,13 +137,15 @@ fn path_length(text: &str) -> usize {
     let mut at = 1;
     while let Some(c) = text[at..].chars().next() {
         if c == '(' {
-            // `(a_(b))` belongs to the link only if every bracket is closed. X allows two levels,
-            // which also keeps this fast.
+            // `(a_(b))` belongs to the link only if every bracket is closed. It ends the link only
+            // if it is right after a character that could end it too.
             let Some(length) = brackets_length(&text[at..], is_path) else {
                 break;
             };
+            if at == end {
+                end += length;
+            }
             at += length;
-            end = at;
         } else if is_path(c) {
             at += c.len_utf8();
             if is_letter(c) || "+-=_#/".contains(c) {
@@ -150,19 +158,22 @@ fn path_length(text: &str) -> usize {
     end
 }
 
+/// The length of `(a)` or `(a(b)c)`. X does not go deeper, which also keeps this fast.
 fn brackets_length(text: &str, is_path: impl Fn(char) -> bool) -> Option<usize> {
-    let mut depth = 0;
+    let mut opened = 0;
+    let mut closed = 0;
+    let mut previous = ' ';
     for (at, c) in text.char_indices() {
         match c {
-            '(' if depth == 2 => return None,
-            '(' => depth += 1,
-            ')' => depth -= 1,
+            '(' if opened < 2 => opened += 1,
+            ')' if previous != '(' => closed += 1,
             c if is_path(c) => {}
             _ => return None,
         }
-        if depth == 0 {
+        if opened == closed {
             return Some(at + 1);
         }
+        previous = c;
     }
     None
 }

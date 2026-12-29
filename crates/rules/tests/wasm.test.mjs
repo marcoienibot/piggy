@@ -32,6 +32,19 @@ test("settings are plain objects", () => {
   );
 });
 
+test("an undefined field is the same as no field", () => {
+  const media = [{ mime: "image/png", bytes: 1000, width: undefined, height: undefined, alt_text: undefined }];
+  const post = {
+    service: "buffer",
+    platform: "twitter",
+    segments: [{ text: "Hi", media }, { text: "Hi", media: undefined }],
+    settings: undefined,
+    reported_limit: undefined,
+    reminder: undefined,
+  };
+  assert.deepEqual(check(post).problems, []);
+});
+
 test("wrong input throws, and the module still works after it", () => {
   assert.throws(() => check({ service: "myspace", platform: "x", segments: [] }), /myspace/);
   assert.equal(check({ service: "buffer", platform: "twitter", segments: [{ text: "Hi" }] }).problems.length, 0);

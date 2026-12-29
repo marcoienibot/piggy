@@ -70,18 +70,24 @@ pub enum When {
     Never,
     Always,
     /// The setting is filled in, and is not `false`. See [`Setting::path`] for paths. A path
-    /// that starts with a dot is relative to the object that holds the setting being checked, and
-    /// a dot alone is that object.
+    /// that starts with a dot is relative to the object that holds the setting being checked.
     Set(&'static str),
+    /// The setting is `true`.
+    True(&'static str),
     /// The setting has one of these values.
     Is(&'static str, &'static [&'static str]),
     HasMedia,
     HasVideo,
     HasDocument,
+    /// The text of the first post has more characters than this.
+    TextOver(u32),
     /// The service publishes the post by itself, instead of reminding a person to do it.
     Automatic,
+    /// The rule is for the first post, and not for its replies.
+    FirstPost,
     Not(&'static When),
     All(&'static [When]),
+    Any(&'static [When]),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -126,8 +132,9 @@ pub struct Setting {
     /// Completes the sentence "Set the ...".
     pub label: &'static str,
     pub check: Check,
-    /// When the post needs this. If that is sometimes, the setting means nothing the rest of the
-    /// time, so it is not checked. A form can keep what the user wrote before they changed the type.
+    /// When the setting means something. The rest of the time it is not checked, because a form can
+    /// keep what the user wrote before they changed the type of post.
+    pub used: When,
     pub required: When,
     /// The service refuses the post if this is filled in.
     pub rejected: When,
@@ -159,6 +166,8 @@ pub enum Check {
     },
     /// The combined length of this field in every item of a list.
     MaxTotal(&'static str, u32),
+    /// Something that the user picks, such as a tag or a song, with the fields that it must have.
+    Object(&'static [&'static str]),
     /// Later than another date and time.
     After(&'static str),
 }
@@ -182,9 +191,23 @@ impl Setting {
             path,
             label,
             check,
+            used: When::Always,
             required,
             rejected: When::Never,
             ignored: When::Never,
+        }
+    }
+
+    /// The setting belongs to one kind of post, which cannot be without it.
+    pub(crate) const fn only_if(
+        used: When,
+        path: &'static str,
+        label: &'static str,
+        check: Check,
+    ) -> Self {
+        Self {
+            used,
+            ..Self::required(path, label, check)
         }
     }
 

@@ -156,8 +156,6 @@ const TEXT_REPLIES: Cases<Replies> = &[(Always, Replies::TextOnly)];
 const NOT_EMPTY: Check = text(1);
 const URL: Check = Check::Url;
 const LIST: Check = Check::List { max: None };
-/// In the same object as the setting.
-const PRESENT: When = Set(".");
 
 const fn text(min: u32) -> Check {
     Check::Text {
@@ -182,13 +180,10 @@ const fn between(min: u32, max: u32) -> Check {
 /// `linkAttachment` and media exclude each other.
 /// <https://developers.buffer.com/types/CreatePostInput.md>
 const LINK_ATTACHMENT: Setting =
-    Setting::optional("linkAttachment", "link preview", Check::Any).rejected_if(HasMedia);
-const LINK_ATTACHMENT_URL: Setting = Setting::required_if(
-    PRESENT,
-    "linkAttachment.url",
-    "address of the link preview",
-    URL,
-);
+    Setting::optional("linkAttachment", "link preview", Check::Object(&["url"]))
+        .rejected_if(HasMedia);
+const LINK_ATTACHMENT_URL: Setting =
+    Setting::optional("linkAttachment.url", "address of the link preview", URL);
 
 /// What Piggy assumes about a platform that is not in the catalog.
 pub(crate) const fn unknown(service: Service) -> Rules {
@@ -282,8 +277,15 @@ pub static CATALOG: &[Rules] = &[
                 Check::List { max: Some(5) },
             )
             .rejected_if(Is("type", &["story"])),
+            Setting::optional("collaborators[]", "collaborator", NOT_EMPTY),
             // https://developers.buffer.com/types/InstagramAudioSelectionInput.md
-            Setting::optional("audio", "audio", Check::Any).rejected_if(Set("stickerFields.music")),
+            Setting::optional(
+                "audio",
+                "audio",
+                Check::Object(&["audioId", "title", "duration", "type"]),
+            )
+            .rejected_if(Set("stickerFields.music"))
+            .ignored_if(Not(&Automatic)),
         ],
         reminders: true,
         ..buffer(INSTAGRAM, Some(2_200), Instagram)
@@ -339,7 +341,18 @@ pub static CATALOG: &[Rules] = &[
                 ..IMAGES_OR_ONE_VIDEO
             },
         )],
-        settings: &[Setting::optional("title", "title", up_to(90)).ignored_if(HasVideo)],
+        settings: &[
+            Setting::optional("title", "title", up_to(90)).ignored_if(HasVideo),
+            // https://developers.buffer.com/types/TikTokPostMetadataInput.md
+            Setting::optional("isBrandedContent", "paid partnership label", Check::Boolean)
+                .ignored_if(Not(&Automatic)),
+            Setting::optional(
+                "isBrandOrganic",
+                "promotional content label",
+                Check::Boolean,
+            )
+            .ignored_if(Not(&Automatic)),
+        ],
         reminders: true,
         ..buffer(TIKTOK, Some(4_000), Utf16)
     },
@@ -422,43 +435,43 @@ pub static CATALOG: &[Rules] = &[
                 "post type",
                 Check::OneOf(&["whats_new", "event", "offer"]),
             ),
-            Setting::required_if(
+            Setting::only_if(
                 Is("type", &["event"]),
                 "detailsEvent.title",
                 "event title",
                 between(1, 58),
             ),
-            Setting::required_if(
+            Setting::only_if(
                 Is("type", &["event"]),
                 "detailsEvent.startDate",
                 "start date",
                 NOT_EMPTY,
             ),
-            Setting::required_if(
+            Setting::only_if(
                 Is("type", &["event"]),
                 "detailsEvent.endDate",
                 "end date",
                 Check::After(".startDate"),
             ),
-            Setting::required_if(
+            Setting::only_if(
                 Is("type", &["event"]),
                 "detailsEvent.isFullDayEvent",
                 "choice of a full-day event",
                 Check::Boolean,
             ),
-            Setting::required_if(
+            Setting::only_if(
                 Is("type", &["offer"]),
                 "detailsOffer.title",
                 "offer title",
                 between(1, 58),
             ),
-            Setting::required_if(
+            Setting::only_if(
                 Is("type", &["offer"]),
                 "detailsOffer.startDate",
                 "start date",
                 NOT_EMPTY,
             ),
-            Setting::required_if(
+            Setting::only_if(
                 Is("type", &["offer"]),
                 "detailsOffer.endDate",
                 "end date",
@@ -489,7 +502,7 @@ pub static CATALOG: &[Rules] = &[
     Rules {
         // 4,000 for verified accounts. Postiz reports the right number of the two.
         paid_text_limit: Some(4_000),
-        special_text_limits: &[(X_ARTICLE, 100_000)],
+        special_text_limits: &[(X_ARTICLE_TEXT, 100_000)],
         counting: Counting::X,
         replies: &[(
             All(&[X_ARTICLE, Is("article_status", &["draft"])]),
@@ -497,7 +510,7 @@ pub static CATALOG: &[Rules] = &[
         )],
         media: &[
             (
-                X_ARTICLE,
+                X_ARTICLE_TEXT,
                 MediaRule {
                     max_videos: Some(0),
                     hint: "Articles only take images.",
@@ -508,7 +521,7 @@ pub static CATALOG: &[Rules] = &[
         ],
         settings: &[
             Setting::optional("post_type", "post type", Check::OneOf(&["post", "article"])),
-            Setting::required_if(
+            Setting::only_if(
                 Not(&X_ARTICLE),
                 "who_can_reply_post",
                 "choice of who can reply",
@@ -525,8 +538,8 @@ pub static CATALOG: &[Rules] = &[
                 "community link",
                 Check::UrlWithNumber("https://x.com/i/communities/"),
             ),
-            Setting::required_if(X_ARTICLE, "article_title", "article title", NOT_EMPTY),
-            Setting::required_if(
+            Setting::only_if(X_ARTICLE, "article_title", "article title", NOT_EMPTY),
+            Setting::only_if(
                 X_ARTICLE,
                 "article_status",
                 "article status",
@@ -538,13 +551,13 @@ pub static CATALOG: &[Rules] = &[
     Rules {
         replies: TEXT_REPLIES,
         media: LINKEDIN_MEDIA,
-        settings: &[LINK_CARD],
+        settings: &[LINK_CARD, CAROUSEL],
         ..postiz(LINKEDIN, Some(3_000))
     },
     Rules {
         replies: TEXT_REPLIES,
         media: LINKEDIN_MEDIA,
-        settings: &[LINK_CARD],
+        settings: &[LINK_CARD, CAROUSEL],
         ..postiz(platform("linkedin-page", "LinkedIn Page"), Some(3_000))
     },
     Rules {
@@ -559,7 +572,7 @@ pub static CATALOG: &[Rules] = &[
         )],
         settings: &[
             Setting::required("subreddit", "subreddits", LIST),
-            Setting::required("subreddit[].value.subreddit", "subreddit name", NOT_EMPTY),
+            Setting::required("subreddit[].value.subreddit", "subreddit name", text(2)),
             Setting::required(
                 "subreddit[].value.title",
                 "title for this subreddit",
@@ -570,7 +583,7 @@ pub static CATALOG: &[Rules] = &[
                 "post type for this subreddit",
                 Check::OneOf(&["self", "link", "image", "video", "media"]),
             ),
-            Setting::required_if(
+            Setting::only_if(
                 Is(".type", &["link"]),
                 "subreddit[].value.url",
                 "link for this subreddit",
@@ -581,23 +594,11 @@ pub static CATALOG: &[Rules] = &[
                 "flair requirement for this subreddit",
                 Check::Boolean,
             ),
-            Setting::required_if(
-                Set(".is_flair_required"),
+            Setting::only_if(
+                True(".is_flair_required"),
                 "subreddit[].value.flair",
                 "flair for this subreddit",
-                Check::Any,
-            ),
-            Setting::required_if(
-                PRESENT,
-                "subreddit[].value.flair.id",
-                "flair ID for this subreddit",
-                NOT_EMPTY,
-            ),
-            Setting::required_if(
-                PRESENT,
-                "subreddit[].value.flair.name",
-                "flair name for this subreddit",
-                NOT_EMPTY,
+                Check::Object(&["id", "name"]),
             ),
         ],
         ..postiz(platform("reddit", "Reddit"), Some(10_000))
@@ -617,10 +618,10 @@ pub static CATALOG: &[Rules] = &[
         ],
         settings: &[
             POST_OR_STORY,
+            TRIAL_REEL,
             GRADUATION_STRATEGY,
-            Setting::optional("audio", "audio", Check::Any)
+            Setting::optional("audio", "audio", Check::Object(&["id"]))
                 .rejected_if(Is("post_type", &["story"])),
-            Setting::required_if(PRESENT, "audio.id", "audio ID", NOT_EMPTY),
         ],
         ..postiz_instagram(INSTAGRAM)
     },
@@ -633,6 +634,7 @@ pub static CATALOG: &[Rules] = &[
         // The page for standalone accounts says that the last two do nothing there.
         settings: &[
             POST_OR_STORY,
+            TRIAL_REEL,
             GRADUATION_STRATEGY,
             Setting::optional("audio", "audio", Check::Any).ignored_if(Always),
             Setting::optional("paid_partnership", "paid partnership label", Check::Any)
@@ -648,9 +650,13 @@ pub static CATALOG: &[Rules] = &[
         settings: &[
             Setting::optional("post_type", "post type", Check::OneOf(&["post", "story"])),
             LINK_CARD,
-            // Facebook also drops it if the text is over 130 characters, or if there is a link.
-            Setting::optional("text_format_preset_id", "background", Check::Any)
-                .ignored_if(HasMedia),
+            Setting::optional("text_format_preset_id", "background", NOT_EMPTY).ignored_if(Any(&[
+                HasMedia,
+                Set("url"),
+                TextOver(130),
+            ])),
+            Setting::optional("made_with_ai", "AI label", Check::Boolean)
+                .ignored_if(Any(&[HasVideo, Is("post_type", &["story"])])),
         ],
         ..postiz(FACEBOOK, Some(63_206))
     },
@@ -676,6 +682,8 @@ pub static CATALOG: &[Rules] = &[
             ),
             // Only in the overview, under "YouTube: exactly one video".
             Setting::optional("tags", "tags", Check::MaxTotal("label", 500)),
+            TAG,
+            Setting::optional("thumbnail", "thumbnail", IMAGE),
         ],
         ..postiz(YOUTUBE, Some(5_000))
     },
@@ -701,7 +709,7 @@ pub static CATALOG: &[Rules] = &[
                     "CALL",
                 ]),
             ),
-            Setting::required_if(
+            Setting::only_if(
                 All(&[
                     Set("callToActionType"),
                     Not(&Is("callToActionType", &["NONE"])),
@@ -712,9 +720,9 @@ pub static CATALOG: &[Rules] = &[
             ),
             // The table on the page of the provider marks the dates as optional, but its notes
             // and the overview say that events need them.
-            Setting::required_if(GOOGLE_EVENT, "eventTitle", "event title", NOT_EMPTY),
-            Setting::required_if(GOOGLE_EVENT, "eventStartDate", "start date", NOT_EMPTY),
-            Setting::required_if(GOOGLE_EVENT, "eventEndDate", "end date", NOT_EMPTY),
+            Setting::only_if(GOOGLE_EVENT, "eventTitle", "event title", NOT_EMPTY),
+            Setting::only_if(GOOGLE_EVENT, "eventStartDate", "start date", NOT_EMPTY),
+            Setting::only_if(GOOGLE_EVENT, "eventEndDate", "end date", NOT_EMPTY),
             Setting::optional("offerRedeemUrl", "link to redeem the offer", URL),
         ],
         ..postiz(GOOGLE, Some(1_500))
@@ -845,7 +853,8 @@ pub static CATALOG: &[Rules] = &[
                 "announcementColor",
                 "announcement color",
                 Check::OneOf(&["primary", "blue", "green", "orange", "purple"]),
-            ),
+            )
+            .ignored_if(Is("messageType", &["message"])),
         ],
         ..postiz(platform("twitch", "Twitch"), Some(500))
     },
@@ -902,23 +911,23 @@ pub static CATALOG: &[Rules] = &[
             Setting::required("subtitle", "subtitle", text(2)),
             Setting::optional("canonical", "original link", URL),
             Setting::optional("tags", "tags", Check::List { max: Some(4) }),
-            TAG_ID,
-            TAG_NAME,
+            TAG,
         ],
         ..postiz(platform("medium", "Medium"), Some(100_000))
     },
     Rules {
         settings: &[
+            COVER_IMAGE,
             Setting::required("title", "title", text(2)),
             Setting::optional("canonical", "original link", URL),
             Setting::optional("tags", "tags", Check::List { max: Some(4) }),
-            TAG_ID,
-            TAG_NAME,
+            TAG,
         ],
         ..postiz(platform("devto", "Dev.to"), Some(100_000))
     },
     Rules {
         settings: &[
+            COVER_IMAGE,
             Setting::required("title", "title", text(6)),
             Setting::optional("subtitle", "subtitle", text(2)),
             Setting::optional("canonical", "original link", URL),
@@ -926,13 +935,13 @@ pub static CATALOG: &[Rules] = &[
             // OpenAPI description say that it is required.
             Setting::required("publication", "publication", NOT_EMPTY),
             Setting::required("tags", "tags", LIST),
-            TAG_ID,
-            TAG_NAME,
+            TAG,
         ],
         ..postiz(platform("hashnode", "Hashnode"), Some(10_000))
     },
     Rules {
         settings: &[
+            COVER_IMAGE,
             Setting::required("title", "title", text(2)),
             Setting::required("type", "post type", NOT_EMPTY),
             Setting::optional(
@@ -985,7 +994,7 @@ pub static CATALOG: &[Rules] = &[
                 "destination",
                 Check::OneOf(&["timeline", "group"]),
             ),
-            Setting::required_if(Is("postType", &["group"]), "group", "group", NOT_EMPTY),
+            Setting::only_if(Is("postType", &["group"]), "group", "group", NOT_EMPTY),
         ],
         ..postiz(platform("mewe", "MeWe"), Some(63_206))
     },
@@ -1012,24 +1021,32 @@ pub static CATALOG: &[Rules] = &[
 ];
 
 const X_ARTICLE: When = Is("post_type", &["article"]);
+/// The replies to an article are normal posts.
+const X_ARTICLE_TEXT: When = All(&[X_ARTICLE, FirstPost]);
 const GOOGLE_EVENT: When = Is("topicType", &["EVENT"]);
 
 const POST_OR_STORY: Setting =
     Setting::required("post_type", "post type", Check::OneOf(&["post", "story"]));
+const TRIAL_REEL: Setting = Setting::optional("is_trial_reel", "trial reel choice", Check::Boolean);
 const GRADUATION_STRATEGY: Setting = Setting::optional(
     "graduation_strategy",
     "graduation strategy",
     Check::OneOf(&["MANUAL", "SS_PERFORMANCE"]),
 );
-const TAG_ID: Setting = Setting::required("tags[].value", "tag ID", NOT_EMPTY);
-const TAG_NAME: Setting = Setting::required("tags[].label", "tag name", NOT_EMPTY);
+/// The docs say that the value is text. The code of Postiz needs a number for Dev.to, so this does
+/// not check the type.
+const TAG: Setting = Setting::optional("tags[]", "tag", Check::Object(&["value", "label"]));
+const COVER_IMAGE: Setting = Setting::optional("main_image", "cover image", IMAGE);
+const IMAGE: Check = Check::Object(&["id", "path"]);
 const CHANNEL: Setting = Setting::required("channel", "channel", NOT_EMPTY);
+const CAROUSEL: Setting =
+    Setting::optional("post_as_images_carousel", "carousel choice", Check::Boolean);
 /// Facebook and LinkedIn publish the media and drop the link.
 const LINK_CARD: Setting = Setting::optional("url", "link preview", URL).ignored_if(HasMedia);
 
 const LINKEDIN_MEDIA: Cases<MediaRule> = &[
     (
-        Set("post_as_images_carousel"),
+        True("post_as_images_carousel"),
         MediaRule {
             min: 2,
             max_videos: Some(0),
@@ -1050,7 +1067,7 @@ const INSTAGRAM_STORY: (When, MediaRule) = (
     },
 );
 const INSTAGRAM_TRIAL_REEL: (When, MediaRule) = (
-    Set("is_trial_reel"),
+    True("is_trial_reel"),
     MediaRule {
         hint: "A trial reel is exactly one video.",
         ..ONE_VIDEO

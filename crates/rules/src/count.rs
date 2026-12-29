@@ -151,12 +151,12 @@ fn x_cost(grapheme: &str) -> u32 {
 }
 
 /// An emoji made of several code points, such as a family, a flag or a keycap. An emoji made of
-/// a single code point already weighs 2.
+/// a single code point already weighs 2. A mark that a link left behind is not an emoji.
 fn is_emoji_sequence(grapheme: &str) -> bool {
     let mut chars = grapheme.chars();
     chars
         .next()
-        .is_some_and(|first| matches!(first, '\u{2000}'..|'©'| '®' | '0'..='9' | '#' | '*'))
+        .is_some_and(|first| matches!(first, '\u{2010}'..='\u{FDFF}' | '\u{1F000}'.. | '©' | '®' | '0'..='9' | '#' | '*'))
         && chars.any(|c| {
             matches!(c,
                 '\u{FE0F}' // emoji presentation

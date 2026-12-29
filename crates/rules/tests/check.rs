@@ -135,6 +135,58 @@ fn text_limits() {
 }
 
 #[test]
+fn a_text_at_the_limit_fits() {
+    for (length, expected) in [(280, vec![]), (281, vec![Code::TextTooLong])] {
+        let post = post("buffer", "x", &"a".repeat(length), &[], json!({}));
+        assert_eq!(codes(post), expected);
+    }
+}
+
+/// Postiz publishes them as normal posts.
+#[test]
+fn replies_to_an_article_have_their_own_limits() {
+    let text = "a".repeat(5_000);
+    let images = vec![image(); 5];
+    let article =
+        json!({ "post_type": "article", "article_title": "Title", "article_status": "published" });
+    let mut post = post("postiz", "x", &text, &images, article);
+    assert_eq!(codes(post.clone()), []);
+    let reply = post["segments"][0].clone();
+    post["segments"].as_array_mut().unwrap().push(reply);
+    let report = report(post);
+    let limits: Vec<_> = report.counts.iter().map(|count| count.limit).collect();
+    assert_eq!(limits, [Some(100_000), Some(280)]);
+    let problems: Vec<_> = report
+        .problems
+        .iter()
+        .map(|problem| (problem.code, problem.segment))
+        .collect();
+    assert_eq!(
+        problems,
+        [(Code::TextTooLong, Some(1)), (Code::MediaTooMany, Some(1))]
+    );
+}
+
+/// An unset field of a form is `undefined` in JavaScript, or `null` once it is JSON.
+#[test]
+fn optional_fields_can_be_null() {
+    let post = json!({
+        "service": "buffer",
+        "platform": "x",
+        "segments": [
+            { "text": "Hi", "media": null },
+            { "text": "Hi", "media": [
+                { "mime": "image/png", "bytes": 1, "width": null, "height": null, "alt_text": null },
+            ] },
+        ],
+        "settings": null,
+        "reported_limit": null,
+        "reminder": null,
+    });
+    assert_eq!(codes(post), []);
+}
+
+#[test]
 fn an_unknown_platform_uses_the_reported_limit() {
     let mut post = thread("postiz", "some-new-network", json!({ "anything": 1 }));
     assert_eq!(report(post.clone()).counts[0].limit, None);
@@ -332,7 +384,29 @@ fn messages() {
         (
             post("postiz", "nostr", "Hi", &[file("", 1)], json!({})),
             MediaFormat,
-            "Unknown files cannot be posted to Nostr.",
+            "Files of this type cannot be posted to Nostr.",
+        ),
+        (
+            post(
+                "postiz",
+                "nostr",
+                "Hi",
+                &[file("image/svg+xml", 1)],
+                json!({}),
+            ),
+            MediaFormat,
+            "SVG files cannot be posted to Nostr. Convert this one to JPEG.",
+        ),
+        (
+            post(
+                "postiz",
+                "nostr",
+                "Hi",
+                &[file("application/vnd.ms-excel", 1)],
+                json!({}),
+            ),
+            MediaFormat,
+            "Files of this type cannot be posted to Nostr.",
         ),
         (
             post(
@@ -402,6 +476,11 @@ fn messages() {
             post("buffer", "threads", "Hi", &[], json!({ "topic": "R&D" })),
             SettingInvalid,
             "The topic cannot contain & or . on Threads.",
+        ),
+        (
+            youtube_with(json!({ "thumbnail": { "id": "1" } })),
+            SettingInvalid,
+            "Choose the thumbnail again. It has no path.",
         ),
         (
             post("buffer", "gmb", "Hi", &[], event),

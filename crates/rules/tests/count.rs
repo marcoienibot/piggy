@@ -59,6 +59,14 @@ fn x_counts_like_twitter_text() {
         ("https://example.com/a_(b", 25),
         ("https://example.com/a(b(c))", 23),
         ("https://example.com/a(b(c(d)))", 32),
+        ("https://example.com/a(b(c)(d))", 32),
+        ("https://example.com/a(b)(c)", 23),
+        ("https://example.com/a()", 25),
+        ("https://example.com/a.(b)", 27),
+        ("https://example.com/a.(b)c", 23),
+        ("[https://example.com/a](https://example.com/b)", 50),
+        ("https://a.co/1️⃣", 27),
+        ("example.рф a.example.みんな", 47),
         ("HTTPS://EXAMPLE.COM/A", 23),
         ("https://example.com:8080/x", 23),
         ("https://example.com?x=1", 23),
@@ -97,8 +105,12 @@ fn x_counts_like_twitter_text() {
     }
     // Every ending in the list, which only works if the list is in order.
     for ending in include_str!("../src/tlds.txt").lines().skip(1) {
-        let link = format!("https://example.{ending}");
-        assert_eq!(count(&link, Counting::X, None).used, 23, "{link}");
+        for link in [
+            format!("https://example.{ending}"),
+            format!("example.{}", ending.to_ascii_uppercase()),
+        ] {
+            assert_eq!(count(&link, Counting::X, None).used, 23, "{link}");
+        }
     }
 }
 

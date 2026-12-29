@@ -1,6 +1,6 @@
 //! Checks a post against the rules of its channel.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 #[cfg(target_arch = "wasm32")]
 use tsify::Tsify;
@@ -29,7 +29,7 @@ pub struct Post {
     #[serde(default)]
     pub reported_limit: Option<u32>,
     /// The service reminds a person to publish the post, instead of publishing it.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub reminder: bool,
 }
 
@@ -38,7 +38,7 @@ pub struct Post {
 pub struct Segment {
     /// Plain text. If the service wants HTML, as Postiz does, whoever sends the post escapes it.
     pub text: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub media: Vec<Media>,
 }
 
@@ -51,7 +51,7 @@ pub struct Media {
     pub width: Option<u32>,
     #[serde(default)]
     pub height: Option<u32>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub alt_text: String,
 }
 
@@ -61,6 +61,13 @@ pub struct Report {
     /// One for each segment.
     pub counts: Vec<TextCount>,
     pub problems: Vec<Problem>,
+}
+
+/// `undefined` in JavaScript, and `null` in JSON, are the same as leaving the field out.
+fn or_default<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(
+    deserializer: D,
+) -> Result<T, D::Error> {
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
 }
 
 /// If it does not say where it is, it is about the whole post.
@@ -163,13 +170,22 @@ struct Checker<'a> {
     problems: Vec<Problem>,
 }
 
+/// What a rule can depend on, besides the settings of the post.
+#[derive(Clone, Copy, Default)]
+struct Context<'a> {
+    segment: usize,
+    media: &'a [Media],
+    /// The object that holds the setting being checked.
+    parent: Option<&'a Value>,
+}
+
 impl Checker<'_> {
     fn segments(&mut self) -> Vec<TextCount> {
         let segments = &self.post.segments;
         if segments.is_empty() {
             self.segment_error(0, Code::Empty, "Write something or add media.".into());
         }
-        let replies = self.pick(self.rules.replies, &[]);
+        let replies = self.pick(self.rules.replies, Context::default());
         if segments.len() > 1 && replies == Some(Replies::Unsupported) {
             let message = format!(
                 "{} does not accept a thread here. Move the text into the first post, or remove the other posts.",
@@ -179,7 +195,7 @@ impl Checker<'_> {
         }
         let mut counts = Vec::new();
         for (index, segment) in segments.iter().enumerate() {
-            let limit = self.text_limit(&segment.media);
+            let limit = self.text_limit(index, &segment.media);
             let count = count(&segment.text, self.rules.counting, limit);
             counts.push(count);
             match replies {
@@ -204,10 +220,15 @@ impl Checker<'_> {
         counts
     }
 
-    fn text_limit(&self, media: &[Media]) -> Option<u32> {
+    fn text_limit(&self, segment: usize, media: &[Media]) -> Option<u32> {
+        let context = Context {
+            segment,
+            media,
+            ..Context::default()
+        };
         let rules = self.rules;
         let reported = self.post.reported_limit.filter(|limit| *limit > 0);
-        let limit = match self.pick(rules.special_text_limits, media) {
+        let limit = match self.pick(rules.special_text_limits, context) {
             Some(special) if Some(special) < rules.text_limit => {
                 special.min(reported.unwrap_or(special))
             }
@@ -234,7 +255,7 @@ impl Checker<'_> {
                 self.segment_error(index, Code::Empty, "Write something or add media.".into());
             }
         }
-        if let Some(forbidden) = self.pick(self.rules.forbidden_text, &segment.media)
+        if let Some(forbidden) = self.pick(self.rules.forbidden_text, Context::default())
             && segment.text.contains(|c| forbidden.contains(c))
         {
             let message = format!("On {name}, the text cannot contain {}.", either(forbidden));
@@ -242,10 +263,15 @@ impl Checker<'_> {
         }
     }
 
-    fn media_rule(&self, index: usize, media: &[Media]) -> MediaRule {
-        let rule = self.pick(self.rules.media, media).unwrap_or(ANY_MEDIA);
+    fn media_rule(&self, segment: usize, media: &[Media]) -> MediaRule {
+        let context = Context {
+            segment,
+            media,
+            ..Context::default()
+        };
+        let rule = self.pick(self.rules.media, context).unwrap_or(ANY_MEDIA);
         MediaRule {
-            min: if index == 0 { rule.min } else { 0 },
+            min: if segment == 0 { rule.min } else { 0 },
             ..rule
         }
     }
@@ -315,7 +341,12 @@ impl Checker<'_> {
             );
         }
         for (media_index, media) in segment.media.iter().enumerate() {
-            if media.kind() == Kind::Document && rule.max_documents == Some(0) {
+            let max = match media.kind() {
+                Kind::Image => rule.max_images,
+                Kind::Video => rule.max_videos,
+                Kind::Document => rule.max_documents,
+            };
+            if max == Some(0) {
                 // The user has to remove it anyway.
                 continue;
             }
@@ -341,12 +372,13 @@ impl Checker<'_> {
                     .iter()
                     .flat_map(|files| files.mimes)
                     .find(|mime| kind(mime) == media.kind());
-                let mut message = format!(
-                    "{} files cannot be posted to {name}.",
-                    format_name(&media.mime)
-                );
-                if let Some(accepted) = accepted {
-                    message += &format!(" Convert this one to {}.", format_name(accepted));
+                let files = match format_name(&media.mime) {
+                    Some(format) => format!("{format} files"),
+                    None => "Files of this type".into(),
+                };
+                let mut message = format!("{files} cannot be posted to {name}.");
+                if let Some(accepted) = accepted.and_then(|mime| format_name(mime)) {
+                    message += &format!(" Convert this one to {accepted}.");
                 }
                 problems.push((Code::MediaFormat, message));
             }
@@ -401,10 +433,22 @@ impl Checker<'_> {
             .map_or(&[][..], |segment| &segment.media);
         for setting in self.rules.settings {
             for field in fields(&self.post.settings, setting.path) {
-                let applies = |when| self.applies(when, media, field.parent);
+                let context = Context {
+                    media,
+                    parent: field.parent,
+                    ..Context::default()
+                };
+                let applies = |when| self.applies(when, context);
+                if !applies(&setting.used) {
+                    continue;
+                }
                 let can_be_blank = matches!(setting.check, Check::Text { min: 0, .. });
-                let filled =
-                    |value: &&Value| !is_empty(value) || (can_be_blank && value.is_string());
+                let filled = |value: &&Value| {
+                    // A list has no optional items.
+                    !is_empty(value)
+                        || (can_be_blank && value.is_string())
+                        || setting.path.ends_with("[]")
+                };
                 let problem = match field.value.filter(filled) {
                     None => applies(&setting.required).then(|| {
                         (
@@ -422,20 +466,17 @@ impl Checker<'_> {
                             setting.label, self.name
                         ),
                     )),
-                    Some(value) if applies(&setting.ignored) && is_set(value) => Some((
-                        Code::SettingIgnored,
-                        format!(
-                            "{} will ignore the {} of this post.",
-                            self.name, setting.label
-                        ),
-                    )),
-                    Some(_)
-                        if !matches!(setting.required, When::Never)
-                            && !applies(&setting.required) =>
-                    {
-                        None
-                    }
-                    Some(value) => self.setting(setting, value, field.parent),
+                    Some(value) => self.setting(setting, value, field.parent).or_else(|| {
+                        (applies(&setting.ignored) && is_set(value)).then(|| {
+                            (
+                                Code::SettingIgnored,
+                                format!(
+                                    "{} will ignore the {} of this post.",
+                                    self.name, setting.label
+                                ),
+                            )
+                        })
+                    }),
                 };
                 if let Some((code, message)) = problem {
                     let problem = if code == Code::SettingIgnored {
@@ -470,6 +511,7 @@ impl Checker<'_> {
             Check::Boolean => (value.is_boolean(), "true or false"),
             Check::Number => (value.is_number(), "a number"),
             Check::List { .. } | Check::MaxTotal(..) => (value.is_array(), "a list"),
+            Check::Object(_) => (value.is_object(), "an object"),
             _ => (value.is_string(), "text"),
         };
         if !is_right_type {
@@ -554,6 +596,17 @@ impl Checker<'_> {
                     )
                 })
             }
+            Check::Object(keys) => {
+                let is_missing = |key: &&&str| value.get(**key).is_none_or(is_empty);
+                let missing: Vec<_> = keys.iter().filter(is_missing).copied().collect();
+                if missing.is_empty() {
+                    return None;
+                }
+                invalid(format!(
+                    "Choose the {label} again. It has no {}.",
+                    missing.join(", ")
+                ))
+            }
             Check::After(path) => {
                 let is_after = lookup(&self.post.settings, parent, path)
                     .iter()
@@ -578,7 +631,9 @@ impl Checker<'_> {
             return;
         }
         let mut cases = self.rules.manual.iter();
-        if let Some((when, message)) = cases.find(|(when, _)| self.applies(when, &[], None)) {
+        if let Some((when, message)) =
+            cases.find(|(when, _)| self.applies(when, Context::default()))
+        {
             let problem = self.warn(Code::ManualPublish, (*message).into());
             if let When::Is(setting, _) = when {
                 problem.setting = Some((*setting).into());
@@ -587,21 +642,26 @@ impl Checker<'_> {
     }
 
     /// The first case that applies.
-    fn pick<T: Copy>(&self, cases: &[(When, T)], media: &[Media]) -> Option<T> {
+    fn pick<T: Copy>(&self, cases: &[(When, T)], context: Context) -> Option<T> {
         cases
             .iter()
-            .find(|(when, _)| self.applies(when, media, None))
+            .find(|(when, _)| self.applies(when, context))
             .map(|(_, value)| *value)
     }
 
-    /// `parent` is the object that holds the setting being checked.
-    fn applies(&self, when: &When, media: &[Media], parent: Option<&Value>) -> bool {
+    fn applies(&self, when: &When, context: Context) -> bool {
+        let Context {
+            segment,
+            media,
+            parent,
+        } = context;
         let has = |kind| media.iter().any(|media| media.kind() == kind);
         let values = |path| lookup(&self.post.settings, parent, path);
         match when {
             When::Never => false,
             When::Always => true,
             When::Set(path) => values(path).into_iter().any(is_set),
+            When::True(path) => values(path).contains(&&Value::Bool(true)),
             When::Is(path, expected) => values(path)
                 .into_iter()
                 .filter_map(Value::as_str)
@@ -609,9 +669,19 @@ impl Checker<'_> {
             When::HasMedia => !media.is_empty(),
             When::HasVideo => has(Kind::Video),
             When::HasDocument => has(Kind::Document),
+            When::TextOver(limit) => {
+                let text = self
+                    .post
+                    .segments
+                    .first()
+                    .map_or("", |segment| &segment.text);
+                count(text, self.rules.counting, None).used > *limit
+            }
             When::Automatic => !self.post.reminder,
-            When::Not(when) => !self.applies(when, media, parent),
-            When::All(all) => all.iter().all(|when| self.applies(when, media, parent)),
+            When::FirstPost => segment == 0,
+            When::Not(when) => !self.applies(when, context),
+            When::All(all) => all.iter().all(|when| self.applies(when, context)),
+            When::Any(any) => any.iter().any(|when| self.applies(when, context)),
         }
     }
 
@@ -662,13 +732,11 @@ fn kind(mime: &str) -> Kind {
     }
 }
 
-/// `PNG` for `image/png`.
-fn format_name(mime: &str) -> String {
-    let name = mime.rsplit('/').next().unwrap_or(mime);
-    if name.is_empty() {
-        return "Unknown".into();
-    }
-    name.trim_start_matches("x-").to_uppercase()
+/// `PNG` for `image/png`. Some types have no name that people know.
+fn format_name(mime: &str) -> Option<String> {
+    let name = mime.rsplit('/').next()?.trim_start_matches("x-");
+    let name = name.split('+').next()?;
+    (!name.is_empty() && !name.contains('.')).then(|| name.to_uppercase())
 }
 
 struct Field<'a> {
@@ -724,7 +792,6 @@ fn fields<'a>(settings: &'a Value, path: &str) -> Vec<Field<'a>> {
 /// The values at a path of the settings, or at a path of `parent` if it starts with a dot.
 fn lookup<'a>(settings: &'a Value, parent: Option<&'a Value>, path: &str) -> Vec<&'a Value> {
     match path.strip_prefix('.') {
-        Some("") => parent.into_iter().collect(),
         Some(key) => parent
             .and_then(|parent| parent.get(key))
             .into_iter()
@@ -749,19 +816,21 @@ fn is_set(value: &Value) -> bool {
     !is_empty(value) && *value != Value::Bool(false)
 }
 
-/// Compares two dates as text, which works for UTC dates such as `2026-03-10T15:00:00Z`, with or
-/// without milliseconds. Any other format is left to the service.
+/// Compares two dates as text, which works for dates such as `2026-03-10T15:00:00Z`, with or
+/// without milliseconds, if both are in the same time zone. The rest is left to the service.
 fn is_after(end: &Value, start: &Value) -> bool {
-    let utc = |date: &Value| {
-        let date = date.as_str()?.strip_suffix('Z')?;
-        let (seconds, fraction) = date.split_once('.').unwrap_or((date, ""));
+    let parts = |date: &Value| {
+        let date = date.as_str()?;
+        let time = date.find('T')?;
+        let (local, zone) = date.split_at(time + date[time..].find(['Z', '+', '-'])?);
+        let (seconds, fraction) = local.split_once('.').unwrap_or((local, ""));
         Some((
-            seconds.to_owned(),
-            fraction.trim_end_matches('0').to_owned(),
+            zone.to_owned(),
+            [seconds, fraction.trim_end_matches('0')].map(String::from),
         ))
     };
-    match (utc(end), utc(start)) {
-        (Some(end), Some(start)) => end > start,
+    match (parts(end), parts(start)) {
+        (Some((end_zone, end)), Some((start_zone, start))) if end_zone == start_zone => end > start,
         _ => true,
     }
 }
