@@ -165,10 +165,11 @@ impl Server {
         self.session(cookie).await.1
     }
 
-    async fn sql(&self, sql: &'static str) -> i64 {
+    async fn sql(&self, sql: &str) -> i64 {
+        let sql = sql.to_owned();
         self.app
             .db
-            .call(move |conn| conn.query_row(sql, (), |row| row.get(0)))
+            .call(move |conn| conn.query_row(&sql, (), |row| row.get(0)))
             .await
             .unwrap()
     }

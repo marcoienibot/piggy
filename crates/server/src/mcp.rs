@@ -6,6 +6,7 @@
 //! Every request stands for itself. The server holds nothing for an agent that went away.
 
 mod draft;
+mod settings;
 mod upload;
 
 use std::{borrow::Cow, sync::Arc};
@@ -18,7 +19,6 @@ use axum::{
     response::{IntoResponse, Response},
     routing::put,
 };
-use piggy_rules::Rules;
 use rmcp::{
     ServerHandler,
     handler::server::{common::Extension, wrapper::Parameters},
@@ -153,7 +153,7 @@ struct ChannelView {
     name: draft::ChannelName,
     handle: Option<String>,
     service: piggy_rules::Service,
-    /// Why nothing can be published there now.
+    /// Such as why nothing can be published there now.
     #[serde(skip_serializing_if = "Option::is_none")]
     problem: Option<String>,
 }
@@ -166,7 +166,7 @@ struct ChannelRules {
     #[serde(skip_serializing_if = "Option::is_none")]
     reported_text_limit: Option<u32>,
     /// `None` if Piggy does not know the platform.
-    rules: Option<&'static Rules>,
+    rules: Option<Value>,
     reminders: Reminders,
     /// The choices of the user's last post there.
     #[serde(skip_serializing_if = "Map::is_empty")]
@@ -186,7 +186,7 @@ impl From<Stored> for ChannelView {
         Self {
             id: stored.id(),
             name: (&stored).into(),
-            problem: stored.channel.not_ready(),
+            problem: stored.channel.not_ready().or(stored.channel.note),
             handle: stored.channel.handle,
             service: stored.channel.service,
         }
@@ -226,15 +226,18 @@ impl Mcp {
                 ));
             };
             let known = stored.channel.clone();
-            let tools = known.tools.into_iter().map(|tool| tool.description);
             Ok(Ok(ChannelRules {
-                rules: piggy_rules::find(known.service, &known.platform),
+                rules: settings::rules_for(&known),
+                settings_schema: settings::schema_for(&known),
                 reported_text_limit: known.text_limit,
                 reminders: known.reminders,
                 last_settings: known.defaults,
                 boards: known.boards,
-                settings_schema: known.schema,
-                user_looks_up: tools.collect(),
+                user_looks_up: known
+                    .tools
+                    .into_iter()
+                    .map(|tool| tool.description)
+                    .collect(),
                 channel: stored.into(),
             }))
         })
@@ -255,7 +258,7 @@ impl Mcp {
         Parameters(draft): Parameters<draft::Create>,
     ) -> Answer {
         let agent = agent(&request)?.name;
-        self.answer(move |conn, address| draft::create(conn, address, agent, draft))
+        self.answer(move |conn, address| draft::create(conn, address, &agent, draft))
             .await
     }
 
@@ -284,15 +287,20 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Changes a draft. Read it first, and send the `version` that you read. What the user changed in the meantime is merged. If you both changed the same words, theirs stay. This cannot publish, schedule or delete a draft, and it fails for a post that is scheduled, published or may be on its way: tell the user to open it in Piggy.",
+        description = "Changes a draft. Read it first, and send the `version` that you read. What the user changed in the meantime is merged. If you both changed the same words, theirs stay, and yours is in `other_versions`. This cannot publish, schedule or delete a draft, and it fails for a post that is scheduled, published or may be on its way: tell the user to open it in Piggy.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
             open_world_hint = false
         )
     )]
-    async fn update_draft(&self, Parameters(update): Parameters<draft::Update>) -> Answer {
-        self.answer(move |conn, address| draft::update(conn, address, update))
+    async fn update_draft(
+        &self,
+        Extension(request): Extension<Parts>,
+        Parameters(update): Parameters<draft::Update>,
+    ) -> Answer {
+        let agent = agent(&request)?.name;
+        self.answer(move |conn, address| draft::update(conn, address, &agent, update))
             .await
     }
 

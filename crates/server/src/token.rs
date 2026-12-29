@@ -165,10 +165,10 @@ pub async fn require_token(
     Ok(next.run(request).await)
 }
 
-/// Whether a token was not revoked.
-pub fn exists(conn: &Connection, id: Id) -> rusqlite::Result<bool> {
-    let sql = "SELECT EXISTS (SELECT 1 FROM token WHERE id = ?1)";
-    conn.query_row(sql, [id], |row| row.get(0))
+/// `None` if the token was revoked.
+pub fn name(conn: &Connection, id: Id) -> rusqlite::Result<Option<String>> {
+    let sql = "SELECT name FROM token WHERE id = ?1";
+    conn.query_row(sql, [id], |row| row.get(0)).optional()
 }
 
 fn find(conn: &Connection, token_hash: [u8; 32], now: i64) -> rusqlite::Result<Option<Agent>> {

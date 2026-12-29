@@ -54,7 +54,7 @@ function DraftItem({ row, post, progress }: PostWithProgress) {
         <span className="preview">{preview}</span>
         <span className="muted">
           {facts.join(" · ")}
-          {post.origin && <span className="badge">From {post.origin}</span>}
+          {post.origin && <span className="badge">With {post.origin}</span>}
           {post.copies.length > 0 && <span className="badge">Two versions</span>}
           {row.local && <span className="badge">Not on the server yet</span>}
           {progress.some((one) => needsAttention(one, post)) && (

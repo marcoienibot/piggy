@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+use super::settings;
 use crate::{
     channel::{self, Stored},
     db::Json,
@@ -39,6 +40,9 @@ const MAX_LIST: u32 = 50;
 const KEEP_SEEN: i64 = 7 * 24 * 60 * 60;
 const MAX_SEEN: i64 = 200;
 
+/// With so many texts that wait for the user, more of them do not help.
+const MAX_COPIES: usize = 20;
+
 /// The inner error is for the agent. It comes before anything is written.
 pub type Answer<T> = rusqlite::Result<Result<T, String>>;
 
@@ -61,7 +65,7 @@ pub struct Update {
     draft: Id,
     /// The `version` that you read. What the user changed since then is kept.
     version: Id,
-    /// The whole thread in its new order. A post that is not in the list is removed.
+    /// The whole thread in its new order. A post that is not in the list is removed. One that the user removed since then stays away.
     #[serde(default)]
     posts: Option<Vec<PostEdit>>,
     /// Channels to add, or to change something for. The others stay.
@@ -126,8 +130,8 @@ pub struct Draft {
     /// Why agents cannot change it.
     #[serde(skip_serializing_if = "Option::is_none")]
     locked: Option<&'static str>,
-    /// An agent, or `None` for the user.
-    created_by: Option<String>,
+    /// The first agent that worked on it. `None` if only the user did.
+    agent: Option<String>,
     posts: Vec<PostView>,
     channels: Vec<ChannelView>,
     /// Texts that lost against another change of the same words. The user decides about them.
@@ -220,7 +224,7 @@ pub struct List {
 struct Summary {
     id: Id,
     url: String,
-    created_by: Option<String>,
+    agent: Option<String>,
     /// How the first post starts.
     text: String,
     posts: usize,
@@ -237,6 +241,11 @@ struct Seen {
 
 impl Seen {
     fn new(conn: &Connection, id: Id, post: Post) -> rusqlite::Result<Self> {
+        let post = Post {
+            // They are not merged, and there can be a lot of them.
+            copies: vec![],
+            ..without_other_channels(post)
+        };
         let mut alt_texts = BTreeMap::new();
         for file in post.all_segments().flat_map(|segment| &segment.media_ids) {
             if let Some(media) = media::read(conn, *file)? {
@@ -269,14 +278,23 @@ impl Seen {
     }
 
     fn read(conn: &Connection, version: Id) -> rusqlite::Result<Option<Self>> {
-        let sql = "SELECT data FROM seen_draft WHERE version = ?1";
-        let data = conn.query_row(sql, [version], |row| row.get::<_, Json<Self>>(0));
+        let sql = "SELECT data FROM seen_draft WHERE version = ?1 AND seen_at >= ?2";
+        let since = unix_now() - KEEP_SEEN;
+        let data = conn.query_row(sql, (version, since), |row| row.get::<_, Json<Self>>(0));
         Ok(data.optional()?.map(|json| json.0))
     }
 
     fn own_segments(&self, channel: Id) -> Option<&Vec<Segment>> {
         self.post.variants.get(&channel)?.segments.as_ref()
     }
+}
+
+/// A post still has what the user wrote for a channel that they took out. Agents do not see that.
+fn without_other_channels(mut post: Post) -> Post {
+    let channels = &post.channels;
+    post.variants
+        .retain(|channel, _| channels.contains(channel));
+    post
 }
 
 pub fn list(
@@ -316,7 +334,7 @@ pub fn list(
         drafts.push(Summary {
             id,
             url: url(address, id),
-            created_by: post.origin,
+            agent: post.origin,
             text: text.chars().take(EXCERPT).collect(),
             posts: post.segments.len(),
             channels,
@@ -340,7 +358,11 @@ pub fn read(conn: &Connection, address: &str, id: Id) -> Answer<Draft> {
         let stored = channel::read(conn, *channel)?;
         let (characters, problems, reminder) = match &stored {
             Some(stored) => check(conn, &post, *channel, stored)?,
-            None => (vec![], vec![Problem::of_draft(GONE.into())], false),
+            None => (
+                vec![],
+                vec![Problem::of_channel(Severity::Error, GONE.into())],
+                false,
+            ),
         };
         channels.push(ChannelView {
             id: *channel,
@@ -361,7 +383,7 @@ pub fn read(conn: &Connection, address: &str, id: Id) -> Answer<Draft> {
         id,
         url: url(address, id),
         locked,
-        created_by: post.origin.clone(),
+        agent: post.origin.clone(),
         posts,
         channels,
         other_versions: copies.collect(),
@@ -373,8 +395,7 @@ pub fn read(conn: &Connection, address: &str, id: Id) -> Answer<Draft> {
     }))
 }
 
-/// Creates a draft that says which agent it is from.
-pub fn create(conn: &Connection, address: &str, agent: String, draft: Create) -> Answer<Draft> {
+pub fn create(conn: &Connection, address: &str, agent: &str, draft: Create) -> Answer<Draft> {
     let id = Id::new();
     let base = Seen {
         id,
@@ -382,17 +403,18 @@ pub fn create(conn: &Connection, address: &str, agent: String, draft: Create) ->
         alt_texts: BTreeMap::new(),
     };
     let edit = Edit {
-        origin: Some(agent),
         posts: Some(draft.posts),
         channels: draft.channels.unwrap_or_default(),
         remove_channels: vec![],
     };
-    merge(conn, address, base, edit)
+    merge(conn, address, agent, base, edit)
 }
 
-pub fn update(conn: &Connection, address: &str, update: Update) -> Answer<Draft> {
-    if let Err(reason) = read_unlocked(conn, update.draft)? {
-        return Ok(Err(reason));
+pub fn update(conn: &Connection, address: &str, agent: &str, update: Update) -> Answer<Draft> {
+    match read_unlocked(conn, update.draft)? {
+        Err(reason) => return Ok(Err(reason)),
+        Ok(post) if post.copies.len() >= MAX_COPIES => return Ok(Err(TOO_MANY_COPIES.into())),
+        Ok(_) => {}
     }
     let base = Seen::read(conn, update.version)?.filter(|seen| seen.id == update.draft);
     let Some(base) = base else {
@@ -402,12 +424,11 @@ pub fn update(conn: &Connection, address: &str, update: Update) -> Answer<Draft>
         ));
     };
     let edit = Edit {
-        origin: None,
         posts: update.posts,
         channels: update.channels.unwrap_or_default(),
         remove_channels: update.remove_channels.unwrap_or_default(),
     };
-    merge(conn, address, base, edit)
+    merge(conn, address, agent, base, edit)
 }
 
 /// The draft, unless agents have to leave it alone.
@@ -425,33 +446,34 @@ const UNKNOWN: &str = "There is no draft with this id. Call list_drafts.";
 const DELETED: &str = "The user deleted this draft.";
 const LOCKED: &str = "This post is scheduled, published, or may be on its way, so agents cannot change it any more. The user can open it in Piggy.";
 const GONE: &str = "This channel is not connected any more.";
+const TOO_MANY_COPIES: &str =
+    "This draft has too many `other_versions`. The user has to choose between them in Piggy first.";
 
 struct Edit {
-    origin: Option<String>,
     posts: Option<Vec<PostEdit>>,
     channels: Vec<ChannelEdit>,
     remove_channels: Vec<Id>,
 }
 
-/// Merges what an agent changed since `base` with what the draft is now.
-fn merge(conn: &Connection, address: &str, base: Seen, edit: Edit) -> Answer<Draft> {
-    let id = base.id;
-    let mut alt_texts = BTreeMap::new();
-    let mut to_segments =
-        |posts, before: &[Segment]| segments(posts, before, &base, &mut alt_texts);
+/// A thread as an agent wants it.
+struct Texts {
+    segments: Vec<Segment>,
+    /// By file, if the agent wrote one.
+    alt_texts: BTreeMap<Id, String>,
+}
 
+/// Merges what an agent changed since `base` with what the draft is now.
+fn merge(conn: &Connection, address: &str, agent: &str, base: Seen, edit: Edit) -> Answer<Draft> {
+    let id = base.id;
     // Everything that can be refused comes first.
-    let segments = match edit
-        .posts
-        .map(|posts| to_segments(posts, &base.post.segments))
-    {
-        Some(Ok(segments)) if segments.is_empty() => {
+    let texts = match edit.posts {
+        Some(posts) if posts.is_empty() => {
             return Ok(Err("A draft needs at least one post.".into()));
         }
-        segments => segments.transpose(),
+        posts => posts.map(|posts| to_texts(posts, &base.post.segments, &base)),
     };
-    let segments = match segments {
-        Ok(segments) => segments,
+    let texts = match texts.transpose() {
+        Ok(texts) => texts,
         Err(problem) => return Ok(Err(problem)),
     };
     let mut channels: Vec<(Id, _, _, _)> = Vec::new();
@@ -463,36 +485,51 @@ fn merge(conn: &Connection, address: &str, base: Seen, edit: Edit) -> Answer<Dra
     } in edit.channels
     {
         let stored = channel::read(conn, id)?;
-        let is_known = stored.is_some_and(|stored| stored.channel.state != channel::State::Gone);
-        if !is_known {
+        let is_there = |stored: &Stored| stored.channel.state != channel::State::Gone;
+        let Some(stored) = stored.filter(is_there) else {
             return Ok(Err(format!(
                 "There is no channel with the id {id}. Call list_channels."
             )));
-        }
+        };
         if channels.iter().any(|(known, ..)| *known == id) {
             return Ok(Err(format!("The channel {id} is there twice.")));
         }
-        let before = base.own_segments(id).map_or(&[][..], Vec::as_slice);
-        match posts.map(|posts| to_segments(posts, before)).transpose() {
-            Ok(own) => channels.push((id, own, settings.unwrap_or_default(), reminder)),
+        let mut settings = settings.unwrap_or_default();
+        let seen = base.post.variants.get(&id);
+        // What the agent only repeats is no change.
+        settings.retain(|name, value| {
+            let seen = seen.and_then(|seen| seen.settings.get(name));
+            seen.unwrap_or(&Value::Null) != value
+        });
+        if let Err(problem) = settings::check(&stored.channel, &settings) {
+            return Ok(Err(problem));
+        }
+        let seen = base.own_segments(id).map_or(&[][..], Vec::as_slice);
+        match posts.map(|posts| to_texts(posts, seen, &base)).transpose() {
+            Ok(own) => channels.push((id, own, settings, reminder)),
             Err(problem) => return Ok(Err(problem)),
         }
     }
 
     let before = post::read(conn, id)?.unwrap_or_default();
     let mut notes = Vec::new();
+    let mut alt_texts = BTreeMap::new();
     let seen_alt_texts = || base.alt_texts.clone().into_iter().collect();
-    if let Some(segments) = segments {
+    let texts = texts
+        .map(|texts| without_removed(texts, &base.post.segments, &before.segments, &mut notes));
+    // Without any, the user replaced everything that the agent knows.
+    if let Some(texts) = texts.filter(|texts| !texts.segments.is_empty()) {
+        alt_texts.extend(texts.alt_texts);
         notes.extend(post::save(
             conn,
             SavePost {
                 post: id,
                 base: base.post.segments.clone(),
-                segments,
+                segments: texts.segments,
                 alt_texts: seen_alt_texts(),
                 add_copies: vec![],
                 drop_copies: vec![],
-                origin: edit.origin,
+                origin: None,
             },
         )?);
     }
@@ -510,18 +547,35 @@ fn merge(conn: &Connection, address: &str, base: Seen, edit: Edit) -> Answer<Dra
     for (channel, own, settings, reminder) in channels {
         if had(&channel) && !before.channels.contains(&channel) {
             notes.push(format!(
-                "The user took the channel {channel} out at the same time, so it stays out."
+                "The user took the channel {channel} out in the meantime, so it stays out."
             ));
             continue;
         }
+        let seen = base.own_segments(channel);
+        let now = before.variants.get(&channel);
+        let now = now.and_then(|variant| variant.segments.as_ref());
+        let own = own.and_then(|own| match (seen, now) {
+            // Back to the posts of the draft.
+            _ if own.segments.is_empty() => Some(own),
+            (Some(_), None) => {
+                notes.push(format!(
+                    "The user removed the text of its own of the channel {channel} in the meantime, so it has the posts of the draft."
+                ));
+                None
+            }
+            (Some(seen), Some(now)) => Some(without_removed(own, seen, now, &mut notes))
+                .filter(|own| !own.segments.is_empty()),
+            (None, _) => Some(own),
+        });
         if let Some(own) = own {
+            alt_texts.extend(own.alt_texts);
             notes.extend(post::save_variant(
                 conn,
                 SaveVariant {
                     post: id,
                     channel,
-                    base: base.own_segments(channel).cloned(),
-                    segments: Some(own).filter(|own| !own.is_empty()),
+                    base: seen.cloned(),
+                    segments: Some(own.segments).filter(|own| !own.is_empty()),
                     alt_texts: seen_alt_texts(),
                 },
             )?);
@@ -549,10 +603,44 @@ fn merge(conn: &Connection, address: &str, base: Seen, edit: Edit) -> Answer<Dra
     let after = post::read(conn, id)?.unwrap_or_default();
     let is_new = |copy: &&post::ConflictCopy| !before.copies.contains(copy);
     if after.copies.iter().any(|copy| is_new(&copy)) {
-        notes.push("The user changed the same words at the same time. The draft has their text, and yours is in `other_versions`, where the user can choose it.".into());
+        notes.push("The user changed the same words in the meantime. The draft has their text, and yours is in `other_versions`, where the user can choose it.".into());
     }
+    finish(conn, address, agent, id, notes)
+}
+
+/// Marks the draft as one that an agent worked on, and returns what it is now.
+fn finish(
+    conn: &Connection,
+    address: &str,
+    agent: &str,
+    id: Id,
+    notes: Vec<String>,
+) -> Answer<Draft> {
+    post::set_origin(conn, id, agent)?;
     let draft = read(conn, address, id)?;
     Ok(draft.map(|draft| Draft { notes, ..draft }))
+}
+
+/// Leaves out the posts that the user removed after the agent read them. A browser would bring them back,
+/// because there it is the user who wrote in them.
+fn without_removed(
+    mut texts: Texts,
+    seen: &[Segment],
+    now: &[Segment],
+    notes: &mut Vec<String>,
+) -> Texts {
+    texts.segments.retain(|segment| {
+        let is_in = |segments: &[Segment]| segments.iter().any(|other| other.id == segment.id);
+        let is_removed = is_in(seen) && !is_in(now);
+        if is_removed && !seen.contains(segment) {
+            notes.push(format!(
+                "The user removed the post {} in the meantime, so it stays away.",
+                segment.id
+            ));
+        }
+        !is_removed
+    });
+    texts
 }
 
 /// Leaves out the settings that the user changed after the agent read them.
@@ -569,7 +657,7 @@ fn without_changed(
     let seen = seen.unwrap_or(&none);
     let mut keep = |name: &str| {
         notes.push(format!(
-            "The user changed `{name}` at the same time, so it stays as the user wants it."
+            "The draft has `{name}` the way that the user wants it, so it stays."
         ));
     };
     settings.retain(|name, _| {
@@ -586,13 +674,8 @@ fn without_changed(
     (settings, reminder)
 }
 
-/// Checks the posts of a thread, and collects the alt texts in them.
-fn segments(
-    posts: Vec<PostEdit>,
-    before: &[Segment],
-    base: &Seen,
-    alt_texts: &mut BTreeMap<Id, String>,
-) -> Result<Vec<Segment>, String> {
+/// Checks the posts of a thread. `seen` is what the agent read of it.
+fn to_texts(posts: Vec<PostEdit>, seen: &[Segment], base: &Seen) -> Result<Texts, String> {
     if posts.len() > MAX_POSTS {
         return Err(format!("A thread can have at most {MAX_POSTS} posts."));
     }
@@ -601,10 +684,11 @@ fn segments(
         return Err(format!("A draft can have at most {MAX_TEXT} characters."));
     }
     let mut ids = HashSet::new();
+    let mut alt_texts = BTreeMap::new();
     let mut segments = Vec::new();
     for PostEdit { id, text, files } in posts {
         let known = id.map(|id| {
-            let known = before.iter().find(|segment| segment.id == id);
+            let known = seen.iter().find(|segment| segment.id == id);
             known.filter(|_| ids.insert(id)).ok_or_else(|| {
                 format!("There is no post with the id {id} in this text, or it is there twice. Leave out the id for a new post.")
             })
@@ -626,6 +710,9 @@ fn segments(
                     }
                     media_ids.push(id);
                 }
+                if media_ids.len() > MAX_FILES {
+                    return Err(TOO_MANY_FILES.into());
+                }
                 media_ids
             }
         };
@@ -635,8 +722,13 @@ fn segments(
             media_ids,
         });
     }
-    Ok(segments)
+    Ok(Texts {
+        segments,
+        alt_texts,
+    })
 }
+
+const TOO_MANY_FILES: &str = "A post can have at most 50 files.";
 
 pub fn check_alt_text(alt_text: &str) -> Result<(), String> {
     if alt_text.chars().count() > MAX_ALT_TEXT {
@@ -650,7 +742,7 @@ pub fn check_alt_text(alt_text: &str) -> Result<(), String> {
 /// The posts that a new file goes to: the ones that the agent names, or the first one of every text.
 pub fn targets(conn: &Connection, id: Id, wanted: Option<Vec<Id>>) -> Answer<Vec<Id>> {
     let post = match read_unlocked(conn, id)? {
-        Ok(post) => post,
+        Ok(post) => without_other_channels(post),
         Err(reason) => return Ok(Err(reason)),
     };
     let targets = wanted.unwrap_or_else(|| {
@@ -668,7 +760,7 @@ pub fn targets(conn: &Connection, id: Id, wanted: Option<Vec<Id>>) -> Answer<Vec
             )));
         };
         if segment.media_ids.len() >= MAX_FILES {
-            return Ok(Err(format!("A post can have at most {MAX_FILES} files.")));
+            return Ok(Err(TOO_MANY_FILES.into()));
         }
     }
     if targets.is_empty() {
@@ -681,6 +773,7 @@ pub fn targets(conn: &Connection, id: Id, wanted: Option<Vec<Id>>) -> Answer<Vec
 pub fn attach(
     conn: &Connection,
     address: &str,
+    agent: &str,
     id: Id,
     targets: &[Id],
     file: Id,
@@ -726,14 +819,13 @@ pub fn attach(
     if let Some(alt_text) = alt_text {
         notes.extend(media::save_alt_text(conn, file, id, "", alt_text)?);
     }
-    let draft = read(conn, address, id)?;
-    Ok(draft.map(|draft| Draft { notes, ..draft }))
+    finish(conn, address, agent, id, notes)
 }
 
 impl Problem {
-    fn of_draft(message: String) -> Self {
+    fn of_channel(severity: Severity, message: String) -> Self {
         Self {
-            severity: Severity::Error,
+            severity,
             message,
             post: None,
             file: None,
@@ -771,10 +863,15 @@ fn check(
             setting: problem.setting,
         }
     });
-    let not_ready = channel.not_ready().map(Problem::of_draft);
+    let of_channel = match (channel.not_ready(), &channel.note) {
+        (Some(message), _) => Some(Problem::of_channel(Severity::Error, message)),
+        (None, note) => note
+            .clone()
+            .map(|note| Problem::of_channel(Severity::Warning, note)),
+    };
     Ok((
         counts.collect(),
-        not_ready.into_iter().chain(found).collect(),
+        of_channel.into_iter().chain(found).collect(),
         reminder,
     ))
 }

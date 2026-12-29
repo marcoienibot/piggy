@@ -46,8 +46,9 @@ export function Tokens() {
         AI agents
       </h2>
       <p>
-        Agents such as Claude Code or Codex can write drafts for you. They can read all your posts,
-        but they cannot publish anything: you read the draft, change it, and publish it here.
+        Agents such as Claude Code or Codex can write drafts for you. They can read all your posts
+        and change your drafts, but they cannot publish anything: you read the draft, change it, and
+        publish it here.
       </p>
       {secret && (
         <div className="new-token">

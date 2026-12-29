@@ -524,15 +524,7 @@ impl<'a> Checker<'a> {
             count(value.as_str().unwrap_or_default(), counting, None).used
         };
         let invalid = |message: String| Some((Code::SettingInvalid, message));
-        let (is_right_type, expected) = match setting.check {
-            Check::Any => (true, ""),
-            Check::Boolean => (value.is_boolean(), "true or false"),
-            Check::Number => (value.is_number(), "a number"),
-            Check::List { .. } | Check::MaxTotal(..) => (value.is_array(), "a list"),
-            Check::Object(_) => (value.is_object(), "an object"),
-            _ => (value.is_string(), "text"),
-        };
-        if !is_right_type {
+        if let Some(expected) = setting.check.wrong_type(value) {
             return invalid(format!("The {label} must be {expected}."));
         }
         let text = value.as_str().unwrap_or_default();

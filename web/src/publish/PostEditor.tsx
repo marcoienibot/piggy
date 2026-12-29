@@ -56,7 +56,7 @@ export function PostEditor(props: {
     <>
       {post.origin && canEdit && (
         <p className="warning">
-          <strong>{post.origin}</strong> wrote this draft. Read it before you publish it.
+          <strong>{post.origin}</strong> worked on this draft. Read it before you publish it.
         </p>
       )}
       <DeliveryPanel {...{ id, post, progress, channels, media, rules }} />

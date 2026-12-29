@@ -99,9 +99,9 @@ pub async fn upload(
 
     let address = app.public_url.origin().to_owned();
     app.write(move |conn| match check(conn, &ticket)? {
-        Ok(posts) => {
+        Ok((agent, posts)) => {
             let alt_text = ticket.alt_text.as_deref();
-            draft::attach(conn, &address, ticket.draft, &posts, file, alt_text)
+            draft::attach(conn, &address, &agent, ticket.draft, &posts, file, alt_text)
         }
         Err(reason) => Ok(Err(reason)),
     })
@@ -110,12 +110,13 @@ pub async fn upload(
     .map_err(refused)
 }
 
-/// Returns the posts that get the file.
-fn check(conn: &Connection, ticket: &Ticket) -> draft::Answer<Vec<Id>> {
-    if !token::exists(conn, ticket.token)? {
+/// Returns the name of the agent, and the posts that get the file.
+fn check(conn: &Connection, ticket: &Ticket) -> draft::Answer<(String, Vec<Id>)> {
+    let Some(agent) = token::name(conn, ticket.token)? else {
         return Ok(Err("The user revoked the token of this agent.".into()));
-    }
-    draft::targets(conn, ticket.draft, Some(ticket.posts.clone()))
+    };
+    let posts = draft::targets(conn, ticket.draft, Some(ticket.posts.clone()))?;
+    Ok(posts.map(|posts| (agent, posts)))
 }
 
 fn refused(reason: String) -> ApiError {

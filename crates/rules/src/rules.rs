@@ -1,6 +1,7 @@
 //! The vocabulary that the catalog is written in.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 #[cfg(target_arch = "wasm32")]
 use tsify::Tsify;
 
@@ -173,6 +174,21 @@ pub enum Check {
     Object(&'static [&'static str]),
     /// Later than another date and time.
     After(&'static str),
+}
+
+impl Check {
+    /// What the value has to be, if it is something else.
+    pub fn wrong_type(&self, value: &Value) -> Option<&'static str> {
+        let (is_right, expected) = match self {
+            Self::Any => (true, ""),
+            Self::Boolean => (value.is_boolean(), "true or false"),
+            Self::Number => (value.is_number(), "a number"),
+            Self::List { .. } | Self::MaxTotal(..) => (value.is_array(), "a list"),
+            Self::Object(_) => (value.is_object(), "an object"),
+            _ => (value.is_string(), "text"),
+        };
+        (!is_right).then_some(expected)
+    }
 }
 
 impl Setting {

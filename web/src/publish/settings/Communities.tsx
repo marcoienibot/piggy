@@ -11,14 +11,17 @@ import { ask, useLookup } from "./useLookup";
 import { type Place, useSetting } from "./useSetting";
 
 /** Postiz has the same names for the communities of Reddit, Lemmy and Farcaster. */
-interface Community {
-  value: Settings & {
-    subreddit?: string;
-    name?: string;
-    id?: string;
-    /** What Reddit said when the user added it. The server goes by this. */
-    is_flair_required?: boolean;
-  };
+type Community = Settings & {
+  subreddit?: string;
+  name?: string;
+  id?: string;
+  /** What Reddit said when the user added it. The server goes by this. */
+  is_flair_required?: boolean;
+};
+
+interface Item {
+  /** An AI agent can leave it out. */
+  value?: Community;
 }
 
 interface Rules {
@@ -39,7 +42,7 @@ interface Props {
 /** The subreddits, communities or channels that get the post, each with a title of its own. */
 export function Communities({ field, itemFields, channel, place, hasMedia }: Props) {
   const { value, change, add } = useSetting(place, field.path);
-  const items: Community[] = Array.isArray(value) ? value : [];
+  const items: Item[] = Array.isArray(value) ? value : [];
   const list = useRef<HTMLFieldSetElement>(null);
   const hasNew = useRef(false);
 
@@ -60,7 +63,8 @@ export function Communities({ field, itemFields, channel, place, hasMedia }: Pro
       <legend>{field.label}</legend>
       {items.map((item, index) => {
         const path = `${field.path}.${index}.value`;
-        const name = nameOf(item);
+        const { value: community = {} } = item;
+        const name = nameOf(community);
         return (
           // The same community can be there twice, with different titles.
           // biome-ignore lint/suspicious/noArrayIndexKey: the fields find their values by index
@@ -80,7 +84,7 @@ export function Communities({ field, itemFields, channel, place, hasMedia }: Pro
             </header>
             <CommunityFields
               {...{ channel, place, path }}
-              community={item.value}
+              community={community}
               fields={itemFields.filter((field) => field.path.startsWith(`${path}.`))}
             />
           </section>
@@ -103,7 +107,7 @@ function CommunityFields(props: {
   channel: NamedChannel;
   place: Place;
   path: string;
-  community: Community["value"];
+  community: Community;
   fields: Field[];
 }) {
   const { channel, place, path, community } = props;
@@ -155,11 +159,11 @@ function Flair(props: {
 function Search(props: {
   channel: NamedChannel;
   label: string;
-  onChoose: (community: Community["value"]) => Promise<void>;
+  onChoose: (community: Community) => Promise<void>;
 }) {
   const { channel, label } = props;
   const [word, setWord] = useState("");
-  const [found, setFound] = useState<Community["value"][]>();
+  const [found, setFound] = useState<Community[]>();
   const { busy, error, run } = useAction();
   const id = useId();
   const canSearch = hasTool(channel, "subreddits");
@@ -176,7 +180,7 @@ function Search(props: {
     });
   }
 
-  function choose(community: Community["value"]) {
+  function choose(community: Community) {
     run(async () => {
       await props.onChoose(community);
       setWord("");
@@ -211,7 +215,7 @@ function Search(props: {
           {found.map((community) => (
             <li key={community.id ?? community.subreddit}>
               <button type="button" className="button secondary" onClick={() => choose(community)}>
-                {nameOf({ value: community })}
+                {nameOf(community)}
               </button>
             </li>
           ))}
@@ -221,12 +225,12 @@ function Search(props: {
   );
 }
 
-function nameOf({ value }: Community) {
-  return value.name ?? value.subreddit ?? value.id ?? "";
+function nameOf({ name, subreddit, id }: Community) {
+  return name ?? subreddit ?? id ?? "";
 }
 
 /** Only Farcaster goes by the id alone. */
-function asCommunity(channel: NamedChannel, found: Record<string, unknown>): Community["value"] {
+function asCommunity(channel: NamedChannel, found: Record<string, unknown>): Community {
   const { id, name, title } = found as { id: string; name: string; title: string };
   switch (channel.platform) {
     case "reddit":

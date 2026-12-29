@@ -31,7 +31,7 @@ pub struct Post {
     pub channels: Vec<Id>,
     /// By channel.
     pub variants: BTreeMap<Id, Variant>,
-    /// The name of the token with which an agent created it. `None` if the user did.
+    /// The name of the first token with which an agent wrote in it. `None` if only the user did.
     pub origin: Option<String>,
     pub deleted_at: Option<i64>,
 }
@@ -80,7 +80,7 @@ pub struct SavePost {
     /// Copies that the user is done with.
     #[serde(default)]
     pub drop_copies: Vec<Id>,
-    /// Only counts for a new post. See [`Post::origin`].
+    /// Only counts if the post has none. See [`Post::origin`].
     #[serde(default)]
     pub origin: Option<String>,
 }
@@ -261,7 +261,7 @@ pub fn write(conn: &Connection, id: Id, post: &Post) -> rusqlite::Result<()> {
         "INSERT INTO post (id, segments, copies, channels, variants, deleted_at, origin)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT (id) DO UPDATE
-         SET segments = ?2, copies = ?3, channels = ?4, variants = ?5, deleted_at = ?6",
+         SET segments = ?2, copies = ?3, channels = ?4, variants = ?5, deleted_at = ?6, origin = ?7",
         (
             id,
             Json(&post.segments),
@@ -278,6 +278,15 @@ pub fn write(conn: &Connection, id: Id, post: &Post) -> rusqlite::Result<()> {
     touch(conn, Entity::Post, id)
 }
 
+/// Notes that an agent wrote in the post, so that the user reads it before they publish it.
+pub fn set_origin(conn: &Connection, id: Id, agent: &str) -> rusqlite::Result<()> {
+    let sql = "UPDATE post SET origin = ?2 WHERE id = ?1 AND origin IS NULL";
+    if conn.execute(sql, (id, agent))? > 0 {
+        touch(conn, Entity::Post, id)?;
+    }
+    Ok(())
+}
+
 /// Returns what to tell the user, if something was refused or left out.
 pub fn save(conn: &Connection, edit: SavePost) -> rusqlite::Result<Option<String>> {
     let SavePost {
@@ -290,10 +299,8 @@ pub fn save(conn: &Connection, edit: SavePost) -> rusqlite::Result<Option<String
         return Ok(Some(problem));
     }
     let before = read(conn, id)?;
-    let mut post = before.clone().unwrap_or_else(|| Post {
-        origin: edit.origin,
-        ..Post::default()
-    });
+    let mut post = before.clone().unwrap_or_default();
+    post.origin = post.origin.or(edit.origin);
     post.deleted_at = None;
     for copy in edit.add_copies {
         let mut copies = post.copies.iter();

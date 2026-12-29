@@ -1,6 +1,12 @@
 //! What agents can do through the MCP server, and what they cannot.
 
-use futures_util::{FutureExt, StreamExt};
+use std::{
+    io,
+    time::{Duration, Instant},
+};
+
+use futures_util::{FutureExt, StreamExt, stream};
+use tokio::sync::oneshot;
 
 use super::{
     ai::{SUBSCRIPTION, says},
@@ -132,6 +138,26 @@ impl Agent<'_> {
         self.server.send(request).await
     }
 
+    /// Sends a file, and does something else in the middle of it.
+    async fn send_during(&self, path: &str, meanwhile: impl Future<Output = ()>) -> Response<Body> {
+        let (has_started, start) = oneshot::channel();
+        let (is_done, done) = oneshot::channel();
+        let (first, rest) = PNG.split_at(20);
+        let rest = stream::once(async move {
+            has_started.send(()).unwrap();
+            done.await.unwrap();
+            io::Result::Ok(rest)
+        });
+        let body = Body::from_stream(stream::iter([Ok(first)]).chain(rest));
+        let request = Request::put(path).body(body).unwrap();
+        let meanwhile = async {
+            start.await.unwrap();
+            meanwhile.await;
+            is_done.send(()).unwrap();
+        };
+        tokio::join!(self.server.send(request), meanwhile).0
+    }
+
     async fn attach(&self, arguments: Value) -> Value {
         let path = self.offer(arguments).await.unwrap();
         let mut response = self.send_file(&path, PNG).await;
@@ -166,17 +192,20 @@ async fn a_draft_of_an_agent_reaches_the_browsers() {
     assert_eq!(rules["rules"]["text_limit"], 280);
 
     let mastodon = browser.channel("mastodon").await;
+    let linkedin = browser.channel("linkedin").await;
+    let own = json!([{ "text": "Fresh bread" }]);
     let draft = json!({
         "posts": [{ "text": "Fresh bread" }, { "text": "Every\r\nmorning" }],
         "channels": [
             { "id": x["id"], "posts": [{ "text": "b".repeat(281) }] },
-            { "id": mastodon, "settings": { "spoilerText": "Food" } },
+            { "id": mastodon },
+            { "id": linkedin, "posts": own, "settings": { "firstComment": "Food" } },
         ],
     });
     let draft = agent.call("create_draft", draft).await.unwrap();
     // The browser hears about it at once.
     events.next().await.unwrap().unwrap();
-    assert_eq!(draft["created_by"], "Writer");
+    assert_eq!(draft["agent"], "Writer");
     let url = format!("{ORIGIN}/drafts/{}", draft["id"].as_str().unwrap());
     assert_eq!(draft["url"], url);
     let [first, second] = [&draft["channels"][0], &draft["channels"][1]];
@@ -189,14 +218,14 @@ async fn a_draft_of_an_agent_reaches_the_browsers() {
     let post = browser.post_of(&draft).await;
     assert_eq!(post["origin"], "Writer");
     assert_eq!(texts(&post["segments"]), ["Fresh bread", "Every\nmorning"]);
-    assert_eq!(post["channels"], json!([x["id"], mastodon]));
-    let settings = &post["variants"][&mastodon]["settings"];
-    assert_eq!(*settings, json!({ "spoilerText": "Food" }));
+    assert_eq!(post["channels"], json!([x["id"], mastodon, linkedin]));
+    let settings = &post["variants"][&linkedin]["settings"];
+    assert_eq!(*settings, json!({ "firstComment": "Food" }));
 
     // The user's own drafts say that they are the user's.
     let own = browser.draft("Mine", &[]).await;
     let own = agent.call("read_draft", json!({ "draft": own })).await;
-    assert_eq!(own.unwrap()["created_by"], Value::Null);
+    assert_eq!(own.unwrap()["agent"], Value::Null);
     // Nothing went to the service.
     assert_eq!(fake.take(), [""; 0]);
 }
@@ -353,9 +382,9 @@ async fn what_the_user_writes_at_the_same_time_stays() {
     let server = Server::with_services(fake.options());
     let browser = connect(&server, &fake).await;
     let agent = browser.agent("Writer").await;
-    let [x, mastodon] = [
+    let [x, linkedin] = [
         browser.channel("twitter").await,
-        browser.channel("mastodon").await,
+        browser.channel("linkedin").await,
     ];
     let draft = agent.create("Fresh bread every morning").await;
     let (post, first) = (
@@ -386,23 +415,29 @@ async fn what_the_user_writes_at_the_same_time_stays() {
         .await;
     let refused = agent.edit(&merged, "Fresh buns every day").await.unwrap();
     assert_eq!(texts(&refused["posts"]), ["Fresh cake every day"]);
-    assert!(refused["notes"][0].as_str().unwrap().contains("same time"));
+    assert!(
+        refused["notes"][0]
+            .as_str()
+            .unwrap()
+            .contains("in the meantime")
+    );
     assert_eq!(texts(&refused["other_versions"]), ["Fresh buns every day"]);
 
     // The user takes out a channel and changes settings, and the agent changes the same things.
-    let channels = json!([{ "id": x }, { "id": mastodon, "settings": { "spoilerText": "Food" } }]);
+    let channels = json!([{ "id": x }, { "id": linkedin, "settings": { "firstComment": "Food" } }]);
     let both = agent
         .update(&refused, json!({ "channels": channels }))
         .await
         .unwrap();
     let out = json!({ "type": "save_channels", "post": post, "add": [], "remove": [x] });
     let spoiler = json!({
-        "type": "save_settings", "post": post, "channel": mastodon, "settings": { "spoilerText": "Cake" },
+        "type": "save_settings", "post": post, "channel": linkedin, "settings": { "firstComment": "Cake" },
     });
     browser.push_all(&[with_id(out), with_id(spoiler)]).await;
+    let link = json!({ "url": "https://acme.example" });
     let change = json!([
         { "id": x, "posts": [{ "text": "For X" }] },
-        { "id": mastodon, "settings": { "spoilerText": "Bread", "visibility": "public" } },
+        { "id": linkedin, "settings": { "firstComment": "Bread", "linkAttachment": link, "thread": null } },
     ]);
     let after = agent
         .update(&both, json!({ "channels": change }))
@@ -411,8 +446,27 @@ async fn what_the_user_writes_at_the_same_time_stays() {
     assert_eq!(after["notes"].as_array().unwrap().len(), 2, "{after}");
     let channels = after["channels"].as_array().unwrap();
     assert_eq!(channels.len(), 1);
-    let settings = json!({ "spoilerText": "Cake", "visibility": "public" });
+    let settings = json!({ "firstComment": "Cake", "linkAttachment": link });
     assert_eq!(channels[0]["settings"], settings);
+
+    // What the agent repeats does not count, also if it could not choose it itself.
+    let community = json!([{ "value": { "id": "1", "name": "Bread" } }]);
+    let by_user = json!({
+        "type": "save_settings", "post": post, "channel": linkedin, "settings": { "subreddit": community },
+    });
+    browser.push(with_id(by_user)).await;
+    let read = json!({ "draft": post });
+    let seen = agent.call("read_draft", read).await.unwrap();
+    let same = seen["channels"][0]["settings"].clone();
+    assert_eq!(same["subreddit"], community);
+    let more = json!({
+        "type": "save_settings", "post": post, "channel": linkedin, "settings": { "firstComment": "Pie" },
+    });
+    browser.push(with_id(more)).await;
+    let change = json!({ "channels": [{ "id": linkedin, "settings": same }] });
+    let after = agent.update(&seen, change).await.unwrap();
+    assert_eq!(after["notes"], Value::Null);
+    assert_eq!(after["channels"][0]["settings"]["firstComment"], "Pie");
 
     // A version of another draft is no base.
     let other = agent.create("Other").await;
@@ -427,36 +481,40 @@ async fn an_agent_changes_what_it_wrote() {
     let server = Server::with_services(fake.options());
     let browser = connect(&server, &fake).await;
     let agent = browser.agent("Writer").await;
-    let x = browser.channel("twitter").await;
+    let linkedin = browser.channel("linkedin").await;
     let draft = agent.create("One").await;
     let first = &draft["posts"][0]["id"];
 
     // A thread in another order, and a text for one channel.
+    let link = json!({ "url": "https://acme.example" });
     let change = json!({
         "posts": [{ "text": "Zero" }, { "id": first, "text": "One" }],
-        "channels": [{ "id": x, "posts": [{ "text": "Only for X" }], "settings": { "a": 1, "b": 2 } }],
+        "channels": [{ "id": linkedin, "posts": [{ "text": "Only for LinkedIn" }], "settings": { "firstComment": "Hi", "linkAttachment": link } }],
     });
     let draft = agent.update(&draft, change).await.unwrap();
     assert_eq!(texts(&draft["posts"]), ["Zero", "One"]);
-    assert_eq!(texts(&draft["channels"][0]["posts"]), ["Only for X"]);
+    assert_eq!(texts(&draft["channels"][0]["posts"]), ["Only for LinkedIn"]);
 
     // What it does not name stays.
-    let change = json!({ "channels": [{ "id": x, "settings": { "a": null } }] });
+    let change = json!({ "channels": [{ "id": linkedin, "settings": { "firstComment": null } }] });
     let draft = agent.update(&draft, change).await.unwrap();
     assert_eq!(texts(&draft["posts"]), ["Zero", "One"]);
-    assert_eq!(texts(&draft["channels"][0]["posts"]), ["Only for X"]);
-    assert_eq!(draft["channels"][0]["settings"], json!({ "b": 2 }));
+    assert_eq!(texts(&draft["channels"][0]["posts"]), ["Only for LinkedIn"]);
+    assert_eq!(
+        draft["channels"][0]["settings"],
+        json!({ "linkAttachment": link })
+    );
 
     // Back to the shared text, and one post less.
     let change = json!({
         "posts": [{ "id": first, "text": "One" }],
-        "channels": [{ "id": x, "posts": [] }],
+        "channels": [{ "id": linkedin, "posts": [] }],
     });
     let draft = agent.update(&draft, change).await.unwrap();
     assert_eq!(texts(&draft["posts"]), ["One"]);
     assert_eq!(draft["channels"][0]["posts"], Value::Null);
     let draft = agent
-        .update(&draft, json!({ "remove_channels": [x] }))
+        .update(&draft, json!({ "remove_channels": [linkedin] }))
         .await
         .unwrap();
     assert_eq!(draft["channels"], json!([]));
@@ -481,7 +539,14 @@ async fn an_agent_changes_what_it_wrote() {
             json!({ "posts": [{ "text": "Hi" }], "channels": [{ "id": id() }] }),
             "no channel with the id",
         ),
-        (json!({ "channels": [{ "id": x }, { "id": x }] }), "twice"),
+        (
+            json!({ "channels": [{ "id": linkedin }, { "id": linkedin }] }),
+            "twice",
+        ),
+        (
+            json!({ "posts": [{ "text": "Hi" }], "channels": [{ "id": linkedin, "settings": { "thread": [] } }] }),
+            "a setting `thread`",
+        ),
         (
             json!({ "posts": vec![json!({ "text": "Hi" }); 101] }),
             "at most 100 posts",
@@ -885,4 +950,283 @@ async fn an_image_of_the_user_does_not_disappear_unseen() {
     assert_eq!(draft["posts"][0]["files"][0]["id"], image);
     let draft = agent.edit(&draft, "Hello").await.unwrap();
     assert_eq!(draft["posts"][0]["files"][0]["id"], image);
+}
+
+#[tokio::test]
+async fn a_draft_of_the_user_says_when_an_agent_worked_on_it() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    let [first, second] = [browser.agent("First").await, browser.agent("Second").await];
+    let x = browser.channel("twitter").await;
+    let mut drafts = Vec::new();
+    for _ in 0..3 {
+        let draft = json!({ "draft": browser.draft("Hi", &[]).await });
+        drafts.push(first.call("read_draft", draft).await.unwrap());
+    }
+    let agents = async || {
+        let mut agents = Vec::new();
+        for draft in &drafts {
+            agents.push(browser.post_of(draft).await["origin"].take());
+        }
+        agents
+    };
+    // Reading is no change.
+    assert_eq!(agents().await, [Value::Null, Value::Null, Value::Null]);
+
+    first.edit(&drafts[0], "Hi there").await.unwrap();
+    let channels = json!({ "channels": [{ "id": x }] });
+    second.update(&drafts[1], channels).await.unwrap();
+    let draft = second.attach(json!({ "draft": drafts[2]["id"] })).await;
+    assert_eq!(draft["agent"], "Second");
+    first.edit(&draft, "Hello").await.unwrap();
+    assert_eq!(agents().await, ["First", "Second", "Second"]);
+}
+
+#[tokio::test]
+async fn what_the_user_removed_stays_away() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    let agent = browser.agent("Writer").await;
+    let [x, linkedin] = [
+        browser.channel("twitter").await,
+        browser.channel("linkedin").await,
+    ];
+    let own = |text| json!([{ "text": text }]);
+    let draft = json!({
+        "posts": [{ "text": "One" }, { "text": "Two" }],
+        "channels": [{ "id": x, "posts": own("For X") }, { "id": linkedin, "posts": own("For LinkedIn") }],
+    });
+    let draft = agent.call("create_draft", draft).await.unwrap();
+    let draft = agent
+        .attach(json!({ "draft": draft["id"], "alt_text": "A loaf" }))
+        .await;
+    let post = draft["id"].as_str().unwrap();
+    let raw = browser.post_of(&draft).await;
+    let segments = raw["segments"].as_array().unwrap();
+    let file = &draft["posts"][0]["files"][0]["id"];
+
+    // The second post, the text for X, and all of LinkedIn.
+    let shorter = save(post, segments, &segments[..1]);
+    let own_text = &raw["variants"][&x]["segments"];
+    let shared = json!({
+        "type": "save_variant", "post": post, "channel": x, "base": own_text, "segments": null,
+        "alt_texts": { file.as_str().unwrap(): "A loaf" },
+    });
+    let out = json!({ "type": "save_channels", "post": post, "add": [], "remove": [linkedin] });
+    let answer = browser
+        .push_all(&[shorter, with_id(shared), with_id(out)])
+        .await;
+    for result in answer["results"].as_array().unwrap() {
+        assert_eq!(result["error"], Value::Null);
+    }
+
+    let of = |index: usize| &draft["channels"][index]["posts"][0]["id"];
+    let change = json!({
+        "posts": [
+            { "id": draft["posts"][0]["id"], "text": "One more" },
+            { "id": draft["posts"][1]["id"], "text": "Two more" },
+        ],
+        "channels": [
+            { "id": x, "posts": [{ "id": of(0), "text": "More for X" }] },
+            { "id": linkedin, "posts": [
+                { "id": of(1), "text": "More for LinkedIn", "files": [{ "id": file, "alt_text": "Rolls" }] },
+            ] },
+        ],
+    });
+    let after = agent.update(&draft, change).await.unwrap();
+    assert_eq!(texts(&after["posts"]), ["One more"]);
+    assert_eq!(after["notes"].as_array().unwrap().len(), 3, "{after}");
+    let channels = after["channels"].as_array().unwrap();
+    assert_eq!((channels.len(), &channels[0]["posts"]), (1, &Value::Null));
+    // It was in the part that did not count.
+    assert_eq!(after["posts"][0]["files"][0]["alt_text"], "A loaf");
+
+    // The user started from scratch.
+    let segments = browser.post_of(&after).await["segments"].take();
+    let new = [segment(&id(), "New")];
+    let mut new = save(post, segments.as_array().unwrap(), &new);
+    new["alt_texts"] = json!({ file.as_str().unwrap(): "A loaf" });
+    browser.push(new).await;
+    let last = agent.edit(&after, "Even more").await.unwrap();
+    assert_eq!(texts(&last["posts"]), ["New"]);
+}
+
+#[tokio::test]
+async fn an_agent_does_not_replace_what_it_cannot_see() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    let agent = browser.agent("Writer").await;
+    let linkedin = browser.channel("linkedin").await;
+    let post = browser.draft("Hi", &[&linkedin]).await;
+    let own = segment(&id(), "Written with care");
+    let of_channel = |change: Value| {
+        let mut change = with_id(change);
+        change["post"] = json!(post);
+        change["channel"] = json!(linkedin);
+        change
+    };
+    let text = json!({ "type": "save_variant", "base": null, "segments": [own] });
+    let comment = json!({ "type": "save_settings", "settings": { "firstComment": "Mine" } });
+    let out = json!({ "type": "save_channels", "add": [], "remove": [linkedin] });
+    browser
+        .push_all(&[of_channel(text), of_channel(comment), of_channel(out)])
+        .await;
+
+    let draft = json!({ "draft": post });
+    let draft = agent.call("read_draft", draft).await.unwrap();
+    assert!(!draft.to_string().contains("care"), "{draft}");
+    let channel = json!({
+        "id": linkedin, "posts": [{ "text": "Written fast" }], "settings": { "firstComment": "Other" },
+    });
+    let draft = agent
+        .update(&draft, json!({ "channels": [channel] }))
+        .await
+        .unwrap();
+    let channel = &draft["channels"][0];
+    assert_eq!(texts(&channel["posts"]), ["Written with care"]);
+    assert_eq!(channel["settings"], json!({ "firstComment": "Mine" }));
+    assert_eq!(texts(&draft["other_versions"]), ["Written fast"]);
+}
+
+#[tokio::test]
+async fn a_file_can_arrive_too_late() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    let agent = browser.agent("Writer").await;
+    let x = browser.channel("twitter").await;
+    let post = browser.draft("Hi", &[&x]).await;
+    let draft = json!({ "draft": post });
+
+    let path = agent.offer(draft.clone()).await.unwrap();
+    let revoke = async { browser.revoke(&browser.tokens().await[0]).await };
+    let response = agent.send_during(&path, revoke).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert!(error(response).await.contains("revoked"));
+
+    let agent = browser.agent("Other").await;
+    let path = agent.offer(draft.clone()).await.unwrap();
+    let schedule = async {
+        let answer = browser.push(publish(&post, "Hi", later(), &[&x])).await;
+        assert_eq!(answer.0, Value::Null);
+    };
+    let response = agent.send_during(&path, schedule).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert!(error(response).await.contains("cannot change it"));
+    let post = browser.post_of(&json!({ "id": post })).await;
+    assert_eq!(post["segments"][0]["media_ids"], json!([]));
+    assert_eq!(post["origin"], Value::Null);
+
+    // Nobody can use an address that was forgotten somewhere.
+    let draft = agent.create("Hi").await;
+    let path = agent.offer(json!({ "draft": draft["id"] })).await.unwrap();
+    for (_, start) in server.app.upload_tickets.lock().unwrap().values_mut() {
+        *start = Instant::now()
+            .checked_sub(Duration::from_secs(15 * 60))
+            .unwrap();
+    }
+    let response = agent.send_file(&path, PNG).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn what_agents_saw_is_not_kept_forever() {
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let agent = browser.agent("Writer").await;
+    let draft = agent.create("Hi").await;
+    let count = "SELECT count(*) FROM seen_draft";
+    assert_eq!(server.sql(count).await, 1);
+
+    let week = 7 * 24 * 60 * 60;
+    let age = format!("UPDATE seen_draft SET seen_at = seen_at - {week} - 1 RETURNING 1");
+    server.sql(&age).await;
+    let error = agent.edit(&draft, "Hello").await.unwrap_err();
+    assert!(error.contains("Read the draft again"), "{error}");
+    let read = json!({ "draft": draft["id"] });
+    let draft = agent.call("read_draft", read).await.unwrap();
+    server.sql(&age).await;
+    let other = agent.create("Other").await;
+    assert_eq!(server.sql(count).await, 1);
+
+    let many = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300)
+        INSERT INTO seen_draft SELECT 'old ' || i, '{}', unixepoch() - 60 FROM n RETURNING 1";
+    server.sql(many).await;
+    agent.edit(&other, "Another").await.unwrap();
+    assert_eq!(server.sql(count).await, 200);
+    // The two that count are still there.
+    agent.edit(&other, "Another one").await.unwrap();
+    assert!(agent.edit(&draft, "Hello").await.is_err());
+}
+
+#[tokio::test]
+async fn there_are_limits_for_everything_that_grows() {
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let agent = browser.agent("Writer").await;
+
+    // Texts that wait for the user.
+    let draft = agent.create("Fresh bread").await;
+    let (post, first) = (&draft["id"], draft["posts"][0]["id"].as_str().unwrap());
+    let change = save(
+        post.as_str().unwrap(),
+        &[segment(first, "Fresh bread")],
+        &[segment(first, "Fresh cake")],
+    );
+    browser.push(change).await;
+    for index in 0..20 {
+        let text = format!("Fresh {index}");
+        agent.edit(&draft, &text).await.unwrap();
+    }
+    let error = agent.edit(&draft, "Fresh rolls").await.unwrap_err();
+    assert!(error.contains("choose between them"), "{error}");
+
+    // Files, which are easier to count in another post.
+    let draft = json!({ "posts": [{ "text": "One" }, { "text": "Two" }] });
+    let mut draft = agent.call("create_draft", draft).await.unwrap();
+    let posts = [0, 1].map(|index| draft["posts"][index]["id"].clone());
+    for index in 0..51 {
+        let post = &posts[usize::from(index == 50)];
+        let file = json!({ "draft": draft["id"], "posts": [post] });
+        draft = agent.attach(file).await;
+    }
+    let file = json!({ "draft": draft["id"], "posts": [posts[0]] });
+    let error = agent.offer(file).await.unwrap_err();
+    assert!(error.contains("at most 50 files"), "{error}");
+    let files = [0, 1].map(|index| draft["posts"][index]["files"].as_array().unwrap().clone());
+    let all = json!([{ "text": "All", "files": files.concat().iter()
+        .map(|file| json!({ "id": file["id"] })).collect::<Vec<_>>() }]);
+    let error = agent.update(&draft, json!({ "posts": all })).await;
+    assert!(error.unwrap_err().contains("at most 50 files"));
+
+    let long = json!({ "draft": draft["id"], "alt_text": "a".repeat(10_001) });
+    let error = agent.offer(long).await.unwrap_err();
+    assert!(error.contains("at most 10000 characters"), "{error}");
+
+    for index in 1..50 {
+        let status = browser.create_token(&format!("{index}")).await.status();
+        assert_eq!(status, StatusCode::OK);
+    }
+    let status = browser.create_token("One more").await.status();
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn an_agent_hears_that_a_channel_is_paused() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    let agent = browser.agent("Writer").await;
+    let x = browser.channel("twitter").await;
+    let pause = "UPDATE channel SET data = json_set(data, '$.note', 'Paused.')";
+    server.sql(&format!("{pause} RETURNING 1")).await;
+    let draft = json!({ "posts": [{ "text": "Hi" }], "channels": [{ "id": x }] });
+    let draft = agent.call("create_draft", draft).await.unwrap();
+    let problem = json!({ "severity": "warning", "message": "Paused." });
+    assert_eq!(draft["channels"][0]["problems"], json!([problem]));
+    let channels = agent.call("list_channels", json!({})).await.unwrap();
+    assert_eq!(channels["channels"][0]["problem"], "Paused.");
 }

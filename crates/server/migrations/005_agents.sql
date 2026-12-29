@@ -8,7 +8,7 @@ CREATE TABLE token (
     last_used_at INTEGER
 ) STRICT;
 
--- The name of the token with which an agent created the post. NULL if the user did.
+-- The name of the first token with which an agent wrote in the post. NULL if only the user did.
 ALTER TABLE post ADD COLUMN origin TEXT;
 
 -- What agents saw of drafts, to merge their changes with what the user wrote since. Only the latest are kept.

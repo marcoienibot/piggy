@@ -32,7 +32,7 @@ Root `Cargo.toml` is a workspace with `members = ["crates/*"]`.
 
 All ids are UUIDv7 made by whoever creates the row, so the browser can create rows offline. Only the id of a channel is a hash of its service and remote id, so a channel stays the same after it was connected again or a backup was restored. [SYNC.md](SYNC.md) has the fields that browsers see.
 
-- `post`: shared content as an ordered list of segments (`id`, `text`, `media_ids`; more than one segment is a thread), selected channel ids, variants, `origin` (the name of the token of the agent that created it, or `null`), `deleted_at`. Whether it is a draft, scheduled or published follows from its deliveries.
+- `post`: shared content as an ordered list of segments (`id`, `text`, `media_ids`; more than one segment is a thread), selected channel ids, variants, `origin` (the name of the token of the first agent that worked on it, or `null`), `deleted_at`. Whether it is a draft, scheduled or published follows from its deliveries.
 - Variant, inside the post, by channel: content override (`null` means "follow the shared text") and the platform settings, such as a subreddit or a YouTube title.
 - `connection`: `service` (`buffer` | `postiz`), API key, address. The key is stored on the server only and is never sent back to a client.
 - `channel`: `service`, remote id, platform, name, the limits the service reported, settings schema, state.
@@ -127,7 +127,7 @@ Counting differs per network (UTF-16 units, code points, graphemes, X's weighted
 Streamable HTTP at `/mcp`, with the official `rmcp` crate and revocable bearer tokens (stored hashed). Tools: list channels, get the rules for a channel, create, read, list and update drafts, and attach a file. Every write returns the validation problems, so the agent can fix them. **There is no tool to publish, schedule or delete**, and agents cannot edit a post that is no longer a draft. [MCP.md](MCP.md) has the details.
 
 - No sessions: each request stands alone, so agents that go away leave nothing in memory.
-- Writes of agents go through the same merge as those of browsers. What the agent read is the base, and the user wins.
+- Writes of agents go through the same merge as those of browsers. What the agent read is the base. If the user changed the same words, chose the same setting, or removed what the agent changed, that stays.
 - Files take a one-time upload address instead of base64, which a model would have to write out, or a URL, which would let an agent reach into the network of the server.
 - OAuth is left out. Clients that need it, such as ChatGPT, cannot connect.
 

@@ -690,6 +690,8 @@ fn input(submission: &Submission) -> Value {
         [] => (json!({}), false),
     };
     let mut metadata = settings.clone();
+    // Only the segments say what is in a thread.
+    metadata.remove("thread");
     if is_thread {
         // The first post has to be here again.
         let thread: Vec<Value> = segments.iter().map(segment).collect();

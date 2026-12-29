@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { newId } from "../src/sync/ids";
 import { type Device, expectSoon, TestServer } from "./harness";
 import { channel, publishAll, World } from "./world";
 
@@ -98,18 +99,29 @@ test("an agent writes a draft, the user changes it, and only the user publishes 
   );
 });
 
-test("a draft still says who wrote it after a backup was restored", async () => {
+test("a draft still says that an agent worked on it after a backup was restored", async () => {
   const device = await world.device();
   const agent = await Agent.with(world.server, device, "Writer");
+  const mine = newId();
+  await device.write(mine, "Written before");
+  await device.sent();
   world.server.backUp();
+  const { version, posts: before } = await agent.call("read_draft", { draft: mine });
+  const posts = [{ id: before[0].id, text: before[0].text }, { text: "Added later" }];
+  await agent.call("update_draft", { draft: mine, version, posts });
   const { id } = await agent.call("create_draft", { posts: [{ text: "Written later" }] });
-  await expectSoon(async () => expect(await device.texts(id)).toEqual(["Written later"]));
+  await expectSoon(async () => {
+    expect(await device.texts(mine)).toEqual(["Written before", "Added later"]);
+    expect(await device.texts(id)).toEqual(["Written later"]);
+  });
   await world.server.restoreBackup();
   device.engine?.reconnect();
   // The token is in the backup, and the draft comes back from the browser.
   await expectSoon(async () => {
-    const draft = await agent.call("read_draft", { draft: id });
-    expect(draft).toMatchObject({ created_by: "Writer", posts: [{ text: "Written later" }] });
+    const changed = await agent.call("read_draft", { draft: mine });
+    expect(changed).toMatchObject({ agent: "Writer", posts });
+    const created = await agent.call("read_draft", { draft: id });
+    expect(created).toMatchObject({ agent: "Writer", posts: [{ text: "Written later" }] });
   });
 });
 

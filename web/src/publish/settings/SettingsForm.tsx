@@ -22,6 +22,8 @@ export function SettingsForm({ rules, channel, outgoing, media, place }: Props) 
   const all = fieldsFor(rules, channel, outgoing, media);
   const own = all.filter(({ path }) => !path.startsWith(`${COMMUNITIES}.`));
   const [fields, extra] = [own.filter((one) => !one.isExtra), own.filter((one) => one.isExtra)];
+  // An AI agent can have chosen some of them.
+  const chosen = extra.filter(({ path }) => outgoing.settings[path] != null).length;
   if (own.length === 0 && channel.reminders === "never") {
     return null;
   }
@@ -44,7 +46,7 @@ export function SettingsForm({ rules, channel, outgoing, media, place }: Props) 
       )}
       {extra.length > 0 && (
         <details>
-          <summary>More settings</summary>
+          <summary>More settings{chosen > 0 && ` (${chosen} chosen)`}</summary>
           <div className="settings">
             {extra.map((field) => (
               <SettingField key={field.path} {...{ field, channel, place }} />

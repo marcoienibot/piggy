@@ -6,7 +6,7 @@ an account. There is no tool for that.
 
 ## Connect an agent
 
-Create a token in the settings of Piggy, under "AI agents", with the name of the agent. Drafts show this name. Piggy
+Create a token in the settings of Piggy, under "AI agents", with the name of the agent. Drafts that it works on show this name. Piggy
 shows the token once, together with what to enter in each program:
 
 ```sh
@@ -47,15 +47,23 @@ else: not the web app, your keys, or the settings. Revoke it in the settings whe
 Every change answers with the problems on each chosen channel, from the same rules as the web app, so the agent can fix
 them. It appears in open browsers at once.
 
-**You always win.** If you edit a draft at the same time, both changes are merged. If both changed the same words, yours
-stay, and the text of the agent becomes a copy below the post that you can put back or discard. The same goes for
-channels and settings that you changed since the agent read the draft.
+**An agent does not overwrite what you wrote since it read the draft.** Changes in different places are merged. If you both
+changed the same words, yours stay, and the text of the agent becomes a copy below the post that you can put back or
+discard. Channels, settings and posts that you changed or removed in the meantime stay the way you want them. Two things
+to know:
+
+- What counts is what reached Piggy. If you were offline and an agent changed the same words first, its text stays, and
+  yours becomes the copy, as with two devices of your own.
+- For the order of the posts and the channels there are no copies. The last change counts.
+
+An agent does not see what you wrote for a channel that you took out again. And **it can only choose settings that the
+form of the web app shows you**. Piggy refuses the others, because you would publish something that you did not see.
 
 **A post that is scheduled, published, on its way, or perhaps on its way is read-only** for agents. If publishing certainly
 failed, or if you took the post back, it is a draft again.
 
-**The web app shows who wrote a draft**, and asks you to look at texts and settings that you have not opened before it
-publishes them.
+**The web app shows which drafts an agent worked on**, with the name of the first one, and asks you to look at texts and
+settings that you have not opened before it publishes them.
 
 ## Images
 
@@ -74,8 +82,9 @@ turned that off. What the agent wrote counts like what you wrote: the AI never r
 
 ## Limits
 
-One draft per call, with at most 100 posts, 50 files and 100,000 characters. 1 MB for a call, 1 GB for a file. 120
-requests a minute for each token. 50 tokens.
+One draft per call, with at most 100 posts and 100,000 characters. 50 files for each post, and 1 GB for a file. 1 MB for
+a call. 120 requests a minute for each token. 50 tokens. Once 20 copies wait for you below a draft, agents cannot change
+it until you chose between them.
 
 ## For developers
 

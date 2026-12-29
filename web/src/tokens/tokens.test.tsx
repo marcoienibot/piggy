@@ -119,11 +119,11 @@ test("a draft of an agent says so, and nothing of it is published unseen", async
   history.replaceState(null, "", "/drafts");
   render(<App />);
   await screen.findByText("Mine");
-  expect(screen.getAllByText(/^From /).map((badge) => badge.textContent)).toEqual([
-    "From Claude Code",
+  expect(screen.getAllByText(/^With /).map((badge) => badge.textContent)).toEqual([
+    "With Claude Code",
   ]);
   await userEvent.click(screen.getByText("Hello"));
-  await screen.findByText(/wrote this draft/);
+  await screen.findByText(/worked on this draft/);
 
   const publish = () => screen.findByRole("button", { name: "Publish now on 2 channels" });
   await userEvent.click(await publish());
