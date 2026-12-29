@@ -23,7 +23,7 @@ const MAX_TEXT: usize = 1_000_000;
 /// In bytes of JSON, for one channel.
 const MAX_SETTINGS: usize = 100_000;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Post {
     pub segments: Vec<Segment>,
     pub copies: Vec<ConflictCopy>,
@@ -31,6 +31,8 @@ pub struct Post {
     pub channels: Vec<Id>,
     /// By channel.
     pub variants: BTreeMap<Id, Variant>,
+    /// The name of the token with which an agent created it. `None` if the user did.
+    pub origin: Option<String>,
     pub deleted_at: Option<i64>,
 }
 
@@ -78,6 +80,9 @@ pub struct SavePost {
     /// Copies that the user is done with.
     #[serde(default)]
     pub drop_copies: Vec<Id>,
+    /// Only counts for a new post. See [`Post::origin`].
+    #[serde(default)]
+    pub origin: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -144,7 +149,7 @@ impl Post {
     }
 
     /// Everything that shows an image or video.
-    fn all_segments(&self) -> impl Iterator<Item = &Segment> {
+    pub fn all_segments(&self) -> impl Iterator<Item = &Segment> {
         let variants = self.variants.values();
         let own = variants.filter_map(|variant| variant.segments.as_ref());
         self.segments.iter().chain(own.flatten())
@@ -235,7 +240,7 @@ impl Post {
 
 pub fn read(conn: &Connection, id: Id) -> rusqlite::Result<Option<Post>> {
     conn.query_row(
-        "SELECT segments, copies, channels, variants, deleted_at FROM post WHERE id = ?1",
+        "SELECT segments, copies, channels, variants, origin, deleted_at FROM post WHERE id = ?1",
         [id],
         |row| {
             Ok(Post {
@@ -243,7 +248,8 @@ pub fn read(conn: &Connection, id: Id) -> rusqlite::Result<Option<Post>> {
                 copies: row.get::<_, Json<_>>(1)?.0,
                 channels: row.get::<_, Json<_>>(2)?.0,
                 variants: row.get::<_, Json<_>>(3)?.0,
-                deleted_at: row.get(4)?,
+                origin: row.get(4)?,
+                deleted_at: row.get(5)?,
             })
         },
     )
@@ -252,8 +258,8 @@ pub fn read(conn: &Connection, id: Id) -> rusqlite::Result<Option<Post>> {
 
 pub fn write(conn: &Connection, id: Id, post: &Post) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO post (id, segments, copies, channels, variants, deleted_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        "INSERT INTO post (id, segments, copies, channels, variants, deleted_at, origin)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT (id) DO UPDATE
          SET segments = ?2, copies = ?3, channels = ?4, variants = ?5, deleted_at = ?6",
         (
@@ -263,6 +269,7 @@ pub fn write(conn: &Connection, id: Id, post: &Post) -> rusqlite::Result<()> {
             Json(&post.channels),
             Json(&post.variants),
             post.deleted_at,
+            &post.origin,
         ),
     )?;
     for media_id in post.media_ids() {
@@ -283,7 +290,10 @@ pub fn save(conn: &Connection, edit: SavePost) -> rusqlite::Result<Option<String
         return Ok(Some(problem));
     }
     let before = read(conn, id)?;
-    let mut post = before.clone().unwrap_or_default();
+    let mut post = before.clone().unwrap_or_else(|| Post {
+        origin: edit.origin,
+        ..Post::default()
+    });
     post.deleted_at = None;
     for copy in edit.add_copies {
         let mut copies = post.copies.iter();

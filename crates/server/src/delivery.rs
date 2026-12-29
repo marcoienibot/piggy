@@ -427,6 +427,17 @@ pub fn is_published(conn: &Connection, image: Id) -> rusqlite::Result<bool> {
     conn.query_row(sql, [image], |row| row.get(0))
 }
 
+/// SQL: the post `post.id` is out, on its way, or an attempt that failed could still turn up.
+pub const MAY_BE_OUT: &str = "EXISTS (SELECT 1 FROM delivery WHERE post_id = post.id
+    AND (state NOT IN ('failed', 'canceled') OR doubt IS NOT NULL))";
+
+/// Whether changing the post could be too late. It is also true for everything that [`is_open`] and [`is_locked`]
+/// say.
+pub fn may_be_out(conn: &Connection, post: Id) -> rusqlite::Result<bool> {
+    let sql = format!("SELECT EXISTS (SELECT 1 FROM post WHERE id = ?1 AND {MAY_BE_OUT})");
+    conn.query_row(&sql, [post], |row| row.get(0))
+}
+
 /// What a channel would get if the post were published now.
 pub struct Preview {
     pub content: Content,

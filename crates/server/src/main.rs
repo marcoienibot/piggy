@@ -8,6 +8,7 @@ mod db;
 mod delivery;
 mod http;
 mod id;
+mod mcp;
 mod media;
 mod merge;
 mod post;
@@ -17,6 +18,7 @@ mod sync;
 #[cfg(test)]
 mod tests;
 mod time;
+mod token;
 mod web;
 
 use std::{io, sync::Arc, time::Duration};

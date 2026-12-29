@@ -135,6 +135,7 @@ async fn a_post_reaches_the_other_browser() {
         "copies": [],
         "channels": [],
         "variants": {},
+        "origin": null,
         "deleted_at": null,
     });
     assert_eq!(

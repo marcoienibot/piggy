@@ -16,7 +16,7 @@ use super::{
 };
 use crate::ai::alt_text;
 
-const SUBSCRIPTION: &str = r#"{"apiProvider":"firstParty","subscriptionType":"Plan"}"#;
+pub const SUBSCRIPTION: &str = r#"{"apiProvider":"firstParty","subscriptionType":"Plan"}"#;
 const READY: &str = r#"{"type":"system","subtype":"init","tools":["StructuredOutput"],"mcp_servers":[],"apiKeySource":"none"}"#;
 
 /// The models that the fake `claude` offers. Only the first two are for Piggy.
@@ -30,7 +30,7 @@ const MODELS: &str = r#"[
 ]"#;
 
 /// Prints an answer of `claude`.
-fn says(text: &str) -> String {
+pub fn says(text: &str) -> String {
     let result = json!({ "type": "result", "structured_output": { "text": text } });
     format!("cat <<'END'\n{READY}\n{result}\nEND\n")
 }
@@ -80,7 +80,7 @@ impl Server {
     }
 
     /// Installs a `claude` that shakes hands, and then runs `answer` with the prompt in `$prompt`.
-    fn install_claude(&self, account: &str, answer: &str) {
+    pub fn install_claude(&self, account: &str, answer: &str) {
         let hello = format!(
             r#"{{"type":"control_response","response":{{"response":{{"account":{account},"models":{MODELS}}}}}}}"#
         );
@@ -96,7 +96,7 @@ impl Server {
     }
 
     /// Writes the pending alt texts without waiting until they are due.
-    async fn write_alt_texts(&self) {
+    pub async fn write_alt_texts(&self) {
         let now = "UPDATE media SET alt_due = min(alt_due, 1)";
         self.app.write(|conn| conn.execute(now, ())).await.unwrap();
         assert_eq!(alt_text::write_pending(&self.app).await.unwrap(), None);

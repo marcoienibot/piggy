@@ -9,7 +9,7 @@ use super::{
 use crate::{id::Id, media::MediaDir};
 
 /// The start of a PNG file with 3 x 2 pixels, which is all that Piggy looks at.
-const PNG: &[u8] =
+pub const PNG: &[u8] =
     b"\x89PNG\r\n\x1A\n\0\0\0\x0DIHDR\0\0\0\x03\0\0\0\x02\x08\x02\0\0\0\0\0\0\0\0\0\0\0";
 /// How many bytes of a video the tests upload in parts.
 pub const MOVIE: usize = 100;

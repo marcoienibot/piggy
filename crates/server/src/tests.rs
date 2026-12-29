@@ -1,5 +1,6 @@
 //! Tests of the HTTP interface, through the real router.
 
+mod agents;
 mod ai;
 mod backups;
 mod channels;
