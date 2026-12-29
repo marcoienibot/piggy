@@ -34,7 +34,7 @@ use crate::{
     http::{ApiError, App},
     id::Id,
     media,
-    post::{self, Segment},
+    post::{self, DeletePost, SavePost},
 };
 
 /// In bytes, for a request with two versions of the longest post, in the longest UTF-8 characters.
@@ -108,24 +108,8 @@ pub struct Mutation {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Change {
-    /// Creates a post, edits it, or brings a deleted one back.
-    SavePost {
-        post: Id,
-        /// What the edit started from.
-        base: Vec<Segment>,
-        segments: Vec<Segment>,
-        /// Copies that the user is done with.
-        #[serde(default)]
-        drop_copies: Vec<Id>,
-    },
-    DeletePost {
-        post: Id,
-        /// What the user saw.
-        segments: Vec<Segment>,
-        /// The conflict copies that the user saw.
-        #[serde(default)]
-        copies: Vec<Id>,
-    },
+    SavePost(SavePost),
+    DeletePost(DeletePost),
     SaveAltText {
         media: Id,
         /// Gets the copy if the text loses against another change.
@@ -139,17 +123,8 @@ impl Change {
     /// Returns what to tell the user, if something was refused or left out. Refuses before it writes.
     fn apply(self, conn: &Connection) -> rusqlite::Result<Option<String>> {
         match self {
-            Self::SavePost {
-                post,
-                base,
-                segments,
-                drop_copies,
-            } => post::save(conn, post, &base, segments, &drop_copies),
-            Self::DeletePost {
-                post,
-                segments,
-                copies,
-            } => post::delete(conn, post, &segments, &copies),
+            Self::SavePost(edit) => post::save(conn, edit),
+            Self::DeletePost(deletion) => post::delete(conn, &deletion),
             Self::SaveAltText {
                 media,
                 post,
@@ -162,7 +137,7 @@ impl Change {
     /// The rows that this may change.
     fn rows(&self) -> Vec<(Entity, Id)> {
         match self {
-            Self::SavePost { post, .. } | Self::DeletePost { post, .. } => {
+            Self::SavePost(SavePost { post, .. }) | Self::DeletePost(DeletePost { post, .. }) => {
                 vec![(Entity::Post, *post)]
             }
             Self::SaveAltText { media, post, .. } => {

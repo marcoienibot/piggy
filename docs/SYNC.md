@@ -30,8 +30,8 @@ A browser shows its own copy, works offline, and catches up later.
 
 | Type | Fields | Effect |
 |---|---|---|
-| `save_post` | `post`, `base`, `segments`, `drop_copies` | Creates the post, or merges `segments` into it. `base` is the segments the edit started from. Brings a deleted post back. `drop_copies` are ids of copies the user is done with. |
-| `delete_post` | `post`, `segments`, `copies` | Marks the post as deleted. `segments` and `copies` (ids) are what the user saw. If the post has another text, file or copy by now, the server refuses, so that nobody deletes what they never saw. |
+| `save_post` | `post`, `base`, `segments`, `alt_texts`, `drop_copies`, `add_copies` | Creates the post, or merges `segments` into it. `base` is the segments the edit started from. Brings a deleted post back. `alt_texts` is what the user saw as the alt texts of the images that the edit removes, by id. `drop_copies` are ids of copies the user is done with. `add_copies` are copies that the server may have lost. |
+| `delete_post` | `post`, `segments`, `alt_texts`, `copies` | Marks the post as deleted. `segments`, `alt_texts` and `copies` (ids) are what the user saw. If the post has another text, file, alt text or copy by now, the server refuses, so that nobody deletes what they never saw. |
 | `save_alt_text` | `media`, `post`, `base`, `text` | Merges the alt text. `post` gets the copy if there is a conflict. Brings a deleted post back. Refused if the image was removed from the post. |
 
 The outbox stores mutations exactly as they are sent, and an old version of the app may have written
@@ -46,8 +46,9 @@ Only the server merges. It compares both texts with the base, word by word.
   `copies` of the post. The user can put it back or discard it. If the same browser goes on editing
   the losing text, the copy is replaced by one with the new text and a new id.
 - Texts that both sides added at the same place count as the same words.
+- A copy that is made again gets a new id. So discarding the old one does not discard it.
 - Segments and media are merged by id. A segment that one side removed goes away, unless the other side
-  edited it: an edit wins over a removal. If both sides changed the order, the later one wins.
+  edited it: an edit wins over a removal. The same goes for an image whose alt text changed. If both sides changed the order, the later one wins.
 
 A browser with unsent changes keeps showing its own version. It takes over the server's version when
 nothing is waiting for that row any more.
@@ -77,8 +78,9 @@ cursor. The browser asks again until `rows` is empty.
 
 An empty page with a `seq` lower than `since` means that the server lost changes, for example because a backup
 was restored. The browser then starts over from 0, and sends every draft it has as a `save_post` with an empty
-`base`: missing drafts are created, and texts that differ become copies. This only works if the browser pulls
-before the server has reached its cursor again.
+`base`: missing drafts are created, and texts that differ become copies. This replaces what was waiting for those
+drafts. After every interruption the browser pulls before it pushes, so that it notices this first. It cannot
+notice it once the server has reached its cursor again.
 
 `GET /api/sync/events` streams the latest seq: once on connecting and after every change. So a browser that
 missed some only has to compare the number with its cursor.

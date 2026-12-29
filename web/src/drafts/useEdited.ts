@@ -18,41 +18,49 @@ export function useEdited<T, Extra extends unknown[]>(
   const [value, setValue] = useState(stored.value);
   const latest = useRef({
     ...stored,
+    /** What the last save that worked has stored. */
+    saved: stored.value,
     saving: 0,
-    unsavedFrom: undefined as { value: T } | undefined,
+    lastSave: Promise.resolve(true),
   });
 
   // A layout effect, so that no key can be pressed before the field shows the new value.
   useLayoutEffect(() => {
     const now = latest.current;
     // While a save is running, a newer version is about to arrive.
-    if (now.saving === 0 && !now.unsavedFrom && stored.version > now.version) {
+    if (now.saving === 0 && now.saved === now.value && stored.version > now.version) {
       now.version = stored.version;
       now.value = stored.value;
+      now.saved = stored.value;
       setValue(stored.value);
     }
   }, [stored]);
 
   useEffect(() => () => setUnsaved(latest.current, null), []);
 
-  async function edit(change: (current: T) => T, ...extra: Extra) {
+  /** Returns whether the change could be stored. */
+  function edit(change: (current: T) => T, ...extra: Extra): Promise<boolean> {
     const now = latest.current;
-    // After a failure, the next save also has to cover what the failed one did not store.
-    const from = now.unsavedFrom?.value ?? now.value;
-    now.unsavedFrom = undefined;
-    now.value = change(now.value);
-    setValue(now.value);
+    const to = change(now.value);
+    now.value = to;
+    setValue(to);
     now.saving++;
-    try {
-      const version = await save(from, now.value, ...extra);
-      now.version = Math.max(now.version, version);
-      now.unsavedFrom = undefined;
-      setUnsaved(now, null);
-    } catch (error) {
-      now.unsavedFrom ??= { value: from };
-      setUnsaved(now, String(error));
-    }
-    now.saving--;
+    // One after the other, so that each knows what is stored. After a failure, the next one also covers
+    // what the failed one did not store.
+    now.lastSave = now.lastSave.then(async () => {
+      let problem: string | null = null;
+      try {
+        const version = await save(now.saved, to, ...extra);
+        now.saved = to;
+        now.version = Math.max(now.version, version);
+      } catch (error) {
+        problem = String(error);
+      }
+      setUnsaved(now, problem);
+      now.saving--;
+      return problem === null;
+    });
+    return now.lastSave;
   }
 
   return { value, edit };

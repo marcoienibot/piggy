@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -41,29 +41,57 @@ pub struct ConflictCopy {
     pub text: String,
 }
 
+/// Creates a post, edits it, or brings a deleted one back.
+#[derive(Deserialize)]
+pub struct SavePost {
+    pub post: Id,
+    /// What the edit started from.
+    pub base: Vec<Segment>,
+    pub segments: Vec<Segment>,
+    /// What the user saw as the alt texts of the images that the edit removes.
+    #[serde(default)]
+    pub alt_texts: HashMap<Id, String>,
+    /// Copies that the server may have lost, because a backup was restored.
+    #[serde(default)]
+    pub add_copies: Vec<ConflictCopy>,
+    /// Copies that the user is done with.
+    #[serde(default)]
+    pub drop_copies: Vec<Id>,
+}
+
+#[derive(Deserialize)]
+pub struct DeletePost {
+    pub post: Id,
+    /// What the user saw.
+    pub segments: Vec<Segment>,
+    /// The alt texts that the user saw.
+    #[serde(default)]
+    pub alt_texts: HashMap<Id, String>,
+    /// The conflict copies that the user saw.
+    #[serde(default)]
+    pub copies: Vec<Id>,
+}
+
 impl Post {
     /// The text to use after an edit from `base` to `mine`. If that cannot be merged, it is `theirs`,
     /// and mine becomes a copy.
     pub fn merge_text(&mut self, of: Id, base: &str, theirs: &str, mine: &str) -> String {
-        let has_copy = |copies: &[ConflictCopy], text| {
-            let mut copies = copies.iter();
-            copies.any(|copy| copy.of == of && copy.text == text)
-        };
+        let is_copy = |copy: &ConflictCopy, text| copy.of == of && copy.text == text;
         // The browser goes on editing a text without knowing yet that it lost.
-        let is_edit_of_copy = theirs != base && mine != base && has_copy(&self.copies, base);
+        let is_edit_of_copy =
+            theirs != base && mine != base && self.copies.iter().any(|copy| is_copy(copy, base));
         if !is_edit_of_copy && let Some(merged) = merge::text(base, theirs, mine) {
             return merged;
         }
-        // The new copy gets a new id, so that nobody can discard it who only saw the old one.
+        // The new copy gets a new id, even if there was one with the same text. So nobody can discard it
+        // who only saw the old one.
         self.copies
-            .retain(|copy| !(copy.of == of && copy.text == base));
-        if !has_copy(&self.copies, mine) {
-            self.copies.push(ConflictCopy {
-                id: Id::new(),
-                of,
-                text: mine.to_owned(),
-            });
-        }
+            .retain(|copy| !is_copy(copy, base) && !is_copy(copy, mine));
+        self.copies.push(ConflictCopy {
+            id: Id::new(),
+            of,
+            text: mine.to_owned(),
+        });
         theirs.to_owned()
     }
 }
@@ -100,26 +128,42 @@ pub fn write(conn: &Connection, id: Id, post: &Post) -> rusqlite::Result<()> {
     touch(conn, Entity::Post, id)
 }
 
-/// Creates the post, or merges an edit that started from `base` into it. Returns what to tell the
-/// user, if something was refused or left out.
-pub fn save(
-    conn: &Connection,
-    id: Id,
-    base: &[Segment],
-    mine: Vec<Segment>,
-    drop_copies: &[Id],
-) -> rusqlite::Result<Option<String>> {
+/// Returns what to tell the user, if something was refused or left out.
+pub fn save(conn: &Connection, edit: SavePost) -> rusqlite::Result<Option<String>> {
+    let SavePost {
+        post: id,
+        mut base,
+        segments: mine,
+        ..
+    } = edit;
     if let Some(problem) = problem(&mine) {
         return Ok(Some(problem));
     }
     let before = read(conn, id)?;
     let mut post = before.clone().unwrap_or_default();
     post.deleted_at = None;
-    post.copies.retain(|copy| !drop_copies.contains(&copy.id));
+    for copy in edit.add_copies {
+        let mut copies = post.copies.iter();
+        if !copies.any(|known| (known.of, &known.text) == (copy.of, &copy.text)) {
+            post.copies.push(copy);
+        }
+    }
+    post.copies
+        .retain(|copy| !edit.drop_copies.contains(&copy.id));
+    // An image with an unseen alt text counts as new, so that the edit does not remove it.
+    let unseen = unseen_alt_texts(conn, &base, &edit.alt_texts)?;
+    let is_mine = |media_id: &Id| mine.iter().any(|s| s.media_ids.contains(media_id));
+    for segment in &mut base {
+        segment
+            .media_ids
+            .retain(|id| is_mine(id) || !unseen.contains(id));
+    }
     post.segments = match &before {
-        Some(before) => merge::segments(base, &before.segments, &mine, |id, base, theirs, mine| {
-            post.merge_text(id, base, theirs, mine)
-        }),
+        Some(before) => {
+            merge::segments(&base, &before.segments, &mine, |id, base, theirs, mine| {
+                post.merge_text(id, base, theirs, mine)
+            })
+        }
         None => mine,
     };
     if let Some(problem) = problem(&post.segments) {
@@ -135,24 +179,23 @@ pub fn save(
 }
 
 /// Marks the post as deleted, unless it has something that the user did not see.
-pub fn delete(
-    conn: &Connection,
-    id: Id,
-    seen: &[Segment],
-    seen_copies: &[Id],
-) -> rusqlite::Result<Option<String>> {
+pub fn delete(conn: &Connection, seen: &DeletePost) -> rusqlite::Result<Option<String>> {
+    let id = seen.post;
     let Some(mut post) = read(conn, id)?.filter(|post| post.deleted_at.is_none()) else {
         return Ok(None);
     };
-    let saw = |segment: &Segment| match seen.iter().find(|seen| seen.id == segment.id) {
+    let saw = |segment: &Segment| match seen.segments.iter().find(|seen| seen.id == segment.id) {
         Some(seen) => {
             let mut media_ids = segment.media_ids.iter();
             segment.text == seen.text && media_ids.all(|id| seen.media_ids.contains(id))
         }
         None => segment.text.is_empty() && segment.media_ids.is_empty(),
     };
-    let saw_copy = |copy: &ConflictCopy| seen_copies.contains(&copy.id);
-    if !(post.segments.iter().all(saw) && post.copies.iter().all(saw_copy)) {
+    let saw_copy = |copy: &ConflictCopy| seen.copies.contains(&copy.id);
+    let saw_all = post.segments.iter().all(saw)
+        && post.copies.iter().all(saw_copy)
+        && unseen_alt_texts(conn, &post.segments, &seen.alt_texts)?.is_empty();
+    if !saw_all {
         return Ok(Some(
             "This post was not deleted, because it was changed on another device.".into(),
         ));
@@ -180,6 +223,22 @@ fn problem(segments: &[Segment]) -> Option<String> {
     } else {
         None
     }
+}
+
+/// The images with an alt text that is not the one the user saw.
+fn unseen_alt_texts(
+    conn: &Connection,
+    segments: &[Segment],
+    seen: &HashMap<Id, String>,
+) -> rusqlite::Result<HashSet<Id>> {
+    let mut unseen = HashSet::new();
+    for id in segments.iter().flat_map(|segment| &segment.media_ids) {
+        let alt_text = media::read(conn, *id)?.map_or(String::new(), |media| media.alt_text);
+        if !alt_text.is_empty() && seen.get(id) != Some(&alt_text) {
+            unseen.insert(*id);
+        }
+    }
+    Ok(unseen)
 }
 
 /// Returns whether there was something to drop.

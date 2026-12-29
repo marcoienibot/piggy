@@ -1,4 +1,5 @@
 import {
+  type Copy,
   type Db,
   type Entities,
   type Entity,
@@ -30,15 +31,23 @@ export function savePost(
   from: Segment[],
   to: Segment[],
   dropCopies: string[] = [],
+  addCopies: Copy[] = [],
 ): Promise<number> {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
-    const known = mediaOf(from);
-    for (const media of mediaOf(to).filter((media) => !known.includes(media))) {
+    const [before, after] = [mediaOf(from), mediaOf(to)];
+    for (const media of after.filter((media) => !before.includes(media))) {
       await queueUpload(db, media);
     }
+    const removed = before.filter((media) => !after.includes(media));
+    const altTexts = await altTextsOf(db, removed);
     const last = await lastUnsent(db, "post", id);
-    if (last?.change.type === "save_post" && isSame(last.change.segments, from)) {
+    if (
+      last?.change.type === "save_post" &&
+      isSame(last.change.segments, from) &&
+      !(await hasLaterAltText(db, last.n, removed))
+    ) {
       last.change.segments = to;
+      Object.assign(last.change.alt_texts, altTexts);
       last.change.drop_copies.push(...dropCopies);
       await db.outbox.put(last);
     } else {
@@ -48,6 +57,8 @@ export function savePost(
         post: id,
         base: from,
         segments: to,
+        alt_texts: altTexts,
+        add_copies: addCopies,
         drop_copies: dropCopies,
       });
     }
@@ -72,6 +83,7 @@ export function deletePost(
       type: "delete_post",
       post: id,
       segments,
+      alt_texts: await altTextsOf(db, mediaOf(segments)),
       copies: copies.map(({ id }) => id),
     });
     return updateLocal(db, "post", id, () => ({
@@ -165,6 +177,7 @@ export function saveWithFiles(
   from: Segment[],
   to: Segment[],
   files: KeptFile[],
+  addCopies: Copy[] = [],
 ) {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
     const texts: [media: string, text: string][] = [];
@@ -174,7 +187,7 @@ export function saveWithFiles(
         texts.push([file.id, alt_text]);
       }
     }
-    await savePost(db, id, from, to);
+    await savePost(db, id, from, to, [], addCopies);
     for (const [media, text] of texts.filter(([, text]) => text)) {
       await saveAltText(db, media, id, "", text);
     }
@@ -200,6 +213,29 @@ async function queueUpload(db: Db, id: string) {
 
 async function queue(db: Db, entity: Entity, row: string, change: Waiting["change"]) {
   await db.outbox.add({ entity, row, change, sent: false });
+}
+
+async function altTextsOf(db: Db, images: string[]) {
+  const altTexts: Record<string, string> = {};
+  for (const image of images) {
+    altTexts[image] = view(await getRow(db, "media", image))?.alt_text ?? "";
+  }
+  return altTexts;
+}
+
+/**
+ * Whether the alt text of one of these images waits behind the change `n`. If that change removed the
+ * image, the server would see the alt text too late. An image that waits for its upload never gets there.
+ */
+async function hasLaterAltText(db: Db, n: number, images: string[]) {
+  for (const image of images) {
+    const waiting = await db.outbox.where("[entity+row]").equals(["media", image]).toArray();
+    const isUploaded = !waiting.some(({ change }) => change.type === "upload");
+    if (isUploaded && waiting.some((entry) => entry.n > n)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** The change that a new one can still be added to, if there is one. */

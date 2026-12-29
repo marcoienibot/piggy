@@ -77,9 +77,10 @@ function AltText(props: {
         <CopyNotice
           key={copy.id}
           text={copy.text}
-          onUse={() => {
-            edit(() => copy.text);
-            props.onDropCopy(copy.id);
+          onUse={async () => {
+            if (await edit(() => copy.text)) {
+              props.onDropCopy(copy.id);
+            }
           }}
           onDiscard={() => props.onDropCopy(copy.id)}
         />

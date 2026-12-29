@@ -222,6 +222,19 @@ test("warns loudly when the browser cannot store a change, and stores it with th
   await vi.waitFor(() => expect(screen.queryByText(/^Your last change is not saved/)).toBeNull());
 });
 
+test("a change that could not be stored is part of the next one, even if that was typed already", async () => {
+  const one = segment("Hello");
+  const id = await openDraft(one);
+  await receive(id, { segments: [one] });
+  vi.spyOn(db.rows, "put").mockRejectedValueOnce(new Error("Quota exceeded"));
+  const text = await screen.findByDisplayValue("Hello");
+  fireEvent.change(text, { target: { value: "Hello big" } });
+  fireEvent.change(text, { target: { value: "Hello big world" } });
+  await expectStored("Hello big world");
+  // With "Hello big" as the base, the server would not get to know that "big" is new.
+  expect(await db.outbox.toArray()).toMatchObject([{ change: { base: [one] } }]);
+});
+
 test("an undo from an editor that is closed keeps what was written since", async () => {
   await openDraft(segment("One"), segment("Two"));
   await userEvent.click(await screen.findByRole("button", { name: "Remove post 2" }));
@@ -290,6 +303,8 @@ test("shows a change that the server refused until the user dismisses it", async
       post: newId(),
       base: [],
       segments: [segment("Long")],
+      alt_texts: {},
+      add_copies: [],
       drop_copies: [],
     },
   });

@@ -61,6 +61,10 @@ export interface SavePost {
   post: string;
   base: Segment[];
   segments: Segment[];
+  /** What the user saw as the alt texts of the images that the edit removes, by image. */
+  alt_texts: Record<string, string>;
+  /** Copies that the server may have lost. */
+  add_copies: Copy[];
   drop_copies: string[];
 }
 
@@ -68,6 +72,8 @@ export interface DeletePost {
   type: "delete_post";
   post: string;
   segments: Segment[];
+  /** The alt texts that the user saw, by image. */
+  alt_texts: Record<string, string>;
   /** The ids of the conflict copies that the user saw. */
   copies: string[];
 }

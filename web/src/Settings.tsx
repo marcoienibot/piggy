@@ -76,9 +76,13 @@ function Session({ stopSync, onSignedOut }: Props) {
     // An answer that arrives late must not bring back what is deleted here.
     stopSync();
     try {
-      // It does nothing if another tab wrote something in the meantime. That waits for the next sign-in.
-      await wipe(db, isWarning ? unsaved : []);
-      onSignedOut();
+      // It does nothing if this browser got a change to lose that the user was not asked about.
+      const isWiped = await wipe(db, isWarning ? unsaved : []);
+      onSignedOut(
+        isWiped
+          ? undefined
+          : "You are signed out, but this browser still has your drafts, because one of them changed in the meantime. To delete them, sign in and sign out again.",
+      );
     } catch (error) {
       onSignedOut(
         `You are signed out, but this browser did not delete your drafts. Delete the data of this site in the settings of the browser. (${error})`,

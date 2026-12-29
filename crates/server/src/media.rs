@@ -42,7 +42,7 @@ pub struct Media {
     size: i64,
     width: Option<i64>,
     height: Option<i64>,
-    alt_text: String,
+    pub alt_text: String,
 }
 
 /// The files, named after the ids of their rows.

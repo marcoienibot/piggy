@@ -155,6 +155,23 @@ test("sends the drafts again when the server lost changes", async () => {
   ]);
 });
 
+test("a change that waits does not lose its words when the server lost what it builds on", async () => {
+  const copy = { id: newId(), of: SEGMENT, text: "Sunday" };
+  const row = wirePost(5, text("Tuesday morning"));
+  const data = { ...(row.data as Post), copies: [copy] };
+  await finishPull(db, 0, { rows: [{ ...row, data }], seq: 5 });
+  await savePost(db, POST, text("Tuesday morning"), text("Tuesday evening"));
+  await takeBatch(db, 100);
+  await savePost(db, POST, text("Tuesday evening"), text("Tuesday night"));
+
+  await finishPull(db, 5, { rows: [], seq: 4 });
+  await finishPull(db, 0, { rows: [wirePost(4, text("Monday morning"))], seq: 4 });
+  expect(await shown()).toMatchObject({ segments: text("Tuesday night"), copies: [copy] });
+  expect(await takeBatch(db, 100)).toMatchObject([
+    { base: [], segments: text("Tuesday night"), add_copies: [copy] },
+  ]);
+});
+
 test("an answer to an old question does not move the cursor", async () => {
   await finishPull(db, 0, { rows: [wirePost(5, text("a"))], seq: 5 });
   expect(await finishPull(db, 0, { rows: [wirePost(3, text("b"))], seq: 3 })).toBe(true);
@@ -254,6 +271,21 @@ test("a file that was removed again is not uploaded", async () => {
   expect(await nextUpload(db)).toBeUndefined();
   expect(await db.blobs.count()).toBe(0);
   expect(await db.outbox.count()).toBe(1);
+});
+
+test("an image is removed after its alt text was sent, and names it", async () => {
+  const media = newId();
+  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "A pig" };
+  const image: WireRow = { entity: "media", id: media, seq: 2, data };
+  await finishPull(db, 0, { rows: [wirePost(1, text("a", media)), image], seq: 2 });
+  await savePost(db, POST, text("a", media), text("ab", media));
+  await saveAltText(db, media, POST, "A pig", "A boar");
+  await savePost(db, POST, text("ab", media), text("ab"));
+  expect(await takeBatch(db, 100)).toMatchObject([
+    { type: "save_post", segments: text("ab", media), alt_texts: {} },
+    { type: "save_alt_text", text: "A boar" },
+    { type: "save_post", segments: text("ab"), alt_texts: { [media]: "A boar" } },
+  ]);
 });
 
 test("a video is not stored twice", async () => {

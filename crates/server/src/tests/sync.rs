@@ -212,9 +212,11 @@ async fn a_text_that_cannot_be_merged_becomes_a_copy() {
     let (_, row) = laptop.push(discard).await;
     assert_eq!(texts(&row), (vec!["Good evening"], vec!["Good night all"]));
 
-    // The same text is not kept twice.
+    // The same text is not kept twice, and whoever only saw the old copy cannot discard the new one.
+    let seen = row["data"]["copies"][0]["id"].clone();
     let row = edit(&phone, &post, "", "Good night all").await;
     assert_eq!(texts(&row), (vec!["Good evening"], vec!["Good night all"]));
+    assert_ne!(row["data"]["copies"][0]["id"], seen);
 
     // The user puts the copy back.
     let mut restore = save(
@@ -340,6 +342,8 @@ async fn changes_written_by_older_versions_are_understood() {
                 "text": "One",
                 "media_ids": [image],
             }],
+            "alt_texts": {},
+            "add_copies": [],
             "drop_copies": [],
         },
         {
@@ -359,13 +363,14 @@ async fn changes_written_by_older_versions_are_understood() {
                 "text": "One",
                 "media_ids": [image],
             }],
+            "alt_texts": { image: "A pig" },
+            "copies": [],
         },
         {
             "id": "0198c5a0-0000-7000-8000-000000000004",
             "type": "delete_post",
             "post": "0198c5a0-0000-7000-8000-00000000000b",
             "segments": [],
-            "copies": ["0198c5a0-0000-7000-8000-00000000000d"],
         },
     ]);
     let answer = browser.push_all(version_1.as_array().unwrap()).await;
@@ -403,6 +408,69 @@ async fn alt_texts_are_merged_too() {
 }
 
 #[tokio::test]
+async fn an_image_with_an_unseen_alt_text_is_not_removed() {
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let (post, image) = (id(), id());
+    let first = segment(&post, "Look");
+    let mut second = segment(&id(), "And");
+    second["media_ids"] = json!([image]);
+    let both = [first.clone(), second.clone()];
+    upload_png(&browser, &image).await;
+    browser.push(save(&post, &[], &both)).await;
+    let alt = json!({
+        "type": "save_alt_text", "media": image, "post": post, "base": "", "text": "A pig",
+    });
+    browser.push(with_id(alt)).await;
+
+    second["media_ids"] = json!([]);
+    let without_image = [first.clone(), second];
+    let with_alt_text = |mut change: Value, text: &str| {
+        change["alt_texts"] = json!({ image.clone(): text });
+        change
+    };
+    for smaller in [&without_image[..], from_ref(&first)] {
+        let removal = with_alt_text(save(&post, &both, smaller), "");
+        let (error, row) = browser.push(removal).await;
+        assert_eq!(error, Value::Null);
+        assert_eq!(row["data"]["segments"], json!(both));
+    }
+    let deletion = with_alt_text(delete(&post, &both), "A cow");
+    let (error, _) = browser.push(deletion).await;
+    assert!(error.as_str().unwrap().contains("not deleted"), "{error}");
+
+    let deletion = with_alt_text(delete(&post, &both), "A pig");
+    let (error, _) = browser.push(deletion).await;
+    assert_eq!(error, Value::Null);
+    let removal = with_alt_text(save(&post, &both, &without_image), "A pig");
+    let (_, row) = browser.push(removal).await;
+    assert_eq!(row["data"]["segments"], json!(without_image));
+}
+
+#[tokio::test]
+async fn a_browser_can_bring_back_the_copies_that_a_server_lost() {
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let post = id();
+    let copy = |text: &str| json!({ "id": id(), "of": post, "text": text });
+    let copies = [copy("Good night"), copy("Good morning")];
+    let restore = |copies: &[Value]| {
+        let mut change = save(&post, &[], &[segment(&post, "Good day")]);
+        change["add_copies"] = json!(copies);
+        change
+    };
+    browser.push(restore(&copies[..1])).await;
+    let (_, row) = browser.push(restore(&copies)).await;
+    assert_eq!(row["data"]["copies"], json!(copies));
+
+    // The user discarded one of them before the change was sent.
+    let mut change = restore(&copies);
+    change["drop_copies"] = json!([copies[0]["id"]]);
+    let (_, row) = browser.push(change).await;
+    assert_eq!(row["data"]["copies"], json!(copies[1..]));
+}
+
+#[tokio::test]
 async fn an_alt_text_brings_a_deleted_post_back_and_is_refused_without_its_image() {
     let server = Server::new();
     let browser = Browser::first(&server).await;
@@ -424,7 +492,9 @@ async fn an_alt_text_brings_a_deleted_post_back_and_is_refused_without_its_image
     let edited = browser.push_all(&[alt("", "A pig")]).await;
     assert_eq!(edited["rows"][1]["data"]["deleted_at"], Value::Null);
 
-    browser.push(save(&post, &with_image, &without_image)).await;
+    let mut removal = save(&post, &with_image, &without_image);
+    removal["alt_texts"] = json!({ image.clone(): "A pig" });
+    browser.push(removal).await;
     let (error, row) = browser.push(alt("A pig", "A boar")).await;
     assert!(error.as_str().unwrap().contains("removed"), "{error}");
     assert_eq!(row["data"]["alt_text"], "A pig");

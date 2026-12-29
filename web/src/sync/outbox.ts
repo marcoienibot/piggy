@@ -7,6 +7,7 @@ import {
   putRow,
   type Row,
   rowsOf,
+  view,
   type Waiting,
   type WireRow,
 } from "./db";
@@ -65,7 +66,8 @@ export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
           continue;
         }
         now = { ...change, segments };
-        later = { ...change, id: newId(), base: segments, drop_copies: [] };
+        const isSent = { alt_texts: {}, add_copies: [], drop_copies: [] };
+        later = { ...change, ...isSent, id: newId(), base: segments };
       }
 
       length += JSON.stringify(now).length;
@@ -212,20 +214,24 @@ export function refuseUpload(db: Db, id: string, error: string): Promise<void> {
 
 /**
  * The server may not have these drafts any more, or older texts. It creates the ones it does not have,
- * and keeps a text that differs from its own as a copy.
+ * and keeps a text that differs from its own as a copy. That includes what is waiting: merged into an
+ * older text, a change would lose the words it started from.
  */
 async function sendDraftsAgain(db: Db) {
-  for (const { id, server, local } of (await rowsOf(db, "post").toArray()) as Row<"post">[]) {
-    // Whatever is waiting already creates the draft again.
-    if (!server || server.deleted_at || local) {
+  for (const row of (await rowsOf(db, "post").toArray()) as Row<"post">[]) {
+    const { id, server } = row;
+    const post = view(row);
+    // What the server never had is waiting from its first word on.
+    if (!server || !post || post.deleted_at) {
       continue;
     }
-    const files = await filesOf(db, server.segments);
+    await db.outbox.where("[entity+row]").equals(["post", id]).delete();
+    const files = await filesOf(db, post.segments);
     for (const { id } of files) {
       await db.outbox.where("[entity+row]").equals(["media", id]).delete();
       await db.rows.delete(["media", id]);
     }
-    await saveWithFiles(db, id, [], server.segments, files);
+    await saveWithFiles(db, id, [], post.segments, files, post.copies);
   }
 }
 

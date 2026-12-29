@@ -171,6 +171,70 @@ test("a deletion does not hide a text that lost and that the user never saw", as
   expect(await laptop.db.failures.count()).toBe(1);
 });
 
+test("an image with an alt text that the user never saw is not removed", async () => {
+  const { phone, laptop, id } = await twoDevicesWith("Look");
+  const media = await attach(phone, id, new File([PNG], "pig.png", { type: "image/png" }));
+  await phone.sent();
+  await expectSoon(async () =>
+    expect((await laptop.post(id))?.segments[0]?.media_ids).toEqual([media]),
+  );
+  laptop.goOffline();
+  await saveAltText(phone.db, media, id, "", "A pig");
+  await phone.sent();
+  const segments = (await laptop.post(id))?.segments ?? [];
+  await savePost(
+    laptop.db,
+    id,
+    segments,
+    segments.map((segment) => ({ ...segment, media_ids: [] })),
+  );
+  laptop.goOnline();
+  await expectSoon(async () => {
+    expect((await laptop.post(id))?.segments[0]?.media_ids).toEqual([media]);
+    expect(view(await getRow(laptop.db, "media", media))?.alt_text).toBe("A pig");
+  });
+
+  laptop.goOffline();
+  await saveAltText(phone.db, media, id, "A pig", "A boar");
+  await phone.sent();
+  await laptop.delete(id);
+  laptop.goOnline();
+  await laptop.sent();
+  expect(await laptop.post(id)).toMatchObject({ deleted_at: null });
+  expect(await laptop.db.failures.count()).toBe(1);
+
+  await expectSoon(async () =>
+    expect(view(await getRow(laptop.db, "media", media))?.alt_text).toBe("A boar"),
+  );
+  await laptop.delete(id);
+  await laptop.sent();
+  expect((await laptop.post(id))?.deleted_at).toBeTruthy();
+});
+
+test("a copy that the user takes back is not lost if it loses again", async () => {
+  const { phone, laptop, id } = await twoDevicesWith("Look");
+  const media = await attach(phone, id, new File([PNG], "pig.png", { type: "image/png" }));
+  await phone.sent();
+  await saveAltText(phone.db, media, id, "", "Cow");
+  await phone.sent();
+  await saveAltText(laptop.db, media, id, "", "Boar");
+  await laptop.sent();
+  await expectSoon(async () =>
+    expect((await laptop.post(id))?.copies).toMatchObject([{ of: media, text: "Boar" }]),
+  );
+  laptop.goOffline();
+  await saveAltText(phone.db, media, id, "Cow", "Sheep");
+  await phone.sent();
+  const { segments = [], copies = [] } = (await laptop.post(id)) ?? {};
+  await saveAltText(laptop.db, media, id, "Cow", "Boar");
+  await savePost(laptop.db, id, segments, segments, [copies[0]?.id ?? ""]);
+  laptop.goOnline();
+  await laptop.sent();
+
+  expect(view(await getRow(laptop.db, "media", media))?.alt_text).toBe("Sheep");
+  expect((await laptop.post(id))?.copies).toMatchObject([{ of: media, text: "Boar" }]);
+});
+
 test("a server that lost its data gets the drafts back from a browser", async () => {
   const { phone, laptop, id } = await twoDevicesWith("Hello");
   const media = await attach(phone, id, new File([PNG], "pig.png", { type: "image/png" }));
@@ -197,6 +261,38 @@ test("a server that lost its data gets the drafts back from a browser", async ()
   });
   expect((await tablet.post(id))?.copies).toEqual([]);
   expect(await phone.db.failures.count()).toBe(0);
+});
+
+test("after a backup was restored, no words are lost that were written since", async () => {
+  const laptop = await device();
+  const [id, other] = [newId(), newId()];
+  await laptop.write(id, "Monday morning");
+  await laptop.sent();
+  server.sql("CREATE TABLE backup AS SELECT * FROM post");
+  await laptop.write(id, "Tuesday morning");
+  await laptop.sent();
+  await laptop.write(other, "Another draft");
+  await laptop.sent();
+  await expectSoon(async () => expect((await laptop.db.meta.get("cursor"))?.value).toBe(3));
+  laptop.goOffline();
+  await laptop.write(id, "Tuesday evening");
+  await server.kill();
+  server.sql(
+    `DELETE FROM post; INSERT INTO post SELECT * FROM backup;
+     DELETE FROM mutation; DELETE FROM change; DELETE FROM sqlite_sequence;
+     INSERT INTO change (entity, row_id) SELECT 'post', id FROM post`,
+  );
+  await server.run();
+  laptop.goOnline();
+
+  const phone = await device();
+  await expectSoon(async () => {
+    expect(await phone.post(id)).toMatchObject({
+      segments: [{ text: "Monday morning" }],
+      copies: [{ text: "Tuesday evening" }],
+    });
+    expect(await phone.texts(other)).toEqual(["Another draft"]);
+  });
 });
 
 test("a push whose answer was lost is sent again and applied once", async () => {

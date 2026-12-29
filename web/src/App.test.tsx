@@ -204,6 +204,7 @@ test("signing out keeps what another tab wrote in the meantime", async () => {
   });
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
   await heading("Sign in");
+  await screen.findByText(/^You are signed out, but this browser still has your drafts/);
   await screen.findByText(/^1 change is still waiting in this browser/);
   expect(await db.rows.count()).toBe(1);
 });

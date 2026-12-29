@@ -122,6 +122,18 @@ export class Engine {
   }
 
   async #exchange(signal: AbortSignal) {
+    try {
+      // First, because it shows whether the server lost changes that the waiting ones build on.
+      await this.#pull(signal);
+      await this.#push(signal);
+      await this.#pull(signal);
+    } catch (error) {
+      this.#behind = true;
+      throw error;
+    }
+  }
+
+  async #push(signal: AbortSignal) {
     let maxCount = MAX_BATCH;
     for (;;) {
       const batch = await takeBatch(this.#db, maxCount);
@@ -147,21 +159,18 @@ export class Engine {
       await finishPush(this.#db, answer);
       this.#behind = true;
     }
+  }
 
+  async #pull(signal: AbortSignal) {
     while (this.#behind) {
       this.#behind = false;
-      try {
-        const { since, idle } = await getPosition(this.#db);
-        const answer = await this.#server.pull(since, idle, signal);
-        signal.throwIfAborted();
-        this.#cursor = answer.seq;
-        const hasMore = await finishPull(this.#db, since, answer);
-        // An event may have set it in the meantime.
-        this.#behind ||= hasMore;
-      } catch (error) {
-        this.#behind = true;
-        throw error;
-      }
+      const { since, idle } = await getPosition(this.#db);
+      const answer = await this.#server.pull(since, idle, signal);
+      signal.throwIfAborted();
+      this.#cursor = answer.seq;
+      const hasMore = await finishPull(this.#db, since, answer);
+      // An event may have set it in the meantime.
+      this.#behind ||= hasMore;
     }
   }
 
@@ -221,6 +230,7 @@ export class Engine {
         .listen(onSeq, AbortSignal.any([signal, connection.signal]))
         // Whatever the reason, the session check that follows finds out what to tell the user.
         .catch(() => {});
+      this.#behind = true;
       if (!signal.aborted && !connection.signal.aborted) {
         this.#onTrouble();
         pause = nextPause(pause);
