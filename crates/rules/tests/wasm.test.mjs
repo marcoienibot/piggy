@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { catalog, check, find, initSync } from "../pkg/piggy_rules.js";
+import { catalog, check, clean, find, form, initSync } from "../pkg/piggy_rules.js";
 
 initSync({ module: readFileSync(new URL("../pkg/piggy_rules_bg.wasm", import.meta.url)) });
 
@@ -60,4 +60,24 @@ test("a platform has more than one name", () => {
   assert.equal(find("postiz", "warpcast").platform.name, "Farcaster");
   assert.equal(find("buffer", "reddit"), undefined);
   assert.throws(() => find("myspace", "x"), /myspace/);
+});
+
+test("the form says what applies now", () => {
+  const post = { service: "buffer", platform: "googlebusiness", segments: [{ text: "Hi" }], settings: { type: "offer" } };
+  const field = (path) => form(post).find((field) => field.path === path);
+  assert.deepEqual(field("detailsOffer.title"), {
+    path: "detailsOffer.title",
+    label: "offer title",
+    check: { text: { min: 1, max: 58, forbidden: "" } },
+    used: true,
+    required: true,
+  });
+  assert.equal(field("detailsEvent.title").used, false);
+});
+
+test("clean settings are plain objects", () => {
+  const settings = { type: "event", detailsEvent: { title: "Party", isFullDayEvent: true }, detailsOffer: { title: "" } };
+  const post = { service: "buffer", platform: "googlebusiness", segments: [{ text: "Hi" }], settings };
+  assert.deepEqual(clean(post), { type: "event", detailsEvent: { title: "Party", isFullDayEvent: true } });
+  assert.deepEqual(clean({ ...post, settings: undefined }), {});
 });

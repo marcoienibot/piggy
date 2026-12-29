@@ -38,11 +38,38 @@ const MAX_ALT_TEXT: usize = 100_000;
 
 #[derive(Serialize)]
 pub struct Media {
-    mime: String,
-    size: i64,
+    pub mime: String,
+    pub size: i64,
     width: Option<i64>,
     height: Option<i64>,
     pub alt_text: String,
+}
+
+impl Media {
+    /// What `piggy_rules` needs to know.
+    pub fn to_check(&self, alt_text: &str) -> piggy_rules::Media {
+        let pixels = |side: Option<i64>| side.and_then(|side| side.try_into().ok());
+        piggy_rules::Media {
+            mime: self.mime.clone(),
+            bytes: self.size as u64,
+            width: pixels(self.width),
+            height: pixels(self.height),
+            alt_text: alt_text.to_owned(),
+        }
+    }
+
+    pub fn is_video(&self) -> bool {
+        self.mime.starts_with("video/")
+    }
+
+    /// For a file name.
+    pub fn extension(&self) -> &str {
+        match &*self.mime {
+            "image/jpeg" => "jpg",
+            "video/quicktime" => "mov",
+            mime => mime.rsplit('/').next().unwrap_or_default(),
+        }
+    }
 }
 
 /// The files, named after the ids of their rows.
@@ -57,7 +84,7 @@ impl MediaDir {
         Ok(Self(path))
     }
 
-    fn file(&self, id: Id) -> PathBuf {
+    pub fn file(&self, id: Id) -> PathBuf {
         self.0.join(id.to_string())
     }
 
@@ -149,7 +176,7 @@ pub fn save_alt_text(
     let was_used: bool = conn.query_row("SELECT used FROM media WHERE id = ?1", [id], |row| {
         row.get(0)
     })?;
-    if was_used && !before.segments.iter().any(|s| s.media_ids.contains(&id)) {
+    if was_used && !before.uses(id) {
         return Ok(Some(
             "This alt text was not saved, because the image was removed from the post.".into(),
         ));

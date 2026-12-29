@@ -23,16 +23,33 @@ A browser shows its own copy, works offline, and catches up later.
 
 | Entity | `data` |
 |---|---|
-| `post` | `segments`: list of `{ id, text, media_ids }`<br>`copies`: list of `{ id, of, text }`, where `of` is the segment or image that the text belongs to<br>`deleted_at`: Unix seconds or `null` |
+| `post` | `segments`: list of `{ id, text, media_ids }`<br>`copies`: list of `{ id, of, text }`, where `of` is the segment or image that the text belongs to<br>`channels`: ids of the selected channels<br>`variants`: `{ segments, settings, reminder }` by channel id, only for channels that differ. `segments` is `null` for the shared text, and otherwise has segments with ids of their own. `reminder` is `null` for the default of the channel.<br>`deleted_at`: Unix seconds or `null` |
 | `media` | `mime`, `size`, `width`, `height` (`null` when unknown), `alt_text` |
+| `channel` | Where to publish, and what Buffer or Postiz say about it. The fields are in `crates/server/src/channel.rs`. `state` is `ready`, `reconnect` or `gone`: a channel that the service does not have any more stays as a row. `defaults` are the settings of the last post that was handed over. |
+| `delivery` | What became of a post on a channel. There is one for each pair, and a retry uses it again.<br>`post`, `channel`, `state`, `requested_at`, `due_at` (`null` to publish now), `published_at`, `url`, `reminder`, `canceling`<br>`request`: the id of the `publish` that it is about<br>`error`: a sentence for the user, in any state<br>`retry_at`: when the limit of the service ends<br>`check_at`: when Piggy asks the service about it again, or `null` if it only does that when the user wants to know. For a `scheduled` or `published` post this can be old, because a change of it alone gets no new seq.<br>`remote_id`: the post at the service, which browsers only keep for `restore_delivery`<br>`content`: `segments` as `{ id, text, media: [{ id, alt_text }] }` and `settings`, exactly as they were handed over |
+
+Browsers never change channels and deliveries themselves. All times are Unix seconds.
 
 ## Mutations
 
 | Type | Fields | Effect |
 |---|---|---|
 | `save_post` | `post`, `base`, `segments`, `alt_texts`, `drop_copies`, `add_copies` | Creates the post, or merges `segments` into it. `base` is the segments the edit started from. Brings a deleted post back. `alt_texts` is what the user saw as the alt texts of the images that the edit removes, by id. `drop_copies` are ids of copies the user is done with. `add_copies` are copies that the server may have lost. |
-| `delete_post` | `post`, `segments`, `alt_texts`, `copies` | Marks the post as deleted. `segments`, `alt_texts` and `copies` (ids) are what the user saw. If the post has another text, file, alt text or copy by now, the server refuses, so that nobody deletes what they never saw. |
+| `delete_post` | `post`, `segments`, `variants`, `alt_texts`, `copies` | Marks the post as deleted. `segments`, `variants` (the segments of single channels, by channel id), `alt_texts` and `copies` (ids) are what the user saw. If the post has another text, file, alt text or copy by now, the server refuses, so that nobody deletes what they never saw. |
 | `save_alt_text` | `media`, `post`, `base`, `text` | Merges the alt text. `post` gets the copy if there is a conflict. Brings a deleted post back. Refused if the image was removed from the post. |
+| `save_channels` | `post`, `add`, `remove` | Selects channels, or takes them away. Brings a deleted post back. |
+| `save_variant` | `post`, `channel`, `base`, `segments`, `alt_texts` | The text of one channel, merged like a `save_post`. `null` is the shared text. |
+| `save_settings` | `post`, `channel`, `settings`, `reminder` | The settings of one channel. Only what changed: the last write wins for each key, and `null` removes one. Without the field `reminder`, that stays as it is. |
+| `publish` | `post`, `at`, `requested_at`, `deliveries` | Publishes the post, now or `at` a time. `requested_at` is the clock of the device in milliseconds. `deliveries` is what the user saw for each channel: `{ channel, segments, settings, reminder }`. See [Publishing](#publishing). |
+| `unschedule` | `post`, `deliveries` | Takes the post back, unless it goes out within a minute. `deliveries` is what the user saw: a list of `{ channel, request }`. |
+| `resolve_delivery` | `post`, `channel`, `request`, `published` | The user looked at the service themselves, because Piggy does not know what became of the post. Refused if it knows, or if the post is there but not due yet. |
+| `restore_delivery` | `delivery` | What a browser knows about a delivery that the server may have lost: its `data` with its `id`. |
+
+If the post was published again since the user saw it, `request` is another one, and `unschedule` and
+`resolve_delivery` are refused.
+
+`save_post`, `save_variant` and `save_settings` also work while the post is scheduled. What goes out is the
+`content` of the delivery. `delete_post` is refused until everything is published or taken back.
 
 The outbox stores mutations exactly as they are sent, and an old version of the app may have written
 them months ago. So never change what a type means: add a new type or an optional field.
@@ -50,6 +67,9 @@ Only the server merges. It compares both texts with the base, word by word.
 - Segments and media are merged by id. A segment that one side removed goes away, unless the other side
   edited it: an edit wins over a removal. The same goes for an image whose alt text changed. If both sides changed the order, the later one wins.
 
+- If two browsers give a channel its own text at the same time, the server's stays, and the other one becomes
+  a copy, without its images and videos, which the `error` says. Going back to the shared text loses against an edit that the user did not see.
+
 A browser with unsent changes keeps showing its own version. It takes over the server's version when
 nothing is waiting for that row any more.
 
@@ -57,14 +77,18 @@ All tabs share IndexedDB. One of them, the one the user looked at last, does the
 
 ## Push
 
-`{ "mutations": [ … ] }` → `{ "results": [ { "id", "error" } ], "rows": [ … ] }`
+`{ "mutations": [ … ], "now": <ms> }` → `{ "results": [ { "id", "error" } ], "rows": [ … ] }`
 
 - Mutations are applied in order, in one transaction. A refused one does not stop the others.
 - `error` is `null`, or a sentence for the user. It means the change was refused, or was applied
   without a part that the sentence names. Either way it is final and leaves the outbox. The browser
   shows it until the user dismisses it.
-- `rows` is the state of every row that the mutations name, so that the browser can drop its own version at
-  once. It does not move the cursor.
+- `rows` is the state of every row that the mutations name or change, so that the browser can drop its own
+  version at once. That includes all deliveries of the post. It does not move the cursor.
+- A mutation has `"resent": true` if the browser sent it before and got no answer. If the server does not remember it, it
+  never arrived, or a backup was restored since.
+- `now` is the clock of the device. It may be wrong, but together with `requested_at` it tells how old a
+  `publish` is.
 - The server remembers the ids and answers for good, at about 50 bytes each. Sending a mutation again changes
   nothing and gives the same answer, no matter how much later. That is why a mutation is never edited after the
   first attempt to send it: later edits go into a new one.
@@ -78,14 +102,83 @@ cursor. The browser asks again until `rows` is empty.
 
 An empty page with a `seq` lower than one that the browser knows, from any answer, means that the server lost
 changes, for example because a backup was restored. The browser then starts over from 0. It first sends what
-the server had once more: every draft as a `save_post` with an empty `base`, its alt texts, and the files that
-the server no longer has. So missing drafts are created, and texts that differ become copies. What was removed
-after the backup was made comes back. What was waiting in the outbox follows after that. To notice the loss in
-time, the browser pulls before it pushes or uploads anything after every interruption. It cannot notice it
-once the server has made as many changes again.
+the server had once more: every draft as a `save_post` with an empty `base`, its alt texts, the files that
+the server no longer has, and every delivery as a `restore_delivery`. So missing drafts are created, and texts
+that differ become copies. What was removed after the backup was made comes back. What was waiting in the outbox
+follows after that. To notice the loss in time, the browser pulls before it pushes or uploads anything after
+every interruption. It cannot notice it once the server has made as many changes again.
 
 `GET /api/sync/events` streams the latest seq: once on connecting and after every change. So a browser that
 missed some only has to compare the number with its cursor.
+
+## Publishing
+
+| State | The post on this channel |
+|---|---|
+| `pending` | waits for Piggy to send it. |
+| `submitting` | is being sent. Stored before the request leaves. |
+| `scheduled` | is at the service, which publishes it when it is due. |
+| `published` | is online, or the service reminded the user to publish it. |
+| `failed` | was certainly not published. |
+| `unknown` | may have reached the service. |
+| `canceled` | was taken back by the user. |
+
+`publish` works on each channel by itself. It is refused, with an `error`, where the post is on its way, published
+or `unknown` already, or where the channel was taken out of the post. Everywhere else it makes a delivery. That is
+`failed` at once, with the reason, if
+
+- it is too late: `at` has passed, or it is for now and older than 15 minutes,
+- the server has something else for this channel than what the user saw: another text, order, alt text, setting or
+  kind of reminder,
+- the channel is not ready, or the post breaks a rule of `crates/rules`.
+
+If the `publish` is `resent`, it is `unknown` in these cases, until Piggy has looked whether it is there already.
+
+Otherwise it is `pending`, and `crates/server/src/publisher.rs` takes over:
+
+- It uploads the files, which can happen twice without harm. Then it stores `submitting`, and only then sends the
+  request that creates the post. It sends it once.
+- If the service certainly did not take the post, the delivery is `failed`. If nobody knows, it is `unknown`, and
+  Piggy looks for the post on that channel. An error that the service does not explain counts as "nobody knows".
+  - A single post with the same text and time is the one, and the delivery is `scheduled`. That does not count for a
+    thread, because only its first text can be compared.
+  - If nothing is like it, the delivery is `failed`, and a retry looks again before it sends anything.
+  - In every other case the user has to look, and answers with `resolve_delivery`. That is so if a post has only the same
+    text or the same time, if there are two of them, if there is no text to compare, or if the service lists only a part
+    of its posts. If they say that it is not there, the delivery is `failed`. A retry looks again if Piggy had not finished
+    looking.
+- While an earlier attempt may be at the service, the delivery is about that one. If Piggy cannot look for it, or the user
+  takes the post back, the delivery is `unknown` until it is clear what became of the attempt.
+- To take back a post that the service has, it stores `canceling`, asks whether the post is still waiting, and
+  deletes it there. If a deletion gets no clear answer, it asks again. If that does not work either, the delivery is
+  `unknown` and stays `canceling`: Piggy asks again after a minute, and goes on from there.
+- It asks what became of posts 20 seconds, 2 minutes, 10 minutes and 1 hour after they were due, while a browser
+  is open, and when the user wants to know: `POST /api/deliveries/check`. When the first browser is there after a start,
+  it asks once about everything that is `scheduled`, because the database could be a backup. The only other timer is for
+  `unknown` posts: 30 seconds after the request, and then less and less often while the service cannot be reached.
+- A post that Postiz reports an error for can be online all the same. It is `published` if it has an address, and
+  `unknown` if Postiz does not say what is wrong, if it says that the channel needs to be reconnected, or if the post was
+  for several communities or a story of several files, which Postiz publishes one after the other.
+- Postiz calls a thread published as soon as its first post is online. So Piggy goes on asking about a `published`
+  thread at the times above, and stores in `error` if a reply failed. It stays `published`, because sending it again would
+  repeat the first post.
+
+After a backup was restored, two things keep Piggy from publishing something twice:
+
+- `restore_delivery` brings a delivery back, unless the server remembers its `request`. What was published stays
+  published, and what has a `remote_id` stays as it was, and Piggy asks the service about it. Everything else that was on
+  its way becomes `unknown`, and Piggy looks for it. If the server has another delivery there that is on its way itself, that one stays, and Piggy looks
+  for the lost one before it sends anything there again.
+- A `publish` that is `resent` and that the server does not remember is only sent after a look whether it is there
+  already.
+
+Everything that a stop interrupted could have arrived, and the database could be a backup. So at a start,
+`submitting` becomes `unknown`, and a `pending` post is only sent after a look whether it is there already. Every change
+before a browser pulls could hide from it that a backup was restored. What is left of that: a backup from the moment in which
+Piggy sent a post, deliveries that are `pending`, `unknown` or `canceling` in the backup, with which Piggy goes on at
+once, and `scheduled` ones that are not at the service any more.
+
+Server code can ask `delivery::preview` what a channel would get, and what is wrong with it, without any request.
 
 ## Media
 
@@ -101,8 +194,8 @@ The server then notes `since` for that session.
 The lowest number of all sessions is the **horizon**: every signed-in browser has seen all changes up to
 there, and none has unsent changes from before. Older than the horizon, the server deletes:
 
-- files that no post uses,
-- posts that were deleted more than 30 days ago.
+- files that no post, text of a channel, or delivery uses,
+- posts that were deleted more than 30 days ago, with their deliveries.
 
 This happens at most once a day, after a pull of a browser that had everything already. The deletions are changes
 too, so they could hide from a browser that a backup was restored.

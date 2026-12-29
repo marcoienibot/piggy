@@ -30,15 +30,16 @@ Root `Cargo.toml` is a workspace with `members = ["crates/*"]`.
 
 ## Data model
 
-All ids are UUIDv7 made by whoever creates the row, so the browser can create rows offline.
+All ids are UUIDv7 made by whoever creates the row, so the browser can create rows offline. Only the id of a channel is a hash of its service and remote id, so a channel stays the same after it was connected again or a backup was restored. [SYNC.md](SYNC.md) has the fields that browsers see.
 
-- `post`: shared content as an ordered list of segments (`id`, `text`, `media_ids`; more than one segment is a thread), selected channel ids, `scheduled_at`, `status`, `origin` (`user` or the name of the MCP token), `deleted_at`.
-- `variant` (`post_id`, `channel_id`): content override (`null` means "follow the shared text") and the platform settings, such as a subreddit or a YouTube title.
-- `channel`: `service` (`buffer` | `postiz`), remote id, platform, name, avatar, the limits the service reported, settings schema, state.
+- `post`: shared content as an ordered list of segments (`id`, `text`, `media_ids`; more than one segment is a thread), selected channel ids, variants, `origin` (`user` or the name of the MCP token), `deleted_at`. Whether it is a draft, scheduled or published follows from its deliveries.
+- Variant, inside the post, by channel: content override (`null` means "follow the shared text") and the platform settings, such as a subreddit or a YouTube title.
+- `connection`: `service` (`buffer` | `postiz`), API key, address. The key is stored on the server only and is never sent back to a client.
+- `channel`: `service`, remote id, platform, name, the limits the service reported, settings schema, state.
 - `media`: mime, size, dimensions, sha256, `alt_text`, `alt_source` (`none` | `ai` | `user`). Bytes live on disk, not in SQLite.
-- `delivery` (`post_id`, `channel_id`): state, remote id, public URL, error.
+- `delivery` (`post_id`, `channel_id`): state, time, exactly what was handed over, remote id, public URL, error.
 - `ai_action`: label, prompt, optional provider and model, position, enabled.
-- `setting`: key and value. Service API keys are stored on the server only and are never sent back to a client.
+- `setting`: key and value.
 
 ## Sync
 
@@ -52,20 +53,35 @@ All ids are UUIDv7 made by whoever creates the row, so the browser can create ro
 
 Per channel: `pending → submitting → scheduled → published`, or `failed`, `unknown`, `canceled`.
 
-- **Never publish twice.** Neither API has an idempotency key for posts. If a request may have reached the service but no answer arrived (timeout, crash), the delivery becomes `unknown`. Piggy looks the post up remotely before it offers a retry, and never retries by itself.
+- **Never publish twice.** Neither API has an idempotency key for posts. If a request may have reached the service but no answer arrived (timeout, crash), the delivery becomes `unknown`. Piggy looks the post up remotely before it offers a retry, looks once more before it sends the retry, and never retries by itself. If it cannot tell whether a post is the one, it asks the user.
+- **Publish exactly what the user saw.** The request to publish has the whole content. If the server has something else by then, it publishes nothing and asks.
 - One failed channel does not affect the others, and can be retried alone.
 - To edit a scheduled post, Piggy first deletes it remotely, which turns it back into a draft.
 - If the same account is connected in both services, warn before posting to both.
 
 **Buffer** (`https://api.buffer.com`, docs at <https://developers.buffer.com/llms.txt>)
-- `createPost` takes one channel per call. `mode` is `customScheduled` or `shareNow`. Threads go in `metadata.<network>.thread`, with the first item repeated in `text`. Media is uploaded first with tus to `uploads.buffer.com`; the key needs the `assets:read` and `assets:write` scopes. Some channels accept only `notification` scheduling: read it from the channel and tell the user they will get a reminder instead of an automatic post.
+- `createPost` takes one channel per call. `mode` is `customScheduled` or `shareNow`. Threads go in `metadata.<network>.thread`, with the first item repeated in `text`. Media is uploaded first with tus to `uploads.buffer.com`; the key needs the `account:read`, `posts:read`, `posts:write` and `assets:write` scopes. Some channels accept only `notification` scheduling: read it from the channel and tell the user they will get a reminder instead of an automatic post.
 - Errors can arrive with HTTP 200, as a `MutationError` or in `errors`.
-- Free plan: 3 channels, 10 scheduled posts per channel, 150 requests per 15 minutes, 600 per day, and 1,000 per channel per 30 days. So: cache channels, never poll on a timer, and check statuses in one query, only after something was due or when the user asks. Read the rate-limit headers. Show how many scheduled slots are left.
+- Free plan: 3 channels, 10 scheduled posts per channel, 150 requests per 15 minutes, 600 per day, and 1,000 per channel per 30 days. So: cache channels, never poll on a timer, and check statuses in one query, only after something was due or when the user asks. After a 429, send nothing until the time that Buffer names. Show how many scheduled slots are left.
 
 **Postiz** (`<base>/public/v1`, docs at <https://docs.postiz.com/llms.txt>)
 - Send the `identifier` from `GET /integrations` as `__type`. The docs disagree with themselves on some names (`warpcast` and `wrapcast`).
 - `GET /integration-settings/{id}` returns the maximum length, a JSON schema for the settings, and lookup tools (boards, flairs). Build the settings form from that schema, so that every Postiz platform works without a hand-written form.
-- Creating posts is limited to 90 requests an hour. One request can carry many channels, but then one timeout makes all of them `unknown`.
+- Creating posts is limited to 90 requests an hour. One request can carry many channels, but then one timeout makes all of them `unknown`. So Piggy sends one for each channel.
+
+**What it costs.** Measured with a fake Buffer:
+
+| | Requests to Buffer |
+|---|---|
+| Connect, or load the channels again | 2 |
+| Publish or schedule one post on three channels | 3, plus one for each file, however many channels share it. A file over 48 MB takes one for each 48 MB, and one to start. |
+| Ask what became of the posts that were due | 1 for up to 30 posts, and one more if posts are missing. At most 4 times by itself for each post: 20 s, 2 min, 10 min and 1 h after it was due, and only while a browser is open. |
+| After a start, or after a browser brought back what a backup lacks: ask whether the scheduled posts are still there | 1 for up to 30 posts, and one more if posts are missing. Only when a browser is open. |
+| Unschedule a post on one channel | 2. If Buffer does not answer clearly, up to 5, and later 1 for each time that Piggy asks again: after a minute, and then less and less often. |
+| Look for a post that may have arrived already: after a request without an answer, before a retry of it, and before a `publish` that the browser sent twice and the server does not know | 1 |
+| A day without publishing | 0 |
+
+The HTTP client is `reqwest` with `rustls`, `aws-lc-rs` and the certificates of the operating system. `hyper-util` with `ring` would save 2 MB of the binary and no memory, but needs more code of our own, and `rustls` advises against `ring` by now. The client is created for the first request.
 
 ## Platforms
 

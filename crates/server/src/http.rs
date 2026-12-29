@@ -15,7 +15,7 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{any, get, post},
+    routing::{any, get, post, put},
 };
 use rusqlite::{Connection, ErrorCode};
 use tokio::sync::watch;
@@ -24,8 +24,11 @@ use tracing::error;
 use crate::{
     auth::{self, RateLimit},
     config::PublicUrl,
+    connection,
     db::{self, Db},
     media::{self, MediaDir},
+    publisher::{self, Publisher},
+    services::{self, Services},
     sync, web,
 };
 
@@ -40,13 +43,20 @@ pub struct App {
     pub last_cleanup: Mutex<Option<Instant>>,
     /// Wakes the browsers. `None` when the server stops, which ends their event streams.
     pub latest_seq: watch::Sender<Option<i64>>,
+    pub services: Services,
+    pub publisher: Publisher,
 }
 
 impl App {
-    /// Call this before serving, because it removes uploads that are not finished. It must not change synced
-    /// rows: browsers notice that a backup was restored by the latest seq.
-    pub fn new(data_dir: &Path, public_url: PublicUrl) -> anyhow::Result<Arc<Self>> {
-        let conn = db::open(data_dir)?;
+    /// Call this before serving, because it removes uploads that are not finished. Only what was on its way to
+    /// a service may change here: browsers notice that a backup was restored by the latest seq.
+    pub fn new(
+        data_dir: &Path,
+        public_url: PublicUrl,
+        services: services::Options,
+    ) -> anyhow::Result<Arc<Self>> {
+        let mut conn = db::open(data_dir)?;
+        publisher::recover(&mut conn, services.lookup_delay)?;
         let media = MediaDir::open(data_dir)?;
         media.remove_unfinished()?;
         let latest_seq = sync::latest_seq(&conn)?;
@@ -58,6 +68,8 @@ impl App {
             media,
             last_cleanup: Mutex::default(),
             latest_seq: watch::Sender::new(Some(latest_seq)),
+            services: Services::new(services),
+            publisher: Publisher::default(),
         }))
     }
 
@@ -96,6 +108,14 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/sync/pull", get(sync::pull))
         .route("/sync/events", get(sync::events))
         .route("/media/{id}", get(media::download).put(media::upload))
+        .route("/connections", get(connection::list))
+        .route(
+            "/connections/{service}",
+            put(connection::connect).delete(connection::disconnect),
+        )
+        .route("/connections/{service}/refresh", post(connection::refresh))
+        .route("/channels/{id}/lookup", post(connection::look_up))
+        .route("/deliveries/check", post(publisher::check_now))
         .route_layer(middleware::from_fn_with_state(
             app.clone(),
             auth::require_session,
@@ -146,7 +166,7 @@ async fn set_default_headers(mut response: Response) -> Response {
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
         ),
     );
     headers.insert(

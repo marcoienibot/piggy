@@ -145,11 +145,23 @@ const UP_TO_4_IMAGES_OR_ONE_VIDEO: MediaRule = MediaRule {
     max_images: Some(4),
     ..IMAGES_OR_ONE_VIDEO
 };
+/// For Postiz, this follows its code: it drops the media and still says that the post is published.
+/// Images can still be a cover image or a link in the text.
+const TEXT_ONLY: Cases<MediaRule> = &[(
+    Always,
+    MediaRule {
+        max: Some(0),
+        hint: "Postiz would only publish the text.",
+        ..ANY_MEDIA
+    },
+)];
 const AT_LEAST_ONE: MediaRule = MediaRule {
     min: 1,
     ..ANY_MEDIA
 };
 
+// For Postiz, these follow its code: it drops what does not work in a reply, or all replies, and
+// still says that the post is published.
 const NO_REPLIES: Cases<Replies> = &[(Always, Replies::Unsupported)];
 const TEXT_REPLIES: Cases<Replies> = &[(Always, Replies::TextOnly)];
 
@@ -209,6 +221,7 @@ const fn buffer(platform: Platform, text_limit: Option<u32>, counting: Counting)
         max_text_limit: None,
         special_text_limits: &[],
         text_required: false,
+        text_ignored: Never,
         forbidden_text: &[],
         replies: &[],
         media: &[],
@@ -330,6 +343,7 @@ pub static CATALOG: &[Rules] = &[
         settings: &[
             Setting::required("boardServiceId", "board", NOT_EMPTY),
             Setting::optional("title", "title", up_to(100)),
+            Setting::optional("url", "destination link", URL),
         ],
         ..buffer(PINTEREST, Some(500), Utf16)
     },
@@ -425,6 +439,12 @@ pub static CATALOG: &[Rules] = &[
                 "visibility",
                 Check::OneOf(&["public", "unlisted", "private"]),
             ),
+            Setting::optional(
+                "type",
+                "video type",
+                Check::OneOf(&["short", "regularVideo"]),
+            ),
+            Setting::optional("madeForKids", "made for kids choice", Check::Boolean),
         ],
         reminders: true,
         ..buffer(YOUTUBE, Some(5_000), Utf16)
@@ -437,6 +457,25 @@ pub static CATALOG: &[Rules] = &[
                 "type",
                 "post type",
                 Check::OneOf(&["whats_new", "event", "offer"]),
+            ),
+            // Buffer wants the details of the post type, and no others.
+            Setting::optional_if(
+                Is("type", &["whats_new"]),
+                "detailsWhatsNew",
+                "button",
+                Check::Object(&[]),
+            ),
+            Setting::optional_if(
+                Is("type", &["event"]),
+                "detailsEvent",
+                "event",
+                Check::Object(&[]),
+            ),
+            Setting::optional_if(
+                Is("type", &["offer"]),
+                "detailsOffer",
+                "offer",
+                Check::Object(&[]),
             ),
             Setting::only_if(
                 Is("type", &["event"]),
@@ -573,6 +612,7 @@ pub static CATALOG: &[Rules] = &[
         ..postiz(platform("linkedin-page", "LinkedIn Page"), Some(3_000))
     },
     Rules {
+        replies: TEXT_REPLIES,
         // The docs name the types `image` and `video`, but the code of Postiz only accepts
         // `media`. The schema from the server knows which ones it takes.
         media: &[(
@@ -606,7 +646,7 @@ pub static CATALOG: &[Rules] = &[
                 "flair requirement for this subreddit",
                 Check::Boolean,
             ),
-            Setting::only_if(
+            Setting::required_if(
                 True(".is_flair_required"),
                 "subreddit[].value.flair",
                 "flair for this subreddit",
@@ -656,6 +696,14 @@ pub static CATALOG: &[Rules] = &[
     },
     Rules {
         media: &[
+            // Postiz would send the first one as an image, and drop the rest.
+            (
+                Not(&FirstPost),
+                MediaRule {
+                    hint: "A comment takes a single image.",
+                    ..UP_TO_ONE_IMAGE
+                },
+            ),
             (Is("post_type", &["story"]), AT_LEAST_ONE),
             (Always, IMAGES_OR_ONE_VIDEO),
         ],
@@ -672,6 +720,7 @@ pub static CATALOG: &[Rules] = &[
             // The docs say that videos and stories ignore it, but the code of Postiz labels them.
             Setting::optional("made_with_ai", "AI label", Check::Boolean),
         ],
+        text_ignored: Is("post_type", &["story"]),
         ..postiz(FACEBOOK, Some(63_206))
     },
     Rules {
@@ -702,6 +751,7 @@ pub static CATALOG: &[Rules] = &[
         ..postiz(YOUTUBE, Some(5_000))
     },
     Rules {
+        replies: NO_REPLIES,
         media: &[(Always, UP_TO_ONE_IMAGE)],
         settings: &[
             Setting::optional(
@@ -795,7 +845,24 @@ pub static CATALOG: &[Rules] = &[
     },
     // No page documents its media rules or settings. The code of Postiz allows 2,200 characters,
     // not 2,000, and the server reports that number.
-    postiz(platform("tiktok-business", "TikTok Business"), Some(2_000)),
+    Rules {
+        replies: NO_REPLIES,
+        // Postiz drops the privacy level of a video, so a private one could be public.
+        media: &[(
+            All(&[
+                HasVideo,
+                Set("privacy_level"),
+                Not(&Is("privacy_level", &["PUBLIC_TO_EVERYONE"])),
+                Not(&Is("content_posting_method", &["UPLOAD"])),
+            ]),
+            MediaRule {
+                max_videos: Some(0),
+                hint: "Or choose the public privacy level: a video always gets the default one of the account.",
+                ..ANY_MEDIA
+            },
+        )],
+        ..postiz(platform("tiktok-business", "TikTok Business"), Some(2_000))
+    },
     Rules {
         replies: NO_REPLIES,
         media: &[
@@ -825,6 +892,7 @@ pub static CATALOG: &[Rules] = &[
         ..postiz(PINTEREST, Some(500))
     },
     Rules {
+        replies: NO_REPLIES,
         media: &[(
             Always,
             MediaRule {
@@ -853,10 +921,12 @@ pub static CATALOG: &[Rules] = &[
     },
     Rules {
         replies: TEXT_REPLIES,
+        media: TEXT_ONLY,
         ..postiz(platform("kick", "Kick"), Some(500))
     },
     Rules {
         replies: TEXT_REPLIES,
+        media: TEXT_ONLY,
         settings: &[
             Setting::optional(
                 "messageType",
@@ -878,6 +948,9 @@ pub static CATALOG: &[Rules] = &[
         ..postiz(BLUESKY, Some(300))
     },
     Rules {
+        replies: TEXT_REPLIES,
+        // Postiz drops the others.
+        media: &[(Always, UP_TO_ONE_IMAGE)],
         // Communities are called `subreddit` here. The overview says that Lemmy has no settings, but
         // the page of the provider requires them.
         settings: &[
@@ -920,6 +993,8 @@ pub static CATALOG: &[Rules] = &[
     postiz(platform("nostr", "Nostr"), Some(100_000)),
     postiz(platform("vk", "VK"), Some(2_048)),
     Rules {
+        replies: NO_REPLIES,
+        media: TEXT_ONLY,
         settings: &[
             Setting::required("title", "title", text(2)),
             Setting::required("subtitle", "subtitle", text(2)),
@@ -930,6 +1005,8 @@ pub static CATALOG: &[Rules] = &[
         ..postiz(platform("medium", "Medium"), Some(100_000))
     },
     Rules {
+        replies: NO_REPLIES,
+        media: TEXT_ONLY,
         settings: &[
             COVER_IMAGE,
             Setting::required("title", "title", text(2)),
@@ -940,6 +1017,8 @@ pub static CATALOG: &[Rules] = &[
         ..postiz(platform("devto", "Dev.to"), Some(100_000))
     },
     Rules {
+        replies: NO_REPLIES,
+        media: TEXT_ONLY,
         settings: &[
             COVER_IMAGE,
             Setting::required("title", "title", text(6)),
@@ -954,6 +1033,8 @@ pub static CATALOG: &[Rules] = &[
         ..postiz(platform("hashnode", "Hashnode"), Some(10_000))
     },
     Rules {
+        replies: NO_REPLIES,
+        media: TEXT_ONLY,
         settings: &[
             COVER_IMAGE,
             Setting::required("title", "title", text(2)),
@@ -972,6 +1053,8 @@ pub static CATALOG: &[Rules] = &[
         ..postiz(platform("wordpress", "WordPress"), Some(100_000))
     },
     Rules {
+        replies: NO_REPLIES,
+        media: TEXT_ONLY,
         settings: &[
             Setting::required("subject", "subject", NOT_EMPTY),
             Setting::required("preview", "preview text", text(0)),
@@ -980,6 +1063,8 @@ pub static CATALOG: &[Rules] = &[
         ..postiz(platform("listmonk", "Listmonk"), Some(300_000))
     },
     Rules {
+        replies: TEXT_REPLIES,
+        media: TEXT_ONLY,
         // Optional in the code of Postiz.
         settings: &[Setting::required("submolt", "submolt", NOT_EMPTY)],
         ..postiz(platform("moltbook", "Moltbook"), Some(300))
@@ -1002,6 +1087,15 @@ pub static CATALOG: &[Rules] = &[
     },
     Rules {
         replies: NO_REPLIES,
+        // Postiz drops videos.
+        media: &[(
+            Always,
+            MediaRule {
+                max_videos: Some(0),
+                max_documents: Some(0),
+                ..ANY_MEDIA
+            },
+        )],
         settings: &[
             Setting::required(
                 "postType",

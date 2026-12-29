@@ -1,8 +1,10 @@
-use std::{net::SocketAddr, path::PathBuf, str::FromStr};
+use std::{net::SocketAddr, path::PathBuf, str::FromStr, time::Duration};
 
 use anyhow::Context;
 use clap::Parser;
 use url::{Host, Url};
+
+use crate::services;
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -18,9 +20,38 @@ pub struct Config {
     /// Address you open in the browser: https, or http on localhost [default: http://localhost:<port>]
     #[arg(long, env = "PIGGY_PUBLIC_URL")]
     pub public_url: Option<PublicUrl>,
+
+    /// For tests with a fake Buffer
+    #[arg(
+        long,
+        env = "PIGGY_BUFFER_API",
+        default_value = "https://api.buffer.com",
+        hide = true
+    )]
+    buffer_api: Url,
+
+    /// For tests with a fake Buffer
+    #[arg(
+        long,
+        env = "PIGGY_BUFFER_UPLOADS",
+        default_value = "https://uploads.buffer.com",
+        hide = true
+    )]
+    buffer_uploads: Url,
 }
 
 impl Config {
+    pub fn services(&self) -> services::Options {
+        services::Options {
+            buffer_api: self.buffer_api.clone(),
+            buffer_uploads: self.buffer_uploads.clone(),
+            answer_timeout: Duration::from_secs(90),
+            upload_part: 48 * 1024 * 1024,
+            upload_retry: Duration::from_secs(3),
+            lookup_delay: 30,
+        }
+    }
+
     pub fn data_dir(&self) -> anyhow::Result<PathBuf> {
         if let Some(data_dir) = &self.data_dir {
             return Ok(data_dir.clone());

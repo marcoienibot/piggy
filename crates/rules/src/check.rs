@@ -108,6 +108,8 @@ pub enum Code {
     TextMissing,
     TextTooLong,
     TextForbiddenCharacters,
+    /// Warning: the service will drop the text.
+    TextIgnored,
     RepliesUnsupported,
     MediaMissing,
     MediaTooMany,
@@ -136,15 +138,8 @@ pub enum Code {
 
 /// Counts the text of a post and finds everything that is wrong with it.
 pub fn check(post: &Post) -> Report {
-    let known = find(post.service, &post.platform);
-    let fallback = unknown(post.service);
-    let mut checker = Checker {
-        post,
-        rules: known.unwrap_or(&fallback),
-        name: known.map_or(&post.platform, |rules| rules.platform.name),
-        problems: Vec::new(),
-    };
-    if known.is_none() {
+    let mut checker = Checker::new(post);
+    if find(post.service, &post.platform).is_none() {
         checker.warn(
             Code::UnknownPlatform,
             format!(
@@ -162,9 +157,9 @@ pub fn check(post: &Post) -> Report {
     }
 }
 
-struct Checker<'a> {
+pub(crate) struct Checker<'a> {
     post: &'a Post,
-    rules: &'a Rules,
+    rules: Rules,
     /// The platform, as the user knows it.
     name: &'a str,
     problems: Vec<Problem>,
@@ -172,14 +167,24 @@ struct Checker<'a> {
 
 /// What a rule can depend on, besides the settings of the post.
 #[derive(Clone, Copy, Default)]
-struct Context<'a> {
+pub(crate) struct Context<'a> {
     segment: usize,
     media: &'a [Media],
     /// The object that holds the setting being checked.
     parent: Option<&'a Value>,
 }
 
-impl Checker<'_> {
+impl<'a> Checker<'a> {
+    pub fn new(post: &'a Post) -> Self {
+        let known = find(post.service, &post.platform);
+        Self {
+            post,
+            rules: known.copied().unwrap_or_else(|| unknown(post.service)),
+            name: known.map_or(&post.platform, |rules| rules.platform.name),
+            problems: Vec::new(),
+        }
+    }
+
     fn segments(&mut self) -> Vec<TextCount> {
         let segments = &self.post.segments;
         if segments.is_empty() {
@@ -260,6 +265,13 @@ impl Checker<'_> {
         {
             let message = format!("On {name}, the text cannot contain {}.", either(forbidden));
             self.segment_error(index, Code::TextForbiddenCharacters, message);
+        }
+        if index == 0
+            && !segment.text.trim().is_empty()
+            && self.applies(&self.rules.text_ignored, Context::default())
+        {
+            let message = format!("{name} will not show the text of this post.");
+            self.warn(Code::TextIgnored, message).segment = Some(index);
         }
     }
 
@@ -425,67 +437,73 @@ impl Checker<'_> {
         problems
     }
 
-    fn settings(&mut self) {
-        let media = self
-            .post
-            .segments
-            .first()
-            .map_or(&[][..], |segment| &segment.media);
+    /// The fields that the catalog has for the settings of this post, and what their conditions
+    /// depend on.
+    pub fn fields(&self) -> Vec<(&'static Setting, Field<'a>, Context<'a>)> {
+        let post = self.post;
+        let media = post.segments.first().map_or(&[][..], |first| &first.media);
+        let mut found = Vec::new();
         for setting in self.rules.settings {
-            for field in fields(&self.post.settings, setting.path) {
+            for field in fields(&post.settings, setting.path) {
                 let context = Context {
                     media,
                     parent: field.parent,
                     ..Context::default()
                 };
-                let applies = |when| self.applies(when, context);
-                if !applies(&setting.used) {
-                    continue;
-                }
-                let can_be_blank = matches!(setting.check, Check::Text { min: 0, .. });
-                let filled = |value: &&Value| {
-                    // A list has no optional items.
-                    !is_empty(value)
-                        || (can_be_blank && value.is_string())
-                        || setting.path.ends_with("[]")
-                };
-                let problem = match field.value.filter(filled) {
-                    None => applies(&setting.required).then(|| {
-                        (
-                            Code::SettingMissing,
-                            format!(
-                                "Set the {}. This is required on {}.",
-                                setting.label, self.name
-                            ),
-                        )
-                    }),
-                    Some(value) if applies(&setting.rejected) && is_set(value) => Some((
-                        Code::SettingRejected,
+                found.push((setting, field, context));
+            }
+        }
+        found
+    }
+
+    fn settings(&mut self) {
+        for (setting, field, context) in self.fields() {
+            let applies = |when| self.applies(when, context);
+            if !applies(&setting.used) {
+                continue;
+            }
+            let filled = |value: &&Value| {
+                // A list has no optional items.
+                !is_empty(value)
+                    || (setting.can_be_blank() && value.is_string())
+                    || setting.path.ends_with("[]")
+            };
+            let problem = match field.value.filter(filled) {
+                None => applies(&setting.required).then(|| {
+                    (
+                        Code::SettingMissing,
                         format!(
-                            "Remove the {}. {} does not support that on this kind of post.",
+                            "Set the {}. This is required on {}.",
                             setting.label, self.name
                         ),
-                    )),
-                    Some(value) => self.setting(setting, value, field.parent).or_else(|| {
-                        (applies(&setting.ignored) && is_set(value)).then(|| {
-                            (
-                                Code::SettingIgnored,
-                                format!(
-                                    "{} will ignore the {} of this post.",
-                                    self.name, setting.label
-                                ),
-                            )
-                        })
-                    }),
+                    )
+                }),
+                Some(value) if applies(&setting.rejected) && is_set(value) => Some((
+                    Code::SettingRejected,
+                    format!(
+                        "Remove the {}. {} does not support that on this kind of post.",
+                        setting.label, self.name
+                    ),
+                )),
+                Some(value) => self.setting(setting, value, field.parent).or_else(|| {
+                    (applies(&setting.ignored) && is_set(value)).then(|| {
+                        (
+                            Code::SettingIgnored,
+                            format!(
+                                "{} will ignore the {} of this post.",
+                                self.name, setting.label
+                            ),
+                        )
+                    })
+                }),
+            };
+            if let Some((code, message)) = problem {
+                let problem = if code == Code::SettingIgnored {
+                    self.warn(code, message)
+                } else {
+                    self.error(code, message)
                 };
-                if let Some((code, message)) = problem {
-                    let problem = if code == Code::SettingIgnored {
-                        self.warn(code, message)
-                    } else {
-                        self.error(code, message)
-                    };
-                    problem.setting = Some(field.path);
-                }
+                problem.setting = Some(field.path);
             }
         }
     }
@@ -649,7 +667,7 @@ impl Checker<'_> {
             .map(|(_, value)| *value)
     }
 
-    fn applies(&self, when: &When, context: Context) -> bool {
+    pub fn applies(&self, when: &When, context: Context) -> bool {
         let Context {
             segment,
             media,
@@ -739,9 +757,9 @@ fn format_name(mime: &str) -> Option<String> {
     (!name.is_empty() && !name.contains('.')).then(|| name.to_uppercase())
 }
 
-struct Field<'a> {
-    path: String,
-    value: Option<&'a Value>,
+pub(crate) struct Field<'a> {
+    pub path: String,
+    pub value: Option<&'a Value>,
     /// The object that holds the field.
     parent: Option<&'a Value>,
 }
@@ -803,7 +821,7 @@ fn lookup<'a>(settings: &'a Value, parent: Option<&'a Value>, path: &str) -> Vec
     }
 }
 
-fn is_empty(value: &Value) -> bool {
+pub(crate) fn is_empty(value: &Value) -> bool {
     match value {
         Value::Null => true,
         Value::String(text) => text.trim().is_empty(),

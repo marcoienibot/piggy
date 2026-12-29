@@ -1,0 +1,203 @@
+//! How a delivery changes when a service says something about it.
+
+use piggy_rules::Service;
+
+use crate::{
+    delivery::{Delivery, OVERDUE, State},
+    services::{Failure, Status},
+    time::unix_now,
+};
+
+/// When to ask what became of a post, in seconds after it was due. After that, only when the user asks.
+const CHECKS: [i64; 4] = [20, 2 * 60, 10 * 60, OVERDUE];
+
+/// In seconds.
+const LONGEST_PAUSE: i64 = 6 * 60 * 60;
+
+/// How long to wait before asking a service again that has not answered for some time, in seconds. Longer and
+/// longer, because it can take days until somebody repairs something.
+pub fn pause_after(silence: i64) -> i64 {
+    (silence / 2).clamp(60, LONGEST_PAUSE)
+}
+
+impl Delivery {
+    /// The service has the post.
+    pub fn arrived(&mut self, remote_id: &str) {
+        self.state = State::Scheduled;
+        self.remote_id = Some(remote_id.to_owned());
+        self.error = None;
+        self.retry_at = None;
+        self.check_at = self.next_check(unix_now());
+    }
+
+    /// The service does not have the post, or will not publish it.
+    pub fn is_gone(&mut self, reason: &str, retry_at: Option<i64>) {
+        if self.canceling {
+            self.state = State::Canceled;
+            self.error = None;
+        } else {
+            self.state = State::Failed;
+            self.error = Some(reason.to_owned());
+            self.retry_at = retry_at;
+        }
+        self.canceling = false;
+        self.check_at = None;
+    }
+
+    /// If an earlier attempt may be at the service, the delivery is about that one again, and Piggy looks for
+    /// it. Returns whether it is so.
+    pub fn is_earlier_attempt(&mut self) -> bool {
+        let Some(attempt) = self.doubt.take() else {
+            return false;
+        };
+        self.state = State::Unknown;
+        self.content = attempt.content;
+        self.reminder = attempt.reminder;
+        self.due_at = attempt.due_at;
+        self.submitted_at = Some(attempt.submitted_at);
+        self.check_at = Some(unix_now());
+        true
+    }
+
+    /// Piggy tries again later to find out whether the post is at the service.
+    pub fn could_not_look(&mut self, service: Service, failure: &Failure) {
+        let now = unix_now();
+        let pause = pause_after(now - self.attempt().submitted_at);
+        self.check_at = Some(now + pause).max(failure.retry_at());
+        self.error = Some(format!(
+            "Piggy does not know whether the post arrived at {service:?}, and could not look for it. {}",
+            failure.message
+        ));
+    }
+
+    /// The user wanted to take the post back, and nobody knows whether the service deleted it. Piggy asks
+    /// again after a pause in seconds.
+    pub fn may_be_gone(&mut self, service: Service, failure: &Failure, pause: i64) {
+        self.state = State::Unknown;
+        self.check_at = Some(unix_now() + pause).max(failure.retry_at());
+        self.error = Some(format!(
+            "Piggy could not find out whether the post is still in {service:?}. {}",
+            failure.message
+        ));
+    }
+
+    /// Only the user can find out what became of the post.
+    pub fn is_unclear(&mut self, reason: &str, service: Service) {
+        self.state = State::Unknown;
+        // The user can have moved it, so it can be in either place at any time.
+        self.error = Some(format!(
+            "{reason} Look in the schedule of {service:?} and on the channel, and then say here what you found."
+        ));
+        self.check_at = None;
+    }
+
+    /// The user wanted to take the post back, and that came too late.
+    pub fn is_too_late(&mut self, service: Service) {
+        self.canceling = false;
+        self.error = Some(format!(
+            "{service:?} was publishing this already, so it could not be stopped."
+        ));
+    }
+
+    /// The first post of a thread is online, and nobody can tell whether the others are.
+    pub fn is_unfinished(&mut self, reason: &str) {
+        self.check_at = None;
+        self.error = Some(format!(
+            "The first post is published, but Piggy could not find out whether the replies are. {reason}"
+        ));
+    }
+
+    /// The service answered what became of the post.
+    pub fn update(&mut self, status: &Status, service: Service, now: i64) {
+        match status {
+            // The first post of a thread is online, whatever happens to the others.
+            Status::Waiting { .. } | Status::Publishing | Status::Missing
+                if self.state == State::Published =>
+            {
+                self.check_at = self.next_check(now);
+            }
+            Status::Failed(reason) | Status::Unclear(reason) if self.state == State::Published => {
+                self.error = Some(format!(
+                    "A part of it, such as a reply, may be missing. {reason}"
+                ));
+                self.check_at = None;
+            }
+            Status::Waiting { .. } | Status::Publishing => {
+                if let Status::Waiting {
+                    due_at: Some(moved),
+                } = status
+                    && self.due_at.is_some()
+                {
+                    self.due_at = Some(*moved);
+                }
+                self.state = State::Scheduled;
+                self.check_at = self.next_check(now);
+                let is_overdue = now >= self.time() + OVERDUE;
+                self.error =
+                    is_overdue.then(|| format!("{service:?} still has not published this."));
+            }
+            Status::Published { at, url, problem } => {
+                self.state = State::Published;
+                self.published_at = Some(at.unwrap_or_else(|| self.time()));
+                self.url = url.clone();
+                self.error = problem.clone();
+                // Postiz says this as soon as the first post of a thread is online.
+                let is_thread = service == Service::Postiz && self.content.segments.len() > 1;
+                self.check_at = self
+                    .next_check(now)
+                    .filter(|_| is_thread && problem.is_none());
+                if self.canceling {
+                    self.is_too_late(service);
+                }
+            }
+            Status::Failed(reason) => self.is_gone(reason, None),
+            Status::Unclear(reason) => self.is_unclear(reason, service),
+            Status::Missing if self.time() > now => {
+                let reason =
+                    format!("The post was deleted in {service:?}, so it will not be published.");
+                self.is_gone(&reason, None);
+            }
+            // Somebody could delete it after it was published.
+            Status::Missing => {
+                let reason = format!(
+                    "The post is not in {service:?} any more, so Piggy cannot find out whether it was published."
+                );
+                self.is_unclear(&reason, service);
+            }
+        }
+    }
+
+    pub fn next_check(&self, now: i64) -> Option<i64> {
+        let checks = CHECKS.iter().map(|after| self.time() + after);
+        checks.into_iter().find(|at| *at > now)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::id::Id;
+
+    #[test]
+    fn the_last_check_says_that_a_post_is_overdue() {
+        let due_at = 1_900_000_000;
+        let mut delivery: Delivery = serde_json::from_value(json!({
+            "post": Id::new(), "channel": Id::new(), "request": Id::new(), "state": "scheduled",
+            "requested_at": 0, "due_at": due_at, "reminder": false, "canceling": false,
+            "content": { "segments": [], "settings": {} },
+        }))
+        .unwrap();
+        let mut now = due_at;
+        delivery.update(&Status::Publishing, Service::Buffer, now);
+        while let Some(next) = delivery.check_at {
+            assert_eq!(delivery.error, None);
+            now = next;
+            delivery.update(&Status::Publishing, Service::Buffer, now);
+        }
+        assert_eq!(now, due_at + OVERDUE);
+        let error = "Buffer still has not published this.";
+        assert_eq!(delivery.error.as_deref(), Some(error));
+    }
+}
