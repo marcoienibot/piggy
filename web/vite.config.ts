@@ -50,7 +50,7 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
-    proxy: { "/api": "http://127.0.0.1:4747" },
+    proxy: { "/api": "http://127.0.0.1:4747", "/mcp": "http://127.0.0.1:4747" },
     fs: { allow: [".", rules] },
   },
   test: {

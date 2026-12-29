@@ -21,7 +21,7 @@ mod time;
 mod token;
 mod web;
 
-use std::{io, sync::Arc, time::Duration};
+use std::{env, io, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use clap::Parser;
@@ -30,7 +30,8 @@ use tokio::{
     signal::unix::{SignalKind, signal},
     sync::oneshot,
 };
-use tracing::{info, warn};
+use tracing::{info, level_filters::LevelFilter, warn};
+use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::{
     config::{Config, PublicUrl},
@@ -40,9 +41,22 @@ use crate::{
 /// How long open requests may take to finish after a signal to stop.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
+/// Shows what `RUST_LOG` asks for. The MCP library has several lines for every request, which nobody needs.
+fn init_log() -> anyhow::Result<()> {
+    let filter = match env::var("RUST_LOG") {
+        Ok(filter) => filter.parse().context("RUST_LOG is not right")?,
+        Err(_) => Targets::new()
+            .with_default(LevelFilter::INFO)
+            .with_target("rmcp", LevelFilter::WARN),
+    };
+    let log = tracing_subscriber::fmt().with_max_level(LevelFilter::TRACE);
+    log.finish().with(filter).init();
+    Ok(())
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt::init();
+    init_log()?;
     let config = Config::parse();
 
     let mut interrupt = signal(SignalKind::interrupt())?;
