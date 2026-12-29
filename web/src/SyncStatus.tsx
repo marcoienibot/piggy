@@ -9,7 +9,8 @@ export function SyncStatus({ offline }: { offline: boolean }) {
   const state = useSyncState();
   const unsaved = useUnsaved();
   if (!state) {
-    return null;
+    // Holds the place, so that the page does not jump under a finger when the text appears.
+    return <p className="sync-status saving">&nbsp;</p>;
   }
   const { waiting, trouble, failures } = state;
 

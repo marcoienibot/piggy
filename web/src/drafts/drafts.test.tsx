@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
+import { SyncStatus } from "../SyncStatus";
 import { type Copy, db, type Post, type Row, rowsOf, type Segment, view } from "../sync/db";
 import { newId } from "../sync/ids";
 import { savePost } from "../sync/mutations";
@@ -378,4 +379,10 @@ test("shows a change that the server refused until the user dismisses it", async
   await vi.waitFor(() => expect(screen.queryByText("It is too long.")).toBeNull());
   await screen.findByText("Saved on the server");
   expect(await db.failures.count()).toBe(0);
+});
+
+test("the status line keeps its place until the status is known", async () => {
+  const { container } = render(<SyncStatus offline={false} />);
+  expect(container.querySelector(".sync-status")?.textContent?.trim()).toBe("");
+  await screen.findByText("Saved on the server");
 });
