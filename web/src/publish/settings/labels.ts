@@ -1,0 +1,64 @@
+/** The labels of the catalog are made for sentences such as "Set the choice to allow duets". */
+const LABELS: Record<string, string> = {
+  "linkAttachment.url": "Link preview",
+  "detailsEvent.isFullDayEvent": "All-day event",
+  autoAddMusic: "Add music",
+  brand_content_toggle: "Paid partnership",
+  brand_organic_toggle: "Promotes your own business",
+  callToActionUrl: "Link of the button",
+  comment: "Allow comments",
+  duet: "Allow duets",
+  is_trial_reel: "Trial reel",
+  isBrandedContent: "Paid partnership",
+  isBrandOrganic: "Promotes your own business",
+  madeForKids: "Made for kids",
+  made_with_ai: "Made with AI",
+  post_as_images_carousel: "Show the images as a carousel",
+  selfDeclaredMadeForKids: "Made for kids",
+  shouldShareToFeed: "Also show it in the feed",
+  stitch: "Allow stitches",
+  video_made_with_ai: "Made with AI",
+  who_can_reply_post: "Who can reply",
+};
+
+export function labelOf(path: string, label: string) {
+  return LABELS[path] ?? label.replace(/^./, (first) => first.toUpperCase());
+}
+
+/** https://developers.google.com/youtube/v3/docs/videoCategories */
+const YOUTUBE_CATEGORIES: Record<string, string> = {
+  1: "Film & Animation",
+  2: "Autos & Vehicles",
+  10: "Music",
+  15: "Pets & Animals",
+  17: "Sports",
+  19: "Travel & Events",
+  20: "Gaming",
+  22: "People & Blogs",
+  23: "Comedy",
+  24: "Entertainment",
+  25: "News & Politics",
+  26: "Howto & Style",
+  27: "Education",
+  28: "Science & Technology",
+  29: "Nonprofits & Activism",
+};
+
+const CHOICES: Record<string, string> = {
+  DIRECT_POST: "Publish it",
+  SELF_ONLY: "Only me",
+  self: "Text",
+  SS_PERFORMANCE: "By how well it does",
+  UPLOAD: "Send it to the TikTok app, to finish it there",
+  whats_new: "What’s new",
+};
+
+/** "PUBLIC_TO_EVERYONE" and "regularVideo" are not for people. */
+export function readable(value: string, path: string) {
+  const known = path === "categoryId" ? YOUTUBE_CATEGORIES[value] : CHOICES[value];
+  const words = value
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replaceAll("_", " ")
+    .toLowerCase();
+  return known ?? words.replace(/^./, (first) => first.toUpperCase());
+}

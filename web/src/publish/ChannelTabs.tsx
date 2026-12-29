@@ -1,0 +1,80 @@
+import { type KeyboardEvent, useRef } from "react";
+import type { NamedChannel } from "../channels/useChannels";
+import { roomLeft, type Target } from "./check";
+
+const PANEL = "channel-panel";
+const tabId = (channel: string | null) => `channel-tab-${channel ?? "all"}`;
+
+/** For the element that shows the open tab. */
+export function panelProps(tab: string | null) {
+  return { id: PANEL, role: "tabpanel", "aria-labelledby": tabId(tab) };
+}
+
+/** The shared text, and one tab for every channel. `null` is the shared text. */
+export function ChannelTabs(props: {
+  channels: NamedChannel[];
+  targets: Target[];
+  selected: string | null;
+  onSelect: (channel: string | null) => void;
+}) {
+  const { channels, targets, selected, onSelect } = props;
+  const list = useRef<HTMLDivElement>(null);
+  const tabs = [null, ...channels.map(({ id }) => id)];
+  const platforms = channels.map(({ platformName }) => platformName);
+
+  function move(event: KeyboardEvent) {
+    const by = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (by) {
+      event.preventDefault();
+      const next = tabs.at((tabs.indexOf(selected) + by) % tabs.length) ?? null;
+      onSelect(next);
+      list.current?.querySelector<HTMLElement>(`#${tabId(next)}`)?.focus();
+    }
+  }
+
+  const propsOf = (tab: string | null) => ({
+    id: tabId(tab),
+    role: "tab",
+    type: "button" as const,
+    className: "tab",
+    "aria-selected": tab === selected,
+    "aria-controls": PANEL,
+    tabIndex: tab === selected ? 0 : -1,
+    onClick: () => onSelect(tab),
+  });
+
+  return (
+    <div ref={list} role="tablist" aria-label="Text for" className="tabs" onKeyDown={move}>
+      <button {...propsOf(null)}>
+        All
+        <span className="tab-hint muted">Shared text</span>
+      </button>
+      {channels.map(({ id, platformName, account, label }) => (
+        <button key={id} {...propsOf(id)}>
+          {platforms.indexOf(platformName) === platforms.lastIndexOf(platformName)
+            ? platformName
+            : label}
+          <Hint target={targets.find(({ channel }) => channel.id === id)} account={account} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Hint({ target, account }: { target?: Target; account: string }) {
+  const room = target && roomLeft(target);
+  const errors = target?.problems.filter(({ severity }) => severity === "error").length ?? 0;
+  let text = target?.isOwn ? "" : account;
+  if (room !== undefined && room < 0) {
+    text = `${(-room).toLocaleString()} too many`;
+  } else if (errors > 0) {
+    text = `${errors} to fix`;
+  } else if (room !== undefined) {
+    text = `${room.toLocaleString()} left`;
+  }
+  return (
+    <span className={errors > 0 ? "tab-hint error" : "tab-hint muted"}>
+      {[target?.isOwn && "Own text", text].filter(Boolean).join(" · ")}
+    </span>
+  );
+}

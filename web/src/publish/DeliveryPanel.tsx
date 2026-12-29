@@ -1,0 +1,241 @@
+import type { ReactNode } from "react";
+import { ChannelName } from "../channels/ChannelName";
+import {
+  type Channels,
+  channelOf,
+  type NamedChannel,
+  SERVICE_NAMES,
+} from "../channels/useChannels";
+import { checkDeliveries } from "../connections/api";
+import { useNotify } from "../Notice";
+import { useOffline } from "../offline";
+import type { Rules } from "../rules/useRules";
+import { db, type Post } from "../sync/db";
+import { inOrder, publish, removeChannel, resolveDelivery, unschedule } from "../sync/mutations";
+import { useAction } from "../useAction";
+import { isChanged, type MediaById } from "./content";
+import { describe, toneOf } from "./describe";
+import {
+  canTakeBack,
+  isBeingLookedFor,
+  isLive,
+  isOpen,
+  isOverdue,
+  needsAttention,
+  type Progress,
+} from "./progress";
+import { formatTime, useNow } from "./time";
+
+interface Props {
+  id: string;
+  post: Post;
+  progress: Progress[];
+  channels: Channels;
+  media: MediaById;
+  rules?: Rules;
+}
+
+/** What became of the post on every channel, and what the user can do about it. */
+export function DeliveryPanel({ id, post, progress, channels, media, rules }: Props) {
+  const now = useNow();
+  const shown = progress.filter((one) => isLive(one) || needsAttention(one, post));
+  if (shown.length === 0) {
+    return null;
+  }
+  const stoppable = shown.filter((one) => canTakeBack(one, now));
+  const isLocked = shown.some(isOpen);
+  return (
+    <section className="panel" aria-label="Where it is">
+      <ul className="deliveries">
+        {shown.map((one) => (
+          <DeliveryItem
+            key={one.channel}
+            id={id}
+            progress={one}
+            channel={channelOf(channels, one.channel)}
+            now={now}
+            {...{ post, media, rules, isLocked }}
+          />
+        ))}
+      </ul>
+      {shown.some((one) => isOverdue(one, now)) && <Overdue />}
+      {stoppable.length > 0 && <TakeBack id={id} progress={stoppable} />}
+    </section>
+  );
+}
+
+interface ItemProps extends Omit<Props, "progress" | "channels"> {
+  progress: Progress;
+  channel: NamedChannel;
+  now: number;
+  /** The post cannot be changed now, because of other channels. */
+  isLocked: boolean;
+}
+
+function DeliveryItem(props: ItemProps) {
+  const { progress, channel, now } = props;
+  const { state, error, url } = progress;
+  return (
+    <li>
+      <ChannelName channel={channel} />
+      <p className={`status ${toneOf(progress)}`}>{describe(progress, channel, now)}</p>
+      {error && <p>{error}</p>}
+      {url && (
+        <a className="post-link" href={url} target="_blank" rel="noreferrer">
+          Open it on {channel.platformName}
+        </a>
+      )}
+      {state === "unknown" && <Uncertain {...props} />}
+      {state === "failed" && <Failed {...props} />}
+    </li>
+  );
+}
+
+function Failed(props: ItemProps) {
+  const { id, post, progress, channel, media, rules, now, isLocked } = props;
+  const { retry_at } = progress;
+  const canRetry = retry_at === null || retry_at <= now;
+  // The server refuses a text that is not the one of the post any more.
+  const isOld = rules && isChanged(rules, channel, post, media, progress);
+  return (
+    <>
+      {!canRetry && <p className="muted">It can be tried again after {formatTime(retry_at)}.</p>}
+      {isLocked && isOld && (
+        <p className="muted">
+          The post was changed since then. To publish it on {channel.platformName}, unschedule the
+          other channels, or wait until they are out.
+        </p>
+      )}
+      <div className="actions">
+        {!isLocked && <span className="muted">Change it below and publish it again, or</span>}
+        {isLocked && canRetry && isOld === false && <Retry id={id} progress={progress} now={now} />}
+        <button
+          type="button"
+          className="button secondary"
+          onClick={() => inOrder(() => removeChannel(db, id, channel.id))}
+        >
+          Leave out {channel.platformName}
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** Hands over the same again. To change something, the user has to unschedule the other channels. */
+function Retry({ id, progress, now }: { id: string; progress: Progress; now: number }) {
+  const { channel, content, reminder, due_at } = progress;
+  const at = due_at !== null && due_at > now ? due_at : null;
+  return (
+    <button
+      type="button"
+      className="button secondary"
+      onClick={() =>
+        inOrder(() => publish(db, id, { at, deliveries: [{ channel, reminder, ...content }] }))
+      }
+    >
+      {at === null ? "Publish it now" : "Schedule it again"}
+    </button>
+  );
+}
+
+/** Only the user can find out, by looking at the platform. Before the post is due, only the service has it. */
+function Uncertain({ id, progress, channel, now }: ItemProps) {
+  const action = useAction();
+  const service = SERVICE_NAMES[channel.service];
+  if (progress.resolving) {
+    return <p className="muted">Your answer is on its way to the server.</p>;
+  }
+  if (progress.canceling && progress.check_at !== null) {
+    return (
+      <>
+        <p className="muted">
+          Piggy looks in {service} again by itself, and takes the post back if it is still there.
+        </p>
+        <AskAgain {...action} />
+      </>
+    );
+  }
+  if (isBeingLookedFor(progress, now)) {
+    return (
+      <p className="muted">
+        Piggy looks in {service} within a minute. Until then, there is nothing to do here.
+      </p>
+    );
+  }
+  const isDue = progress.due_at === null || progress.due_at <= now;
+  const resolve = (published: boolean) =>
+    action.run(() => inOrder(() => resolveDelivery(db, id, progress, published)));
+  return (
+    <>
+      <p>
+        {isDue
+          ? `Is it on ${channel.label}? If it still waits in ${service}, do nothing here yet, and come back later.`
+          : `Is it in ${service}? If it is there, it goes out from there.`}{" "}
+        Piggy does not publish it again before it knows.
+      </p>
+      <AskAgain {...action}>
+        {isDue && (
+          <button type="button" className="button secondary" onClick={() => resolve(true)}>
+            It was published
+          </button>
+        )}
+        <button type="button" className="button secondary" onClick={() => resolve(false)}>
+          {isDue ? "It is in neither place" : "It is not there"}
+        </button>
+      </AskAgain>
+    </>
+  );
+}
+
+/** One request asks about all of them. */
+function Overdue() {
+  return <AskAgain {...useAction()} />;
+}
+
+function AskAgain(props: ReturnType<typeof useAction> & { children?: ReactNode }) {
+  const { busy, error, run, children } = props;
+  return (
+    <>
+      <p role="alert" className="error">
+        {error}
+      </p>
+      <div className="actions">
+        <button type="button" className="button secondary" onClick={() => run(checkDeliveries)}>
+          {busy ? "Asking…" : "Ask again"}
+        </button>
+        {children}
+      </div>
+    </>
+  );
+}
+
+function TakeBack({ id, progress }: { id: string; progress: Progress[] }) {
+  const notify = useNotify();
+  const isOffline = useOffline();
+  const isHere = progress.every(({ state }) => state === "waiting");
+
+  async function takeBack() {
+    try {
+      const asked = await inOrder(() => unschedule(db, id, progress));
+      const isMaybeSent = asked.some(({ state }) => state === "waiting");
+      if (isMaybeSent) {
+        notify({
+          text: "The server may have it already. Piggy asks it to take the post back, which can be too late.",
+        });
+      }
+    } catch (error) {
+      notify({ text: `That did not work. ${error}` });
+    }
+  }
+
+  return (
+    <div className="actions">
+      <button type="button" className="button secondary" onClick={takeBack}>
+        {isHere ? "Cancel" : "Unschedule to edit"}
+      </button>
+      {isHere && isOffline && (
+        <span className="muted">It is sent as soon as Piggy can be reached.</span>
+      )}
+    </div>
+  );
+}

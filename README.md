@@ -6,15 +6,23 @@ Piggy is a self-hosted web app for writing a post once and publishing it to many
 through [Buffer](https://buffer.com) and [Postiz](https://postiz.com). It is made for one person,
 runs as a single small binary, and installs on your phone and your computer.
 
-It is at an early stage: you can write drafts, with threads, images and videos, on all your devices,
-also offline. You cannot publish them yet. [The plan](docs/PLAN.md) says what comes next.
+What it does so far:
+
+- **Write** drafts with threads, images and videos on all your devices, also offline.
+- **Choose channels** and see for each one how much room is left, what does not fit and what is missing.
+  A channel can have a text and settings of its own.
+- **Publish** now or later. Piggy shows what became of a post on every channel, does not send it again when
+  an answer gets lost, and asks you before it publishes something late.
+
+[The plan](docs/PLAN.md) says what comes next.
 
 ## Build and run
 
-You need stable [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 24.15 or newer, on macOS or
-Linux.
+You need stable [Rust](https://rustup.rs), [wasm-pack](https://github.com/wasm-bindgen/wasm-pack)
+(`cargo install wasm-pack`) and [Node.js](https://nodejs.org) 24.15 or newer, on macOS or Linux.
 
 ```sh
+wasm-pack build crates/rules --target web
 (cd web && npm ci && npm run build)
 cargo build --release
 target/release/piggy
@@ -32,13 +40,34 @@ prints the address to open and a one-time setup code.
 The public URL is the address you open in the browser. To use Piggy from another device, put it behind
 a reverse proxy with HTTPS and set the public URL to that address. `RUST_LOG` sets the log level.
 
+## Connect Buffer and Postiz
+
+Piggy publishes through one of them, or both. Open the settings of Piggy and enter:
+
+- **Buffer**: a key from its [API settings](https://publish.buffer.com/settings/api) with the permissions
+  `account:read`, `posts:read`, `posts:write` and `assets:write`. For Instagram, TikTok and YouTube, Buffer
+  can also send a reminder to your phone instead of publishing.
+- **Postiz**: the address of your server, and the key from Settings → Developers there.
+
+The keys stay on your server, and no browser gets them back. When you add an account to one of the
+services, use “Test and refresh” in the settings to see it in Piggy.
+
 ## Develop
 
-Start the server and the web app in two terminals, then open <http://localhost:5173>:
+Build the platform rules once, and again after a change in `crates/rules`. Then start the server and the
+web app in two terminals, and open <http://localhost:5173>:
 
 ```sh
+wasm-pack build crates/rules --target web
 cargo run -- --data-dir dev-data --public-url http://localhost:5173
 cd web && npm ci && npm run dev
+```
+
+You need no account to try publishing. This starts a Buffer and a Postiz that only exist on your computer,
+prints how to use them, and lets you make them fail:
+
+```sh
+node web/e2e/fakes/run.ts
 ```
 
 Before you open a pull request:
@@ -48,8 +77,8 @@ cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test
 cd web && npm run format && npm run typecheck && npm test && npm run test:e2e
 ```
 
-`npm run test:e2e` runs the sync code of several browsers against the server in `target/debug`, so build
-that first. [docs/SYNC.md](docs/SYNC.md) explains how the two sides talk to each other.
+`npm run test:e2e` runs the sync code of several browsers against the server in `target/debug` and the same
+fake services, so build the server first. [docs/SYNC.md](docs/SYNC.md) explains how the two sides talk to each other.
 
 ## Platform rules
 
@@ -57,17 +86,8 @@ that first. [docs/SYNC.md](docs/SYNC.md) explains how the two sides talk to each
 counted, media, threads and required settings. The server uses it as a Rust crate and the browser as
 WASM, so both give the same answer.
 
-Build the WASM package with [wasm-pack](https://github.com/wasm-bindgen/wasm-pack)
-(`cargo install wasm-pack`), and test it:
-
-```sh
-wasm-pack build crates/rules --target web
-node --test crates/rules/tests/wasm.test.mjs
-```
-
-The result is an npm package with TypeScript types in `crates/rules/pkg`. Vite needs no plugin for it,
-but its development server only serves files outside of `web` if `server.fs.allow` lists them. The
-Content-Security-Policy of the page has to allow WASM: `script-src 'self' 'wasm-unsafe-eval'`.
+wasm-pack puts an npm package with TypeScript types in `crates/rules/pkg`, and the web app imports it as
+`piggy-rules`. `node --test crates/rules/tests/wasm.test.mjs` tests it.
 
 ```ts
 import init, { check } from "piggy-rules";

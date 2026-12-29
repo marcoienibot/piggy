@@ -1,0 +1,131 @@
+import { test as base, expect } from "vitest";
+import type { BufferPost } from "./fakes/buffer";
+import { expectSoon } from "./harness";
+import { channel, draft, expectStates, inAnHour, publishAll, World } from "./world";
+
+/** These wait for the server, so they run at the same time, each in a world of its own. */
+const test = base.extend<{ world: World }>({
+  // biome-ignore lint/correctness/noEmptyPattern: Vitest reads the names of the fixtures from here
+  world: async ({}, use) => {
+    const world = await World.start();
+    await use(world);
+    await world.stop();
+  },
+});
+
+/** The server looks 30 seconds after the request, because a service can be slow to show a post. */
+const LOOK_UP_MS = 60_000;
+
+for (const service of ["buffer", "postiz"] as const) {
+  test.concurrent(
+    `a post that ${service} accepted without an answer is found and not sent again`,
+    async ({ world }) => {
+      const phone = await world.connected();
+      const platform = service === "buffer" ? "twitter" : "mastodon";
+      const target = await channel(phone, service, platform);
+      world[service].trouble = "drop-after";
+      const id = await draft(phone, "Did it arrive?", [[target]]);
+      await publishAll(phone, id, inAnHour(), [target]);
+      await expectStates(phone, id, "unknown");
+      await expect
+        .poll(async () => (await phone.deliveries(id))[0]?.state, { timeout: LOOK_UP_MS })
+        .toBe("scheduled");
+      expect(world[service].posts).toHaveLength(1);
+    },
+    LOOK_UP_MS + 20_000,
+  );
+}
+
+test.concurrent(
+  "a post is found no matter how many came after it",
+  async ({ world }) => {
+    const { buffer } = world;
+    const phone = await world.connected();
+    const x = await channel(phone, "buffer", "twitter");
+    buffer.trouble = "drop-after";
+    const id = await draft(phone, "The first of many", [[x]]);
+    await publishAll(phone, id, inAnHour(), [x]);
+    await expectStates(phone, id, "unknown");
+    const [sent] = buffer.posts as [BufferPost];
+    // As many as Buffer answers at once.
+    for (let n = 1; n <= 100; n++) {
+      const createdAt = new Date(sent.createdAt.getTime() + n);
+      const input = { ...sent.input, text: `Number ${n}` };
+      buffer.posts.push({ ...sent, id: `later-${n}`, input, createdAt });
+    }
+    await expect
+      .poll(async () => (await phone.deliveries(id))[0]?.state, { timeout: LOOK_UP_MS })
+      .toBe("scheduled");
+  },
+  LOOK_UP_MS + 20_000,
+);
+
+test.concurrent(
+  "a post that did not arrive can be published again",
+  async ({ world }) => {
+    const phone = await world.connected();
+    const x = await channel(phone, "buffer", "twitter");
+    world.buffer.trouble = "crash";
+    const id = await draft(phone, "Lost", [[x]]);
+    await publishAll(phone, id, null, [x]);
+    await expectStates(phone, id, "unknown");
+    await expect
+      .poll(async () => (await phone.deliveries(id))[0]?.state, { timeout: LOOK_UP_MS })
+      .toBe("failed");
+    await publishAll(phone, id, null, [x]);
+    await expectStates(phone, id, "scheduled");
+    expect(world.buffer.posts).toHaveLength(1);
+  },
+  LOOK_UP_MS + 20_000,
+);
+
+test.concurrent(
+  "a lost answer followed by a restored backup does not publish twice",
+  async ({ world }) => {
+    const { server, buffer } = world;
+    const phone = await world.connected();
+    const x = await channel(phone, "buffer", "twitter");
+    const id = await draft(phone, "Once", [[x]]);
+    await phone.sent();
+    server.backUp();
+    // The phone never hears of it, so it cannot tell that the server is older afterwards.
+    phone.requests.length = 0;
+    phone.loseAnswer = () => phone.requests.includes("POST /api/sync/push");
+    await publishAll(phone, id, inAnHour(), [x]);
+    await expectSoon(() => expect(buffer.posts).toHaveLength(1));
+    phone.goOffline();
+    await server.restoreBackup();
+    phone.cookie = await server.signIn();
+    phone.loseAnswer = () => false;
+    phone.goOnline();
+    await phone.sent();
+    await expect
+      .poll(async () => (await phone.deliveries(id))[0]?.state, { timeout: LOOK_UP_MS })
+      .toBe("scheduled");
+    expect(buffer.posts).toHaveLength(1);
+  },
+  LOOK_UP_MS + 20_000,
+);
+
+test.concurrent(
+  "a server that is killed while it publishes does not publish again",
+  async ({ world }) => {
+    const { server, buffer } = world;
+    const phone = await world.connected();
+    const x = await channel(phone, "buffer", "twitter");
+    // Buffer has the post, and the server still waits for the answer.
+    buffer.trouble = "hang";
+    const id = await draft(phone, "Crash", [[x]]);
+    await publishAll(phone, id, inAnHour(), [x]);
+    await expectSoon(() => expect(buffer.posts).toHaveLength(1));
+    await server.kill("SIGKILL");
+    await server.run();
+    phone.goOnline();
+    await expectStates(phone, id, "unknown");
+    await expect
+      .poll(async () => (await phone.deliveries(id))[0]?.state, { timeout: LOOK_UP_MS })
+      .toBe("scheduled");
+    expect(buffer.posts).toHaveLength(1);
+  },
+  LOOK_UP_MS + 20_000,
+);

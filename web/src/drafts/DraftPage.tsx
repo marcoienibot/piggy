@@ -1,9 +1,12 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { Navigate, useNavigate, useParams } from "react-router";
+import { useChannels } from "../channels/useChannels";
 import { PageHeading } from "../PageHeading";
+import { PostEditor } from "../publish/PostEditor";
+import { isLive, isOpen, type Progress } from "../publish/progress";
+import { useProgress } from "../publish/usePublishing";
 import { db, getRow, view } from "../sync/db";
 import { inOrder, savePost } from "../sync/mutations";
-import { Composer } from "./Composer";
 import { previewOf } from "./preview";
 import { useDeleteDraft } from "./useDeleteDraft";
 
@@ -18,9 +21,11 @@ export function DraftPage() {
 /** A draft that does not exist yet is an empty page. The first change creates it. */
 function Draft({ id }: { id: string }) {
   const row = useLiveQuery(async () => (await getRow(db, "post", id)) ?? null, [id]);
+  const progress = useProgress(id);
+  const channels = useChannels();
   const deleteDraft = useDeleteDraft();
   const navigate = useNavigate();
-  if (row === undefined) {
+  if (row === undefined || !progress || !channels) {
     return null;
   }
 
@@ -50,21 +55,33 @@ function Draft({ id }: { id: string }) {
   return (
     <>
       <div className="page-header">
-        <PageHeading title="Draft" />
-        {row && post && (
+        <PageHeading title={titleFor(progress)} />
+        {row && post && !progress.some(isOpen) && (
           <button
             type="button"
             className="button secondary"
             onClick={() => {
               navigate("/drafts");
-              deleteDraft(row);
+              deleteDraft(
+                row,
+                progress.some(isLive)
+                  ? "Deleted here. The platforms still have the post."
+                  : "Draft deleted",
+              );
             }}
           >
             Delete
           </button>
         )}
       </div>
-      <Composer id={id} row={row} />
+      <PostEditor {...{ id, row, progress, channels }} />
     </>
   );
+}
+
+function titleFor(progress: Progress[]) {
+  if (progress.some(isOpen)) {
+    return "Scheduled post";
+  }
+  return progress.some(isLive) ? "Published post" : "Draft";
 }

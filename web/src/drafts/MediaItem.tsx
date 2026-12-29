@@ -20,7 +20,7 @@ export function MediaItem(props: {
   }
   const kind = isVideo ? "video" : "image";
   return (
-    <li className="media-item">
+    <li className="media-item" data-media={props.id}>
       <div className="media-frame">
         {isMissing && (
           <p className="muted">

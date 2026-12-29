@@ -3,7 +3,16 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
 import { SyncStatus } from "../SyncStatus";
-import { type Copy, db, type Post, type Row, rowsOf, type Segment, view } from "../sync/db";
+import {
+  type Copy,
+  db,
+  NO_CHANNELS,
+  type Post,
+  type Row,
+  rowsOf,
+  type Segment,
+  view,
+} from "../sync/db";
 import { newId } from "../sync/ids";
 import { inOrder, savePost } from "../sync/mutations";
 import { finishPull, finishPush, takeBatch } from "../sync/outbox";
@@ -44,7 +53,7 @@ async function openDraft(...segments: Segment[]) {
 /** A version of the post that comes from the server. */
 async function receive(id: string, post: Partial<Post>) {
   await db.outbox.clear();
-  const data = { segments: [], copies: [], deleted_at: null, ...post };
+  const data = { ...NO_CHANNELS, segments: [], copies: [], deleted_at: null, ...post };
   await finishPull(db, { since: 0 }, { rows: [{ entity: "post", id, seq: 1, data }], seq: 0 });
 }
 
@@ -273,7 +282,7 @@ test("a deletion comes after everything that was typed before it, and knows it",
   }
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
   // The answer to an earlier change of this browser arrives in the meantime.
-  const data = { segments: [one], copies: [], deleted_at: null };
+  const data = { ...NO_CHANNELS, segments: [one], copies: [], deleted_at: null };
   await finishPush(db, {
     results: [{ id: first?.id ?? "", error: null }],
     rows: [{ entity: "post", id, seq: 1, data }],

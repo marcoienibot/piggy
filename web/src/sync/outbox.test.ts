@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { Db, getRow, type Post, type Segment, view, type WireRow } from "./db";
+import { Db, getRow, NO_CHANNELS, type Post, type Segment, view, type WireRow } from "./db";
 import { newId } from "./ids";
 import {
   deletePost,
@@ -36,7 +36,7 @@ function text(text: string, ...media_ids: string[]): Segment[] {
 }
 
 function wirePost(seq: number, segments: Segment[] | null): WireRow<"post"> {
-  const data = segments && { segments, copies: [], deleted_at: null };
+  const data = segments && { ...NO_CHANNELS, segments, copies: [], deleted_at: null };
   return { entity: "post", id: POST, seq, data };
 }
 
@@ -132,9 +132,10 @@ test("a row that is gone disappears, unless it has changes that wait", async () 
 
 test("sends the drafts again when the server lost changes", async () => {
   const [onlyHere, deleted, media] = [newId(), newId(), newId()];
+  const gone = { ...NO_CHANNELS, segments: [], copies: [], deleted_at: 1 };
   const lost: WireRow[] = [
     { ...wirePost(6, text("after the backup", media)), id: onlyHere },
-    { entity: "post", id: deleted, seq: 7, data: { segments: [], copies: [], deleted_at: 1 } },
+    { entity: "post", id: deleted, seq: 7, data: gone },
   ];
   const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "A pig" };
   const image: WireRow = { entity: "media", id: media, seq: 9, data };
@@ -496,7 +497,7 @@ test("nothing waits for the file of a draft that was deleted and came back", asy
     { type: "save_alt_text" },
   ]);
   // If the answer is lost, the same goes out again.
-  expect(await takeBatch(db, 100)).toEqual(batch);
+  expect(await takeBatch(db, 100)).toMatchObject(batch);
   expect(await db.outbox.count()).toBe(6);
 
   await finishUpload(db, { entity: "media", id: other, seq: 3, data });

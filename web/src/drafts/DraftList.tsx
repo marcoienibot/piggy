@@ -1,23 +1,18 @@
-import { useLiveQuery } from "dexie-react-hooks";
 import { Link, useNavigate } from "react-router";
 import { Icon } from "../Icon";
 import { PageHeading } from "../PageHeading";
-import { db, type Post, type Row, rowsOf, view } from "../sync/db";
+import { isLive, needsAttention } from "../publish/progress";
+import { type PostWithProgress, usePosts } from "../publish/usePublishing";
 import { createdAt, newId } from "../sync/ids";
 import { previewOf } from "./preview";
+import { Thumbnail } from "./Thumbnail";
 import { useDeleteDraft } from "./useDeleteDraft";
-import { useMedia } from "./useMedia";
 
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
 export function DraftList() {
-  const rows = useLiveQuery(() => rowsOf(db, "post").reverse().toArray()) as
-    | Row<"post">[]
-    | undefined;
-  const drafts = rows?.flatMap((row) => {
-    const post = view(row);
-    return post && !post.deleted_at ? [{ row, post }] : [];
-  });
+  // The other pages have what is on its way or published.
+  const drafts = usePosts()?.filter(({ progress }) => !progress.some(isLive));
   const navigate = useNavigate();
 
   return (
@@ -36,8 +31,8 @@ export function DraftList() {
       )}
       {drafts && drafts.length > 0 && (
         <ul className="drafts">
-          {drafts.map(({ row, post }) => (
-            <DraftItem key={row.id} row={row} post={post} />
+          {drafts.map((entry) => (
+            <DraftItem key={entry.row.id} {...entry} />
           ))}
         </ul>
       )}
@@ -45,7 +40,7 @@ export function DraftList() {
   );
 }
 
-function DraftItem({ row, post }: { row: Row<"post">; post: Post }) {
+function DraftItem({ row, post, progress }: PostWithProgress) {
   const deleteDraft = useDeleteDraft();
   const preview = previewOf(post);
   const mediaId = post.segments.flatMap(({ media_ids }) => media_ids)[0];
@@ -61,6 +56,9 @@ function DraftItem({ row, post }: { row: Row<"post">; post: Post }) {
           {facts.join(" · ")}
           {post.copies.length > 0 && <span className="badge">Two versions</span>}
           {row.local && <span className="badge">Not on the server yet</span>}
+          {progress.some((one) => needsAttention(one, post)) && (
+            <span className="badge">Not published</span>
+          )}
         </span>
       </Link>
       {mediaId && <Thumbnail id={mediaId} />}
@@ -73,17 +71,5 @@ function DraftItem({ row, post }: { row: Row<"post">; post: Post }) {
         <Icon path="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v5M14 11v5" />
       </button>
     </li>
-  );
-}
-
-function Thumbnail({ id }: { id: string }) {
-  const { media, url, isVideo } = useMedia(id);
-  if (!url) {
-    return null;
-  }
-  return isVideo ? (
-    <video src={url} muted playsInline preload="metadata" className="thumbnail" />
-  ) : (
-    <img src={url} alt={media?.alt_text} className="thumbnail" />
   );
 }

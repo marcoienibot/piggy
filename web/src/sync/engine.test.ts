@@ -64,7 +64,7 @@ test("one change that the server cannot take does not block the others", async (
   }
   const accepted: string[] = [];
   run((mutations) => {
-    const posts = mutations.map((mutation) => mutation.post);
+    const posts = mutations.map((mutation) => ("post" in mutation ? mutation.post : ""));
     if (posts.includes(bad)) {
       return refusal(422, "This makes no sense.");
     }
@@ -94,9 +94,12 @@ test.each([
   expect(await db.failures.count()).toBe(0);
 
   isBroken = false;
+  onTrouble.mockClear();
   engine.reconnect();
   await isDone();
   await vi.waitFor(async () => expect(await db.meta.get("trouble:exchange")).toBeUndefined());
+  // So that the app does not say that it is offline any longer.
+  await vi.waitFor(() => expect(onTrouble).toHaveBeenCalledOnce());
 });
 
 test("writing does not cause more attempts while the server has trouble", async () => {

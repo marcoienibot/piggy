@@ -1,0 +1,109 @@
+import type { Asked, Content, Delivery, Post, Publish, Waiting } from "../sync/db";
+
+/** How far a post got on one channel, including what only this browser knows. */
+export interface Progress extends Asked {
+  /** `waiting`: the server does not know yet that it should publish this. */
+  state: "waiting" | Delivery["state"];
+  /** Unix seconds, like all times here. */
+  requested_at: number;
+  /** `null`: at once. */
+  due_at: number | null;
+  published_at: number | null;
+  reminder: boolean;
+  /** It is being taken back. */
+  canceling: boolean;
+  /** The user said what became of it, and the server does not know yet. */
+  resolving: boolean;
+  error: string | null;
+  retry_at: number | null;
+  check_at: number | null;
+  url: string | null;
+  content: Content;
+}
+
+/** `waiting` are the changes of this post that the server did not answer yet. */
+export function progressOf(deliveries: Delivery[], waiting: Waiting[]): Progress[] {
+  const changes = waiting.map(({ change }) => change);
+  const requests = changes.filter((change) => change.type === "publish").flatMap(progressOfRequest);
+  const known = deliveries.filter(({ channel, state }) => {
+    // A request that is refused because of these does not change them.
+    const isReplaced = requests.some((request) => request.channel === channel);
+    return !isReplaced || isLive({ state });
+  });
+  const isKnown = ({ channel }: Progress) => known.some((delivery) => delivery.channel === channel);
+  const all = [...known.map(withoutPost), ...requests.filter((request) => !isKnown(request))];
+  return all.map((progress) => ({
+    ...progress,
+    canceling:
+      progress.canceling ||
+      changes.some(
+        (change) =>
+          change.type === "unschedule" &&
+          change.deliveries.some((asked) => isAbout(asked, progress)),
+      ),
+    resolving: changes.some(
+      (change) => change.type === "resolve_delivery" && isAbout(change, progress),
+    ),
+  }));
+}
+
+function withoutPost({ post, ...delivery }: Delivery): Progress {
+  return { ...delivery, resolving: false };
+}
+
+function progressOfRequest(request: { id: string } & Publish): Progress[] {
+  const { id, at, requested_at, deliveries } = request;
+  return deliveries.map(({ channel, reminder, segments, settings }) => ({
+    channel,
+    request: id,
+    state: "waiting",
+    requested_at: Math.floor(requested_at / 1000),
+    due_at: at,
+    published_at: null,
+    reminder,
+    canceling: false,
+    resolving: false,
+    error: null,
+    retry_at: null,
+    check_at: null,
+    url: null,
+    content: { segments, settings },
+  }));
+}
+
+function isAbout(asked: Asked, { channel, request }: Asked) {
+  return asked.channel === channel && asked.request === request;
+}
+
+/** It may be on the platform, or get there. So it cannot be published again. */
+export function isLive({ state }: Pick<Progress, "state">) {
+  return state !== "failed" && state !== "canceled";
+}
+
+/** It is on its way, so the post must not change. */
+export function isOpen({ state }: Pick<Progress, "state">) {
+  return isLive({ state }) && state !== "published";
+}
+
+/** There is still time to stop it. The service publishes it on its own once it is due. */
+export function canTakeBack(progress: Progress, now: number) {
+  const { state, due_at, canceling } = progress;
+  const isEarly = state === "scheduled" && due_at !== null && due_at > now + 60;
+  const isHere = state === "waiting" || state === "pending";
+  return !canceling && (isHere || isEarly || isOverdue(progress, now));
+}
+
+/** The service has it, and should have published it an hour ago. */
+export function isOverdue({ state, due_at, requested_at }: Progress, now: number) {
+  return state === "scheduled" && now >= (due_at ?? requested_at) + 3600;
+}
+
+/** Piggy finds out in a moment whether the service has it. */
+export function isBeingLookedFor({ state, check_at }: Progress, now: number) {
+  return state === "unknown" && check_at !== null && Math.abs(check_at - now) < 60;
+}
+
+/** Nothing happens any more unless the user does something. */
+export function needsAttention({ state, channel }: Progress, post: Post) {
+  return state === "unknown" || (state === "failed" && post.channels.includes(channel));
+}
