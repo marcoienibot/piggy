@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -59,6 +59,11 @@ export class TestServer {
       this.#process.kill();
       await once(this.#process, "exit");
     }
+  }
+
+  /** The memory that the process uses now, in MB. */
+  memory() {
+    return Number(execFileSync("ps", ["-o", "rss=", "-p", String(this.#process?.pid)])) / 1024;
   }
 
   /** Runs SQL while the server is running. */

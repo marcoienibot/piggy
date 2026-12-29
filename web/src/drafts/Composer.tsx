@@ -62,7 +62,7 @@ export function Composer({ id, row }: { id: string; row: Row<"post"> | null }) {
     );
   }
 
-  function addFiles({ id, media_ids }: Segment, chosen: File[]) {
+  async function addFiles({ id: segmentId, media_ids }: Segment, chosen: File[]) {
     const problems = chosen.map(problemWith).filter((problem) => problem !== null);
     const files = chosen
       .filter((file) => problemWith(file) === null)
@@ -70,7 +70,24 @@ export function Composer({ id, row }: { id: string; row: Row<"post"> | null }) {
     if (media_ids.length + files.length > MAX_MEDIA) {
       problems.push(`A post can have at most ${MAX_MEDIA} images and videos.`);
     } else if (files.length > 0) {
-      editSegment(id, { media_ids: [...media_ids, ...files.map(({ id }) => id)] }, { files });
+      try {
+        // Before the post refers to them: a browser can be unable to store files, but not texts.
+        await db.blobs.bulkPut(files.map(({ id, file }) => ({ id, blob: file })));
+        const added = files.map(({ id }) => id);
+        edit(
+          (segments) =>
+            segments.map((segment) =>
+              segment.id === segmentId
+                ? { ...segment, media_ids: [...segment.media_ids, ...added] }
+                : segment,
+            ),
+          { files },
+        );
+      } catch (error) {
+        problems.push(
+          `This browser cannot store files. It may be out of space, or this is a private window. (${error})`,
+        );
+      }
     }
     setProblems(problems);
   }

@@ -99,7 +99,9 @@ export function saveAltText(
 
 /** Stores a file until it can be uploaded. Use the id in a `savePost` in the same transaction. */
 export async function addMedia(db: Db, id: string, file: File) {
-  await db.blobs.add({ id, blob: file });
+  if (!(await db.blobs.get(id))) {
+    await db.blobs.add({ id, blob: file });
+  }
   await queue(db, "media", id, { id: newId(), type: "upload", name: file.name });
   await updateLocal(
     db,

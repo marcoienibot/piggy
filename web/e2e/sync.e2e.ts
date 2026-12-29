@@ -390,3 +390,19 @@ test("a refused file does not stop the post, and the user is told", async () => 
   ]);
   expect(await phone.db.blobs.count()).toBe(0);
 });
+
+test("a large upload does not stay in the memory of the server", { timeout: 30_000 }, async () => {
+  const phone = await device();
+  await phone.write(newId(), "Look");
+  await phone.sent();
+  const before = server.memory();
+  const megabytes = 200;
+  const response = await phone.fetch(`/api/media/${newId()}`, {
+    method: "PUT",
+    body: new Blob([PNG, ...Array(megabytes).fill(new Uint8Array(2 ** 20))]),
+  });
+  expect(response.status).toBe(200);
+  const after = server.memory();
+  console.log(`Memory of the server: ${before.toFixed(1)} MB, then ${after.toFixed(1)} MB`);
+  expect(after - before).toBeLessThan(megabytes / 10);
+});

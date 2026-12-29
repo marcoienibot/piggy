@@ -138,7 +138,7 @@ test("shows the text that lost, and can put it back", async () => {
   notice.getByText("Mine");
   await userEvent.click(notice.getByRole("button", { name: "Use this version" }));
   await expectStored("Mine");
-  expect(screen.queryByRole("complementary")).toBeNull();
+  await vi.waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
 });
 
 test("the lost text of a post that is gone can still be used", async () => {
@@ -188,6 +188,19 @@ test("says at once which files cannot be used, and adds the others", async () =>
   expect(alert.textContent).toMatch(/“scan.pdf” cannot be used.*“holiday.mp4” is too large/);
   await screen.findByLabelText("Alt text");
   expect(await db.blobs.count()).toBe(1);
+});
+
+test("a file that the browser cannot store does not get into the draft", async () => {
+  await openDraft(segment("Look"));
+  vi.spyOn(db.blobs, "bulkPut").mockRejectedValueOnce(new Error("Private window"));
+  const files = [new File(["x"], "pig.png", { type: "image/png" })];
+  const text = screen.getByRole("textbox", { name: "Text" });
+  fireEvent.drop(text, { dataTransfer: { files } });
+  await screen.findByText(/^This browser cannot store files.*Private window/);
+
+  await userEvent.type(text, " here");
+  await expectStored("Look here");
+  expect((await posts())[0]?.segments[0]?.media_ids).toEqual([]);
 });
 
 test("warns loudly when the browser cannot store a change, and stores it with the next one", async () => {
