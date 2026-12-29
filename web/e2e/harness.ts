@@ -22,7 +22,7 @@ export class TestServer {
   static async start() {
     const server = new TestServer();
     server.#dataDir = await mkdtemp(join(tmpdir(), "piggy-e2e-"));
-    const setupCode = await server.run();
+    const setupCode = await server.run({ isNew: true });
     const response = await fetch(`${server.origin}/api/setup`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: server.origin },
@@ -34,24 +34,26 @@ export class TestServer {
     return server;
   }
 
-  /** Starts the process and returns the setup code, if it prints one. */
-  async run() {
+  /** Starts the process. A new one also prints a setup code. */
+  async run({ isNew = false } = {}) {
     const program = process.env.PIGGY_BIN ?? "../target/debug/piggy";
     const args = ["--listen", `127.0.0.1:${this.#port}`, "--data-dir", join(this.#dataDir, "data")];
     this.#process = spawn(program, args, { stdio: ["ignore", "pipe", "inherit"] });
     let output = "";
+    let setupCode: string | undefined;
     this.#process.stdout?.on("data", (chunk) => {
       output += chunk;
     });
     await vi.waitFor(() => {
       const [, origin, port] = /open (http:\/\/localhost:(\d+))/i.exec(output) ?? [];
-      if (!origin || !port) {
+      setupCode = /setup code: (\S+)\n/.exec(output)?.[1];
+      if (!origin || !port || (isNew && !setupCode)) {
         throw new Error(`The server did not start. ${output}`);
       }
       this.origin = origin;
       this.#port = port;
     }, 10_000);
-    return /setup code: (\S+)/.exec(output)?.[1];
+    return setupCode;
   }
 
   async kill() {

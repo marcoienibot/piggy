@@ -658,20 +658,19 @@ async fn deleted_posts_go_when_every_browser_knows_and_mutations_stay() {
     phone.catch_up().await;
     laptop.push(delete(&post, &[segment(&post, "One")])).await;
     laptop.catch_up().await;
-    let (laptop, phone) = (laptop.cookie, phone.cookie);
     server
         .sql("UPDATE post SET deleted_at = deleted_at - 31 * 86400 RETURNING 1")
         .await;
 
     // The phone may still have an edit that brings the post back.
-    let server = server.restart();
+    server.clean_up().await;
     assert_eq!(server.sql("SELECT count(*) FROM post").await, 1);
 
-    server.browser(&phone).catch_up().await;
-    let server = server.restart();
+    phone.catch_up().await;
+    server.clean_up().await;
     assert_eq!(server.sql("SELECT count(*) FROM post").await, 0);
     assert_eq!(server.sql("SELECT count(*) FROM mutation").await, 2);
-    let (rows, _) = server.browser(&laptop).pull(2, false).await;
+    let (rows, _) = laptop.pull(2, false).await;
     assert_eq!(rows[0]["id"], *post);
     assert_eq!(rows[0]["data"], Value::Null);
 }

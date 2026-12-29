@@ -17,14 +17,14 @@ const INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 /// In seconds.
 const KEEP_DELETED_POSTS: i64 = 30 * 24 * 60 * 60;
 
-/// Runs at most once a day. Called when a browser syncs, so that an idle server does not need a timer.
+/// Runs at most once a day. Called after a browser synced, so that an idle server does not need a timer.
 pub async fn run_if_due(app: &App) {
     {
         let mut last = lock(&app.last_cleanup);
-        if last.elapsed() < INTERVAL {
+        if last.is_some_and(|last| last.elapsed() < INTERVAL) {
             return;
         }
-        *last = Instant::now();
+        *last = Some(Instant::now());
     }
     let media = app.media.clone();
     if let Err(error) = app.write(move |conn| run(conn, &media)).await {
@@ -33,7 +33,7 @@ pub async fn run_if_due(app: &App) {
 }
 
 /// Call this in a transaction.
-pub fn run(conn: &Connection, media: &MediaDir) -> rusqlite::Result<()> {
+fn run(conn: &Connection, media: &MediaDir) -> rusqlite::Result<()> {
     let now = unix_now();
     // Every signed-in browser has all changes up to here, and has no older one of its own to send.
     let horizon: i64 = conn.query_row(

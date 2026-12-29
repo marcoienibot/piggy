@@ -21,7 +21,7 @@ use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
-use crate::{auth::SESSION_LIFETIME, http, http::App, serve};
+use crate::{auth::SESSION_LIFETIME, cleanup, http, http::App, serve};
 
 const ORIGIN: &str = "http://localhost:4747";
 const PASSWORD: &str = "correct horse battery";
@@ -54,6 +54,12 @@ impl Server {
     /// Stops the server and starts it again with the same data.
     fn restart(self) -> Self {
         Self::open(self.data_dir, ORIGIN)
+    }
+
+    /// Runs the cleanup, as if the last one was long ago.
+    async fn clean_up(&self) {
+        *self.app.last_cleanup.lock().unwrap() = None;
+        cleanup::run_if_due(&self.app).await;
     }
 
     fn media_dir(&self) -> PathBuf {

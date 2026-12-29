@@ -23,7 +23,6 @@ use tracing::error;
 
 use crate::{
     auth::{self, RateLimit},
-    cleanup,
     config::PublicUrl,
     db::{self, Db},
     media::{self, MediaDir},
@@ -37,29 +36,27 @@ pub struct App {
     pub setup_code: String,
     pub rate_limit: Mutex<RateLimit>,
     pub media: MediaDir,
-    pub last_cleanup: Mutex<Instant>,
+    /// `None` after a start, so that the first browser that syncs starts a cleanup.
+    pub last_cleanup: Mutex<Option<Instant>>,
     /// Wakes the browsers. `None` when the server stops, which ends their event streams.
     pub latest_seq: watch::Sender<Option<i64>>,
 }
 
 impl App {
-    /// Opens the data directory and cleans it up. Call this before serving, because the cleanup removes
-    /// uploads that are not finished.
+    /// Call this before serving, because it removes uploads that are not finished. It must not change synced
+    /// rows: browsers notice that a backup was restored by the latest seq.
     pub fn new(data_dir: &Path, public_url: PublicUrl) -> anyhow::Result<Arc<Self>> {
-        let mut conn = db::open(data_dir)?;
+        let conn = db::open(data_dir)?;
         let media = MediaDir::open(data_dir)?;
         media.remove_unfinished()?;
-        let transaction = conn.transaction()?;
-        cleanup::run(&transaction, &media)?;
-        let latest_seq = sync::latest_seq(&transaction)?;
-        transaction.commit()?;
+        let latest_seq = sync::latest_seq(&conn)?;
         Ok(Arc::new(Self {
             db: Db::new(conn),
             public_url,
             setup_code: auth::new_setup_code()?,
             rate_limit: Mutex::default(),
             media,
-            last_cleanup: Mutex::new(Instant::now()),
+            last_cleanup: Mutex::default(),
             latest_seq: watch::Sender::new(Some(latest_seq)),
         }))
     }

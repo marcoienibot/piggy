@@ -104,6 +104,9 @@ there, and none has unsent changes from before. Older than the horizon, the serv
 - files that no post uses,
 - posts that were deleted more than 30 days ago.
 
+This happens at most once a day, and after a start only once a browser has pulled. The deletions are changes
+too, so they could hide from that browser that a backup was restored.
+
 So an offline browser holds the cleanup back until it returns, or until its session expires after 90 days
 without contact. If it still comes back after that with a change that uses a deleted file, the post is saved
 without the file and the user is told.

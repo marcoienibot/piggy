@@ -150,58 +150,45 @@ async fn a_file_is_deleted_only_when_no_browser_can_still_use_it() {
     // Uploaded, but the post that uses it is still in the outbox.
     upload_png(&laptop, &image).await;
     phone.catch_up().await;
-    let (laptop, phone) = (laptop.cookie, phone.cookie);
-    let server = server.restart();
+    server.clean_up().await;
     assert_eq!(files(&server), [&*image]);
 
     // The laptop removes the image while the phone is offline with an edit that uses it elsewhere.
-    server
-        .browser(&laptop)
-        .push(save(&post, &[], &with_image))
-        .await;
-    server.browser(&phone).catch_up().await;
+    laptop.push(save(&post, &[], &with_image)).await;
+    phone.catch_up().await;
     let removal = save(&post, &with_image, &without_image);
-    server.browser(&laptop).push(removal).await;
-    server.browser(&laptop).catch_up().await;
-    let server = server.restart();
+    laptop.push(removal).await;
+    laptop.catch_up().await;
+    server.clean_up().await;
     assert_eq!(files(&server), [&*image]);
     let (other_post, second) = (id(), id());
     let segments = [with_media(&second, &[&image])];
-    let (error, _) = server
-        .browser(&phone)
-        .push(save(&other_post, &[], &segments))
-        .await;
+    let (error, _) = phone.push(save(&other_post, &[], &segments)).await;
     assert_eq!(error, Value::Null);
 
     // It is in use again, although both browsers have seen the removal.
-    server.browser(&laptop).catch_up().await;
-    server.browser(&phone).catch_up().await;
-    let server = server.restart();
+    laptop.catch_up().await;
+    phone.catch_up().await;
+    server.clean_up().await;
     assert_eq!(files(&server), [&*image]);
 
     // Undo can bring a deleted post back.
-    server
-        .browser(&phone)
-        .push(delete(&other_post, &segments))
-        .await;
-    server.browser(&laptop).catch_up().await;
-    server.browser(&phone).catch_up().await;
-    let server = server.restart();
+    phone.push(delete(&other_post, &segments)).await;
+    laptop.catch_up().await;
+    phone.catch_up().await;
+    server.clean_up().await;
     assert_eq!(files(&server), [&*image]);
 
     let empty = [with_media(&second, &[])];
-    server
-        .browser(&phone)
-        .push(save(&other_post, &segments, &empty))
-        .await;
-    server.browser(&laptop).catch_up().await;
-    let server = server.restart();
+    phone.push(save(&other_post, &segments, &empty)).await;
+    laptop.catch_up().await;
+    server.clean_up().await;
     assert_eq!(files(&server), [&*image]);
-    server.browser(&phone).catch_up().await;
-    let (_, seq) = server.browser(&laptop).pull(0, false).await;
-    let server = server.restart();
+    phone.catch_up().await;
+    let (_, seq) = laptop.pull(0, false).await;
+    server.clean_up().await;
     assert_eq!(files(&server), [""; 0]);
-    let (rows, _) = server.browser(&laptop).pull(seq, false).await;
+    let (rows, _) = laptop.pull(seq, false).await;
     assert_eq!(rows[0]["id"], *image);
     assert_eq!(rows[0]["data"], Value::Null);
 }
@@ -214,7 +201,8 @@ async fn a_browser_whose_session_expired_does_not_hold_the_cleanup_back() {
     server
         .sql("UPDATE session SET expires_at = unixepoch() RETURNING 1")
         .await;
-    assert_eq!(files(&server.restart()), [""; 0]);
+    server.clean_up().await;
+    assert_eq!(files(&server), [""; 0]);
 }
 
 #[tokio::test]
@@ -237,7 +225,24 @@ async fn cleanup_runs_once_a_day_when_a_browser_syncs() {
     assert_eq!(files(&server).len(), 1);
 
     let yesterday = Instant::now().checked_sub(Duration::from_secs(86_400));
-    *server.app.last_cleanup.lock().unwrap() = yesterday.unwrap();
+    *server.app.last_cleanup.lock().unwrap() = yesterday;
     browser.pull(0, false).await;
+    assert_eq!(files(&server), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_browser_sees_that_a_backup_was_restored_before_the_cleanup_adds_changes() {
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    upload_png(&browser, &id()).await;
+    browser.catch_up().await;
+    let (_, latest) = browser.pull(0, false).await;
+    let cookie = browser.cookie;
+
+    // The backup lacks the last change of the browser. Deleting the unused file would hide that.
+    let server = server.restart();
+    let (rows, seq) = server.browser(&cookie).pull(latest + 1, true).await;
+    assert_eq!(rows.len(), 0);
+    assert_eq!(seq, latest);
     assert_eq!(files(&server), [""; 0]);
 }
