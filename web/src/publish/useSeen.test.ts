@@ -38,18 +38,20 @@ const POST: Post = {
   deleted_at: null,
 };
 
+type Page = Omit<Parameters<typeof useSeen>[1], "id" | "seq" | "channels">;
+
 /** What the page shows, one step after the other. */
-function open(first: Partial<Post>, media = new Map<string, Media>(), hasRules = true) {
+function open(first: Partial<Post>, more: Partial<Page> = {}) {
   const seen: Seen = new Map();
-  const start = { post: { ...POST, ...first }, media, tab: null as string | null };
-  let page: typeof start & { rules?: typeof rules } = hasRules ? { ...start, rules } : start;
+  const post = { ...POST, ...first };
+  let page: Page = { post, isThere: true, media: new Map(), rules, tab: null, ...more };
   const channelsOf = ({ channels }: Post) =>
     [X, LINKEDIN, FACEBOOK].filter(({ id }) => channels.includes(id));
-  const use = (shown: typeof page) =>
+  const use = (shown: Page) =>
     useSeen(seen, { id: "1", seq: 1, channels: channelsOf(shown.post), ...shown });
   const { result, rerender } = renderHook(use, { initialProps: page });
   return {
-    show(change: Partial<typeof page>) {
+    show(change: Partial<Page>) {
       page = { ...page, ...change };
       rerender(page);
     },
@@ -68,7 +70,7 @@ test("a link that an image hides was not seen", () => {
   const withImage = segments("For LinkedIn", "a");
   const page = open(
     { variants: { [LINKEDIN.id]: variant(withImage, settings) } },
-    new Map([["a", image("A pig")]]),
+    { media: new Map([["a", image("A pig")]]) },
   );
   page.show({ tab: LINKEDIN.id });
   page.show({ tab: X.id });
@@ -92,7 +94,7 @@ test("a channel that goes back to the shared text brings its alt texts", () => {
     [LINKEDIN.id]: variant(segments("For LinkedIn")),
   };
   const media = (alt_text: string) => new Map([["a", image(alt_text)]]);
-  const page = open({ segments: segments("For all", "a"), variants }, media("A pig"));
+  const page = open({ segments: segments("For all", "a"), variants }, { media: media("A pig") });
   page.show({ tab: LINKEDIN.id });
   page.show({ tab: X.id });
   page.show({ media: media("A horse") });
@@ -107,7 +109,7 @@ test("an alt text of the shared text can change while no channel uses it", () =>
   const variants = { [X.id]: variant(segments("For X")) };
   const page = open(
     { segments: segments("For all", "a"), channels: [X.id], variants },
-    media("A pig"),
+    { media: media("A pig") },
   );
   page.show({ tab: X.id });
   page.show({ media: media("A horse") });
@@ -116,14 +118,26 @@ test("an alt text of the shared text can change while no channel uses it", () =>
   expect(page.unseen()).toBe(FACEBOOK.id);
 });
 
+test("a post can arrive after the page opened", () => {
+  const variants = { [LINKEDIN.id]: variant(null, { firstComment: "Hidden" }) };
+  for (const [origin, unseen] of [
+    [null, undefined],
+    ["Writer", LINKEDIN.id],
+  ] as const) {
+    const page = open({ segments: [], channels: [] }, { isThere: false });
+    page.show({ post: { ...POST, variants, origin }, isThere: true });
+    expect(page.unseen()).toBe(unseen);
+  }
+});
+
 test("settings count as seen once the form is there", () => {
   const variants = { [LINKEDIN.id]: variant(null, { firstComment: "Hidden" }) };
   // The user wrote it all.
-  const own = open({ variants }, undefined, false);
+  const own = open({ variants }, { rules: undefined });
   own.show({ rules });
   expect(own.unseen()).toBeUndefined();
 
-  const page = open({ variants, origin: "Writer" }, undefined, false);
+  const page = open({ variants, origin: "Writer" }, { rules: undefined });
   page.show({ tab: LINKEDIN.id });
   page.show({ rules, tab: null });
   expect(page.unseen()).toBe(LINKEDIN.id);

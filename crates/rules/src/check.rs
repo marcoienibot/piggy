@@ -862,7 +862,8 @@ fn is_date(text: &str) -> bool {
         1..=12 => 31,
         _ => 0,
     };
-    (1..=days).contains(&number(8..10))
+    // Browsers do not show a year such as 0026.
+    year >= 1000 && (1..=days).contains(&number(8..10))
 }
 
 fn is_time(text: &str) -> bool {

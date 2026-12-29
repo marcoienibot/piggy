@@ -113,6 +113,7 @@ function Editor({ id, row, post, channels, published, media, rules, seen }: Edit
   const { findUnseen, leave } = useSeen(seen, {
     id,
     post,
+    isThere: row !== null,
     seq: row?.seq ?? 0,
     media,
     rules,

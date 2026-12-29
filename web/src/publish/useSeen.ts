@@ -14,6 +14,8 @@ export type Seen = Map<string, unknown>;
 interface Page {
   id: string;
   post: Post;
+  /** Not before the first word, or while a post is still on its way to this browser. */
+  isThere: boolean;
   /** The version of the server that the post is based on. */
   seq: number;
   media: MediaById;
@@ -51,7 +53,7 @@ export function useSeen(seen: Seen, page: Page) {
 }
 
 function note(seen: Seen, page: Page) {
-  const { post, media, tab, rules } = page;
+  const { post, isThere, media, tab, rules } = page;
   if (tab === null) {
     seen.set(SHARED_TEXT, post.segments);
     for (const [key, value] of altTextsOf(post.segments, media)) {
@@ -66,8 +68,10 @@ function note(seen: Seen, page: Page) {
       }
     }
   }
-  seen.set("texts", true);
-  if (rules) {
+  if (isThere) {
+    seen.set("texts", true);
+  }
+  if (isThere && rules) {
     seen.set("settings", true);
   }
 }

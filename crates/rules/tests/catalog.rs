@@ -478,6 +478,7 @@ fn settings() {
         ("postiz gmb", google_event(), "eventEndDate", json!("2028-02-29"), json!("2026-02-29"), SettingInvalid),
         ("postiz gmb", google_event(), "eventEndDate", json!("2026-12-31"), json!("2026-13-01"), SettingInvalid),
         ("postiz gmb", google_event(), "eventEndDate", json!("2026-04-30"), json!("2026-04-31"), SettingInvalid),
+        ("postiz gmb", google_event(), "eventEndDate", json!("2026-04-30"), json!("0026-04-30"), SettingInvalid),
         ("buffer gmb", event(), "detailsEvent.startDate", json!("2026-03-10T00:59:59Z"), json!("2026-03-09T24:00:00Z"), SettingInvalid),
         ("buffer gmb", event(), "detailsEvent.startDate", json!("2026-03-10T15:59+02:00"), json!("2026-03-10T15:60+02:00"), SettingInvalid),
         // These mean nothing for the other type of post.

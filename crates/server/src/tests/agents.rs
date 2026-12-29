@@ -1398,12 +1398,7 @@ async fn an_image_can_be_in_several_places() {
     assert_ne!(after["version"], again["version"]);
     let draft = again;
 
-    // The user describes it, and the agent takes out the channel that has it.
     browser.push(describe("A dark loaf")).await;
-    let change = json!({ "remove_channels": [x] });
-    let draft = agent.update(&draft, change).await.unwrap();
-    assert_eq!(draft["channels"][0]["id"], x);
-    assert!(draft["notes"][0].as_str().unwrap().contains("so it stays"));
 
     // The user takes out the channel, and the image out of the shared text. Only the text for the channel
     // still has it, and nobody sees that one.

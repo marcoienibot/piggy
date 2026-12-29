@@ -298,15 +298,6 @@ impl Seen {
     fn own_segments(&self, channel: Id) -> Option<&Vec<Segment>> {
         self.post.variants.get(&channel)?.segments.as_ref()
     }
-
-    /// What there is only for this channel.
-    fn of_channel(&self, channel: Id) -> (Variant, Vec<Option<&String>>) {
-        let files = self.own_segments(channel).into_iter().flatten();
-        let files = files.flat_map(|segment| &segment.media_ids);
-        let alt_texts = files.map(|file| self.alt_texts.get(file)).collect();
-        let own = self.post.variants.get(&channel).cloned();
-        (own.unwrap_or_default(), alt_texts)
-    }
 }
 
 /// A post still has what the user wrote for a channel that they took out. Agents do not see that.
@@ -604,13 +595,15 @@ fn merge(conn: &Connection, address: &str, agent: &str, base: Seen, edit: Edit) 
         if !had(channel) || !before.channels.contains(channel) {
             return false;
         }
-        let is_same = base.of_channel(*channel) == now.of_channel(*channel);
-        if !is_same {
+        let none = Variant::default();
+        let [seen, now] =
+            [&base.post, &before].map(|post| post.variants.get(channel).unwrap_or(&none));
+        if seen != now {
             notes.push(format!(
                 "The user changed something for the channel {channel} in the meantime, so it stays."
             ));
         }
-        is_same
+        seen == now
     });
     notes.extend(post::save_channels(
         conn,
@@ -688,7 +681,7 @@ fn merge(conn: &Connection, address: &str, agent: &str, base: Seen, edit: Edit) 
     }
     let is_new = |copy: &&post::ConflictCopy| !before.copies.contains(copy);
     if after.copies.iter().any(|copy| is_new(&copy)) {
-        notes.push("The user changed the same words in the meantime. The draft has their text, and yours is in `other_versions`, where the user can choose it.".into());
+        notes.push("There is another text for the same place, which the user wrote in the meantime or which the channel had before. The draft has that one, and yours is in `other_versions`, where the user can choose it.".into());
     }
     finish(conn, address, agent, id, notes)
 }
