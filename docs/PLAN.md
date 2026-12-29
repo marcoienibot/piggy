@@ -32,7 +32,7 @@ Root `Cargo.toml` is a workspace with `members = ["crates/*"]`.
 
 All ids are UUIDv7 made by whoever creates the row, so the browser can create rows offline. Only the id of a channel is a hash of its service and remote id, so a channel stays the same after it was connected again or a backup was restored. [SYNC.md](SYNC.md) has the fields that browsers see.
 
-- `post`: shared content as an ordered list of segments (`id`, `text`, `media_ids`; more than one segment is a thread), selected channel ids, variants, `origin` (`user` or the name of the MCP token), `deleted_at`. Whether it is a draft, scheduled or published follows from its deliveries.
+- `post`: shared content as an ordered list of segments (`id`, `text`, `media_ids`; more than one segment is a thread), selected channel ids, variants, `origin` (the name of the token of the agent that created it, or `null`), `deleted_at`. Whether it is a draft, scheduled or published follows from its deliveries.
 - Variant, inside the post, by channel: content override (`null` means "follow the shared text") and the platform settings, such as a subreddit or a YouTube title.
 - `connection`: `service` (`buffer` | `postiz`), API key, address. The key is stored on the server only and is never sent back to a client.
 - `channel`: `service`, remote id, platform, name, the limits the service reported, settings schema, state.
@@ -40,6 +40,8 @@ All ids are UUIDv7 made by whoever creates the row, so the browser can create ro
 - `delivery` (`post_id`, `channel_id`): state, time, exactly what was handed over, remote id, public URL, error.
 - `ai_action`: what the user changed about an AI button (label, prompt, model, position, removed). The defaults are in the web app, so they can still get better.
 - `ai_settings`: default model, whether images get alt texts.
+- `token`: name, hash, when it was created and last used, to five minutes.
+- `seen_draft`: what agents read, as the base for merging what they write. Kept for a week.
 - `setting`: key and value.
 
 ## Sync
@@ -122,13 +124,19 @@ Counting differs per network (UTF-16 units, code points, graphemes, X's weighted
 
 ## MCP server
 
-Streamable HTTP at `/mcp`, with the official `rmcp` crate and revocable bearer tokens (stored hashed). Tools: list channels, get the rules for a channel, create, read, list and update drafts, and attach an image. Every write returns the validation problems, so the agent can fix them. **There is no tool to publish or schedule**, and agents cannot edit a post that is no longer a draft.
+Streamable HTTP at `/mcp`, with the official `rmcp` crate and revocable bearer tokens (stored hashed). Tools: list channels, get the rules for a channel, create, read, list and update drafts, and attach a file. Every write returns the validation problems, so the agent can fix them. **There is no tool to publish, schedule or delete**, and agents cannot edit a post that is no longer a draft. [MCP.md](MCP.md) has the details.
+
+- No sessions: each request stands alone, so agents that go away leave nothing in memory.
+- Writes of agents go through the same merge as those of browsers. What the agent read is the base, and the user wins.
+- Files take a one-time upload address instead of base64, which a model would have to write out, or a URL, which would let an agent reach into the network of the server.
+- OAuth is left out. Clients that need it, such as ChatGPT, cannot connect.
 
 ## Security
 
 - The first run prints a one-time setup code, so that nobody else can claim a new instance.
 - Password hashed with argon2. Session cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` when the public URL is `https`. Plain `http` is accepted only on localhost, where Safari drops `Secure` cookies.
 - Writes need an `Origin` header equal to the public URL. Sign-in is rate-limited.
+- A token opens only `/mcp`, and the session cookie does not. Requests of an agent are limited for each token.
 - Uploaded files are served with their sniffed type, `nosniff`, and never as HTML or SVG.
 - The data directory is `0700` and the database `0600`.
 

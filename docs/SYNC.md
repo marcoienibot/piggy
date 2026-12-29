@@ -23,8 +23,8 @@ A browser shows its own copy, works offline, and catches up later.
 
 | Entity | `data` |
 |---|---|
-| `post` | `segments`: list of `{ id, text, media_ids }`<br>`copies`: list of `{ id, of, text }`, where `of` is the segment or image that the text belongs to<br>`channels`: ids of the selected channels<br>`variants`: `{ segments, settings, reminder }` by channel id, only for channels that differ. `segments` is `null` for the shared text, and otherwise has segments with ids of their own. `reminder` is `null` for the default of the channel.<br>`deleted_at`: Unix seconds or `null` |
-| `media` | `mime`, `size`, `width`, `height` (`null` when unknown), `alt_text`<br>`alt_source`: who wrote the alt text, `none`, `ai` or `user`, or `pending` while the AI is writing it<br>`alt_problem`: why the AI wrote none, or `null` |
+| `post` | `segments`: list of `{ id, text, media_ids }`<br>`copies`: list of `{ id, of, text }`, where `of` is the segment or image that the text belongs to<br>`channels`: ids of the selected channels<br>`variants`: `{ segments, settings, reminder }` by channel id, only for channels that differ. `segments` is `null` for the shared text, and otherwise has segments with ids of their own. `reminder` is `null` for the default of the channel.<br>`origin`: the name of the agent that created the post, or `null`<br>`deleted_at`: Unix seconds or `null` |
+| `media` | `mime`, `size`, `width`, `height` (`null` when unknown), `alt_text`<br>`alt_source`: who wrote the alt text, `none`, `ai` or `user`, or `pending` while the AI is writing it. What an agent wrote counts as `user`.<br>`alt_problem`: why the AI wrote none, or `null` |
 | `channel` | Where to publish, and what Buffer or Postiz say about it. The fields are in `crates/server/src/channel.rs`. `state` is `ready`, `reconnect` or `gone`: a channel that the service does not have any more stays as a row. `defaults` are the settings of the last post that was handed over. |
 | `delivery` | What became of a post on a channel. There is one for each pair, and a retry uses it again.<br>`post`, `channel`, `state`, `requested_at`, `due_at` (`null` to publish now), `published_at`, `url`, `reminder`, `canceling`<br>`request`: the id of the `publish` that it is about<br>`error`: a sentence for the user, in any state<br>`retry_at`: when the limit of the service ends<br>`check_at`: when Piggy asks the service about it again, or `null` if it only does that when the user wants to know. For a `scheduled` or `published` post this can be old, because a change of it alone gets no new seq.<br>`remote_id`: the post at the service, which browsers only keep for `restore_delivery`<br>`content`: `segments` as `{ id, text, media: [{ id, alt_text }] }` and `settings`, exactly as they were handed over |
 | `ai_action` | What the user changed about an AI button, all optional: `label`, `prompt`, `model`, `position`, `removed`. The web app has the default buttons. |
@@ -36,7 +36,7 @@ Browsers never change channels and deliveries themselves. All times are Unix sec
 
 | Type | Fields | Effect |
 |---|---|---|
-| `save_post` | `post`, `base`, `segments`, `alt_texts`, `drop_copies`, `add_copies` | Creates the post, or merges `segments` into it. `base` is the segments the edit started from. Brings a deleted post back. `alt_texts` is what the user saw as the alt texts of the images that the edit removes, by id. `drop_copies` are ids of copies the user is done with. `add_copies` are copies that the server may have lost. |
+| `save_post` | `post`, `base`, `segments`, `alt_texts`, `drop_copies`, `add_copies` | Creates the post, or merges `segments` into it. `base` is the segments the edit started from. Brings a deleted post back. `alt_texts` is what the user saw as the alt texts of the images that the edit removes, by id. `drop_copies` are ids of copies the user is done with. `add_copies` are copies that the server may have lost. `origin` is optional, for a post that the server may have lost too, and only counts if this creates the post. |
 | `delete_post` | `post`, `segments`, `variants`, `alt_texts`, `copies` | Marks the post as deleted. `segments`, `variants` (the segments of single channels, by channel id), `alt_texts` and `copies` (ids) are what the user saw. If the post has another text, file, alt text or copy by now, the server refuses, so that nobody deletes what they never saw. |
 | `save_alt_text` | `media`, `post`, `base`, `text`, `by_ai` | Merges the alt text. `post` gets the copy if there is a conflict. Brings a deleted post back. Refused if the image was removed from the post. With `by_ai`, it only puts a text of the AI back that the server may have lost. |
 | `save_channels` | `post`, `add`, `remove` | Selects channels, or takes them away. Brings a deleted post back. |
@@ -187,6 +187,9 @@ Everything that a stop interrupted could have arrived, and the database could be
 before a browser pulls could hide from it that a backup was restored. What is left of that: a backup from the moment in which
 Piggy sent a post, deliveries that are `pending`, `unknown` or `canceling` in the backup, with which Piggy goes on at
 once, and `scheduled` ones that are not at the service any more.
+
+Agents write drafts through [MCP](MCP.md), with the same merge as `save_post` and the others. Their changes count too, so
+after a backup was restored, all browsers should be opened before an agent writes anything.
 
 Server code can ask `delivery::preview` what a channel would get, and what is wrong with it, without any request.
 
