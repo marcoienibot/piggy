@@ -11,6 +11,7 @@ import {
   rowsOf,
   type SaveAltText,
   type SavePost,
+  type Segment,
   type Upload,
   type Waiting,
   type WireRow,
@@ -66,9 +67,12 @@ export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
           ? last.type === "delete_post"
           : (await getRow(db, "post", entry.row))?.server?.deleted_at;
         const segments = without(change.segments, uploading);
-        // A change that started with a file adds or removes it itself. One from another tab may not know it.
+        // A change that keeps or removes a file knows it. One from another tab may not know it. `base` does
+        // not tell, because the files that are uploading are taken out of it.
         const known = next.flatMap(({ change }) =>
-          change.type === "save_post" ? mediaOf(change.base) : [],
+          change.type === "save_post"
+            ? [...mediaOf(change.segments), ...Object.keys(change.alt_texts)]
+            : [],
         );
         const rest = without(change.segments, new Set(known.filter((id) => uploading.has(id))));
         const onlyAddsFiles =
@@ -246,6 +250,17 @@ export function refuseUpload(db: Db, id: string, error: string): Promise<void> {
 async function sendDraftsAgain(db: Db) {
   const waiting = await db.outbox.orderBy("n").toArray();
   await db.outbox.clear();
+  const images = new Set<string>();
+  const sendAltTexts = async (post: string, segments: Segment[]) => {
+    for (const media of mediaOf(segments).filter((id) => !images.has(id))) {
+      images.add(media);
+      const text = (await getRow(db, "media", media))?.server?.alt_text;
+      if (text) {
+        const change = { type: "save_alt_text" as const, media, post, base: "", text };
+        await sendAgain(db, "media", media, change);
+      }
+    }
+  };
   for (const row of (await rowsOf(db, "post").toArray()) as Row<"post">[]) {
     const { id: post, server } = row;
     if (!server || (server.deleted_at && !row.local)) {
@@ -261,17 +276,14 @@ async function sendDraftsAgain(db: Db) {
       add_copies: copies,
       drop_copies: [],
     });
-    for (const id of mediaOf(segments)) {
-      const text = (await getRow(db, "media", id))?.server?.alt_text;
-      if (text) {
-        await sendAgain(db, "media", id, {
-          type: "save_alt_text",
-          media: id,
-          post,
-          base: "",
-          text,
-        });
-      }
+    await sendAltTexts(post, segments);
+  }
+  // As new changes, because one that was sent can get other files now.
+  for (const { entity, row, change } of waiting) {
+    await db.outbox.add({ entity, row, change: { ...change, id: newId() }, sent: false });
+    if (change.type === "save_post") {
+      // It can bring back an image that the server had no post for.
+      await sendAltTexts(change.post, change.segments);
     }
   }
   // The next pull drops the uploads of the files that the server still has.
@@ -281,10 +293,6 @@ async function sendDraftsAgain(db: Db) {
       await sendAgain(db, "media", row.id, { type: "upload", name: file.name ?? "image" });
       await putRow(db, { ...row, server: null, local: row.local ?? row.server });
     }
-  }
-  // As new changes, because one that was sent can get other files now.
-  for (const { entity, row, change } of waiting) {
-    await db.outbox.add({ entity, row, change: { ...change, id: newId() }, sent: false });
   }
 }
 

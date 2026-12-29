@@ -246,6 +246,26 @@ test("a file that the server lost is uploaded again, although its post was never
   expect(view(await getRow(db, "media", media))?.alt_text).toBe("A pig");
 });
 
+test("an undo keeps the alt text of an image that the server lost", async () => {
+  const media = newId();
+  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "A pig" };
+  const image: WireRow = { entity: "media", id: media, seq: 2, data };
+  // The removal of the image has been sent already.
+  await finishPull(db, { since: 0 }, { rows: [wirePost(3, text("a")), image], seq: 3 });
+  await db.blobs.put({ id: media, blob: new Blob(["bytes"], { type: "image/png" }) });
+  await savePost(db, POST, text("a"), text("a", media));
+  await saveAltText(db, media, POST, "A pig", "A cow");
+  await finishPull(db, { since: 3 }, { rows: [], seq: 1 });
+  expect((await db.outbox.toArray()).map(({ change }) => change)).toMatchObject([
+    { type: "save_post", base: [], segments: text("a") },
+    { type: "save_post", base: text("a"), segments: text("a", media) },
+    { type: "save_alt_text", base: "", text: "A pig" },
+    { type: "save_alt_text", base: "A pig", text: "A cow" },
+    { type: "upload" },
+  ]);
+  expect(view(await getRow(db, "media", media))?.alt_text).toBe("A cow");
+});
+
 test("a video leaves the browser once the server has it, also if its answer was lost", async () => {
   const media = await attach([], (media) => text("a", media));
   const data = { mime: "video/mp4", size: 5, width: null, height: null, alt_text: "" };
@@ -500,6 +520,24 @@ test("a change of another tab that does not know a file does not remove it", asy
     { type: "save_alt_text", text: "A pig" },
     words,
   ]);
+});
+
+test("a file that is removed again after other changes stays removed", async () => {
+  const old = newId();
+  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+  const image: WireRow = { entity: "media", id: old, seq: 1, data };
+  await finishPull(db, { since: 0 }, { rows: [image, wirePost(2, text("a", old))], seq: 2 });
+  const media = await attach(text("a", old), (media) => text("a", old, media));
+  // Alt texts keep the changes of the post apart.
+  await saveAltText(db, old, POST, "", "A cow");
+  await savePost(db, POST, text("a", old, media), text("a", media));
+  await saveAltText(db, media, POST, "", "A pig");
+  await savePost(db, POST, text("a", media), text("a"));
+  await takeBatch(db, 100);
+  for (const { change } of await db.outbox.toArray()) {
+    expect(change.type === "save_post" ? change.segments : []).not.toEqual(text("a", media));
+  }
+  expect(await nextUpload(db)).toBeUndefined();
 });
 
 test("files of two tabs that do not know each other wait side by side", async () => {
