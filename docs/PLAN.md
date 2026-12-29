@@ -6,7 +6,7 @@ Piggy is a self-hosted, local-first web app for writing a post once and publishi
 
 | Topic | Decision | Why |
 |---|---|---|
-| Users | One owner per instance, one password | The owner's Claude/ChatGPT subscription may only serve the owner (see [Terms](#terms-of-service)). Multi-user would break that. |
+| Users | One owner per instance, one password | The owner's Claude/ChatGPT subscription may only serve the owner (see [Terms](TERMS.md)). Multi-user would break that. |
 | Server | Rust, axum, SQLite, one binary with the web build embedded | Few resources, one file to deploy. |
 | Web | TypeScript, React, Vite, Dexie (IndexedDB), installable PWA | Mature offline tooling. |
 | Post rules | One Rust crate, used natively by the server and as WASM in the browser | Counters must work offline and agree with the server. |
@@ -17,13 +17,28 @@ Piggy is a self-hosted, local-first web app for writing a post once and publishi
 
 Targets: under 30 MB RSS when idle, and no background work when nothing is due. AI runs start a CLI process (120 to 150 MB while it runs, up to 460 MB for a 40-megapixel image, 2 to 5 s), so at most one runs at a time and the rest queue.
 
+Measured with a release build:
+
+| RSS | macOS, arm64 | Linux, x86-64 |
+|---|---|---|
+| Idle after a start | 8 MB | 13.5 MB |
+| After setting the password, or signing in | 29 MB, until a restart | 13.6 MB |
+| With an open browser | 11 MB | 2 MB more |
+| After 100 calls of an agent | 13 MB | 15.3 MB |
+| CPU in 30 s with an open browser and nothing to do | less than 0.01 s | |
+| Program file | 12.2 MB, 2.4 MB of it for MCP | 14.7 MB |
+
+Hashing a password takes 19 MB for a moment. glibc keeps them, so Piggy asks it to give them back. On macOS there is no
+such call that works, but the system takes the memory when another program needs it.
+
 ## Layout
 
 ```
 crates/rules    platform catalog, character counting, validation. No I/O. Also builds to WASM.
 crates/server   axum app: auth, sync, media, publishing, AI, MCP, embedded web build
 web/            the PWA
-docs/           this plan, deployment, terms
+deploy/         the systemd unit
+docs/           this plan, sync, MCP, deployment, terms
 ```
 
 Root `Cargo.toml` is a workspace with `members = ["crates/*"]`.
@@ -152,9 +167,3 @@ Streamable HTTP at `/mcp`, with the official `rmcp` crate and revocable bearer t
 | 6 | MCP server, deployment guide, terms, measured resource use | 2, 3 |
 
 Out of scope for now: analytics, a content calendar, multiple users, Docker (the CLIs need the owner's sign-in), and AI providers other than Claude and Codex.
-
-## Terms of service
-
-- **Buffer and Postiz together**: allowed. Buffer offers the API on the free plan and licenses it to connect your own systems. Nothing in its terms forbids using another tool for other networks. Stay within one Buffer account: section 5.2 of its [terms](https://buffer.com/legal) forbids circumventing features of the service, and opening several free accounts to get more channels could count as that.
-- **Claude**: allowed for the owner's own use. Anthropic says `claude -p` [draws from your subscription](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). It [does not allow](https://code.claude.com/docs/en/legal-and-compliance) an app to route other people's requests through a plan, or to handle Claude credentials.
-- **Codex**: fine for a local or self-hosted personal tool. OpenAI has [never permitted](https://developers.openai.com/codex/app-server) hosted or commercial services to reuse a Codex sign-in. It now [recommends "Sign in with ChatGPT"](https://developers.openai.com/siwc/token-sharing-open-source) for such apps. That is a possible follow-up, and would also avoid starting a process.

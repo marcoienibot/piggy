@@ -86,10 +86,14 @@ jobs:
         working-directory: web
         env:
           PIGGY_BIN: ../target/release/piggy
-      - name: Check that the binary serves the web app
+      - name: Check that the binary serves the web app, as a service like in docs/DEPLOY.md
         run: |
           rm -r web/dist
-          target/release/piggy &
+          sudo useradd --system --home-dir /var/lib/piggy --shell /usr/sbin/nologin piggy
+          sudo install -m 755 target/release/piggy /usr/local/bin/piggy
+          sudo install -m 644 deploy/piggy.service /etc/systemd/system/piggy.service
+          systemd-analyze verify /etc/systemd/system/piggy.service
+          sudo systemctl start piggy
           get() {
             curl --fail --silent --show-error --include --retry 10 --retry-connrefused --retry-delay 1 \
               "http://localhost:4747$1"
@@ -97,3 +101,5 @@ jobs:
           get / | grep '<title>Piggy</title>'
           # A cached worker would keep browsers on an old version.
           get /sw.js | grep -i '^cache-control: no-cache'
+          ps -C piggy -o user,rss,args
+          systemd-analyze security piggy | tail -1

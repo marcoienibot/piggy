@@ -19,7 +19,8 @@ What it does so far:
 - **Let AI agents write drafts**, such as Claude Code and Codex, through [MCP](docs/MCP.md). You edit and publish
   them: an agent cannot publish anything.
 
-[The plan](docs/PLAN.md) says what comes next.
+[docs/DEPLOY.md](docs/DEPLOY.md) explains how to run Piggy on a server, [docs/TERMS.md](docs/TERMS.md) what the terms of the
+other services allow, and [the plan](docs/PLAN.md) how it is made.
 
 ## Build and run
 
@@ -45,7 +46,8 @@ prints the address to open and a one-time setup code.
 | `--codex-path` | `PIGGY_CODEX_PATH` | searched in `PATH` and the usual places |
 
 The public URL is the address you open in the browser. To use Piggy from another device, put it behind
-a reverse proxy with HTTPS and set the public URL to that address. `RUST_LOG` sets the log level.
+a reverse proxy with HTTPS and set the public URL to that address, see [docs/DEPLOY.md](docs/DEPLOY.md). `RUST_LOG` sets
+the log level.
 
 ## Connect Buffer and Postiz
 

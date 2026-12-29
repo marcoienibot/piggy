@@ -1,0 +1,49 @@
+# See docs/DEPLOY.md
+[Unit]
+Description=Piggy
+Documentation=https://github.com/marcoienibot/piggy
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# Set your own with `systemctl edit piggy`.
+Environment=PIGGY_PUBLIC_URL=https://piggy.example.com
+Environment=PIGGY_DATA_DIR=%S/piggy/data
+ExecStart=/usr/local/bin/piggy
+Restart=on-failure
+RestartSec=5
+
+User=piggy
+Group=piggy
+# /var/lib/piggy, which is also the home directory of the user. claude and codex keep their sign-in there.
+StateDirectory=piggy
+StateDirectoryMode=0700
+UMask=0077
+
+# Piggy needs the network, its state directory and temporary files, and nothing else of the system.
+# MemoryDenyWriteExecute is missing on purpose: claude compiles code while it runs.
+CapabilityBoundingSet=
+LockPersonality=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RemoveIPC=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,55 @@
+# Terms of service
+
+What the terms of the other services mean for you and for Piggy. Checked on 29 December 2026. This is a careful
+reading, not legal advice, and terms change: the links go to the originals.
+
+Piggy is made for **one person who uses their own accounts**. All of this holds only as long as that is true.
+
+Piggy is not made, checked or endorsed by Buffer, Postiz, Anthropic or OpenAI, and none of them gives any warranty
+or takes any liability for it.
+
+## Buffer
+
+- **Your own use is what the API is for.** The [terms](https://buffer.com/legal) (section 6.1) license it "to enable you
+  to integrate your systems and tools with the Service", also on the free plan. Nothing in them forbids using
+  another tool, such as Postiz, for other networks.
+- **Use one Buffer account.** Section 5.2 forbids to "circumvent any feature of the Service". Opening several free
+  accounts to get more channels could count as that.
+- **Stay within the [limits](https://developers.buffer.com/llms.txt).** Piggy sends few requests, and stops when Buffer says
+  so. It asks about a post only after it was due, if it is unclear whether it arrived, once after a start, and when you
+  want to know. [The plan](PLAN.md#publishing) has the numbers.
+- **Whoever publishes Piggy, or a version of it,** should read the separate API Terms on the same page, last changed on
+  5 August 2026. They are for software that is given to others. Among other things, they do not allow
+  - to put anything of Buffer under an open source license (5.7). The program contains nothing of Buffer, only requests of
+    its own. But the tests in the repository use a part of the public schema of its API,
+    [`buffer.graphql`](../web/e2e/fakes/buffer.graphql). Read strictly, the MIT license of Piggy cannot cover that file.
+  - to call a program an official or approved Buffer product, or to have "Buffer" in its name (12.3).
+  - "automated queries on the API" (4.2 n). Buffer itself [invites](https://developers.buffer.com/llms.txt) people to connect
+    it "to your agents, automation tools", so this can hardly mean every program. It is one more reason for
+    Piggy to only send what the user asked for.
+
+## Postiz
+
+You run your own copy, which is free software under the
+[AGPL](https://github.com/gitroomhq/postiz-app/blob/main/LICENSE). Piggy only talks to its public API over HTTP and
+contains nothing of it. For each social network, you register an app of your own there, so its terms for developers
+apply to you.
+
+## Claude
+
+- **Allowed for your own use.** With your Claude plan signed in, `claude -p`
+  ["still draws"](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan) from the
+  limits of your subscription.
+- **Not for other people.** Anthropic [does not permit](https://code.claude.com/docs/en/legal-and-compliance) apps "to
+  route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users", or to "collect, store, or
+  intermediate" credentials of Claude. That is why Piggy has one owner, runs the unchanged `claude` program that you
+  signed in to yourself, and never reads its credentials.
+
+## Codex
+
+- **Allowed for a tool that you run yourself.** Codex can be used with a ChatGPT plan.
+- **Not for a hosted or commercial service.** OpenAI [writes](https://learn.chatgpt.com/docs/app-server) that the sign-in
+  of its app server "has never been permitted for commercial or hosted services". For local and open source apps, it
+  recommends to migrate to [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source). Piggy
+  does not use the app server but `codex exec`. Moving to the new sign-in is a possible next step, and would also save
+  starting a program.
