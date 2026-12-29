@@ -1,15 +1,20 @@
 mod auth;
+mod cleanup;
 mod config;
 mod db;
 mod http;
+mod id;
+mod media;
+mod merge;
+mod post;
+mod sync;
 #[cfg(test)]
 mod tests;
 mod web;
 
-use std::{io, time::Duration};
+use std::{io, sync::Arc, time::Duration};
 
 use anyhow::Context;
-use axum::Router;
 use clap::Parser;
 use tokio::{
     net::TcpListener,
@@ -20,7 +25,6 @@ use tracing::{info, warn};
 
 use crate::{
     config::{Config, PublicUrl},
-    db::Db,
     http::App,
 };
 
@@ -47,12 +51,12 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("cannot listen on {}", config.listen))?;
     let address = listener.local_addr()?;
 
-    let db = Db::open(&config.data_dir()?)?;
-    let needs_setup = !db.call(|conn| auth::has_owner(conn)).await?;
+    let data_dir = config.data_dir()?;
     let public_url = config
         .public_url
         .unwrap_or_else(|| PublicUrl::localhost(address.port()));
-    let app = App::new(db, public_url)?;
+    let app = App::new(&data_dir, public_url)?;
+    let needs_setup = !app.db.call(|conn| auth::has_owner(conn)).await?;
 
     info!("listening on {address}, open {}", app.public_url.origin());
     if needs_setup {
@@ -64,7 +68,7 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
-    serve(listener, http::router(app), stop, SHUTDOWN_GRACE).await?;
+    serve(listener, app, stop, SHUTDOWN_GRACE).await?;
     info!("stopped");
     Ok(())
 }
@@ -72,13 +76,16 @@ async fn main() -> anyhow::Result<()> {
 /// Serves until `stop` resolves, then waits at most `grace` for open requests.
 async fn serve(
     listener: TcpListener,
-    router: Router,
+    app: Arc<App>,
     stop: impl Future<Output = ()> + Send + 'static,
     grace: Duration,
 ) -> io::Result<()> {
     let (stopping, stopped) = oneshot::channel();
+    let router = http::router(app.clone());
     let server = axum::serve(listener, router).with_graceful_shutdown(async move {
         stop.await;
+        // Event streams never finish by themselves.
+        app.latest_seq.send_replace(None);
         let _ = stopping.send(());
     });
     let deadline = async {

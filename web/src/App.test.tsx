@@ -1,30 +1,19 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { Table } from "dexie";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
+import { db } from "./sync/db";
+import { newId } from "./sync/ids";
+import { savePost } from "./sync/mutations";
+import { closeBrowser, fetchMock, openBrowser, rememberSignedIn, session } from "./testing";
 
-const fetchMock = vi.fn<(path: string, init: RequestInit) => Promise<Response>>();
+beforeEach(openBrowser);
+afterEach(closeBrowser);
 
-beforeEach(() => {
-  localStorage.clear();
-  history.replaceState(null, "", "/");
-  fetchMock.mockReset();
-  vi.stubGlobal("fetch", fetchMock);
-});
-
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
-
-const session = (state: string) => Response.json({ state });
 const refusal = (status: number, error: string) => Response.json({ error }, { status });
 const done = () => new Response(null, { status: 204 });
 const offline = () => Promise.reject(new TypeError("Failed to fetch"));
-
-function rememberSignedIn() {
-  localStorage.setItem("piggy.signed-in", "1");
-}
 
 function lastRequest() {
   const [path, init] = fetchMock.mock.lastCall ?? [];
@@ -107,7 +96,7 @@ test.each([
   fetchMock.mockImplementation(answer);
   render(<App />);
 
-  await screen.findByText(/^Offline/);
+  await screen.findByText(/^Offline:/);
   await heading("Drafts");
   expect(localStorage.getItem("piggy.signed-in")).toBe("1");
 });
@@ -139,10 +128,10 @@ test("notices that the connection is back", async () => {
   rememberSignedIn();
   fetchMock.mockImplementationOnce(offline).mockResolvedValue(session("signed_in"));
   render(<App />);
-  await screen.findByText(/^Offline/);
+  await screen.findByText(/^Offline:/);
 
   window.dispatchEvent(new Event("online"));
-  await vi.waitFor(() => expect(screen.queryByText(/^Offline/)).toBeNull());
+  await vi.waitFor(() => expect(screen.queryByText(/^Offline:/)).toBeNull());
 });
 
 test("signing in wins over a check that started earlier", async () => {
@@ -174,16 +163,86 @@ test("signs out", async () => {
   expect(lastRequest()).toMatchObject({ path: "/api/session", method: "DELETE" });
 });
 
+test("warns before signing out with changes that only this browser has", async () => {
+  rememberSignedIn();
+  fetchMock.mockResolvedValue(session("signed_in"));
+  await savePost(db, newId(), [], [{ id: newId(), text: "Precious", media_ids: [] }]);
+  render(<App />);
+  await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await screen.findByText(/^1 change is not saved on the server/);
+  await userEvent.click(screen.getByRole("button", { name: "Stay signed in" }));
+  expect(await db.rows.count()).toBe(1);
+
+  fetchMock.mockResolvedValue(done());
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Sign out and delete them" }));
+  await heading("Sign in");
+  expect(await db.rows.count()).toBe(0);
+  expect(await db.outbox.count()).toBe(0);
+});
+
+test("warns before signing out with a change that the server refused", async () => {
+  rememberSignedIn();
+  fetchMock.mockResolvedValue(session("signed_in"));
+  const change = { id: newId(), type: "upload" as const, name: "pig.png" };
+  await db.failures.add({ id: change.id, error: "Not an image.", change });
+  render(<App />);
+  await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await screen.findByText(/^1 change is not saved on the server/);
+});
+
+test("signing out keeps what another tab wrote in the meantime", async () => {
+  rememberSignedIn();
+  fetchMock.mockResolvedValue(session("signed_in"));
+  render(<App />);
+  await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  fetchMock.mockImplementation(async () => {
+    await savePost(db, newId(), [], [{ id: newId(), text: "Precious", media_ids: [] }]);
+    return done();
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await heading("Sign in");
+  await screen.findByText(/^You are signed out, but this browser still has your drafts/);
+  await screen.findByText(/^1 change is still waiting in this browser/);
+  expect(await db.rows.count()).toBe(1);
+});
+
+test("leaves the app even if the drafts cannot be deleted", async () => {
+  rememberSignedIn();
+  fetchMock.mockResolvedValue(session("signed_in"));
+  render(<App />);
+  await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  fetchMock.mockResolvedValue(done());
+  vi.spyOn(db.tables[0] as Table, "clear").mockRejectedValueOnce(new Error("Disk error"));
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await heading("Sign in");
+  await screen.findByText(/^You are signed out, but this browser did not delete.*Disk error/);
+  expect(localStorage.getItem("piggy.signed-in")).toBeNull();
+});
+
+test("says on the sign-in page that changes are waiting", async () => {
+  rememberSignedIn();
+  fetchMock.mockResolvedValue(session("signed_out"));
+  await savePost(db, newId(), [], [{ id: newId(), text: "Precious", media_ids: [] }]);
+  render(<App />);
+  await heading("Sign in");
+  await screen.findByText(/^1 change is still waiting in this browser/);
+  expect(await db.outbox.count()).toBe(1);
+});
+
 test("does not pretend to sign out while offline", async () => {
   rememberSignedIn();
   fetchMock.mockImplementation(offline);
   render(<App />);
   await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  await savePost(db, newId(), [], [{ id: newId(), text: "Precious", media_ids: [] }]);
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Sign out and delete them" }));
 
-  await vi.waitFor(() =>
-    expect(screen.getByRole("alert").textContent).toMatch(/^You are still signed in/),
-  );
+  await screen.findByText(/^You are still signed in/);
+  expect(await db.rows.count()).toBe(1);
   expect(localStorage.getItem("piggy.signed-in")).toBe("1");
 });
 
@@ -216,8 +275,10 @@ test("keeps trying while the server cannot be reached", async () => {
     render(<App />);
     await heading("Cannot reach Piggy");
 
-    vi.advanceTimersByTime(30_000);
-    await heading("Sign in");
+    await vi.waitFor(() => {
+      vi.advanceTimersByTime(30_000);
+      screen.getByRole("heading", { name: "Sign in" });
+    });
   } finally {
     vi.useRealTimers();
   }

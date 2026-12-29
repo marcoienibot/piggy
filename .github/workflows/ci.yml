@@ -66,6 +66,11 @@ jobs:
       - run: npm ci && npm run build
         working-directory: web
       - run: cargo build --locked --release
+      - name: Test the sync of several browsers with this binary
+        run: npm run test:e2e
+        working-directory: web
+        env:
+          PIGGY_BIN: ../target/release/piggy
       - name: Check that the binary serves the web app
         run: |
           rm -r web/dist

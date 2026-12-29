@@ -11,6 +11,7 @@
   --accent-soft: #fcefdb;
   --on-accent-soft: #8a3f06;
   --error: #b3261e;
+  --saved: #2e7d32;
   --tab-bar: 3.75rem;
   --radius: 0.75rem;
   font:
@@ -19,8 +20,9 @@
   color: var(--text);
   background: var(--background);
   -webkit-text-size-adjust: 100%;
-  /* Keeps the control that has the focus out from under the tab bar. */
-  scroll-padding-bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom) + 0.5rem);
+  /* Keeps the control that has the focus out from under the status line and the tab bar. */
+  scroll-padding: calc(env(safe-area-inset-top) + 3.5rem) 0
+    calc(var(--tab-bar) + env(safe-area-inset-bottom) + 0.5rem);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -36,6 +38,7 @@
     --accent-soft: #3d2a10;
     --on-accent-soft: #fbc67d;
     --error: #ffb4ab;
+    --saved: #81c784;
   }
 }
 
@@ -46,8 +49,15 @@
 body,
 h1,
 h2,
-p {
+p,
+ul,
+blockquote {
   margin: 0;
+}
+
+ul {
+  padding: 0;
+  list-style: none;
 }
 
 h1 {
@@ -75,13 +85,22 @@ img {
 }
 
 button,
-input {
+input,
+textarea {
   font: inherit;
   color: inherit;
 }
 
 button {
   cursor: pointer;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .muted {
@@ -162,7 +181,8 @@ label {
 }
 
 /* 1rem or more: iOS zooms into smaller inputs. */
-input {
+input,
+textarea {
   width: 100%;
   min-height: 2.75rem;
   padding: 0.5rem 0.75rem;
@@ -268,7 +288,109 @@ nav a:focus-visible {
   outline-offset: -4px;
 }
 
-nav svg {
+/* Always in sight: the user can tell at any time whether their work is safe. */
+.sync-status {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: calc(-1.5rem - env(safe-area-inset-top)) -1.25rem 0;
+  padding: calc(0.5rem + env(safe-area-inset-top)) 1.25rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.sync-status::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.5rem;
+  border-radius: 50%;
+  background: var(--saved);
+}
+
+.sync-status.saving::before {
+  background: var(--control-border);
+}
+
+.sync-status.waiting {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+  font-weight: 600;
+}
+
+.sync-status.waiting::before {
+  background: var(--accent);
+}
+
+.sync-status.failed {
+  color: var(--error);
+  font-weight: 600;
+}
+
+.sync-status.failed::before {
+  background: var(--error);
+}
+
+.failures {
+  display: grid;
+  gap: 1rem;
+}
+
+.failure {
+  border-color: var(--error);
+}
+
+blockquote {
+  width: 100%;
+  max-height: 12rem;
+  padding: 0.75rem;
+  overflow: auto;
+  border-radius: var(--radius);
+  background: var(--background);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.icon-button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--muted);
+}
+
+.icon-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.icon-button:hover:enabled {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+
+svg {
   width: 1.5rem;
   fill: none;
   stroke: currentColor;
@@ -277,13 +399,162 @@ nav svg {
   stroke-linejoin: round;
 }
 
-.offline:not(:empty) {
-  padding: 0.5rem 0.875rem;
-  border-radius: var(--radius);
+/* Drafts */
+
+.drafts {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.draft {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding-right: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 1.25rem;
+  background: var(--surface);
+}
+
+.draft-link {
+  display: grid;
+  flex: 1;
+  gap: 0.25rem;
+  min-width: 0;
+  padding: 1rem 0 1rem 1.25rem;
+  border-radius: 1.25rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.preview {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.badge {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0 0.5rem;
+  border-radius: 1rem;
   background: var(--accent-soft);
   color: var(--on-accent-soft);
-  font-size: 0.875rem;
   font-weight: 600;
+}
+
+.thumbnail {
+  flex: none;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 0.5rem;
+  object-fit: cover;
+}
+
+/* Composer */
+
+.composer {
+  display: grid;
+  gap: 1rem;
+  /* An address without spaces must not make the page wider. */
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.segment {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 1rem;
+}
+
+.segment header {
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.segment header h2 {
+  flex: 1;
+}
+
+/* Both have the same text in the same place, so the field is always as high as its text. */
+.growing {
+  display: grid;
+  width: 100%;
+}
+
+.growing::after {
+  content: attr(data-text) " ";
+  visibility: hidden;
+}
+
+.growing textarea,
+.growing::after {
+  grid-area: 1 / 1;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid transparent;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.growing textarea {
+  border-color: var(--control-border);
+  resize: none;
+}
+
+.segment > .growing textarea,
+.segment > .growing::after {
+  min-height: 8rem;
+}
+
+.media {
+  display: grid;
+  gap: 1rem;
+  width: 100%;
+}
+
+.media-item {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.media-frame {
+  display: grid;
+  place-items: center;
+  min-height: 6rem;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--background);
+}
+
+.media-frame p {
+  padding: 1rem;
+  text-align: center;
+}
+
+.media-frame img,
+.media-frame video {
+  max-width: 100%;
+  max-height: 20rem;
+}
+
+.media-details {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+}
+
+.copy-notice {
+  display: grid;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.75rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
 }
 
 .empty {
@@ -319,7 +590,7 @@ body:has(.update-banner) main {
   padding-bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom) + 6rem);
 }
 
-.update-banner {
+.floating {
   position: fixed;
   right: 1rem;
   bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom) + 1rem);
@@ -336,6 +607,11 @@ body:has(.update-banner) main {
   border-radius: 1.25rem;
   background: var(--surface);
   box-shadow: 0 0.5rem 2rem rgb(0 0 0 / 0.2);
+}
+
+/* The update can wait, undoing something cannot. */
+.notice {
+  z-index: 3;
 }
 
 @media (min-width: 48rem) {
@@ -386,7 +662,16 @@ body:has(.update-banner) main {
     padding: 2.5rem;
   }
 
-  .update-banner {
+  .sync-status {
+    margin: -2.5rem -2.5rem 0;
+    padding: 0.625rem 2.5rem;
+  }
+
+  .media-item {
+    grid-template-columns: 14rem minmax(0, 1fr);
+  }
+
+  .floating {
     bottom: 1.5rem;
     right: 1.5rem;
   }

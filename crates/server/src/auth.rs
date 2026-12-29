@@ -11,8 +11,9 @@ use argon2::{
 };
 use axum::{
     Json,
-    extract::{State, rejection::JsonRejection},
+    extract::{Request, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode, header},
+    middleware::Next,
     response::{IntoResponse, Response},
 };
 use rusqlite::{Connection, OptionalExtension};
@@ -68,14 +69,7 @@ pub async fn session(
             let Some(token_hash) = token_hash else {
                 return Ok((SessionState::SignedOut, false));
             };
-            let expires_at: Option<i64> = conn
-                .query_row(
-                    "SELECT expires_at FROM session WHERE token_hash = ?1 AND expires_at > ?2",
-                    (token_hash, now),
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let Some(expires_at) = expires_at else {
+            let Some(expires_at) = expiry(conn, token_hash)? else {
                 return Ok((SessionState::SignedOut, false));
             };
             // At most one write a day.
@@ -99,6 +93,38 @@ pub async fn session(
             .into_response(),
         _ => body.into_response(),
     })
+}
+
+/// The session that a request belongs to.
+#[derive(Clone, Copy)]
+pub struct Session {
+    token_hash: [u8; 32],
+}
+
+impl Session {
+    /// Notes that the browser has all changes up to `seq` and nothing of its own to send.
+    pub fn set_synced(self, conn: &Connection, seq: i64) -> rusqlite::Result<()> {
+        conn.execute(
+            "UPDATE session SET synced_seq = ?2 WHERE token_hash = ?1 AND synced_seq < ?2",
+            (self.token_hash, seq),
+        )?;
+        Ok(())
+    }
+}
+
+/// Lets only signed-in browsers through, and tells the handler which [`Session`] it is.
+pub async fn require_session(
+    State(app): State<Arc<App>>,
+    mut request: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let signed_out = || ApiError::new(StatusCode::UNAUTHORIZED, "You are signed out.");
+    let token = session_token(request.headers()).ok_or_else(signed_out)?;
+    let token_hash = hash_token(token);
+    let expiry = app.db.call(move |conn| expiry(conn, token_hash)).await?;
+    expiry.ok_or_else(signed_out)?;
+    request.extensions_mut().insert(Session { token_hash });
+    Ok(next.run(request).await)
 }
 
 /// `POST /api/setup`: chooses the password and signs in.
@@ -204,6 +230,16 @@ pub async fn sign_out(
 
 pub fn has_owner(conn: &Connection) -> rusqlite::Result<bool> {
     conn.query_row("SELECT EXISTS (SELECT 1 FROM owner)", (), |row| row.get(0))
+}
+
+/// When the session ends, or `None` if there is no such session.
+fn expiry(conn: &Connection, token_hash: [u8; 32]) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "SELECT expires_at FROM session WHERE token_hash = ?1 AND expires_at > ?2",
+        (token_hash, unix_now()),
+        |row| row.get(0),
+    )
+    .optional()
 }
 
 fn already_set_up() -> ApiError {
@@ -336,14 +372,14 @@ fn hash_token(token: &str) -> [u8; 32] {
     Sha256::digest(token).into()
 }
 
-fn unix_now() -> i64 {
+pub fn unix_now() -> i64 {
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("the clock is set after 1970");
     elapsed.as_secs() as i64
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

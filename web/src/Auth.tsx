@@ -1,6 +1,9 @@
+import { useLiveQuery } from "dexie-react-hooks";
 import { type ReactNode, type SubmitEvent, useId, useState } from "react";
 import { Refused, setUp, signIn } from "./api";
 import { Card } from "./Card";
+import { changes } from "./changes";
+import { db } from "./sync/db";
 
 const MIN_PASSWORD_LENGTH = 12;
 
@@ -51,14 +54,27 @@ export function SetUp(props: { onSignedIn: () => void; onAlreadySetUp: () => voi
   );
 }
 
-export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
+export function SignIn({ onSignedIn, problem }: { onSignedIn: () => void; problem: string }) {
   async function submit(form: FormData) {
     await signIn(String(form.get("password")));
     onSignedIn();
   }
 
+  // Signing in has to work even if the storage of the browser does not.
+  const waiting = useLiveQuery(() => db.outbox.count().catch(() => 0)) ?? 0;
   return (
     <Card title="Sign in">
+      {problem && (
+        <p role="alert" className="error">
+          {problem}
+        </p>
+      )}
+      {waiting > 0 && (
+        <p>
+          {changes(waiting, "is", "are")} still waiting in this browser. Sign in to send everything
+          to the server.
+        </p>
+      )}
       <Form action={submit} submitLabel="Sign in">
         <PasswordField label="Password" autoComplete="current-password" autoFocus />
       </Form>

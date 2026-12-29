@@ -1,20 +1,69 @@
-import { useState } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { useEffect, useState } from "react";
 import { signOut, Unreachable } from "./api";
+import { changes } from "./changes";
 import { PageHeading } from "./PageHeading";
+import { db, unsavedChanges, wipe } from "./sync/db";
 
-export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
+interface Props {
+  stopSync: () => void;
+  /** `problem` is what the user should know about the drafts in this browser. */
+  onSignedOut: (problem?: string) => void;
+}
+
+export function Settings(props: Props) {
+  return (
+    <>
+      <PageHeading title="Settings" />
+      <section className="panel">
+        <h2>This browser</h2>
+        <p>
+          Your drafts are also stored in this browser, so that you can write without a connection.
+        </p>
+        <StorageNote />
+      </section>
+      <Session {...props} />
+    </>
+  );
+}
+
+function StorageNote() {
+  const [isKept, setIsKept] = useState<boolean>();
+  useEffect(() => {
+    navigator.storage?.persisted?.().then(setIsKept, console.error);
+  }, []);
+  if (isKept === undefined) {
+    return null;
+  }
+  return (
+    <p className="muted">
+      {isKept
+        ? "The browser keeps them until you sign out."
+        : "The browser may delete them when your device runs out of space. What is saved on the server is safe. Installing Piggy as an app usually prevents this."}
+    </p>
+  );
+}
+
+function Session({ stopSync, onSignedOut }: Props) {
+  const unsaved = useLiveQuery(() => unsavedChanges(db)) ?? [];
+  const [asking, setAsking] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const isWarning = asking && unsaved.length > 0;
+
   async function submit() {
     if (busy) {
+      return;
+    }
+    if (!asking && (await unsavedChanges(db)).length > 0) {
+      setAsking(true);
       return;
     }
     setBusy(true);
     setError("");
     try {
       await signOut();
-      onSignedOut();
     } catch (error) {
       setBusy(false);
       setError(
@@ -22,22 +71,52 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
           ? "You are still signed in: signing out needs the server, and Piggy cannot be reached. Try again when you are back online."
           : String(error instanceof Error ? error.message : error),
       );
+      return;
+    }
+    // An answer that arrives late must not bring back what is deleted here.
+    stopSync();
+    try {
+      // It does nothing if this browser got a change to lose that the user was not asked about.
+      const isWiped = await wipe(db, isWarning ? unsaved : []);
+      onSignedOut(
+        isWiped
+          ? undefined
+          : "You are signed out, but this browser still has your drafts, because one of them changed in the meantime. To delete them, sign in and sign out again.",
+      );
+    } catch (error) {
+      onSignedOut(
+        `You are signed out, but this browser did not delete your drafts. Delete the data of this site in the settings of the browser. (${error})`,
+      );
     }
   }
 
+  let label = isWarning ? "Sign out and delete them" : "Sign out";
+  if (busy) {
+    label = "Signing out…";
+  }
   return (
-    <>
-      <PageHeading title="Settings" />
-      <section className="panel">
-        <h2>Session</h2>
-        <p>You are signed in on this browser.</p>
+    <section className="panel">
+      <h2>Session</h2>
+      <p>You are signed in on this browser. Signing out deletes your drafts from it.</p>
+      <div role="alert" className="error">
+        {isWarning && (
+          <p>
+            {changes(unsaved.length, "is", "are")} not saved on the server. If you sign out now,
+            this work is lost for good.
+          </p>
+        )}
+        {error && <p>{error}</p>}
+      </div>
+      <div className="actions">
         <button type="button" className="button secondary" onClick={submit}>
-          {busy ? "Signing out…" : "Sign out"}
+          {label}
         </button>
-        <p role="alert" className="error">
-          {error}
-        </p>
-      </section>
-    </>
+        {isWarning && !busy && (
+          <button type="button" className="button" onClick={() => setAsking(false)}>
+            Stay signed in
+          </button>
+        )}
+      </div>
+    </section>
   );
 }

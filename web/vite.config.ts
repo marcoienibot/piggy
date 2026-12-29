@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import react from "@vitejs/plugin-react";
 import type { Plugin } from "vite";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 /** Tells the service worker which files make up this build. */
 function precache(): Plugin {
@@ -47,5 +47,9 @@ export default defineConfig({
     strictPort: true,
     proxy: { "/api": "http://127.0.0.1:4747" },
   },
-  test: { environment: "jsdom" },
+  test: {
+    environment: "jsdom",
+    exclude: [...configDefaults.exclude, "e2e"],
+    setupFiles: ["fake-indexeddb/auto"],
+  },
 });

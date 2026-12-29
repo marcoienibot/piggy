@@ -1,23 +1,32 @@
 use std::{
     collections::BTreeMap,
+    io,
+    path::Path,
     sync::{Arc, Mutex},
+    time::Instant,
 };
 
 use axum::{
     Json, Router,
-    extract::{Request, State, rejection::JsonRejection},
+    extract::{
+        DefaultBodyLimit, Request, State,
+        rejection::{JsonRejection, PathRejection, QueryRejection},
+    },
     http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{any, get, post},
 };
+use rusqlite::{Connection, ErrorCode};
+use tokio::sync::watch;
 use tracing::error;
 
 use crate::{
     auth::{self, RateLimit},
     config::PublicUrl,
-    db::Db,
-    web,
+    db::{self, Db},
+    media::{self, MediaDir},
+    sync, web,
 };
 
 pub struct App {
@@ -26,21 +35,73 @@ pub struct App {
     /// Needed to choose the password. Not stored: until then, every start makes a new one.
     pub setup_code: String,
     pub rate_limit: Mutex<RateLimit>,
+    pub media: MediaDir,
+    /// `None` after a start, so that the first browser that is up to date starts a cleanup.
+    pub last_cleanup: Mutex<Option<Instant>>,
+    /// Wakes the browsers. `None` when the server stops, which ends their event streams.
+    pub latest_seq: watch::Sender<Option<i64>>,
 }
 
 impl App {
-    pub fn new(db: Db, public_url: PublicUrl) -> anyhow::Result<Arc<Self>> {
+    /// Call this before serving, because it removes uploads that are not finished. It must not change synced
+    /// rows: browsers notice that a backup was restored by the latest seq.
+    pub fn new(data_dir: &Path, public_url: PublicUrl) -> anyhow::Result<Arc<Self>> {
+        let conn = db::open(data_dir)?;
+        let media = MediaDir::open(data_dir)?;
+        media.remove_unfinished()?;
+        let latest_seq = sync::latest_seq(&conn)?;
         Ok(Arc::new(Self {
-            db,
+            db: Db::new(conn),
             public_url,
             setup_code: auth::new_setup_code()?,
             rate_limit: Mutex::default(),
+            media,
+            last_cleanup: Mutex::default(),
+            latest_seq: watch::Sender::new(Some(latest_seq)),
         }))
+    }
+
+    /// Runs `work` in a transaction, and wakes the browsers if it touched synced rows. Everything that
+    /// changes synced rows goes through this.
+    pub async fn write<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,
+    ) -> anyhow::Result<T> {
+        let latest_seq = self.latest_seq.clone();
+        // All in one call, because a request whose client leaves is dropped, but not its blocking work.
+        let work = move |conn: &mut Connection| {
+            let transaction = conn.transaction()?;
+            let result = work(&transaction)?;
+            let seq = sync::latest_seq(&transaction)?;
+            transaction.commit()?;
+            latest_seq.send_if_modified(|latest| match latest {
+                Some(latest) if *latest < seq => {
+                    *latest = seq;
+                    true
+                }
+                _ => false,
+            });
+            Ok(result)
+        };
+        self.db.call(work).await
     }
 }
 
 pub fn router(app: Arc<App>) -> Router {
+    let signed_in_only = Router::new()
+        .route(
+            "/sync/push",
+            post(sync::push).layer(DefaultBodyLimit::max(sync::MAX_PUSH)),
+        )
+        .route("/sync/pull", get(sync::pull))
+        .route("/sync/events", get(sync::events))
+        .route("/media/{id}", get(media::download).put(media::upload))
+        .route_layer(middleware::from_fn_with_state(
+            app.clone(),
+            auth::require_session,
+        ));
     let api = Router::new()
+        .merge(signed_in_only)
         .route("/setup", post(auth::set_up))
         .route(
             "/session",
@@ -85,7 +146,7 @@ async fn set_default_headers(mut response: Response) -> Response {
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+            "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
         ),
     );
     headers.insert(
@@ -146,12 +207,47 @@ impl From<JsonRejection> for ApiError {
     }
 }
 
+impl From<PathRejection> for ApiError {
+    fn from(rejection: PathRejection) -> Self {
+        Self::new(rejection.status(), rejection.body_text())
+    }
+}
+
+impl From<QueryRejection> for ApiError {
+    fn from(rejection: QueryRejection) -> Self {
+        Self::new(rejection.status(), rejection.body_text())
+    }
+}
+
+impl From<io::Error> for ApiError {
+    fn from(error: io::Error) -> Self {
+        anyhow::Error::from(error).into()
+    }
+}
+
 impl From<anyhow::Error> for ApiError {
     fn from(error: anyhow::Error) -> Self {
         error!("request failed: {error:#}");
+        if is_disk_full(&error) {
+            return Self::new(
+                StatusCode::INSUFFICIENT_STORAGE,
+                "The disk of the server is full.",
+            );
+        }
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Something went wrong. The server log has the details.",
         )
     }
+}
+
+fn is_disk_full(error: &anyhow::Error) -> bool {
+    let file_system = error.downcast_ref::<io::Error>().map(io::Error::kind);
+    let database = error
+        .downcast_ref::<rusqlite::Error>()
+        .and_then(rusqlite::Error::sqlite_error_code);
+    matches!(
+        file_system,
+        Some(io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded)
+    ) || database == Some(ErrorCode::DiskFull)
 }

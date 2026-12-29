@@ -1,6 +1,15 @@
 //! Tests of the HTTP interface, through the real router.
 
-use std::{io::Write, net::TcpStream, sync::Arc, time::Duration};
+mod media;
+mod sync;
+
+use std::{
+    io::{Read, Write},
+    net::TcpStream,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use axum::{
     Router,
@@ -12,7 +21,7 @@ use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
-use crate::{auth::SESSION_LIFETIME, db::Db, http, http::App, serve};
+use crate::{auth::SESSION_LIFETIME, cleanup, http, http::App, serve};
 
 const ORIGIN: &str = "http://localhost:4747";
 const PASSWORD: &str = "correct horse battery";
@@ -20,7 +29,7 @@ const PASSWORD: &str = "correct horse battery";
 struct Server {
     app: Arc<App>,
     router: Router,
-    _data_dir: TempDir,
+    data_dir: TempDir,
 }
 
 impl Server {
@@ -29,14 +38,32 @@ impl Server {
     }
 
     fn with_public_url(public_url: &str) -> Self {
-        let data_dir = tempfile::tempdir().unwrap();
-        let db = Db::open(&data_dir.path().join("data")).unwrap();
-        let app = App::new(db, public_url.parse().unwrap()).unwrap();
+        Self::open(tempfile::tempdir().unwrap(), public_url)
+    }
+
+    fn open(data_dir: TempDir, public_url: &str) -> Self {
+        let public_url = public_url.parse().unwrap();
+        let app = App::new(&data_dir.path().join("data"), public_url).unwrap();
         Self {
             router: http::router(app.clone()),
             app,
-            _data_dir: data_dir,
+            data_dir,
         }
+    }
+
+    /// Stops the server and starts it again with the same data.
+    fn restart(self) -> Self {
+        Self::open(self.data_dir, ORIGIN)
+    }
+
+    /// Runs the cleanup, as if the last one was long ago.
+    async fn clean_up(&self) {
+        *self.app.last_cleanup.lock().unwrap() = None;
+        cleanup::run_if_due(&self.app).await;
+    }
+
+    fn media_dir(&self) -> PathBuf {
+        self.data_dir.path().join("data/media")
     }
 
     async fn send(&self, request: Request<Body>) -> Response<Body> {
@@ -397,10 +424,46 @@ async fn a_stuck_request_does_not_block_the_shutdown() {
         .write_all(b"POST /api/session HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost:4747\r\nContent-Type: application/json\r\nContent-Length: 9\r\n\r\n{").unwrap();
 
     let stop = tokio::time::sleep(Duration::from_millis(100));
-    let router = Server::new().router;
-    let stopped = serve(listener, router, stop, Duration::from_millis(100));
+    let app = Server::new().app;
+    let stopped = serve(listener, app, stop, Duration::from_millis(100));
     tokio::time::timeout(Duration::from_secs(5), stopped)
         .await
         .expect("the server stops")
         .unwrap();
+}
+
+#[tokio::test]
+async fn an_open_event_stream_does_not_delay_the_shutdown() {
+    let server = Server::new();
+    let cookie = cookie(&server.set_up().await);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let client = tokio::task::spawn_blocking(move || {
+        let mut client = TcpStream::connect(address).unwrap();
+        let request =
+            format!("GET /api/sync/events HTTP/1.1\r\nHost: localhost\r\nCookie: {cookie}\r\n\r\n");
+        client.write_all(request.as_bytes()).unwrap();
+        let mut received = String::new();
+        while !received.contains("data: 0") {
+            let mut buffer = [0; 1024];
+            let length = client.read(&mut buffer).unwrap();
+            assert_ne!(length, 0, "{received}");
+            received.push_str(str::from_utf8(&buffer[..length]).unwrap());
+        }
+        stop.send(()).unwrap();
+        // Returns when the server has closed the connection.
+        client.read_to_string(&mut received).unwrap();
+        received
+    });
+
+    let start = Instant::now();
+    let grace = Duration::from_secs(30);
+    let stopped = async { stopped.await.unwrap() };
+    serve(listener, server.app.clone(), stopped, grace)
+        .await
+        .unwrap();
+    assert!(start.elapsed() < Duration::from_secs(5));
+    let received = client.await.unwrap().to_ascii_lowercase();
+    assert!(received.contains("x-accel-buffering: no"), "{received}");
 }
