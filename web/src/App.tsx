@@ -2,6 +2,7 @@ import { useState } from "react";
 import { BrowserRouter } from "react-router";
 import { SetUp, SignIn } from "./Auth";
 import { CrashScreen } from "./CrashScreen";
+import { OfflineContext } from "./offline";
 import { Shell } from "./Shell";
 import { Unreachable } from "./Unreachable";
 import { UpdateBanner } from "./UpdateBanner";
@@ -41,14 +42,16 @@ function CurrentView() {
     case "signed_in":
       return (
         <BrowserRouter>
-          <Shell
-            offline={offline}
-            onTrouble={check}
-            onSignedOut={(problem = "") => {
-              setProblem(problem);
-              update("signed_out");
-            }}
-          />
+          <OfflineContext value={offline}>
+            <Shell
+              offline={offline}
+              onTrouble={check}
+              onSignedOut={(problem = "") => {
+                setProblem(problem);
+                update("signed_out");
+              }}
+            />
+          </OfflineContext>
         </BrowserRouter>
       );
   }

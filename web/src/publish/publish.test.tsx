@@ -1,0 +1,801 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { App } from "../App";
+import {
+  type Channel,
+  db,
+  NO_CHANNELS,
+  type Post,
+  type Publish,
+  type Segment,
+  type Variant,
+} from "../sync/db";
+import { newId } from "../sync/ids";
+import { addChannel, inOrder, savePost, saveSettings } from "../sync/mutations";
+import { closeBrowser, fetchMock, openBrowser, rememberSignedIn, session } from "../testing";
+import { channelLike, deliveryLike, receive, sendAll, storedPost } from "./testing";
+import { now } from "./time";
+
+beforeEach(() => {
+  openBrowser();
+  rememberSignedIn();
+  fetchMock.mockImplementation(async () => session("signed_in"));
+});
+afterEach(closeBrowser);
+
+const X = channelLike({});
+const LINKEDIN = channelLike({ platform: "linkedin", name: "Acme Inc" });
+const PINTEREST = channelLike({
+  platform: "pinterest",
+  boards: [{ id: "board-1", name: "Ideas" }],
+});
+const REDDIT = channelLike({
+  service: "postiz",
+  platform: "reddit",
+  tools: ["subreddits", "restrictions"].map((name) => ({ name, description: "", params: [] })),
+});
+
+const NO_POST: Post = { segments: [], copies: [], deleted_at: null, ...NO_CHANNELS };
+const segment = (text: string): Segment => ({ id: newId(), text, media_ids: [] });
+const content = (text: string) => ({ segments: [{ id: newId(), text, media: [] }], settings: {} });
+
+/** Opens a post that the server has, for some channels. */
+async function open(text: string, ...channels: Channel[]) {
+  const id = newId();
+  await savePost(db, id, [], [segment(text)]);
+  const ids: string[] = [];
+  for (const channel of channels) {
+    ids.push(await receive("channel", channel));
+    await addChannel(db, id, ids.at(-1) ?? "", {});
+  }
+  await sendAll();
+  history.replaceState(null, "", `/drafts/${id}`);
+  render(<App />);
+  await screen.findByRole("textbox", { name: "Text" });
+  return { id, channels: ids };
+}
+
+const button = (name: string | RegExp) => screen.findByRole("button", { name });
+const tab = (name: RegExp) => screen.findByRole("tab", { name });
+const textbox = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Text" });
+
+async function published() {
+  const entries = await db.outbox.toArray();
+  return entries.flatMap(({ change }) => (change.type === "publish" ? [change as Publish] : []));
+}
+
+function show(path: string) {
+  history.replaceState(null, "", path);
+  render(<App />);
+}
+
+test("a channel is chosen and taken out with one tap", async () => {
+  const { id } = await open("Hello");
+  await act(() => receive("channel", X));
+  const chip = await screen.findByRole("checkbox", { name: "X Acme" });
+  await userEvent.click(chip);
+  await tab(/^X/);
+  expect((await storedPost(id))?.channels).toHaveLength(1);
+  await userEvent.click(chip);
+  await vi.waitFor(() => expect(screen.queryByRole("tab")).toBeNull());
+  expect((await storedPost(id))?.channels).toEqual([]);
+});
+
+test("the same account in both services can be told apart, and Piggy warns about it", async () => {
+  const twin = channelLike({ service: "postiz", platform: "x" });
+  await open("Hello", X, twin);
+  await screen.findByRole("checkbox", { name: "X Acme, via Buffer" });
+  await screen.findByRole("checkbox", { name: "X Acme, via Postiz" });
+  await tab(/^X \(Acme, via Postiz\)/);
+  await screen.findByText(/^X in Buffer and X in Postiz seem to be the same account/);
+});
+
+test("two accounts with the same name can be told apart", async () => {
+  await open("Hello", X, channelLike({ handle: "acme_news" }));
+  await screen.findByRole("checkbox", { name: "X Acme, @acme" });
+  await screen.findByRole("checkbox", { name: "X Acme, @acme_news" });
+  await act(() => receive("channel", channelLike({ service: "postiz", platform: "x" })));
+  await screen.findByRole("checkbox", { name: "X Acme, @acme_news, via Buffer" });
+  await screen.findByRole("checkbox", { name: "X Acme, via Postiz" });
+});
+
+test("warns about an account that has the post through the other service already", async () => {
+  // Since then, the user moved it from Buffer to Postiz.
+  const before = channelLike({ state: "gone" });
+  const { id, channels } = await open("Hello", before, LINKEDIN);
+  const out = { post: id, channel: channels[0], state: "published", published_at: now() } as const;
+  const moved = await act(async () => {
+    await receive("delivery", deliveryLike({ ...out, content: content("Hello") }));
+    return receive("channel", channelLike({ service: "postiz", platform: "x" }));
+  });
+  await tab(/^LinkedIn/);
+  expect(screen.queryByText(/seem to be the same account/)).toBeNull();
+  await userEvent.click(await screen.findByRole("checkbox", { name: "X Acme, via Postiz" }));
+  await screen.findByText(/seem to be the same account\. The post would appear there twice/);
+
+  // It is too late to warn.
+  await act(() => receive("delivery", deliveryLike({ ...out, channel: moved })));
+  await vi.waitFor(() => expect(screen.queryByText(/seem to be the same account/)).toBeNull());
+});
+
+test("writing in the tab of a channel changes only its text", async () => {
+  const { id, channels } = await open("Hello", X, LINKEDIN);
+  await userEvent.click(await tab(/^LinkedIn/));
+  await screen.findByText(/^This is the shared text/);
+  await userEvent.type(textbox(), " network");
+  await screen.findByText("This text is only for LinkedIn (Acme Inc).");
+  await vi.waitFor(async () => {
+    const post = await storedPost(id);
+    expect(post?.segments[0]?.text).toBe("Hello");
+    expect(post?.variants[channels[1] ?? ""]?.segments?.[0]?.text).toBe("Hello network");
+  });
+
+  await userEvent.click(await button("Use the shared text again"));
+  await vi.waitFor(() => expect(textbox().value).toBe("Hello"));
+  expect(document.activeElement).toBe(await tab(/^LinkedIn/));
+  await userEvent.click(await button("Undo"));
+  await vi.waitFor(() => expect(textbox().value).toBe("Hello network"));
+});
+
+test("a deletion tells the server which texts of the channels were seen", async () => {
+  const { id, channels } = await open("Hello", X);
+  await userEvent.click(await tab(/^X/));
+  await userEvent.type(textbox(), "!");
+  await tab(/^XOwn text/);
+  await userEvent.click(await button("Delete"));
+  await screen.findByText("Draft deleted");
+  const last = (await db.outbox.toArray()).at(-1);
+  expect(last?.change).toMatchObject({
+    type: "delete_post",
+    post: id,
+    variants: { [channels[0] ?? ""]: [{ text: "Hello!" }] },
+  });
+});
+
+test("the arrow keys go through the tabs", async () => {
+  await open("Hello", X, LINKEDIN);
+  await userEvent.click(await tab(/^All/));
+  await userEvent.keyboard("{ArrowRight}");
+  expect(document.activeElement).toBe(await tab(/^X/));
+  await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
+  expect(document.activeElement).toBe(await tab(/^LinkedIn/));
+  expect((await tab(/^LinkedIn/)).getAttribute("aria-selected")).toBe("true");
+});
+
+test("counts for the channel with the least room, and marks what is too much", async () => {
+  await open(`${"a".repeat(280)}too much`, X, LINKEDIN);
+  await screen.findByText("8 too many for X");
+  expect((await tab(/^X/)).textContent).toContain("8 too many");
+  expect((await tab(/^LinkedIn/)).textContent).toContain("2,712 left");
+  expect(document.querySelector(".overflow mark")?.textContent).toBe("too much");
+});
+
+test("a problem leads to its place, and nothing is published before it is solved", async () => {
+  await open("Hello", X, PINTEREST);
+  await userEvent.click(await button("Publish now on 2 channels"));
+  expect(document.activeElement?.textContent).toBe("Before you can publish");
+  expect(await published()).toEqual([]);
+
+  await userEvent.click(await button(/^Pinterest \(Acme\): Set the board/));
+  expect((await tab(/^Pinterest/)).getAttribute("aria-selected")).toBe("true");
+  const board = screen.getByLabelText("Board");
+  expect(document.activeElement).toBe(board);
+  await userEvent.selectOptions(board, "Ideas");
+  await vi.waitFor(() => expect(screen.queryByText(/Set the board/)).toBeNull());
+});
+
+test("publishes exactly what is shown, and locks the post until it is out", async () => {
+  const { id, channels } = await open("Hello", X);
+  await userEvent.click(await button("Publish now on X"));
+  await screen.findByRole("heading", { level: 1, name: "Scheduled post" });
+  await screen.findByText("Waiting to be sent");
+  expect(screen.queryByRole("textbox")).toBeNull();
+  const [change] = await published();
+  expect(change).toMatchObject({
+    post: id,
+    at: null,
+    deliveries: [{ channel: channels[0], segments: [{ text: "Hello", media: [] }] }],
+  });
+
+  await userEvent.click(await button("Cancel"));
+  await screen.findByRole("textbox", { name: "Text" });
+  expect(await published()).toEqual([]);
+});
+
+test("does not publish what changed after it was shown", async () => {
+  const { id } = await open("Hello", X);
+  const publish = await button("Publish now on X");
+  const post = await storedPost(id);
+  await act(async () => {
+    await receive("post", { ...NO_POST, ...post, segments: [segment("Other")] }, id);
+    // The page could not show it yet.
+    publish.click();
+  });
+  await screen.findByText(/^The post was changed just now/);
+  expect(await published()).toEqual([]);
+});
+
+test("does not publish while the page shows something that could not be stored", async () => {
+  await open("Hello", X);
+  vi.spyOn(db.rows, "put").mockRejectedValueOnce(new Error("Quota exceeded"));
+  await userEvent.type(textbox(), "!");
+  await screen.findByText(/^Your last change is not saved/);
+  await userEvent.click(await button("Publish now on X"));
+  await screen.findByText(/^This was not published, because this browser could not store/);
+  expect(await published()).toEqual([]);
+
+  await userEvent.type(textbox(), "!");
+  await vi.waitFor(() => expect(screen.queryByText(/^Your last change is not saved/)).toBeNull());
+  await userEvent.click(await button("Publish now on X"));
+  await screen.findByText("Waiting to be sent");
+  expect(await published()).toMatchObject([{ deliveries: [{ segments: [{ text: "Hello!!" }] }] }]);
+});
+
+test("does not publish a text or a setting that only another device has shown", async () => {
+  const { id, channels } = await open("Hello", X, LINKEDIN);
+  const [x = "", linkedin = ""] = channels;
+  const change = async (channel: string, variant: Partial<Variant>) => {
+    const post = (await storedPost(id)) ?? NO_POST;
+    const all = { segments: null, settings: {}, reminder: null, ...variant };
+    const variants = { ...post.variants, [channel]: all };
+    await act(() => receive("post", { ...post, variants }, id));
+  };
+  await change(x, { segments: [segment("From the laptop")] });
+  // The page says so, but the user can overlook it.
+  await tab(/^X.*Own text/);
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await screen.findByText(/^This was changed since you last looked at it/);
+  expect((await tab(/^X/)).getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(await tab(/^X/));
+  expect(textbox().value).toBe("From the laptop");
+
+  await change(linkedin, { settings: { linkAttachment: { url: "https://pigs.example" } } });
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await vi.waitFor(async () =>
+    expect((await tab(/^LinkedIn/)).getAttribute("aria-selected")).toBe("true"),
+  );
+  expect(await published()).toEqual([]);
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+});
+
+test.each<[string, Partial<Variant>]>([
+  ["the text", { segments: [segment("From the laptop")] }],
+  ["the settings", { settings: { linkAttachment: { url: "https://pigs.example" } } }],
+])("does not publish %s of a channel that another device has added", async (_, own) => {
+  const { id } = await open("Hello", X);
+  const linkedin = await receive("channel", LINKEDIN);
+  const post = (await storedPost(id)) ?? NO_POST;
+  const channels = [...post.channels, linkedin];
+  const variants = { [linkedin]: { segments: null, settings: {}, reminder: null, ...own } };
+  await act(() => receive("post", { ...post, channels, variants }, id));
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await screen.findByText(/^This was changed since you last looked at it/);
+  expect((await tab(/^LinkedIn/)).getAttribute("aria-selected")).toBe("true");
+  expect(await published()).toEqual([]);
+});
+
+test("what a channel starts with does not have to be looked at", async () => {
+  await open("Hello", X);
+  await act(() => receive("channel", channelLike({ platform: "facebook" })));
+  await userEvent.click(await screen.findByRole("checkbox", { name: "Facebook Acme" }));
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await vi.waitFor(async () =>
+    expect(await published()).toMatchObject([
+      { deliveries: [{ settings: {} }, { settings: { type: "post" } }] },
+    ]),
+  );
+});
+
+test("a change that arrives while the user leaves a tab was not seen", async () => {
+  const { id, channels } = await open("Hello", X, LINKEDIN);
+  await userEvent.click(await tab(/^X/));
+  const all = await tab(/^All/);
+  const post = (await storedPost(id)) ?? NO_POST;
+  const own = { segments: [segment("From the laptop")], settings: {}, reminder: null };
+  await act(async () => {
+    await receive("post", { ...post, variants: { [channels[0] ?? ""]: own } }, id);
+    // The page could not show it yet.
+    all.click();
+  });
+  await tab(/^X.*Own text/);
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await screen.findByText(/^This was changed since you last looked at it/);
+  expect(textbox().value).toBe("From the laptop");
+  expect(await published()).toEqual([]);
+});
+
+test("what the user changes themselves was seen", async () => {
+  await open("Hello", X, LINKEDIN);
+  await userEvent.click(await tab(/^X/));
+  const all = await tab(/^All/);
+  act(() => {
+    fireEvent.change(textbox(), { target: { value: "Hello X" } });
+    // The page does not have the last words from the database yet.
+    all.click();
+  });
+  await userEvent.type(textbox(), " all");
+  await tab(/^LinkedIn2,991 left/);
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await vi.waitFor(async () =>
+    expect(await published()).toMatchObject([
+      {
+        deliveries: [{ segments: [{ text: "Hello X" }] }, { segments: [{ text: "Hello all" }] }],
+      },
+    ]),
+  );
+});
+
+test("words that another device wrote replace what is in the field", async () => {
+  const medium = channelLike({ service: "postiz", platform: "medium" });
+  const { id, channels } = await open("Hello", medium);
+  await userEvent.click(await tab(/^Medium/));
+  const tags = screen.getByLabelText<HTMLInputElement>(/^Tags/);
+  await userEvent.type(tags, "pigs, ");
+  expect(tags.value).toBe("pigs, ");
+  // Everything is stored after this.
+  await inOrder(async () => {});
+  await sendAll();
+  const post = (await storedPost(id)) ?? NO_POST;
+  const settings = { tags: [{ value: "cows", label: "cows" }] };
+  const variants = { [channels[0] ?? ""]: { segments: null, settings, reminder: null } };
+  await act(() => receive("post", { ...post, variants }, id));
+  await vi.waitFor(() => expect(tags.value).toBe("cows"));
+});
+
+test("refuses a time that the clocks skip", async () => {
+  vi.stubEnv("TZ", "Europe/Berlin");
+  try {
+    await open("Hello", X);
+    await userEvent.click(await screen.findByRole("radio", { name: "Later" }));
+    const time = screen.getByLabelText("Date and time");
+    fireEvent.change(time, { target: { value: "2099-03-29T02:30" } });
+    await userEvent.click(await button("Schedule for X"));
+    await screen.findByText(/^The clocks change on that day/);
+    expect(await published()).toEqual([]);
+
+    fireEvent.change(time, { target: { value: "2099-03-29T03:30" } });
+    await userEvent.click(await button("Schedule for X"));
+    await screen.findByText(/^Waiting to be sent, for/);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test("tells what the service says about a channel", async () => {
+  const paused = channelLike({ note: "This channel is paused in Buffer." });
+  const locked = channelLike({ platform: "linkedin", state: "reconnect", note: "It is locked." });
+  await open("Hello", paused, locked);
+  await screen.findByText("This channel is paused in Buffer.");
+  await screen.findByText("It is locked.");
+  expect(screen.queryByText(/lost the access/)).toBeNull();
+  // Only the second one is in the way.
+  await userEvent.click(await screen.findByRole("checkbox", { name: "LinkedIn Acme" }));
+  await userEvent.click(await button("Publish now on X"));
+  await screen.findByText("Waiting to be sent");
+});
+
+test("schedules for a time in the future, and shows the places that are left", async () => {
+  await open("Hello", { ...X, slots: { limit: 10, used: 8 } });
+  await userEvent.click(await screen.findByRole("radio", { name: "Later" }));
+  await screen.findByText("X (Acme): 2 of 10 places for scheduled posts are free.");
+  const time = screen.getByLabelText("Date and time");
+  await userEvent.clear(time);
+  await userEvent.type(time, "2020-01-01T10:00");
+  await userEvent.click(await button("Schedule for X"));
+  await screen.findByText("Choose a time in the future.");
+
+  await userEvent.clear(time);
+  await userEvent.type(time, "2099-01-01T10:00");
+  await userEvent.click(await button("Schedule for X"));
+  await screen.findByText(/^Waiting to be sent, for .*2099/);
+  expect((await published())[0]?.at).toBe(new Date("2099-01-01T10:00").getTime() / 1000);
+});
+
+test("says clearly when the service only sends a reminder", async () => {
+  const tiktok = channelLike({ platform: "tiktok", reminders: "choice", default_reminder: true });
+  await open("Hello", tiktok);
+  await screen.findByText(/Nobody sees this until you publish it yourself/);
+  await button("Send the reminder now");
+  await userEvent.click(await tab(/^TikTok/));
+  await userEvent.click(screen.getByRole("radio", { name: "Buffer publishes it" }));
+  await button("Publish now on TikTok");
+});
+
+test("a channel that failed can be tried again while others are scheduled", async () => {
+  const due_at = now() + 7200;
+  const { id, channels } = await open("Hello", X, LINKEDIN);
+  const [x = "", linkedin = ""] = channels;
+  const [shared = segment("")] = (await storedPost(id))?.segments ?? [];
+  await act(async () => {
+    const segments = [{ id: shared.id, text: "Hello", media: [] }];
+    const common = { post: id, due_at, content: { segments, settings: {} } };
+    await receive("delivery", deliveryLike({ ...common, channel: x }));
+    await receive(
+      "delivery",
+      deliveryLike({ ...common, channel: linkedin, state: "failed", error: "LinkedIn said no." }),
+    );
+  });
+  await screen.findByText("LinkedIn said no.");
+  await userEvent.click(await button("Schedule it again"));
+  await vi.waitFor(() => expect(screen.queryByText("LinkedIn said no.")).toBeNull());
+  expect(await published()).toMatchObject([{ at: due_at, deliveries: [{ channel: linkedin }] }]);
+});
+
+test("an old text is not offered again, because the server would refuse it", async () => {
+  const { id, channels } = await open("Hello", X, LINKEDIN);
+  const common = { post: id, due_at: now() + 7200, content: content("Before") };
+  await act(async () => {
+    await receive("delivery", deliveryLike({ ...common, channel: channels[0] }));
+    await receive("delivery", deliveryLike({ ...common, channel: channels[1], state: "failed" }));
+  });
+  await screen.findByText(/^The post was changed since then. To publish it on LinkedIn/);
+  expect(screen.queryByRole("button", { name: "Schedule it again" })).toBeNull();
+});
+
+test("a failed channel can be left out", async () => {
+  const { id, channels } = await open("Hello", X);
+  await act(() =>
+    receive("delivery", deliveryLike({ post: id, channel: channels[0], state: "failed" })),
+  );
+  await userEvent.click(await button("Leave out X"));
+  await vi.waitFor(() => expect(screen.queryByText("Not published")).toBeNull());
+  expect((await storedPost(id))?.channels).toEqual([]);
+});
+
+test("the user says what became of a post when nobody else knows", async () => {
+  const { id, channels } = await open("Hello", X);
+  const unknown = deliveryLike({ post: id, channel: channels[0], state: "unknown" });
+  await act(() => receive("delivery", { ...unknown, content: content("Hello") }));
+  await screen.findByText(
+    /^Is it on X \(Acme\)\? If it still waits in Buffer, do nothing here yet/,
+  );
+  await button("It is in neither place");
+  expect(screen.queryByRole("button", { name: /^Publish/ })).toBeNull();
+  await userEvent.click(await button("It was published"));
+  await screen.findByText("Your answer is on its way to the server.");
+});
+
+test("asks the user only what they can know", async () => {
+  const { id, channels } = await open("Hello", X);
+  const unknown = deliveryLike({ post: id, channel: channels[0], state: "unknown" });
+  const row = await act(() => receive("delivery", { ...unknown, check_at: now() + 30 }));
+  await screen.findByText(/^Piggy looks in Buffer within a minute/);
+  expect(screen.queryByRole("button", { name: /there$/ })).toBeNull();
+
+  // It did not find out, and the post is not due.
+  await act(() => receive("delivery", { ...unknown, due_at: now() + 7200 }, row));
+  await screen.findByText(/^Is it in Buffer\?/);
+  await screen.findByText("Piggy does not know if it is scheduled");
+  await button("It is not there");
+  expect(screen.queryByRole("button", { name: "It was published" })).toBeNull();
+});
+
+test("only offers another look while Piggy finds out whether a post was taken back", async () => {
+  const { id, channels } = await open("Hello", X);
+  const unknown = deliveryLike({ post: id, channel: channels[0], state: "unknown" });
+  const later = { due_at: now() + 7200, canceling: true, check_at: now() + 600 };
+  await act(() => receive("delivery", { ...unknown, ...later }));
+  await screen.findByText(/^Piggy looks in Buffer again by itself, and takes the post back/);
+  expect(screen.queryByText(/it goes out from there/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /there$/ })).toBeNull();
+  await userEvent.click(await button("Ask again"));
+  expect(fetchMock).toHaveBeenCalledWith("/api/deliveries/check", expect.anything());
+});
+
+test("a post that did not go out for an hour can be asked about and taken back", async () => {
+  const { id, channels } = await open("Hello", X);
+  const stuck = deliveryLike({ post: id, channel: channels[0], requested_at: now() - 3000 });
+  const row = await act(() => receive("delivery", stuck));
+  await screen.findByText("Going out now");
+  expect(screen.queryByRole("button", { name: "Unschedule to edit" })).toBeNull();
+
+  await act(() => receive("delivery", { ...stuck, requested_at: now() - 3700 }, row));
+  await screen.findByText(/^Should have gone out/);
+  await button("Unschedule to edit");
+  await userEvent.click(await button("Ask again"));
+  expect(fetchMock).toHaveBeenCalledWith("/api/deliveries/check", expect.anything());
+});
+
+test("says that a video waits in the inbox of TikTok", async () => {
+  const tiktok = channelLike({ service: "postiz", platform: "tiktok" });
+  const { id, channels } = await open("Hello", tiktok);
+  const settings = { content_posting_method: "UPLOAD" };
+  const sent = { ...content("Hello"), settings };
+  const delivery = { post: id, channel: channels[0], state: "published" as const, content: sent };
+  await act(() => receive("delivery", deliveryLike({ ...delivery, published_at: now() })));
+  await screen.findByText(/^Sent to your TikTok inbox/);
+  expect(document.querySelector(".status")?.textContent).not.toContain("Published");
+});
+
+test.each([
+  ["x", { post_type: "article", article_status: "draft" }, "Saved as a draft on X"],
+  ["x", { post_type: "article", article_status: "published" }, "Published"],
+  ["wordpress", { status: "pending" }, "Saved as a draft on WordPress"],
+  ["wordpress", { status: "publish" }, "Published"],
+  ["medium", { publication: "1" }, "Saved as a draft on Medium"],
+  // It has a publication of its own, and is out.
+  ["hashnode", { publication: "1" }, "Published"],
+])("on %s, %o means: %s", async (platform, settings, words) => {
+  const { id, channels } = await open("Hello", channelLike({ service: "postiz", platform }));
+  const sent = { ...content("Hello"), settings };
+  const delivery = { post: id, channel: channels[0], state: "published" as const, content: sent };
+  await act(() => receive("delivery", deliveryLike(delivery)));
+  await vi.waitFor(() => expect(document.querySelector(".status")?.textContent).toBe(words));
+});
+
+test("says so when the draft is not what goes out", async () => {
+  const { id, channels } = await open("Hello", X);
+  const other = deliveryLike({ post: id, channel: channels[0], content: content("Before") });
+  await act(() => receive("delivery", other));
+  await screen.findByText("The draft was changed after this. The changes do not go out.");
+  within(screen.getByRole("region", { name: "Text for X (Acme)" })).getByText("Before");
+  within(screen.getByRole("region", { name: "The draft now, for X (Acme)" })).getByText("Hello");
+});
+
+test("shows a change that arrived after the post was published", async () => {
+  const { id, channels } = await open("Hello", X);
+  const [channel] = channels;
+  const out = { post: id, channel, state: "published", published_at: now() } as const;
+  const row = await act(() =>
+    receive("delivery", deliveryLike({ ...out, content: content("Hello") })),
+  );
+  await screen.findByRole("region", { name: "Text for X (Acme)" });
+  expect(screen.queryByText(/^The draft was changed/)).toBeNull();
+  expect(screen.queryByRole("region", { name: /^The draft/ })).toBeNull();
+
+  await act(() => receive("delivery", deliveryLike({ ...out, content: content("Before") }), row));
+  await screen.findByText("The draft was changed after this. The changes were not published.");
+  within(screen.getByRole("region", { name: "Text for X (Acme)" })).getByText("Before");
+  within(screen.getByRole("region", { name: "The draft now, for X (Acme)" })).getByText("Hello");
+});
+
+test("nothing that a published post has can be deleted unseen", async () => {
+  const { id, channels } = await open("Hello", X, LINKEDIN);
+  const [x = "", linkedin = ""] = channels;
+  const own = segment("Only for X");
+  const variantOf = (segments: Segment[]) => ({ segments, settings: {}, reminder: null });
+  const post: Post = {
+    ...NO_POST,
+    segments: [segment("For nobody")],
+    channels: [x],
+    variants: { [x]: variantOf([own]), [linkedin]: variantOf([segment("For later")]) },
+    copies: [{ id: newId(), of: own.id, text: "These words lost" }],
+  };
+  await act(async () => {
+    await receive("post", post, id);
+    const out = { post: id, state: "published", published_at: now() } as const;
+    await receive("delivery", deliveryLike({ ...out, channel: x, content: content("Only for X") }));
+  });
+  const shared = await screen.findByRole("region", { name: "The shared text" });
+  expect(shared.textContent).toContain("It was not published.For nobody");
+  within(screen.getByRole("region", { name: /^The text for LinkedIn/ })).getByText("For later");
+  within(screen.getByRole("complementary", { name: "Other version" })).getByText(
+    "These words lost",
+  );
+  // It was like this before the post went out.
+  expect(screen.queryByText(/^The draft was changed/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Use this version" })).toBeNull();
+});
+
+test("shows the text of a channel that is not chosen any more", async () => {
+  const { id, channels } = await open("Hello", X, LINKEDIN);
+  const [x = "", linkedin = ""] = channels;
+  const [shared = segment("")] = (await storedPost(id))?.segments ?? [];
+  const own = segment("Written on the laptop");
+  const variant = (segments: Segment[]) => ({ segments, settings: {}, reminder: null });
+  const post: Post = {
+    ...NO_POST,
+    segments: [shared],
+    channels: [x],
+    variants: { [x]: variant([segment("Only for X")]), [linkedin]: variant([own]) },
+    copies: [{ id: newId(), of: own.id, text: "These words lost" }],
+  };
+  await act(() => receive("post", post, id));
+  const text = await screen.findByRole("region", { name: /^The text for LinkedIn/ });
+  expect(text.textContent).toContain("This channel is not chosen, so the text is not published.");
+  within(text).getByText("Written on the laptop");
+  within(screen.getByRole("complementary", { name: "Other version" })).getByText(
+    "These words lost",
+  );
+  // This one has a tab.
+  expect(screen.queryByText("Only for X")).toBeNull();
+});
+
+test("shows the text of a channel that is not chosen even if it was not published before", async () => {
+  const { id, channels } = await open("New words", X, LINKEDIN);
+  const [x = "", linkedin = ""] = channels;
+  const [shared = segment("")] = (await storedPost(id))?.segments ?? [];
+  const variants = { [linkedin]: { segments: [segment("Old")], settings: {}, reminder: null } };
+  await act(async () => {
+    await receive("post", { ...NO_POST, segments: [shared], channels: [x], variants }, id);
+    const failed = { post: id, channel: x, state: "failed", content: content("Old") } as const;
+    await receive("delivery", deliveryLike(failed));
+  });
+  within(await screen.findByRole("region", { name: /^The text for LinkedIn/ })).getByText("Old");
+});
+
+test("shows what changed on a channel that is out while others can be edited", async () => {
+  const { id, channels } = await open("Hello", X, LINKEDIN);
+  const [x = ""] = channels;
+  const [shared = segment("")] = (await storedPost(id))?.segments ?? [];
+  const own = segment("Changed on the laptop");
+  const copies = [
+    { id: newId(), of: own.id, text: "Lost on X" },
+    { id: newId(), of: shared.id, text: "Lost for all" },
+  ];
+  const variants = { [x]: { segments: [own], settings: {}, reminder: null } };
+  await act(async () => {
+    await receive("post", { ...NO_POST, segments: [shared], channels, variants, copies }, id);
+    const out = { post: id, channel: x, state: "published", published_at: now() } as const;
+    await receive("delivery", deliveryLike({ ...out, content: content("Before") }));
+  });
+  const draft = await screen.findByRole("region", { name: "The draft now, for X (Acme)" });
+  within(draft).getByText("Changed on the laptop");
+  expect(screen.queryByRole("region", { name: "The shared text" })).toBeNull();
+  expect(textbox().value).toBe("Hello");
+  expect(screen.getAllByText(/^Lost/).map(({ textContent }) => textContent)).toEqual([
+    "Lost on X",
+    "Lost for all",
+  ]);
+});
+
+test("a text that went out on another channel later is not a lost change", async () => {
+  const { id, channels } = await open("Hello", X, LINKEDIN);
+  const out = { post: id, state: "published", published_at: now() } as const;
+  const [x, linkedin] = channels;
+  await act(async () => {
+    await receive("delivery", deliveryLike({ ...out, channel: x, content: content("Before") }));
+    await receive(
+      "delivery",
+      deliveryLike({ ...out, channel: linkedin, content: content("Hello") }),
+    );
+  });
+  await screen.findByRole("region", { name: "Text for LinkedIn (Acme Inc)" });
+  screen.getByRole("region", { name: "Text for X (Acme)" });
+  expect(screen.queryByText(/^The draft was changed/)).toBeNull();
+});
+
+test("what is typed while a subreddit is looked up stays, and the focus follows", async () => {
+  const { id, channels } = await open("Hello", REDDIT);
+  let answer = (_: Response) => {};
+  fetchMock.mockImplementation(async (path, init) => {
+    if (!path.endsWith("/lookup")) {
+      return session("signed_in");
+    }
+    const { tool, data } = JSON.parse(String(init.body));
+    return tool === "subreddits"
+      ? Response.json({ output: [{ id: "1", name: data.word }] })
+      : new Promise((resolve) => {
+          answer = resolve;
+        });
+  });
+  const allowed = () => Response.json({ output: { allow: ["self"] } });
+  const search = async (label: string, name: string) => {
+    await userEvent.type(await screen.findByLabelText(label), name);
+    await userEvent.click(await button("Search"));
+    await userEvent.click(await button(name));
+  };
+  const community = (name: string) => screen.findByRole("region", { name });
+
+  await userEvent.click(await tab(/^Reddit/));
+  await search("Find one", "pigs");
+  await act(async () => answer(allowed()));
+  const pigs = await community("pigs");
+  expect(pigs.contains(document.activeElement)).toBe(true);
+
+  await search("Add another one", "farms");
+  const title = within(pigs).getByLabelText(/^Title/);
+  await userEvent.type(title, "Pig of the week");
+  await act(async () => answer(allowed()));
+  await community("farms");
+  expect(document.activeElement).toBe(title);
+  await vi.waitFor(async () => {
+    const { settings } = (await storedPost(id))?.variants[channels[0] ?? ""] ?? {};
+    expect(settings?.subreddit).toMatchObject([
+      { value: { subreddit: "pigs", title: "Pig of the week" } },
+      { value: { subreddit: "farms", type: "self" } },
+    ]);
+  });
+});
+
+test("Reddit is asked once what a subreddit demands", async () => {
+  const { id, channels } = await open("Hello", REDDIT);
+  const answers = [
+    Response.json({ error: "Postiz is busy." }, { status: 502 }),
+    Response.json({ output: { flairs: [{ id: "1", name: "Farm" }], is_flair_required: true } }),
+  ];
+  const asked: string[] = [];
+  fetchMock.mockImplementation(async (path, init) => {
+    if (!path.endsWith("/lookup")) {
+      return session("signed_in");
+    }
+    const { tool } = JSON.parse(String(init.body));
+    asked.push(tool);
+    const found = Response.json({ output: [{ id: "1", name: "pigs" }] });
+    return tool === "subreddits" ? found : (answers.shift() ?? Response.error());
+  });
+  await userEvent.click(await tab(/^Reddit/));
+  await userEvent.type(await screen.findByLabelText("Find one"), "pigs");
+  await userEvent.click(await button("Search"));
+  await userEvent.click(await button("pigs"));
+  // Without an answer, nobody knows what to fill in.
+  await screen.findByText("Postiz is busy.");
+  expect(screen.queryByRole("region", { name: "pigs" })).toBeNull();
+
+  await userEvent.click(await button("pigs"));
+  const pigs = await screen.findByRole("region", { name: "pigs" });
+  // Not "Flair (optional)".
+  await within(pigs).findByLabelText("Flair");
+  expect(asked).toEqual(["subreddits", "restrictions", "restrictions"]);
+  const { settings } = (await storedPost(id))?.variants[channels[0] ?? ""] ?? {};
+  expect(settings?.subreddit).toMatchObject([{ value: { is_flair_required: true } }]);
+});
+
+test("the same problem at two places is two problems", async () => {
+  const { id, channels } = await open("Hello", REDDIT);
+  const subreddit = ["pigs", "farms"].map((name) => ({ value: { subreddit: name, type: "self" } }));
+  await act(() => saveSettings(db, id, channels[0] ?? "", { settings: { subreddit } }));
+  await userEvent.click(await button("Publish now on Reddit"));
+  const problems = await screen.findAllByRole("button", { name: /^Reddit \(Acme\): .*title/ });
+  expect(problems).toHaveLength(2);
+  await userEvent.click(problems[1] as HTMLElement);
+  const farms = await screen.findByRole("region", { name: "farms" });
+  expect(farms.contains(document.activeElement)).toBe(true);
+});
+
+test("every post is on the page where it belongs", async () => {
+  const x = await receive("channel", X);
+  const posts = [
+    ["Failed", { state: "failed", error: "No." }],
+    ["Out now", { state: "scheduled" }],
+    ["Tomorrow", { state: "scheduled", due_at: now() + 86_400 }],
+    ["Done", { state: "published", published_at: now() - 60, url: "https://x.example/1" }],
+  ] as const;
+  for (const [text, delivery] of posts) {
+    const id = newId();
+    await savePost(db, id, [], [segment(text)]);
+    await addChannel(db, id, x, {});
+    await sendAll();
+    const row = deliveryLike({ post: id, channel: x, content: content(text), ...delivery });
+    await receive("delivery", row);
+  }
+  await savePost(db, newId(), [], [segment("Just a draft")]);
+
+  show("/scheduled");
+  const attention = await screen.findByRole("region", { name: "Needs attention" });
+  expect(attention.textContent).toMatch(/Failed.*X \(Acme\): Not published.*No\./);
+  within(screen.getByRole("region", { name: "Going out" })).getByText("Out now");
+  within(screen.getByRole("region", { name: "Scheduled" })).getByText("Tomorrow");
+  expect(screen.queryByText("Done")).toBeNull();
+
+  const nav = within(screen.getByRole("navigation"));
+  await nav.findByRole("link", { name: /^Scheduled.*1/ });
+  await userEvent.click(nav.getByRole("link", { name: "Published" }));
+  await screen.findByText("Done");
+  expect(screen.getByRole("link", { name: "Open it on X" }).getAttribute("href")).toBe(
+    "https://x.example/1",
+  );
+  expect(screen.queryByText("Tomorrow")).toBeNull();
+
+  await userEvent.click(nav.getByRole("link", { name: "Drafts" }));
+  await screen.findByText("Just a draft");
+  screen.getByText("Failed");
+  expect(screen.queryByText("Tomorrow")).toBeNull();
+  expect(screen.queryByText("Done")).toBeNull();
+});
+
+test("what waits for the connection can be seen and cancelled", async () => {
+  const { id } = await open("Hello", X);
+  await userEvent.click(await button("Publish now on X"));
+  await screen.findByText("Waiting to be sent");
+  const nav = within(screen.getByRole("navigation"));
+  await userEvent.click(nav.getByRole("link", { name: /^Scheduled/ }));
+  const waiting = await screen.findByRole("region", { name: "Waiting to be sent" });
+  await userEvent.click(within(waiting).getByRole("link", { name: "Hello" }));
+  await userEvent.click(await button("Cancel"));
+  await screen.findByRole("textbox", { name: "Text" });
+  expect(await published()).toEqual([]);
+  expect((await storedPost(id))?.segments[0]?.text).toBe("Hello");
+});

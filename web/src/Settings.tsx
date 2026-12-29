@@ -2,6 +2,8 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useState } from "react";
 import { signOut, Unreachable } from "./api";
 import { changes } from "./changes";
+import { ChannelList } from "./channels/ChannelList";
+import { Connections } from "./connections/Connections";
 import { PageHeading } from "./PageHeading";
 import { db, unsavedChanges, wipe } from "./sync/db";
 
@@ -15,6 +17,8 @@ export function Settings(props: Props) {
   return (
     <>
       <PageHeading title="Settings" />
+      <Connections />
+      <ChannelList />
       <section className="panel">
         <h2>This browser</h2>
         <p>

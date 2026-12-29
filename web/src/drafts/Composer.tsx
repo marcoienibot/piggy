@@ -1,27 +1,39 @@
 import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { UNDO_MS, useNotify } from "../Notice";
-import { type Copy, db, type Post, type Row, type Segment, view } from "../sync/db";
+import { type Copy, db, type Row, type Segment, view } from "../sync/db";
 import { newId } from "../sync/ids";
-import { filesOf, inOrder, restoreSegment, savePost } from "../sync/mutations";
+import { filesOf, inOrder, restoreSegment } from "../sync/mutations";
 import { keepFilesOnServer } from "../sync/outbox";
+import { segmentsOf } from "../sync/segments";
 import { keepStorage } from "../sync/useSync";
 import { CopyNotice } from "./CopyNotice";
+import type { Fit } from "./fit";
 import { MAX_MEDIA, MAX_SEGMENTS, problemWith } from "./limits";
 import { SegmentEditor } from "./SegmentEditor";
+import { blankSegment, saveThread, threadOf } from "./thread";
 import { useEdited } from "./useEdited";
 
+interface Props {
+  id: string;
+  row: Row<"post"> | null;
+  /** Edits the text of this channel instead of the one that all share. */
+  channel?: string | null;
+  /** How long each post of the thread may be. */
+  measure?: (segments: Segment[]) => (Fit | undefined)[];
+}
+
 /** Edits a draft. There is nothing to save by hand: every change is stored when it happens. */
-export function Composer({ id, row }: { id: string; row: Row<"post"> | null }) {
+export function Composer({ id, row, channel = null, measure }: Props) {
   const stored = useMemo(
-    () => ({ value: segmentsOf(view(row)), version: row?.version ?? 0 }),
-    [row],
+    () => ({ value: threadOf(view(row), channel), version: row?.version ?? 0 }),
+    [row, channel],
   );
   const { value: segments, edit } = useEdited(
     stored,
     (from: Segment[], to: Segment[], dropCopies: string[] = []) => {
       keepStorage();
-      return savePost(db, id, from, to, dropCopies);
+      return saveThread(db, id, channel, from, to, dropCopies);
     },
   );
   const [problems, setProblems] = useState<string[]>([]);
@@ -112,7 +124,8 @@ export function Composer({ id, row }: { id: string; row: Row<"post"> | null }) {
     if (removed.text || removed.media_ids.length > 0) {
       notify({
         text: "Post removed from the thread",
-        undo: () => inOrder(async () => restoreSegment(db, id, removed, index, await files)),
+        undo: () =>
+          inOrder(async () => restoreSegment(db, id, removed, index, await files, channel)),
       });
     }
   }
@@ -126,7 +139,9 @@ export function Composer({ id, row }: { id: string; row: Row<"post"> | null }) {
   }
 
   const copies = view(row)?.copies ?? [];
-  const known = new Set(segments.flatMap(({ id, media_ids }) => [id, ...media_ids]));
+  const everywhere = [...segments, ...segmentsOf(view(row))];
+  const known = new Set(everywhere.flatMap(({ id, media_ids }) => [id, ...media_ids]));
+  const fits = measure?.(segments);
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: the button does the same without a mouse
@@ -143,7 +158,7 @@ export function Composer({ id, row }: { id: string; row: Row<"post"> | null }) {
         {problems.join(" ")}
       </p>
       {copies
-        .filter((copy) => !known.has(copy.of))
+        .filter((copy) => !channel && !known.has(copy.of))
         .map((copy) => (
           <CopyNotice
             key={copy.id}
@@ -162,6 +177,7 @@ export function Composer({ id, row }: { id: string; row: Row<"post"> | null }) {
           index={index}
           count={segments.length}
           copies={copies}
+          fit={fits?.[index]}
           fieldRef={(field) => {
             if (field) {
               fields.current.set(segment.id, field);
@@ -190,14 +206,6 @@ export function Composer({ id, row }: { id: string; row: Row<"post"> | null }) {
       )}
     </div>
   );
-}
-
-function blankSegment(): Segment {
-  return { id: newId(), text: "", media_ids: [] };
-}
-
-function segmentsOf(post: Post | null) {
-  return post?.segments.length ? post.segments : [blankSegment()];
 }
 
 function moved(segments: Segment[], id: string, by: -1 | 1) {

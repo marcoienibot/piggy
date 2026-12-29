@@ -1,0 +1,1315 @@
+# Written by update-schema.ts. A part of https://api.buffer.com
+
+type Account {
+  id: ID!
+  email: String!
+  backupEmail: String
+  avatar: String!
+  createdAt: DateTime
+  organizations(filter: OrganizationFilterInput): [Organization!]!
+  timezone: String
+  name: String
+  preferences: Preferences
+  connectedApps: [ConnectedApp!]
+}
+
+scalar AccountId
+
+input AccountIdComparator {
+  in: [AccountId!]
+  notIn: [AccountId!]
+}
+
+type Annotation {
+  content: String!
+  displayValue: String
+  indices: [Int!]!
+  serviceEntityId: String
+  text: String!
+  type: AnnotationType!
+  url: String!
+}
+
+input AnnotationInputFacebook {
+  content: String!
+  indices: [Int!]!
+  text: String!
+  url: String!
+}
+
+input AnnotationInputLinkedIn {
+  id: String!
+  entity: String!
+  length: Int!
+  link: String!
+  localizedName: String!
+  start: Int!
+  vanityName: String!
+}
+
+enum AnnotationType {
+  annotation
+  bold
+  bulletedListItem
+  cashtag
+  hashtag
+  heading
+  italic
+  mention
+  orderedListItem
+  strikethrough
+  url
+}
+
+interface Asset {
+  id: ID
+  mimeType: String!
+  source: String!
+  status: AssetStatus!
+  thumbnail: String!
+  type: AssetType!
+}
+
+scalar AssetId
+
+input AssetInput {
+  document: DocumentAssetInput
+  image: ImageAssetInput
+  video: VideoAssetInput
+}
+
+enum AssetStatus {
+  failed
+  processing
+  ready
+}
+
+enum AssetType {
+  document
+  image
+  video
+}
+
+type Author {
+  id: AccountId!
+  avatar: String!
+  email: String!
+  isDeleted: Boolean!
+  name: String
+  urn: String
+}
+
+type BlueskyMetadata {
+  serverUrl: String!
+}
+
+type BlueskyPostMetadata implements CommonPostMetadata & ThreadedPostMetadata {
+  annotations: [Annotation!]!
+  linkAttachment: LinkAttachment
+  thread: [ThreadedPost!]!
+  threadCount: Int!
+  type: PostType!
+}
+
+input BlueskyPostMetadataInput {
+  linkAttachment: LinkAttachmentInput
+  thread: [ThreadedPostInput!]
+}
+
+type Channel {
+  id: ChannelId!
+  allowedActions: [ChannelAction!]!
+  avatar: String!
+  descriptor: String!
+  displayName: String
+  externalLink: String
+  hasActiveMemberDevice: Boolean!
+  isDisconnected: Boolean!
+  isLocked: Boolean!
+  isNew: Boolean!
+  isQueuePaused: Boolean!
+  linkShortening: ChannelLinkShortening!
+  metadata: ChannelMetadata
+  name: String!
+  organizationId: OrganizationId!
+  postingGoal: PostingGoal
+  postingSchedule: [ScheduleV2!]!
+  products: [Product!]
+  scopes: [String]!
+  service: Service!
+  serviceId: String!
+  showTrendingTopicSuggestions: Boolean!
+  timezone: String!
+  type: ChannelType!
+  weeklyPostingLimit: WeeklyPostingLimit @deprecated(reason: "This field is not used anymore")
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+enum ChannelAction {
+  approvePosts
+  backfillChannel
+  cleanQueue
+  deleteDrafts
+  emptyQueue
+  exportInsights
+  interactWithTakeaways
+  manageCapabilities
+  manageChannelSettings
+  manageComments
+  manageDms
+  manageIntegrations
+  managePostingSchedule
+  manageUpdates
+  publishStartPage
+  readUpdates
+  reconnectChannel
+  removeChannel
+  scheduleUpdates
+  shuffleQueue
+  viewCapabilities
+  viewChannel
+  viewComments
+  viewDms
+  viewInsights
+  viewPublish
+  viewUpdates @deprecated(reason: "Renamed to `viewPublish`. Still emitted for backward-compat with clients that gate on `viewUpdates`; use `viewPublish` to gate the Publish UI or `readUpdates` to gate reading post data. Will be removed once no client reads it.")
+}
+
+scalar ChannelId
+
+type ChannelLinkShortening {
+  config: LinkShorteningConfig
+  isEnabled: Boolean!
+}
+
+union ChannelMetadata = InstagramMetadata | TiktokMetadata | YoutubeMetadata | PinterestMetadata | MastodonMetadata | BlueskyMetadata | GoogleBusinessMetadata | FacebookMetadata | TwitterMetadata | LinkedInMetadata | WhatsAppMetadata
+
+input ChannelsFiltersInput {
+  isLocked: Boolean
+  product: Product
+}
+
+input ChannelsInput {
+  filter: ChannelsFiltersInput
+  organizationId: OrganizationId!
+}
+
+enum ChannelType {
+  account
+  business
+  channel
+  group
+  page
+  profile
+}
+
+interface CommonPostMetadata {
+  annotations: [Annotation!]!
+  type: PostType!
+}
+
+type ConnectedApp {
+  category: ConnectedAppCategory
+  clientId: ID!
+  description: String!
+  name: String!
+  scopes: [String!]!
+  userId: ID!
+  website: String!
+  createdAt: DateTime!
+}
+
+enum ConnectedAppCategory {
+  mcp
+}
+
+scalar ContentItemId
+
+input CreatePostInput {
+  aiAssisted: Boolean
+  assets: [AssetInput!]! = []
+  channelId: ChannelId!
+  draftId: DraftId
+  dueAt: DateTime
+  ideaId: IdeaId
+  metadata: PostInputMetaData
+  mode: ShareMode!
+  needsApproval: Boolean! = false
+  saveToDraft: Boolean
+  schedulingType: SchedulingType!
+  source: String
+  tagIds: [TagId!]
+  text: String
+}
+
+scalar DateTime
+
+input DateTimeComparator {
+  end: DateTime
+  start: DateTime
+}
+
+enum DateTimePresence {
+  absent
+  present
+}
+
+enum DayOfWeek {
+  fri
+  mon
+  sat
+  sun
+  thu
+  tue
+  wed
+}
+
+input DeletePostInput {
+  id: PostId!
+}
+
+union DeletePostPayload = DeletePostSuccess | VoidMutationError
+
+type DeletePostSuccess {
+  id: PostId!
+}
+
+input DocumentAssetInput {
+  id: AssetId
+  title: String!
+}
+
+scalar DraftId
+
+enum Entitlement {
+  analytics
+  analyticsOnPosts
+  approvalFlow
+  base
+  billing
+  bluesky
+  calendar
+  campaigns
+  channelCapabilities
+  channelGroupsInComposer
+  channels
+  channelSearchBar
+  collaborationNotes
+  content
+  customBitly
+  customizeUTMParam
+  customVideoThumbnailInstagram
+  drafts
+  engagement
+  exportInsights
+  feeds
+  finishLater
+  firstComment
+  firstCommentLinkedin
+  hashtagManager
+  ideas
+  instagramPersonalProfile
+  integrations
+  mastodon
+  mobileOverview
+  notes @deprecated(reason: "Gates only the legacy Notes write mutations. Collaboration Notes use collaborationNotes.")
+  offlinePosts
+  pinterest
+  postGroups
+  postTemplates
+  publishing
+  referrals
+  savedViews
+  sentPosts30Days
+  shareNext
+  shopGrid
+  snippets
+  startPage
+  stories
+  tags
+  tagUsersInImages
+  teamMembers
+  teamsPanel
+  threads
+  tiktok
+  twitterImpressions
+  twitterLongContent
+  unlimitedUploads
+  uploads
+  viewInsights
+  youtube
+}
+
+type FacebookMetadata {
+  locationData: LocationData
+}
+
+type FacebookPostMetadata implements CommonPostMetadata {
+  annotations: [Annotation!]!
+  firstComment: String
+  linkAttachment: LinkAttachment
+  title: String
+  type: PostType!
+}
+
+input FacebookPostMetadataInput {
+  annotations: [AnnotationInputFacebook!]
+  firstComment: String
+  linkAttachment: LinkAttachmentInput
+  type: PostTypeFacebook!
+}
+
+type GoogleBusinessEventMetaData {
+  button: GoogleBusinessPostActionType!
+  endDate: DateTime!
+  endTime: String @deprecated(reason: "get time from the endDate")
+  isFullDayEvent: Boolean!
+  link: String
+  startDate: DateTime!
+  startTime: String @deprecated(reason: "get time from the startDate")
+  title: String!
+}
+
+input GoogleBusinessEventMetaDataInput {
+  button: GoogleBusinessPostActionType
+  endDate: DateTime
+  isFullDayEvent: Boolean!
+  link: String
+  startDate: DateTime
+  title: String
+}
+
+type GoogleBusinessMetadata {
+  locationData: LocationData
+}
+
+type GoogleBusinessOfferMetaData {
+  code: String
+  endDate: DateTime!
+  link: String
+  startDate: DateTime!
+  terms: String
+  title: String!
+}
+
+input GoogleBusinessOfferMetaDataInput {
+  code: String
+  endDate: DateTime
+  link: String
+  startDate: DateTime
+  terms: String
+  title: String
+}
+
+enum GoogleBusinessPostActionType {
+  book
+  call
+  learn_more
+  none
+  order
+  shop
+  signup
+}
+
+union GoogleBusinessPostDetails = GoogleBusinessWhatsNewMetaData | GoogleBusinessOfferMetaData | GoogleBusinessEventMetaData
+
+type GoogleBusinessPostMetadata implements CommonPostMetadata {
+  annotations: [Annotation!]!
+  details: GoogleBusinessPostDetails
+  title: String
+  type: PostType!
+}
+
+input GoogleBusinessPostMetadataInput {
+  detailsEvent: GoogleBusinessEventMetaDataInput
+  detailsOffer: GoogleBusinessOfferMetaDataInput
+  detailsWhatsNew: GoogleBusinessWhatsNewMetaDataInput
+  title: String
+  type: PostTypeGoogleBusiness!
+}
+
+type GoogleBusinessWhatsNewMetaData {
+  button: GoogleBusinessPostActionType!
+  link: String
+}
+
+input GoogleBusinessWhatsNewMetaDataInput {
+  button: GoogleBusinessPostActionType
+  link: String
+}
+
+scalar IdeaId
+
+input ImageAssetInput {
+  id: AssetId
+  metadata: ImageMetadataInput
+}
+
+input ImageMetadataInput {
+  altText: String!
+  userTags: [UserTagInput!]
+}
+
+input InstagramAudioSelectionInput {
+  audioId: String!
+  audioVolume: Int = 100
+  creatorUsername: String
+  displayArtist: String
+  duration: Int!
+  title: String!
+  type: InstagramAudioType!
+  videoVolume: Int = 100
+}
+
+enum InstagramAudioType {
+  music
+  originalSound
+}
+
+type InstagramGeolocation {
+  id: String
+  text: String
+}
+
+input InstagramGeolocationInput {
+  id: String
+  text: String
+}
+
+type InstagramMetadata {
+  defaultToReminders: Boolean!
+}
+
+type InstagramPostMetadata implements CommonPostMetadata {
+  annotations: [Annotation!]!
+  audio: InstagramSelectedAudio
+  collaborators: [String!]!
+  firstComment: String
+  geolocation: InstagramGeolocation
+  isAiGenerated: Boolean!
+  link: String
+  shouldShareToFeed: Boolean!
+  stickerFields: InstagramStickerFields
+  trialReelGraduationStrategy: InstagramTrialReelGraduationStrategy
+  type: PostType!
+}
+
+input InstagramPostMetadataInput {
+  audio: InstagramAudioSelectionInput
+  collaborators: [String!]
+  firstComment: String
+  geolocation: InstagramGeolocationInput
+  isAiGenerated: Boolean
+  link: String
+  shouldShareToFeed: Boolean!
+  stickerFields: InstagramStickerFieldsInput
+  trialReelGraduationStrategy: InstagramTrialReelGraduationStrategy
+  type: PostType!
+}
+
+type InstagramSelectedAudio {
+  id: String!
+  audioVolume: Int!
+  creatorUsername: String
+  displayArtist: String
+  duration: Int!
+  title: String!
+  type: InstagramAudioType!
+  videoVolume: Int!
+}
+
+type InstagramStickerFields {
+  music: String
+  other: String
+  products: String
+  text: String
+  topics: String
+}
+
+input InstagramStickerFieldsInput {
+  music: String
+  other: String
+  products: String
+  text: String
+  topics: String
+}
+
+enum InstagramTrialReelGraduationStrategy {
+  automatic
+  manual
+}
+
+type InvalidInputError implements MutationError {
+  message: String!
+}
+
+type LimitReachedError implements MutationError {
+  message: String!
+  usageLimit: UsageLimit
+}
+
+type LinkAttachment implements ScrapedLink {
+  expandedUrl: String
+  text: String!
+  thumbnail: String
+  thumbnailAssetId: AssetId
+  thumbnails: [String!]!
+  title: String!
+  url: String!
+}
+
+input LinkAttachmentInput {
+  description: String
+  thumbnail: LinkAttachmentThumbnailInput
+  title: String
+  url: String!
+}
+
+input LinkAttachmentThumbnailInput {
+  id: AssetId
+}
+
+type LinkedInMetadata {
+  shouldShowLinkedinAnalyticsRefreshBanner: Boolean!
+}
+
+type LinkedInPostMetadata implements CommonPostMetadata {
+  annotations: [Annotation!]!
+  firstComment: String
+  linkAttachment: LinkAttachment
+  type: PostType!
+}
+
+input LinkedInPostMetadataInput {
+  annotations: [AnnotationInputLinkedIn!]
+  firstComment: String
+  linkAttachment: LinkAttachmentInput
+}
+
+type LinkShorteningConfig {
+  domain: String!
+  name: String!
+}
+
+type LocationData {
+  googleAccountId: String
+  location: String
+  mapsLink: String
+}
+
+type MastodonMetadata {
+  maxCharacters: Int!
+  serverUrl: String!
+}
+
+type MastodonPostMetadata implements CommonPostMetadata & ThreadedPostMetadata {
+  annotations: [Annotation!]!
+  spoilerText: String
+  thread: [ThreadedPost!]!
+  threadCount: Int!
+  type: PostType!
+}
+
+input MastodonPostMetadataInput {
+  spoilerText: String
+  thread: [ThreadedPostInput!]
+}
+
+type MemberConnection {
+  totalCount: Int!
+}
+
+type Mutation {
+  createPost(
+    input: CreatePostInput!
+  ): PostActionPayload!
+  deletePost(
+    input: DeletePostInput!
+  ): DeletePostPayload!
+}
+
+interface MutationError {
+  message: String!
+}
+
+type Note {
+  id: NoteId!
+  allowedActions: [NoteAction!]!
+  author: Author!
+  text: String!
+  type: NoteType!
+  createdAt: DateTime!
+  updatedAt: DateTime
+}
+
+enum NoteAction {
+  deleteNote
+  reactToNote
+  updateNote
+}
+
+scalar NoteId
+
+enum NoteType {
+  aiGenerated
+  bufferGenerated
+  userGenerated
+}
+
+type NotFoundError implements MutationError {
+  message: String!
+}
+
+enum NotificationStatus {
+  markedAsPublished
+  notified
+}
+
+type Organization {
+  id: OrganizationId!
+  channelCount: Int!
+  entitlements: [Entitlement!]!
+  limits: OrganizationLimits!
+  members: MemberConnection!
+  name: String!
+  ownerEmail: String!
+  shouldEnforce2FASetup: Boolean!
+}
+
+input OrganizationFilterInput {
+  organizationId: String!
+}
+
+scalar OrganizationId
+
+type OrganizationLimits {
+  channels: Int!
+  generateContent: Int!
+  ideaGroups: Int!
+  ideas: Int!
+  members: Int!
+  postTemplates: Int!
+  savedReplies: Int!
+  scheduledPosts: Int!
+  scheduledStoriesPerChannel: Int!
+  scheduledThreadsPerChannel: Int!
+  tags: Int!
+}
+
+type PaginationPageInfo {
+  endCursor: String
+  hasNextPage: Boolean!
+  hasPreviousPage: Boolean!
+  startCursor: String
+}
+
+type PinterestBoard {
+  id: String!
+  avatar: String
+  description: String
+  isShared: Boolean!
+  name: String!
+  serviceId: String!
+  url: String!
+}
+
+type PinterestMetadata {
+  boards: [PinterestBoard!]!
+}
+
+type PinterestPostMetadata implements CommonPostMetadata {
+  annotations: [Annotation!]!
+  board: PinterestBoard
+  title: String
+  type: PostType!
+  url: String
+}
+
+input PinterestPostMetadataInput {
+  boardServiceId: String
+  title: String
+  url: String
+}
+
+type Post {
+  id: PostId!
+  allowedActions: [PostAction!]!
+  assets: [Asset!]!
+  author: Author
+  channel: Channel!
+  channelId: ChannelId!
+  channelService: Service!
+  contentItemId: ContentItemId
+  dueAt: DateTime
+  error: PostPublishingError
+  externalLink: String
+  ideaId: IdeaId
+  isCustomScheduled: Boolean!
+  metadata: PostMetadata
+  metrics: [PostMetric!]
+  metricsUpdatedAt: DateTime
+  notes: [Note!]! @deprecated(reason: "Legacy Notes. Use collaborationNotes.")
+  notificationStatus: NotificationStatus
+  schedulingType: SchedulingType
+  sentAt: DateTime
+  sharedNow: Boolean!
+  shareMode: ShareMode!
+  status: PostStatus!
+  tags: [Tag!]!
+  text: String!
+  via: PostVia!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+enum PostAction {
+  addPostNote
+  addPostToQueue
+  approvePost
+  cancelPostRecurrence
+  copyPostLink
+  createPostRecurrence
+  deletePost
+  duplicatePost
+  editPostRecurrence
+  movePostToDraft
+  publishPostNext
+  publishPostNow
+  rejectPost
+  removePostScheduledTime
+  requestPostApproval
+  revertPostApprovalRequest
+  sharePostLink
+  updatePost
+  updatePostSchedule
+  updatePostTags
+  updateShopGridLink
+  viewPost
+}
+
+union PostActionPayload = PostActionSuccess | NotFoundError | UnauthorizedError | UnexpectedError | RestProxyError | LimitReachedError | InvalidInputError
+
+type PostActionSuccess {
+  post: Post!
+}
+
+scalar PostId
+
+type PostingGoal {
+  goal: Int!
+  periodEnd: DateTime!
+  periodStart: DateTime!
+  scheduledCount: Int!
+  sentCount: Int!
+  status: PostingGoalStatus!
+}
+
+enum PostingGoalStatus {
+  AtRisk
+  Hit
+  OnTrack
+}
+
+input PostInput {
+  id: PostId!
+}
+
+input PostInputMetaData {
+  bluesky: BlueskyPostMetadataInput
+  facebook: FacebookPostMetadataInput
+  google: GoogleBusinessPostMetadataInput
+  instagram: InstagramPostMetadataInput
+  linkedin: LinkedInPostMetadataInput
+  mastodon: MastodonPostMetadataInput
+  pinterest: PinterestPostMetadataInput
+  substack: SubstackPostMetadataInput
+  threads: ThreadsPostMetadataInput
+  tiktok: TikTokPostMetadataInput
+  twitter: TwitterPostMetadataInput
+  youtube: YoutubePostMetadataInput
+}
+
+union PostMetadata = InstagramPostMetadata | FacebookPostMetadata | LinkedInPostMetadata | TwitterPostMetadata | PinterestPostMetadata | GoogleBusinessPostMetadata | YoutubePostMetadata | MastodonPostMetadata | TiktokPostMetadata | ThreadsPostMetadata | BlueskyPostMetadata | SubstackPostMetadata
+
+type PostMetric {
+  description: String!
+  name: String!
+  type: PostMetricType!
+  unit: PostMetricUnit!
+  value: Float!
+}
+
+enum PostMetricType {
+  averageTimeWatched
+  clicks
+  comments
+  engagementRate
+  favorites @deprecated(reason: "Not emitted by any per-network definition; use `reactions` instead. Will be removed on 2026-12-01.")
+  follows
+  freeSubscriptions
+  impressions
+  likes
+  link_clicks @deprecated(reason: "StartPage is being deprecated as a product. Will be removed on 2026-12-01.")
+  other @deprecated(reason: "Catch-all from pre-normalization; never emitted. Will be removed on 2026-12-01.")
+  paidSubscriptions
+  postCount
+  quotes
+  reach
+  reactions
+  reblogs @deprecated(reason: "Not emitted by any per-network definition; use `reposts` instead. Will be removed on 2026-12-01.")
+  repins @deprecated(reason: "Not emitted by any per-network definition. Will be removed on 2026-12-01.")
+  replies @deprecated(reason: "Not emitted by any per-network definition; use `comments` instead. Will be removed on 2026-12-01.")
+  reposts
+  retweets @deprecated(reason: "Not emitted by any per-network definition; use `reposts` instead. Will be removed on 2026-12-01.")
+  saves
+  shares
+  totalTimeWatched
+  viewers
+  views
+}
+
+enum PostMetricUnit {
+  count
+  percentage
+}
+
+type PostPublishingError {
+  message: String!
+  rawError: String
+  supportUrl: String
+}
+
+type PostsEdge {
+  cursor: String!
+  node: Post!
+}
+
+input PostsFiltersInput {
+  channelIds: [ChannelId!]
+  createdBy: AccountIdComparator
+  dueAt: DateTimeComparator
+  dueAtPresence: DateTimePresence
+  postTypes: [PostType!]
+  status: [PostStatus!]
+  tags: TagComparator
+  createdAt: DateTimeComparator
+}
+
+input PostsInput {
+  filter: PostsFiltersInput
+  organizationId: OrganizationId!
+  sort: [PostSortInput!]
+}
+
+enum PostSortableKey {
+  dueAt
+  createdAt
+}
+
+input PostSortInput {
+  direction: SortDirection!
+  field: PostSortableKey!
+}
+
+type PostsResults {
+  edges: [PostsEdge!]
+  pageInfo: PaginationPageInfo!
+}
+
+enum PostStatus {
+  draft
+  error
+  needs_approval
+  scheduled
+  sending
+  sent
+}
+
+enum PostType {
+  carousel
+  event
+  ghost_post
+  offer
+  post
+  reel
+  regularVideo
+  short
+  story
+  thread
+  whats_new
+}
+
+enum PostTypeFacebook {
+  post
+  reel
+  story
+}
+
+enum PostTypeGoogleBusiness {
+  event
+  offer
+  whats_new
+}
+
+enum PostVia {
+  api
+  buffer
+  network
+}
+
+type Preferences {
+  timeFormat: String!
+  startOfWeek: String!
+  defaultScheduleOption: ScheduleOption!
+}
+
+enum Product {
+  analyze
+  buffer
+  comments
+  engage
+  publish
+  startPage
+}
+
+type Query {
+  account: Account!
+  channels(
+    input: ChannelsInput!
+  ): [Channel!]!
+  post(
+    input: PostInput!
+  ): Post!
+  posts(
+    after: String
+    first: Int
+    input: PostsInput!
+  ): PostsResults!
+}
+
+type RestProxyError implements MutationError {
+  code: Int @deprecated(reason: "Being retired along with Buffer's legacy REST API. Select `... on MutationError { message }` to handle errors generically, or the specific recoverable error members of the payload.")
+  link: String @deprecated(reason: "Being retired along with Buffer's legacy REST API. Select `... on MutationError { message }` to handle errors generically, or the specific recoverable error members of the payload.")
+  message: String!
+}
+
+type RetweetMetadata implements ScrapedLink {
+  id: String!
+  text: String!
+  thumbnails: [String!]!
+  url: String!
+  user: RetweetUserMetadata!
+  createdAt: DateTime!
+}
+
+input RetweetMetadataInput {
+  id: String!
+  comment: String
+}
+
+type RetweetUserMetadata {
+  avatar: String!
+  name: String!
+  username: String!
+}
+
+enum ScheduleOption {
+  Queue
+  Prioritize
+  FixedTime
+  Now
+}
+
+type ScheduleV2 {
+  day: DayOfWeek!
+  paused: Boolean!
+  times: [String!]!
+}
+
+enum SchedulingType {
+  automatic
+  notification
+}
+
+interface ScrapedLink {
+  text: String!
+  thumbnails: [String!]!
+  url: String!
+}
+
+enum Service {
+  bluesky
+  facebook
+  googlebusiness
+  instagram
+  linkedin
+  mastodon
+  pinterest
+  startPage
+  substack
+  threads
+  tiktok
+  twitter
+  whatsapp
+  youtube
+}
+
+enum ShareMode {
+  addToQueue
+  customScheduled
+  shareNext
+  shareNow
+}
+
+enum SortDirection {
+  asc
+  desc
+}
+
+type SubstackPostMetadata implements CommonPostMetadata {
+  annotations: [Annotation!]!
+  linkAttachment: LinkAttachment
+  type: PostType!
+}
+
+input SubstackPostMetadataInput {
+  linkAttachment: LinkAttachmentInput
+}
+
+type Tag {
+  id: TagId!
+  color: String!
+  colorName: TagColorName
+  isLocked: Boolean!
+  name: String!
+}
+
+enum TagColorName {
+  blue
+  blueLight
+  gray
+  grayLight
+  green
+  greenLight
+  orange
+  orangeLight
+  pink
+  pinkLight
+  purple
+  purpleLight
+  red
+  redLight
+  teal
+  tealLight
+  yellow
+  yellowLight
+}
+
+input TagComparator {
+  in: [TagId!]!
+  isEmpty: Boolean! = false
+}
+
+scalar TagId
+
+type ThreadedPost {
+  assets: [Asset!]!
+  metadata: ThreadItemMetadata
+  text: String!
+}
+
+input ThreadedPostInput {
+  assets: [AssetInput!]! = []
+  metadata: ThreadItemMetadataInput
+  text: String
+}
+
+interface ThreadedPostMetadata {
+  thread: [ThreadedPost!]!
+  threadCount: Int!
+}
+
+type ThreadItemBlueskyMetadata {
+  linkAttachment: LinkAttachment
+}
+
+input ThreadItemBlueskyMetadataInput {
+  linkAttachment: LinkAttachmentInput
+}
+
+type ThreadItemMetadata {
+  bluesky: ThreadItemBlueskyMetadata
+  threads: ThreadItemThreadsMetadata
+}
+
+input ThreadItemMetadataInput {
+  bluesky: ThreadItemBlueskyMetadataInput
+  threads: ThreadItemThreadsMetadataInput
+}
+
+type ThreadItemThreadsMetadata {
+  linkAttachment: LinkAttachment
+}
+
+input ThreadItemThreadsMetadataInput {
+  linkAttachment: LinkAttachmentInput
+}
+
+type ThreadsPostMetadata implements CommonPostMetadata & ThreadedPostMetadata {
+  annotations: [Annotation!]!
+  linkAttachment: LinkAttachment
+  locationId: String
+  locationName: String
+  thread: [ThreadedPost!]!
+  threadCount: Int!
+  topic: String
+  type: PostType!
+}
+
+input ThreadsPostMetadataInput {
+  linkAttachment: LinkAttachmentInput
+  locationId: String
+  locationName: String
+  thread: [ThreadedPostInput!]
+  topic: String
+  type: PostType
+}
+
+type TiktokMetadata {
+  defaultToReminders: Boolean!
+}
+
+type TiktokPostMetadata implements CommonPostMetadata {
+  annotations: [Annotation!]!
+  isAiGenerated: Boolean!
+  isBrandedContent: Boolean!
+  isBrandOrganic: Boolean!
+  title: String
+  type: PostType!
+}
+
+input TikTokPostMetadataInput {
+  isAiGenerated: Boolean
+  isBrandedContent: Boolean
+  isBrandOrganic: Boolean
+  title: String
+}
+
+type TwitterMetadata {
+  subscriptionType: String
+}
+
+type TwitterPostMetadata implements CommonPostMetadata & ThreadedPostMetadata {
+  annotations: [Annotation!]!
+  isAiGenerated: Boolean!
+  retweet: RetweetMetadata
+  thread: [ThreadedPost!]!
+  threadCount: Int!
+  type: PostType!
+}
+
+input TwitterPostMetadataInput {
+  isAiGenerated: Boolean
+  retweet: RetweetMetadataInput
+  thread: [ThreadedPostInput!]
+}
+
+type UnauthorizedError implements MutationError {
+  message: String!
+}
+
+type UnexpectedError implements MutationError {
+  message: String!
+}
+
+type UsageLimit {
+  limit: Int
+  name: String!
+  resetsAt: DateTime
+  scope: UsageLimitScope!
+  used: Int!
+}
+
+enum UsageLimitScope {
+  channel
+  organization
+}
+
+input UserTagInput {
+  handle: String!
+  x: Float!
+  y: Float!
+}
+
+input VideoAssetInput {
+  id: AssetId
+  metadata: VideoMetadataInput
+}
+
+input VideoMetadataInput {
+  thumbnailOffset: Int
+  title: String
+}
+
+type VoidMutationError implements MutationError {
+  message: String!
+}
+
+type WeeklyPostingLimit {
+  limit: Int!
+  scheduled: Int!
+  sent: Int!
+}
+
+type WhatsAppMetadata {
+  businessPortfolioId: String!
+  lastSubscribedAt: DateTime
+  phoneNumberId: String!
+  wabaId: String!
+}
+
+type YoutubeCategory {
+  categoryId: String!
+  title: String!
+}
+
+enum YoutubeLicense {
+  creativeCommon
+  youtube
+}
+
+type YoutubeMetadata {
+  defaultToReminders: Boolean!
+}
+
+type YoutubePostMetadata implements CommonPostMetadata {
+  annotations: [Annotation!]!
+  category: YoutubeCategory
+  embeddable: Boolean!
+  isAiGenerated: Boolean!
+  license: YoutubeLicense
+  madeForKids: Boolean!
+  notifySubscribers: Boolean!
+  privacy: YoutubePrivacy
+  title: String
+  type: PostType!
+}
+
+input YoutubePostMetadataInput {
+  categoryId: String
+  embeddable: Boolean
+  isAiGenerated: Boolean
+  license: YoutubeLicense
+  madeForKids: Boolean
+  notifySubscribers: Boolean
+  privacy: YoutubePrivacy
+  title: String
+  type: PostType
+}
+
+enum YoutubePrivacy {
+  private
+  public
+  unlisted
+}

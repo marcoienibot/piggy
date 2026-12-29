@@ -22,6 +22,7 @@ export function openBrowser() {
   vi.stubGlobal("File", File);
   URL.createObjectURL = () => "blob:file";
   URL.revokeObjectURL = () => {};
+  Element.prototype.scrollIntoView = () => {};
   Object.assign(navigator, {
     locks: { request: (_name: string, _options: object, work: () => unknown) => work() },
   });

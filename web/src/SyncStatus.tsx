@@ -97,9 +97,33 @@ function describe(change: Failure["change"]): { what: string; text: string } {
     case "save_alt_text":
       return { what: "An alt text was not saved", text: change.text };
     case "save_post":
+      return { what: "A draft was not saved completely", text: textOf(change.segments) };
+    case "save_channels":
+      return { what: "The channels of a draft were not saved", text: "" };
+    case "save_variant":
       return {
-        what: "A draft was not saved completely",
-        text: change.segments.map(({ text }) => text).join("\n\n"),
+        what: "The text for one channel was not saved completely",
+        text: textOf(change.segments ?? []),
+      };
+    case "save_settings":
+      return { what: "The settings for one channel were not saved", text: "" };
+    case "publish":
+      return {
+        what: "A post was not published as you asked",
+        text: textOf(change.deliveries[0]?.segments ?? []),
+      };
+    case "unschedule":
+      return { what: "A post was not taken back", text: "" };
+    case "resolve_delivery":
+      return { what: "What you said about a post was not saved", text: "" };
+    case "restore_delivery":
+      return {
+        what: "The server does not know any more that this was published",
+        text: textOf(change.delivery.content.segments),
       };
   }
+}
+
+function textOf(segments: { text: string }[]) {
+  return segments.map(({ text }) => text).join("\n\n");
 }

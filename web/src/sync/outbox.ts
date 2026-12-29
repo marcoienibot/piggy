@@ -1,28 +1,33 @@
 import {
   type Db,
+  type Delivery,
   type Entity,
   emptyRow,
   getRow,
   type Media,
   type Mutation,
   type Post,
+  type Publish,
   putRow,
   type Row,
   rowsOf,
-  type SaveAltText,
-  type SavePost,
+  type SaveVariant,
   type Segment,
-  type Upload,
+  type Variant,
+  view,
   type Waiting,
   type WireRow,
 } from "./db";
 import { newId } from "./ids";
-import { isSame, mediaOf, uses, without } from "./segments";
+import { isSame, isText, mediaOf, uses, without } from "./segments";
 
 /**
  * What the engine reads from and writes to IndexedDB. Each function is one transaction, so that a
  * crash, another tab or a keystroke can never come in between.
  */
+
+/** `resent`: an earlier push with it got no answer, so the server may know what it asks for. */
+export type Pushed = Mutation & { resent?: true };
 
 export interface PushAnswer {
   results: { id: string; error: string | null }[];
@@ -40,28 +45,41 @@ const MAX_BATCH_LENGTH = 500_000;
 /**
  * Picks the changes to send now and marks them as sent: from here on the server may have them.
  * Words never wait for a file. A post goes without the files that are not uploaded yet, and a change
- * at the end of the outbox adds them later.
+ * at the end of the outbox adds them later. But nothing is published before the server has all of it.
  */
-export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
+export function takeBatch(db: Db, maxCount: number): Promise<Pushed[]> {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
     const waiting = await waitingChanges(db);
     const uploading = new Set(
       waiting.filter(({ change }) => change.type === "upload").map(({ row }) => row),
     );
-    const batch: Mutation[] = [];
+    const batch: Pushed[] = [];
     let length = 0;
+    /** The posts that the server does not have completely after this batch. */
+    const incomplete = new Set<string>();
+    /** The posts that wait to be published. What comes after that would change what is published. */
+    const held = new Set<string>();
+    /** What has to stay behind the changes that add files later, by post. */
+    const moved = new Map<string, Waiting[]>();
     for (const [index, entry] of waiting.entries()) {
       const { change } = entry;
-      if (change.type === "upload" || uploading.has(entry.row)) {
+      const post = postOf(entry);
+      if (change.type === "upload" || uploading.has(entry.row) || held.has(post)) {
+        continue;
+      }
+      if (change.type === "publish" && (incomplete.has(post) || publishes(change, uploading))) {
+        held.add(post);
         continue;
       }
 
       let now: Mutation = change;
       let later: Mutation | undefined;
       let heirs: [file: string, heir: Waiting][] = [];
-      if (change.type === "save_post" && uses(change.segments, uploading)) {
+      if (isText(change) && change.segments && uses(change.segments, uploading)) {
         const isSamePost = ({ row }: Waiting) => row === entry.row;
-        const next = waiting.slice(index + 1).filter(isSamePost);
+        const behind = waiting.slice(index + 1).filter((other) => postOf(other) === post);
+        const [beforePublish, fromPublish] = splitAtPublish(behind);
+        const next = beforePublish.filter((other) => isSameText(other, entry));
         const last = waiting.slice(0, index).findLast(isSamePost)?.change;
         const isDeleted = last
           ? last.type === "delete_post"
@@ -79,14 +97,18 @@ export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
         const onlyAddsFiles =
           isSame(rest, change.segments) &&
           isSame(segments, change.base) &&
-          change.drop_copies.length === 0;
+          !("drop_copies" in change && change.drop_copies.length > 0);
+        incomplete.add(post);
         if (onlyAddsFiles && !isDeleted) {
           continue;
         }
         now = { ...change, segments };
         if (uses(rest, uploading)) {
-          const isSent = { alt_texts: {}, add_copies: [], drop_copies: [] };
-          later = { ...change, ...isSent, id: newId(), base: segments, segments: rest };
+          later = { ...change, alt_texts: {}, id: newId(), base: segments, segments: rest };
+          if (later.type === "save_post") {
+            Object.assign(later, { add_copies: [], drop_copies: [] });
+          }
+          moved.set(post, fromPublish);
         }
       }
 
@@ -94,7 +116,7 @@ export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
       if (batch.length > 0 && (batch.length === maxCount || length > MAX_BATCH_LENGTH)) {
         break;
       }
-      batch.push(now);
+      batch.push(entry.sent ? { ...now, resent: true } : now);
       if (!entry.sent) {
         await db.outbox.put({ ...entry, change: now, sent: true });
       }
@@ -102,7 +124,7 @@ export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
         await db.outbox.add({ entity: entry.entity, row: entry.row, change: later, sent: false });
       }
       for (const [id, heir] of heirs) {
-        if (heir.change.type === "save_post") {
+        if (isText(heir.change)) {
           // The server does not have the file yet, so for the server this change adds it. The changes after
           // this one start from a post that has it.
           heir.change.base = without(heir.change.base, new Set([id]));
@@ -110,15 +132,41 @@ export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
         }
       }
     }
+    await moveToEnd(db, [...moved.values()].flat());
     return batch;
   });
 }
 
 function knows({ change }: Waiting, media: string) {
-  return (
-    change.type === "save_post" &&
-    (mediaOf(change.segments).includes(media) || media in change.alt_texts)
-  );
+  return isText(change) && (mediaOf(change.segments).includes(media) || media in change.alt_texts);
+}
+
+/** Whether both change the text of the same post, or of the same channel of it. */
+function isSameText(a: Waiting, b: Waiting) {
+  const channelOf = ({ change }: Waiting) => ("channel" in change ? change.channel : null);
+  return a.row === b.row && isText(a.change) && channelOf(a) === channelOf(b);
+}
+
+function publishes({ deliveries }: Publish, media: Set<string>) {
+  const segments = deliveries.flatMap(({ segments }) => segments);
+  return segments.some((segment) => segment.media.some(({ id }) => media.has(id)));
+}
+
+/** The post that a change belongs to. */
+function postOf({ row, change }: Waiting) {
+  return "post" in change ? change.post : row;
+}
+
+function splitAtPublish(entries: Waiting[]): [before: Waiting[], from: Waiting[]] {
+  const index = entries.findIndex(({ change }) => change.type === "publish");
+  return index < 0 ? [entries, []] : [entries.slice(0, index), entries.slice(index)];
+}
+
+async function moveToEnd(db: Db, entries: Waiting[]) {
+  for (const { n, ...entry } of entries) {
+    await db.outbox.delete(n);
+    await db.outbox.add(entry);
+  }
 }
 
 export function finishPush(db: Db, { results, rows }: PushAnswer): Promise<void> {
@@ -182,6 +230,7 @@ export function finishPull(
     const startOver = rows.length === 0 && seq < seen;
     if (startOver) {
       await db.meta.delete(SEEN);
+      await rowsOf(db, "channel").delete();
       await db.rows.toCollection().modify({ seq: 0 });
       await sendDraftsAgain(db);
     }
@@ -220,11 +269,13 @@ async function waitingChanges(db: Db): Promise<Waiting[]> {
 }
 
 export function isNeeded(waiting: Waiting[], media: string) {
+  const files = new Set([media]);
   const isDeleted = (post: string) =>
     waiting.findLast(({ row }) => row === post)?.change.type === "delete_post";
   return waiting.some(
     ({ row, change }) =>
-      change.type === "save_post" && uses(change.segments, new Set([media])) && !isDeleted(row),
+      (change.type === "publish" && publishes(change, files)) ||
+      (isText(change) && uses(change.segments, files) && !isDeleted(row)),
   );
 }
 
@@ -246,6 +297,14 @@ export function refuseUpload(db: Db, id: string, error: string): Promise<void> {
         await db.failures.put({ id: change.id, error, change });
       }
     }
+    for (const { n, row, change } of await db.outbox.toArray()) {
+      if (change.type === "publish" && publishes(change, new Set([id]))) {
+        await db.outbox.delete(n);
+        const error = "One of its images or videos was not uploaded.";
+        await db.failures.put({ id: change.id, error, change });
+        await settle(db, "post", row);
+      }
+    }
     await forgetMedia(db, id);
   });
 }
@@ -259,7 +318,7 @@ async function sendDraftsAgain(db: Db) {
   const waiting = await db.outbox.orderBy("n").toArray();
   await db.outbox.clear();
   const images = new Set<string>();
-  const sendAltTexts = async (post: string, segments: Segment[]) => {
+  const sendAltTexts = async (post: string, segments: Segment[] | null) => {
     for (const media of mediaOf(segments).filter((id) => !images.has(id))) {
       images.add(media);
       const text = (await getRow(db, "media", media))?.server?.alt_text;
@@ -274,7 +333,7 @@ async function sendDraftsAgain(db: Db) {
     if (!server || (server.deleted_at && !row.local)) {
       continue;
     }
-    const { segments, copies } = server;
+    const { segments, copies, channels = [], variants = {} } = server;
     await sendAgain(db, "post", post, {
       type: "save_post",
       post,
@@ -285,11 +344,23 @@ async function sendDraftsAgain(db: Db) {
       drop_copies: [],
     });
     await sendAltTexts(post, segments);
+    if (channels.length > 0) {
+      await sendAgain(db, "post", post, { type: "save_channels", post, add: channels, remove: [] });
+    }
+    for (const [channel, variant] of Object.entries(variants)) {
+      await sendVariantAgain(db, post, channel, variant);
+      await sendAltTexts(post, variant.segments);
+    }
   }
+  await sendDeliveriesAgain(db);
   // As new changes, because one that was sent can get other files now.
-  for (const { entity, row, change } of waiting) {
+  for (const { entity, row, change, sent } of waiting) {
+    if (change.type === "publish" && sent) {
+      await restoreSentDeliveries(db, change);
+      continue;
+    }
     await db.outbox.add({ entity, row, change: { ...change, id: newId() }, sent: false });
-    if (change.type === "save_post") {
+    if (isText(change)) {
       // It can bring back an image that the server had no post for.
       await sendAltTexts(change.post, change.segments);
     }
@@ -299,21 +370,83 @@ async function sendDraftsAgain(db: Db) {
     const file = await db.blobs.get(row.id);
     if (row.server && file) {
       await sendAgain(db, "media", row.id, { type: "upload", name: file.name ?? "image" });
-      await putRow(db, { ...row, server: null, local: row.local ?? row.server });
+      await forgetServer(db, row);
     }
   }
 }
 
-async function sendAgain(
+async function sendVariantAgain(db: Db, post: string, channel: string, variant: Variant) {
+  const { segments, settings, reminder } = variant;
+  if (segments) {
+    const change = { type: "save_variant" as const, post, channel, base: null, segments };
+    await sendAgain(db, "post", post, { ...change, alt_texts: {} });
+  }
+  if (Object.keys(settings).length > 0 || reminder !== null) {
+    await sendAgain(db, "post", post, { type: "save_settings", post, channel, settings, reminder });
+  }
+}
+
+/** Without these, a server that lost them would publish the same post once more. */
+async function sendDeliveriesAgain(db: Db) {
+  for (const row of (await rowsOf(db, "delivery").toArray()) as Row<"delivery">[]) {
+    const delivery = view(row);
+    if (delivery && !["failed", "canceled"].includes(delivery.state)) {
+      const change = { type: "restore_delivery" as const, delivery: { id: row.id, ...delivery } };
+      await sendAgain(db, "delivery", row.id, change);
+    }
+    await forgetServer(db, row);
+  }
+}
+
+/** The server may have published this before it lost it, and it would not know. */
+async function restoreSentDeliveries(
   db: Db,
-  entity: Entity,
-  id: string,
-  change: SavePost | SaveAltText | Upload,
+  { id: request, post, at, requested_at, deliveries }: { id: string } & Publish,
 ) {
+  for (const { channel, reminder, ...content } of deliveries) {
+    const id = newId();
+    const local: Delivery = {
+      post,
+      channel,
+      request,
+      state: "unknown",
+      // By the clock of this device. The server corrects it, like that of a `publish`.
+      requested_at: Math.floor(requested_at / 1000),
+      due_at: at,
+      published_at: null,
+      reminder,
+      canceling: false,
+      error: null,
+      retry_at: null,
+      // The server looks for it as soon as it gets this.
+      check_at: Math.floor(Date.now() / 1000),
+      url: null,
+      remote_id: null,
+      content,
+    };
+    await putRow(db, { ...emptyRow("delivery", id), local });
+    await sendAgain(db, "delivery", id, {
+      type: "restore_delivery",
+      delivery: { id, ...local },
+    });
+  }
+}
+
+type WithoutId<T> = T extends unknown ? Omit<T, "id"> : never;
+
+async function sendAgain(db: Db, entity: Entity, id: string, change: WithoutId<Waiting["change"]>) {
   await db.outbox.add({ entity, row: id, change: { id: newId(), ...change }, sent: false });
   const row = await db.rows.get([entity, id]);
   if (row && !row.local) {
     await putRow(db, { ...row, local: row.server });
+  }
+}
+
+/** A row that the server does not send again goes away once nothing waits for it. */
+async function forgetServer(db: Db, { entity, id }: Row) {
+  const row = await db.rows.get([entity, id]);
+  if (row) {
+    await settleRow(db, { ...row, server: null });
   }
 }
 
@@ -342,23 +475,33 @@ async function forgetMedia(db: Db, id: string) {
   const media = new Set([id]);
   for (const entry of await db.outbox.toArray()) {
     const { change } = entry;
-    if (
-      change.type !== "save_post" ||
-      entry.sent ||
-      !uses([...change.base, ...change.segments], media)
-    ) {
+    const isUsed = isText(change) && (uses(change.base, media) || uses(change.segments, media));
+    if (!isUsed || entry.sent) {
       continue;
     }
-    change.base = without(change.base, media);
-    change.segments = without(change.segments, media);
+    // Both kinds of change have the same fields for the text, but only one of them can have `null`.
+    const text: Pick<SaveVariant, "base" | "segments"> = change;
+    text.base = without(text.base, media);
+    text.segments = without(text.segments, media);
     await db.outbox.put(entry);
-    const row = await db.rows.get(["post", entry.row]);
+    const row = await getRow(db, "post", entry.row);
     if (row?.local) {
-      const local = row.local as Post;
-      row.local = { ...local, segments: without(local.segments, media) };
+      row.local = withoutMedia(row.local, media);
       await putRow(db, row);
     }
   }
+}
+
+function withoutMedia(post: Post, media: Set<string>): Post {
+  const variants = Object.entries(post.variants).map(([channel, variant]) => [
+    channel,
+    { ...variant, segments: without(variant.segments, media) },
+  ]);
+  return {
+    ...post,
+    segments: without(post.segments, media),
+    variants: Object.fromEntries(variants),
+  };
 }
 
 /** The server has the file, so it does not need it from here. */
@@ -389,7 +532,7 @@ async function storeRows(db: Db, rows: WireRow[]): Promise<string[]> {
   return stored;
 }
 
-async function settle(db: Db, entity: Entity, id: string) {
+export async function settle(db: Db, entity: Entity, id: string) {
   const row = await db.rows.get([entity, id]);
   if (row) {
     await settleRow(db, row);

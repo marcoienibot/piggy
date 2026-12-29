@@ -15,6 +15,11 @@ export function setUnsaved(editor: object, problem: string | null) {
   }
 }
 
+/** Whether the page shows something that is not stored. */
+export function hasUnsaved() {
+  return problems.size > 0;
+}
+
 /** The one thing that Piggy cannot get back, so the user has to know it wherever they are looking. */
 export function useUnsaved(): string | undefined {
   return useSyncExternalStore(subscribe, () => problems.values().next().value);

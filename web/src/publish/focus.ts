@@ -1,0 +1,32 @@
+import type { Segment } from "../sync/db";
+import type { Obstacle } from "./check";
+
+/** Takes the user to the place where a problem can be solved. */
+export function focusOn({ segment = 0, media, setting }: Obstacle, segments: Segment[]) {
+  const shown = segments[segment];
+  const file = media === undefined ? undefined : shown?.media_ids[media];
+  const place =
+    (setting && settingAt(setting)) ||
+    (file && document.querySelector(`[data-media="${file}"]`)) ||
+    (shown && document.querySelector(`[data-segment="${shown.id}"]`));
+  const control = place ? controlIn(place) : null;
+  control?.focus();
+  control?.scrollIntoView({ block: "center" });
+}
+
+export function focusOnTab() {
+  document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+}
+
+/** What belongs to a setting can be missing in the form, for example the title of a list that is empty. */
+function settingAt(path: string): Element | null {
+  const place = document.querySelector(`[data-setting="${path}"]`);
+  const parent = path.split(".").slice(0, -1).join(".");
+  return place ?? (parent ? settingAt(parent) : document.querySelector(".settings"));
+}
+
+function controlIn(place: Element) {
+  const controls = "input:not([hidden]), select, textarea, button:not(:disabled)";
+  // A post starts with the buttons that move it.
+  return place.querySelector<HTMLElement>("textarea") ?? place.querySelector<HTMLElement>(controls);
+}

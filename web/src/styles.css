@@ -12,6 +12,7 @@
   --on-accent-soft: #8a3f06;
   --error: #b3261e;
   --saved: #2e7d32;
+  --overflow: #ffc9c2;
   --tab-bar: 3.75rem;
   --radius: 0.75rem;
   font:
@@ -39,6 +40,7 @@
     --on-accent-soft: #fbc67d;
     --error: #ffb4ab;
     --saved: #81c784;
+    --overflow: #7a2620;
   }
 }
 
@@ -66,17 +68,22 @@ h1 {
   letter-spacing: -0.01em;
 }
 
-/* Focused by script when a page opens. It is not a control. */
-h1:focus {
-  outline: none;
-}
-
 h2 {
   font-size: 1.0625rem;
 }
 
+/* Focused by script when a page or a panel changes. They are not controls. */
+h1:focus,
+h2:focus {
+  outline: none;
+}
+
 img {
   display: block;
+}
+
+a {
+  color: var(--accent);
 }
 
 :focus-visible {
@@ -86,6 +93,7 @@ img {
 
 button,
 input,
+select,
 textarea {
   font: inherit;
   color: inherit;
@@ -130,6 +138,11 @@ button {
 
 .button:hover {
   filter: brightness(0.92);
+}
+
+.button:disabled {
+  opacity: 0.35;
+  pointer-events: none;
 }
 
 .button.secondary {
@@ -182,6 +195,7 @@ label {
 
 /* 1rem or more: iOS zooms into smaller inputs. */
 input,
+select,
 textarea {
   width: 100%;
   min-height: 2.75rem;
@@ -191,7 +205,50 @@ textarea {
   background: var(--background);
 }
 
-.code {
+/* A row that is easy to hit with a finger. */
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2.75rem;
+  font-weight: 400;
+}
+
+.check label {
+  font-weight: inherit;
+}
+
+.check input {
+  flex: none;
+  width: 1.25rem;
+  min-height: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+fieldset {
+  display: grid;
+  gap: 0.75rem;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+legend {
+  padding: 0 0 0.375rem;
+  font-weight: 600;
+}
+
+/* The rows are high enough to keep them apart. */
+fieldset:has(> .check) {
+  gap: 0;
+}
+
+.code,
+code {
   font-family: ui-monospace, monospace;
 }
 
@@ -233,11 +290,13 @@ textarea {
 
 .shell {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 100dvh;
 }
 
 main:not(.card-page) {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 1.5rem;
   width: 100%;
@@ -264,6 +323,7 @@ nav {
 }
 
 nav a {
+  position: relative;
   display: grid;
   justify-items: center;
   align-content: center;
@@ -282,6 +342,19 @@ nav a:hover {
 
 nav a[aria-current] {
   color: var(--accent);
+}
+
+.attention {
+  position: absolute;
+  top: 0.375rem;
+  left: calc(50% + 0.5rem);
+  min-width: 1.25rem;
+  padding: 0 0.375rem;
+  border-radius: 1rem;
+  background: var(--error);
+  color: var(--surface);
+  line-height: 1.25rem;
+  text-align: center;
 }
 
 nav a:focus-visible {
@@ -503,13 +576,376 @@ svg {
 
 .growing textarea {
   border-color: var(--control-border);
+  background: transparent;
   resize: none;
+}
+
+.growing {
+  border-radius: var(--radius);
+  background: var(--background);
+}
+
+/* Only its marks can be seen, behind the text of the field. */
+.overflow {
+  grid-area: 1 / 1;
+  min-width: 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid transparent;
+  color: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.overflow mark {
+  border-radius: 0.25rem;
+  background: var(--overflow);
+  color: transparent;
+}
+
+.fit {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  font-size: 0.875rem;
 }
 
 .segment > .growing textarea,
 .segment > .growing::after {
   min-height: 8rem;
 }
+
+/* Channels */
+
+.channels,
+.deliveries {
+  display: grid;
+  gap: 1rem;
+  width: 100%;
+}
+
+.channels li,
+.deliveries li {
+  display: grid;
+  justify-items: start;
+  gap: 0.25rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.post-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+}
+
+.channel-name {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.channel-name > span:last-child {
+  display: grid;
+  min-width: 0;
+}
+
+.platform-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.5rem;
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+/* One line that scrolls, so that the text stays in sight on a phone. */
+.picker {
+  display: flex;
+  gap: 0.5rem;
+  overflow-x: auto;
+  /* Room for the outline, and up to the edge of the screen. */
+  margin: 0 -1.25rem;
+  padding: 0.25rem 1.25rem;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.chip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 2.75rem;
+  padding: 0.25rem 0.75rem 0.25rem 0.5rem;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-weight: 600;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.picker .chip {
+  flex: none;
+  max-width: 85%;
+}
+
+.chip:has(.icon-button) {
+  padding: 0 0 0 0.75rem;
+  cursor: default;
+}
+
+/* The checkbox stays in the page for the keyboard and for screen readers. */
+.chip input {
+  position: absolute;
+  width: 1px;
+  min-height: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.chip:has(:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+
+.chip:has(:checked) .muted {
+  color: inherit;
+}
+
+.chip:has(:checked) .platform-mark {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.chip:has(:disabled) {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.chip:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  overflow-x: auto;
+  /* Room for the outline of a tab that has the focus. */
+  margin: -0.25rem;
+  padding: 0.25rem;
+}
+
+.tab {
+  display: grid;
+  flex: none;
+  justify-items: start;
+  min-height: 3.25rem;
+  padding: 0.375rem 0.875rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: none;
+  font-weight: 600;
+}
+
+.tab-hint {
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+.tab[aria-selected="true"] {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--accent);
+}
+
+.own-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.settings,
+.panel.settings {
+  display: grid;
+  justify-items: stretch;
+  gap: 1.25rem;
+}
+
+details {
+  width: 100%;
+}
+
+summary {
+  min-height: 2.75rem;
+  padding: 0.5rem 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.community {
+  display: grid;
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.community header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.search {
+  gap: 0.375rem;
+}
+
+.search .actions input {
+  flex: 1;
+  min-width: 10rem;
+  width: auto;
+}
+
+/* Publishing */
+
+.findings {
+  display: grid;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+/* A line is a button if it leads somewhere. */
+.finding {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: 0.5rem;
+  background: var(--background);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.finding.severe {
+  border-left-color: var(--error);
+}
+
+button.finding {
+  position: relative;
+  padding-right: 2.25rem;
+}
+
+button.finding::after {
+  content: "→";
+  position: absolute;
+  top: calc(50% - 0.75rem);
+  right: 0.75rem;
+  color: var(--muted);
+}
+
+.warning {
+  width: 100%;
+  padding: 0.75rem;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+
+.status {
+  font-weight: 600;
+}
+
+.status::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.5rem;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.status.good::before {
+  background: var(--saved);
+}
+
+.status.bad {
+  color: var(--error);
+}
+
+.status.bad::before {
+  background: var(--error);
+}
+
+.outgoing {
+  display: grid;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+.outgoing > p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.outgoing + .outgoing {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.outgoing li {
+  display: grid;
+  gap: 0.25rem;
+  max-width: 14rem;
+}
+
+.post-section {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.post-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 1.25rem;
+  background: var(--surface);
+}
+
+.post-card .draft-link {
+  padding: 0;
+  border-radius: 0.25rem;
+}
+
+.post-card .deliveries {
+  grid-column: 1 / -1;
+  gap: 0.75rem;
+}
+
+/* Media */
 
 .media {
   display: grid;
@@ -616,7 +1052,7 @@ body:has(.update-banner) main {
 
 @media (min-width: 48rem) {
   .shell {
-    grid-template-columns: auto 1fr;
+    grid-template-columns: auto minmax(0, 1fr);
   }
 
   nav {
@@ -653,6 +1089,15 @@ body:has(.update-banner) main {
     font-size: 0.9375rem;
   }
 
+  .attention {
+    position: static;
+    justify-self: end;
+  }
+
+  nav a:has(.attention) {
+    grid-template-columns: auto 1fr auto;
+  }
+
   nav a[aria-current] {
     background: var(--accent-soft);
     color: var(--on-accent-soft);
@@ -665,6 +1110,12 @@ body:has(.update-banner) main {
   .sync-status {
     margin: -2.5rem -2.5rem 0;
     padding: 0.625rem 2.5rem;
+  }
+
+  .picker {
+    flex-wrap: wrap;
+    margin: 0;
+    padding: 0.25rem 0;
   }
 
   .media-item {

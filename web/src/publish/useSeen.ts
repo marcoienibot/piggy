@@ -1,0 +1,103 @@
+import { useLayoutEffect } from "react";
+import type { NamedChannel } from "../channels/useChannels";
+import type { Rules } from "../rules/useRules";
+import { db, getRow, type Post, type Variant, view } from "../sync/db";
+import { inOrder } from "../sync/mutations";
+import { isEqual, type MediaById, outgoing } from "./content";
+import { initialSettings } from "./settings/fields";
+
+/**
+ * What the user had in front of them the last time, in the pieces in which the page shows it. Only one
+ * tab is open at a time, and another device can change what is in the others.
+ */
+export type Seen = Map<string, unknown>;
+
+interface Page {
+  id: string;
+  post: Post;
+  /** The version of the server that the post is based on. */
+  seq: number;
+  media: MediaById;
+  rules?: Rules;
+  channels: NamedChannel[];
+  /** The open tab. `null`: the text that the channels share. */
+  tab: string | null;
+}
+
+/**
+ * Notes what is on the page. What appears there for the first time counts as seen, but not a text or
+ * settings that a channel brings with it after the page opened.
+ */
+export function useSeen(seen: Seen, page: Page) {
+  useLayoutEffect(() => note(seen, page));
+  return {
+    /** Finds a channel that would get something else than what the user saw. */
+    findUnseen() {
+      const isNew = ([key, value]: Piece) => !isEqual(seen.get(key), value);
+      return page.channels.find((channel) => piecesOf(channel, page).some(isNew))?.id;
+    },
+    /** For the moment before another tab opens. The last words can still be on their way to the database. */
+    leave() {
+      inOrder(async () => {
+        const row = await getRow(db, "post", page.id);
+        const post = view(row);
+        // A newer version of the server can have a change that was never on the page.
+        if (post && row?.seq === page.seq) {
+          note(seen, { ...page, post });
+        }
+      }).catch(console.error);
+    },
+  };
+}
+
+const OPENED = "opened";
+
+function note(seen: Seen, page: Page) {
+  const isOpened = seen.has(OPENED);
+  for (const channel of page.channels) {
+    for (const [key, value, isShown] of piecesOf(channel, page)) {
+      if (isShown || !(seen.has(key) || (isOpened && isBroughtAlong(key, channel, page)))) {
+        seen.set(key, value);
+      }
+    }
+  }
+  seen.set(OPENED, true);
+}
+
+/** Whether it is more than what a channel has that the user adds here. */
+function isBroughtAlong(key: string, channel: NamedChannel, { post, rules }: Page) {
+  const { segments, settings, reminder } = post.variants[channel.id] ?? NO_VARIANT;
+  switch (key) {
+    case textOf(channel):
+      return segments !== null;
+    case settingsOf(channel):
+      return reminder !== null || !isEqual(settings, initialSettings(rules, channel));
+    default:
+      return false;
+  }
+}
+
+const NO_VARIANT: Variant = { segments: null, settings: {}, reminder: null };
+
+const textOf = ({ id }: NamedChannel) => `text ${id}`;
+const settingsOf = ({ id }: NamedChannel) => `settings ${id}`;
+
+type Piece = [key: string, value: unknown, isShown: boolean];
+
+function piecesOf(channel: NamedChannel, { post, media, tab }: Page): Piece[] {
+  const { segments, settings, reminder } = outgoing(post, channel);
+  const isOpen = tab === channel.id;
+  const isTextShown = isOpen || (tab === null && !post.variants[channel.id]?.segments);
+  // The texts of several channels can have the same image, and it has only one alt text.
+  const altTexts = segments.flatMap(({ media_ids }) =>
+    media_ids.flatMap((id): Piece[] => {
+      const file = media.get(id);
+      return file ? [[`alt text ${id}`, file.alt_text, isTextShown]] : [];
+    }),
+  );
+  return [
+    [textOf(channel), segments, isTextShown],
+    [settingsOf(channel), { settings, reminder }, isOpen],
+    ...altTexts,
+  ];
+}

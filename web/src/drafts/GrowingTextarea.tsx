@@ -3,10 +3,12 @@ import { type ComponentProps, useImperativeHandle, useLayoutEffect, useRef, useS
 interface Props extends Omit<ComponentProps<"textarea">, "value" | "defaultValue" | "onChange"> {
   value: string;
   onChange: (value: string) => void;
+  /** The text is marked from here on, because it is too long. */
+  overflowAt?: number;
 }
 
 /** A text field that is as high as its text, so that the page scrolls and not the field. */
-export function GrowingTextarea({ value, onChange, ref, ...props }: Props) {
+export function GrowingTextarea({ value, onChange, overflowAt, ref, ...props }: Props) {
   const field = useRef<HTMLTextAreaElement>(null);
   const [initialValue] = useState(value);
   useImperativeHandle(ref, () => field.current as HTMLTextAreaElement, []);
@@ -30,6 +32,13 @@ export function GrowingTextarea({ value, onChange, ref, ...props }: Props) {
   return (
     // The copy of the text in the style sheet gives the wrapper its height.
     <div className="growing" data-text={value}>
+      {overflowAt !== undefined && (
+        // Lies behind the text of the field, which cannot have marks itself.
+        <div className="overflow" aria-hidden="true">
+          {value.slice(0, overflowAt)}
+          <mark>{value.slice(overflowAt)}</mark>{" "}
+        </div>
+      )}
       <textarea
         {...props}
         ref={field}

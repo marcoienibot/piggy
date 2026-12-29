@@ -18,7 +18,22 @@ export interface Post {
   segments: Segment[];
   copies: Copy[];
   deleted_at: number | null;
+  /** The channels it is for, in the order in which the user added them. */
+  channels: string[];
+  /** What is different on a channel, by channel. It stays when the channel is deselected. */
+  variants: Record<string, Variant>;
 }
+
+export interface Variant {
+  /** `null`: the same as the post. The segments have ids of their own. */
+  segments: Segment[] | null;
+  settings: Settings;
+  /** `null`: whatever is usual for the channel. */
+  reminder: boolean | null;
+}
+
+/** As the service expects them. The form reads and writes them by path. */
+export type Settings = Record<string, unknown>;
 
 export interface Media {
   mime: string;
@@ -28,10 +43,79 @@ export interface Media {
   alt_text: string;
 }
 
+export type Service = "buffer" | "postiz";
+
+/** An account that Buffer or Postiz publishes to. Only the server writes it. See docs/SYNC.md. */
+export interface Channel {
+  service: Service;
+  /** The name that the service has for the platform, such as `twitter`. */
+  platform: string;
+  name: string;
+  /** Without "@". */
+  handle: string | null;
+  kind: string | null;
+  state: "ready" | "reconnect" | "gone";
+  note: string | null;
+  text_limit: number | null;
+  /** Whether the service can remind the user to publish instead of publishing. */
+  reminders: "never" | "choice" | "always";
+  default_reminder: boolean;
+  /** How many posts can be scheduled at the same time. */
+  slots: { limit: number; used: number } | null;
+  boards: { id: string; name: string }[] | null;
+  /** The JSON schema of the settings, from Postiz. */
+  schema: object | null;
+  /** What Postiz can look up for the settings, such as the boards. */
+  tools: Tool[];
+  /** The settings of the last post that went to this channel. */
+  defaults: Settings;
+}
+
+export interface Tool {
+  name: string;
+  description: string;
+  params: { key: string; description: string }[];
+}
+
+/** What became of a post on one channel. Only the server writes it. See docs/SYNC.md. */
+export interface Delivery {
+  post: string;
+  channel: string;
+  /** The id of the `publish` that it is about. */
+  request: string;
+  state: "pending" | "submitting" | "scheduled" | "published" | "failed" | "unknown" | "canceled";
+  /** All times are Unix seconds. */
+  requested_at: number;
+  /** `null`: at once. */
+  due_at: number | null;
+  published_at: number | null;
+  /** The service only reminds the user. */
+  reminder: boolean;
+  /** The user takes it back, and the service has not confirmed it yet. */
+  canceling: boolean;
+  error: string | null;
+  /** When the service accepts requests again. */
+  retry_at: number | null;
+  /** When Piggy asks the service about it. */
+  check_at: number | null;
+  url: string | null;
+  /** The post at the service. It is only here so that a server that lost it can get it back. */
+  remote_id: string | null;
+  /** Exactly what went to the service. */
+  content: Content;
+}
+
+export interface Content {
+  segments: { id: string; text: string; media: { id: string; alt_text: string }[] }[];
+  settings: Settings;
+}
+
 /** Everything that syncs, by its name on the wire. */
 export interface Entities {
   post: Post;
   media: Media;
+  channel: Channel;
+  delivery: Delivery;
 }
 
 export type Entity = keyof Entities;
@@ -76,6 +160,8 @@ export interface DeletePost {
   alt_texts: Record<string, string>;
   /** The ids of the conflict copies that the user saw. */
   copies: string[];
+  /** The texts of single channels that the user saw, by channel. */
+  variants: Record<string, Segment[]>;
 }
 
 export interface SaveAltText {
@@ -86,13 +172,90 @@ export interface SaveAltText {
   text: string;
 }
 
+export interface SaveChannels {
+  type: "save_channels";
+  post: string;
+  add: string[];
+  remove: string[];
+}
+
+export interface SaveVariant {
+  type: "save_variant";
+  post: string;
+  channel: string;
+  /** `null`: the channel had the text of the post. */
+  base: Segment[] | null;
+  /** `null`: it gets the text of the post again. */
+  segments: Segment[] | null;
+  /** As in `SavePost`. */
+  alt_texts: Record<string, string>;
+}
+
+export interface SaveSettings {
+  type: "save_settings";
+  post: string;
+  channel: string;
+  /** `null` removes a setting. */
+  settings: Settings;
+  reminder?: boolean | null;
+}
+
+/** Publishes exactly this. If the server has something else by now, it asks the user again. */
+export interface Publish {
+  type: "publish";
+  post: string;
+  /** Unix seconds. `null`: at once. */
+  at: number | null;
+  /** When the user pressed the button, in milliseconds. */
+  requested_at: number;
+  deliveries: (Content & { channel: string; reminder: boolean })[];
+}
+
+/** Names a delivery as the user saw it. Another device can have published the post again since then. */
+export interface Asked {
+  channel: string;
+  /** As in `Delivery`. */
+  request: string;
+}
+
+export interface Unschedule {
+  type: "unschedule";
+  post: string;
+  deliveries: Asked[];
+}
+
+/** The user looked at the platform, because the service could not tell. */
+export interface ResolveDelivery extends Asked {
+  type: "resolve_delivery";
+  post: string;
+  published: boolean;
+}
+
+/** Tells a server that lost it what was published, so that nothing is published twice. */
+export interface RestoreDelivery {
+  type: "restore_delivery";
+  delivery: { id: string } & Delivery;
+}
+
 /** Not a mutation: it tells the engine to send the file in `blobs`. */
 export interface Upload {
   type: "upload";
   name: string;
 }
 
-export type Mutation = { id: string } & (SavePost | DeletePost | SaveAltText);
+/** What the user can do to a post. */
+export type PostChange =
+  | SavePost
+  | DeletePost
+  | SaveAltText
+  | SaveChannels
+  | SaveVariant
+  | SaveSettings
+  | Publish
+  | Unschedule
+  | ResolveDelivery;
+
+export type Mutation = { id: string } & (PostChange | RestoreDelivery);
 
 export interface Waiting {
   n: number;
@@ -150,8 +313,12 @@ export const db = new Db("piggy", () => location.reload());
 
 /** What the user sees of a row. */
 export function view<E extends Entity>(row: Row<E> | null | undefined): Entities[E] | null {
-  return row?.local ?? row?.server ?? null;
+  const data = row?.local ?? row?.server ?? null;
+  return data && row?.entity === "post" ? { ...NO_CHANNELS, ...data } : data;
 }
+
+/** Posts from before there were channels do not have these. */
+export const NO_CHANNELS: Pick<Post, "channels" | "variants"> = { channels: [], variants: {} };
 
 export async function getRow<E extends Entity>(db: Db, entity: E, id: string) {
   return (await db.rows.get([entity, id])) as Row<E> | undefined;

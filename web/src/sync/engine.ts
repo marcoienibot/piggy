@@ -24,7 +24,7 @@ const FINAL = [400, 413, 415, 422];
 interface Options {
   db: Db;
   fetch: typeof fetch;
-  /** The server did not answer, or did not accept the session. */
+  /** The server did not answer, or did not accept the session. Or it answers again after that. */
   onTrouble: () => void;
   /** Collects the changes of this many milliseconds before sending them. */
   delay?: number;
@@ -113,8 +113,11 @@ export class Engine {
     while (!signal.aborted) {
       try {
         await step();
-        pause = 0;
         await this.#db.meta.delete(key);
+        if (pause > 0) {
+          pause = 0;
+          this.#onTrouble();
+        }
       } catch (error) {
         if (signal.aborted) {
           return;
@@ -231,7 +234,10 @@ export class Engine {
       const connection = new AbortController();
       this.#connection = connection;
       const onSeq = (seq: number) => {
-        pause = 0;
+        if (pause > 0) {
+          pause = 0;
+          this.#onTrouble();
+        }
         if (seq !== this.#cursor) {
           this.#behind = true;
           this.#exchangeBell.ring();

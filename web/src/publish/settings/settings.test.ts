@@ -1,0 +1,111 @@
+import { check, clean, find, form } from "piggy-rules";
+import { expect, test } from "vitest";
+import { named } from "../../channels/useChannels";
+import type { Channel, Settings } from "../../sync/db";
+import { channelLike } from "../testing";
+import { fieldsFor, initialSettings } from "./fields";
+import { optionsOf } from "./lookups";
+import { changeAt, valueAt } from "./paths";
+
+const rules = { check, clean, find, form };
+
+function fields(channel: Partial<Channel>, settings: Settings = {}, reminder = false) {
+  const segments = [{ id: "1", text: "Hello", media_ids: [] }];
+  const post = { segments, settings, reminder };
+  return fieldsFor(rules, named("1", channelLike(channel), rules), post, new Map());
+}
+
+const start = (channel: Partial<Channel>) =>
+  initialSettings(rules, named("1", channelLike(channel), rules));
+
+const pathsOf = (fields: { path: string }[]) => fields.map(({ path }) => path);
+
+const tool = (name: string) => ({ name, description: "", params: [] });
+
+test("reads and changes settings inside of settings", () => {
+  const settings = { subreddit: [{ value: { title: "A" } }, { value: { title: "B" } }], other: 1 };
+  expect(valueAt(settings, "subreddit.1.value.title")).toBe("B");
+  expect(valueAt(settings, "subreddit.2.value.title")).toBeUndefined();
+  expect(changeAt(settings, "subreddit.1.value.title", "C")).toEqual({
+    subreddit: [{ value: { title: "A" } }, { value: { title: "C" } }],
+  });
+  expect(changeAt({}, "detailsOffer.code", "PIG")).toEqual({ detailsOffer: { code: "PIG" } });
+  // The server removes a setting that is `null`.
+  expect(changeAt({ detailsOffer: { code: "PIG" } }, "detailsOffer.code", null)).toEqual({
+    detailsOffer: null,
+  });
+});
+
+test("offers the boards of Buffer, and asks Postiz for its own", () => {
+  const boards = [{ id: "board-1", name: "Ideas" }];
+  const inBuffer = fields({ platform: "pinterest", boards });
+  expect(inBuffer.find(({ path }) => path === "boardServiceId")).toMatchObject({
+    kind: "lookup",
+    required: true,
+    options: [{ value: "board-1", label: "Ideas" }],
+  });
+  const inPostiz = { service: "postiz", platform: "pinterest" } as const;
+  const [board] = fields({ ...inPostiz, tools: [tool("boards")] });
+  expect(board).toMatchObject({ path: "board", kind: "lookup", lookup: { tool: "boards" } });
+  // Without the tool the user has to write it.
+  expect(fields(inPostiz)[0]).toMatchObject({ path: "board", kind: "text" });
+});
+
+test("shows a setting only while it means something", () => {
+  const google = (settings: Settings) =>
+    pathsOf(fields({ platform: "googlebusiness" }, settings)).filter((path) =>
+      path.startsWith("details"),
+    );
+  expect(google({ type: "event" })).toContain("detailsEvent.title");
+  expect(google({ type: "event" })).not.toContain("detailsOffer.title");
+});
+
+test("shows what only the schema of Postiz has", () => {
+  const schema = {
+    properties: {
+      __type: { type: "string" },
+      canonical_url: { type: "string", description: "Where it was first" },
+      mood: { enum: ["VERY_HAPPY", "sad"] },
+      picture: { type: "object" },
+    },
+    required: ["mood"],
+  };
+  const known = fields({ service: "postiz", platform: "something-new", schema });
+  expect(known).toMatchObject([
+    { path: "canonical_url", kind: "url", required: false, isExtra: true },
+    { path: "mood", kind: "choice", required: true, isExtra: false },
+  ]);
+  expect(known[0]?.help).toBe("Where it was first");
+  expect(known[1]?.options?.[0]).toEqual({ value: "VERY_HAPPY", label: "Very happy" });
+});
+
+test("starts with the choices of the last post, and without its texts", () => {
+  const defaults = { boardServiceId: "board-1", title: "Old title", url: "https://old.example" };
+  const boards = [{ id: "board-1", name: "Ideas" }];
+  expect(start({ platform: "pinterest", boards, defaults })).toEqual({ boardServiceId: "board-1" });
+
+  const community = {
+    subreddit: "/r/pigs",
+    type: "self",
+    title: "Old",
+    url: "https://old.example",
+  };
+  const last = { subreddit: [{ value: community }] };
+  expect(start({ service: "postiz", platform: "reddit", defaults: last })).toEqual({
+    subreddit: [{ value: { subreddit: "/r/pigs", type: "self" } }],
+  });
+});
+
+test("chooses what almost everybody wants, but not who can see a video", () => {
+  expect(start({ platform: "instagram" })).toEqual({ type: "post", shouldShareToFeed: true });
+  expect(start({ platform: "youtube" })).not.toHaveProperty("privacy");
+});
+
+test("understands every way in which the tools of Postiz name their choices", () => {
+  expect(optionsOf([{ id: 1, name: "One" }, { value: "2", label: "Two" }, "three", {}])).toEqual([
+    { value: 1, label: "One" },
+    { value: "2", label: "Two" },
+    { value: "three", label: "three" },
+  ]);
+  expect(optionsOf("an error message")).toEqual([]);
+});

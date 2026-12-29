@@ -1,18 +1,25 @@
 import {
+  type Asked,
   type Db,
   type Entities,
   type Entity,
   emptyRow,
   getRow,
+  NO_CHANNELS,
   type Post,
+  type Publish,
   putRow,
+  type SaveSettings,
   type Segment,
+  type Settings,
   type StoredFile,
+  type Variant,
   view,
   type Waiting,
 } from "./db";
 import { newId } from "./ids";
-import { isSame, mediaOf, without } from "./segments";
+import { settle } from "./outbox";
+import { isSame, isText, mediaOf, segmentsOf, uses, without } from "./segments";
 
 /**
  * Every change the user makes goes through one of these functions. Each stores the change where the
@@ -41,11 +48,7 @@ export function savePost(
   dropCopies: string[] = [],
 ): Promise<number> {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
-    const [before, after] = [mediaOf(from), mediaOf(to)];
-    for (const media of after.filter((media) => !before.includes(media))) {
-      await queueUpload(db, media);
-    }
-    const removed = before.filter((media) => !after.includes(media));
+    const removed = await changeMedia(db, from, to);
     const altTexts = await altTextsOf(db, removed);
     const last = await lastUnsent(db, "post", id);
     if (
@@ -69,31 +72,234 @@ export function savePost(
         drop_copies: dropCopies,
       });
     }
-    return updateLocal(db, "post", id, (post) => ({
+    return updatePost(db, id, (post) => ({
       ...post,
       segments: to,
-      copies: post?.copies.filter((copy) => !dropCopies.includes(copy.id)) ?? [],
-      deleted_at: null,
+      copies: post.copies.filter((copy) => !dropCopies.includes(copy.id)),
     }));
   });
+}
+
+/**
+ * Gives a channel a text of its own, or takes it away with `null`. `from` is what the editor showed:
+ * `null` if that was the text of the post.
+ */
+export function saveVariant(
+  db: Db,
+  id: string,
+  channel: string,
+  from: Segment[] | null,
+  to: Segment[] | null,
+  dropCopies: string[] = [],
+): Promise<number> {
+  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+    const segments = view(await getRow(db, "post", id))?.segments;
+    if (dropCopies.length > 0 && segments) {
+      await savePost(db, id, segments, segments, dropCopies);
+    }
+    const removed = await changeMedia(db, from, to);
+    const altTexts = await altTextsOf(db, removed);
+    const last = await lastUnsent(db, "post", id);
+    if (
+      last?.change.type === "save_variant" &&
+      last.change.channel === channel &&
+      isSame(last.change.segments, from) &&
+      !(await hasLaterAltText(db, last.n, last.change.base, removed))
+    ) {
+      last.change.segments = to;
+      Object.assign(last.change.alt_texts, altTexts);
+      await db.outbox.put(last);
+    } else {
+      await queue(db, "post", id, {
+        id: newId(),
+        type: "save_variant",
+        post: id,
+        channel,
+        base: from,
+        segments: to,
+        alt_texts: altTexts,
+      });
+    }
+    return updateVariant(db, id, channel, (variant) => ({ ...variant, segments: to }));
+  });
+}
+
+/** `savePost`, or `saveVariant` if there is a channel. */
+export function saveText(
+  db: Db,
+  id: string,
+  channel: string | null,
+  from: Segment[],
+  to: Segment[],
+  dropCopies: string[] = [],
+) {
+  return channel
+    ? saveVariant(db, id, channel, from, to, dropCopies)
+    : savePost(db, id, from, to, dropCopies);
+}
+
+/** Merges into the settings that the channel has. `null` removes one. */
+export function saveSettings(
+  db: Db,
+  id: string,
+  channel: string,
+  { settings = {}, reminder }: Partial<Pick<SaveSettings, "settings" | "reminder">>,
+): Promise<number> {
+  return db.transaction("rw", db.rows, db.outbox, async () => {
+    const last = await lastUnsent(db, "post", id);
+    if (last?.change.type === "save_settings" && last.change.channel === channel) {
+      Object.assign(last.change.settings, settings);
+      last.change.reminder = reminder === undefined ? last.change.reminder : reminder;
+      await db.outbox.put(last);
+    } else {
+      const change = { type: "save_settings" as const, post: id, channel, settings, reminder };
+      await queue(db, "post", id, { id: newId(), ...change });
+    }
+    return updateVariant(db, id, channel, (variant) => ({
+      ...variant,
+      settings: merged(variant.settings, settings),
+      reminder: reminder === undefined ? variant.reminder : reminder,
+    }));
+  });
+}
+
+function merged(settings: Settings, change: Settings): Settings {
+  const all = Object.entries({ ...settings, ...change });
+  return Object.fromEntries(all.filter(([, value]) => value !== null));
+}
+
+/** `settings` are for the channels that are new to the post. */
+export function addChannel(db: Db, id: string, channel: string, settings: Settings) {
+  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+    const post = view(await getRow(db, "post", id));
+    if (!post) {
+      // The server refuses channels for a post that it does not have.
+      await savePost(db, id, [], [{ id: newId(), text: "", media_ids: [] }]);
+    }
+    const isNew = !post?.variants[channel];
+    await saveChannels(db, id, [channel], []);
+    if (isNew && Object.keys(settings).length > 0) {
+      await saveSettings(db, id, channel, { settings });
+    }
+  });
+}
+
+export function removeChannel(db: Db, id: string, channel: string) {
+  return db.transaction("rw", db.rows, db.outbox, () => saveChannels(db, id, [], [channel]));
+}
+
+async function saveChannels(db: Db, id: string, add: string[], remove: string[]) {
+  const last = await lastUnsent(db, "post", id);
+  if (last?.change.type === "save_channels") {
+    const { change } = last;
+    const isElse = (channel: string) => !add.includes(channel) && !remove.includes(channel);
+    change.add = [...change.add.filter(isElse), ...add];
+    change.remove = [...change.remove.filter(isElse), ...remove];
+    await db.outbox.put(last);
+  } else {
+    await queue(db, "post", id, { id: newId(), type: "save_channels", post: id, add, remove });
+  }
+  await updatePost(db, id, (post) => ({
+    ...post,
+    channels: [
+      ...post.channels.filter((channel) => !remove.includes(channel)),
+      ...add.filter((channel) => !post.channels.includes(channel)),
+    ],
+  }));
+}
+
+/** It waits until the server has everything that belongs to it. A second tap must not ask for it twice. */
+export function publish(
+  db: Db,
+  post: string,
+  { at, deliveries }: Pick<Publish, "at" | "deliveries">,
+) {
+  return db.transaction("rw", db.outbox, async () => {
+    const waiting = await db.outbox.where("[entity+row]").equals(["post", post]).toArray();
+    const asked = waiting.flatMap(({ change }) =>
+      change.type === "publish" ? change.deliveries.map(({ channel }) => channel) : [],
+    );
+    const rest = deliveries.filter(({ channel }) => !asked.includes(channel));
+    if (rest.length > 0) {
+      await queue(db, "post", post, {
+        id: newId(),
+        type: "publish",
+        post,
+        at,
+        requested_at: Date.now(),
+        deliveries: rest,
+      });
+    }
+  });
+}
+
+/**
+ * Takes a post back from channels. Returns those that the server has to take back, because it may have
+ * the post for them already.
+ */
+export function unschedule<A extends Asked>(db: Db, post: string, asked: A[]): Promise<A[]> {
+  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+    let rest = asked;
+    const waiting = await db.outbox.where("[entity+row]").equals(["post", post]).toArray();
+    for (const entry of waiting) {
+      const { change, sent, n } = entry;
+      if (change.type !== "publish" || sent) {
+        continue;
+      }
+      const here = asked.filter(({ request }) => request === change.id);
+      const isTaken = (channel: string) => here.some((taken) => taken.channel === channel);
+      rest = rest.filter((other) => !here.includes(other));
+      change.deliveries = change.deliveries.filter(({ channel }) => !isTaken(channel));
+      await (change.deliveries.length > 0 ? db.outbox.put(entry) : db.outbox.delete(n));
+    }
+    if (rest.length > 0) {
+      const deliveries = rest.map(({ channel, request }) => ({ channel, request }));
+      await queue(db, "post", post, { id: newId(), type: "unschedule", post, deliveries });
+    }
+    await settle(db, "post", post);
+    return rest;
+  });
+}
+
+export function resolveDelivery(
+  db: Db,
+  post: string,
+  { channel, request }: Asked,
+  published: boolean,
+) {
+  return db.transaction("rw", db.outbox, () =>
+    queue(db, "post", post, {
+      id: newId(),
+      type: "resolve_delivery",
+      post,
+      channel,
+      request,
+      published,
+    }),
+  );
 }
 
 /** `post` is what the user saw. `restorePost` brings it back. */
 export function deletePost(
   db: Db,
   id: string,
-  { segments, copies }: Pick<Post, "segments" | "copies">,
+  { segments, copies, variants = {} }: Pick<Post, "segments" | "copies"> & Partial<Post>,
 ): Promise<number> {
   return db.transaction("rw", db.rows, db.outbox, async () => {
+    const texts = Object.entries(variants).flatMap(([channel, { segments }]) =>
+      segments ? [[channel, segments] as const] : [],
+    );
     await queue(db, "post", id, {
       id: newId(),
       type: "delete_post",
       post: id,
       segments,
-      alt_texts: await altTextsOf(db, mediaOf(segments)),
+      alt_texts: await altTextsOf(db, mediaOf(segmentsOf({ segments, variants }))),
       copies: copies.map(({ id }) => id),
+      variants: Object.fromEntries(texts),
     });
-    return updateLocal(db, "post", id, () => ({
+    return updatePost(db, id, (post) => ({
+      ...post,
       segments,
       copies,
       deleted_at: Math.floor(Date.now() / 1000),
@@ -153,7 +359,7 @@ export interface KeptFile extends StoredFile {
 export function filesOf(db: Db, segments: Segment[]): Promise<KeptFile[]> {
   return db.transaction("r", db.rows, db.blobs, async () => {
     const files: KeptFile[] = [];
-    for (const id of mediaOf(segments)) {
+    for (const id of new Set(mediaOf(segments))) {
       const media = view(await getRow(db, "media", id));
       const stored = await db.blobs.get(id);
       if (media && stored) {
@@ -164,17 +370,31 @@ export function filesOf(db: Db, segments: Segment[]): Promise<KeptFile[]> {
   });
 }
 
-export function restorePost(db: Db, id: string, segments: Segment[], files: KeptFile[]) {
+/** Brings back what the user saw before the deletion. */
+export function restorePost(
+  db: Db,
+  id: string,
+  segments: Segment[],
+  files: KeptFile[],
+  variants: Post["variants"] = {},
+) {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
     // A file that was not uploaded before the deletion is new for the server.
     const waiting = await db.outbox.where("[entity+row]").equals(["post", id]).toArray();
     const known = [
-      ...((await getRow(db, "post", id))?.server?.segments ?? []),
-      ...waiting.flatMap(({ change }) => (change.type === "save_post" ? change.segments : [])),
+      ...segmentsOf((await getRow(db, "post", id))?.server),
+      ...waiting.flatMap(({ change }) => (isText(change) ? (change.segments ?? []) : [])),
     ];
-    const missing = mediaOf(segments).filter((media) => !mediaOf(known).includes(media));
-    const from = without(segments, new Set(missing));
-    await saveWithFiles(db, id, from, segments, files);
+    const shown = mediaOf(segmentsOf({ segments, variants }));
+    const missing = new Set(shown.filter((id) => !mediaOf(known).includes(id)));
+    await saveWithFiles(db, id, files, async () => {
+      await savePost(db, id, without(segments, missing), segments);
+      for (const [channel, { segments }] of Object.entries(variants)) {
+        if (uses(segments, missing)) {
+          await saveVariant(db, id, channel, without(segments, missing), segments);
+        }
+      }
+    });
   });
 }
 
@@ -188,12 +408,19 @@ export function restoreSegment(
   segment: Segment,
   index: number,
   files: KeptFile[],
+  channel: string | null = null,
 ) {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
-    const now = view(await getRow(db, "post", id))?.segments ?? [];
+    const post = view(await getRow(db, "post", id));
+    const now = channel ? post?.variants[channel]?.segments : (post?.segments ?? []);
+    if (!now) {
+      return;
+    }
+    const save = (from: Segment[], to: Segment[]) =>
+      saveWithFiles(db, id, files, () => saveText(db, id, channel, from, to));
     const there = now.find(({ id }) => id === segment.id);
     if (!there) {
-      await saveWithFiles(db, id, now, now.toSpliced(index, 0, segment), files);
+      await save(now, now.toSpliced(index, 0, segment));
       return;
     }
     const hasText = there.text.includes(segment.text);
@@ -202,19 +429,13 @@ export function restoreSegment(
     const text = hasText ? there.text : segment.text;
     const to = now.map((other) => (other === there ? { ...there, text, media_ids } : other));
     if (!isSame(from, to)) {
-      await saveWithFiles(db, id, from, to, files);
+      await save(from, to);
     }
   });
 }
 
-/** `savePost`, after adding the files again that are gone by now. */
-export function saveWithFiles(
-  db: Db,
-  id: string,
-  from: Segment[],
-  to: Segment[],
-  files: KeptFile[],
-) {
+/** Runs `save`, which puts files into a post, after adding those again that are gone by now. */
+export function saveWithFiles(db: Db, id: string, files: KeptFile[], save: () => Promise<unknown>) {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
     const texts: [media: string, text: string][] = [];
     for (const { alt_text, ...file } of files) {
@@ -227,11 +448,20 @@ export function saveWithFiles(
         texts.push([file.id, alt_text]);
       }
     }
-    await savePost(db, id, from, to);
+    await save();
     for (const [media, text] of texts.filter(([, text]) => text)) {
       await saveAltText(db, media, id, "", text);
     }
   });
+}
+
+/** Queues the uploads of the files that are new in `to`, and returns those that it lacks. */
+async function changeMedia(db: Db, from: Segment[] | null, to: Segment[] | null) {
+  const [before, after] = [mediaOf(from), mediaOf(to)];
+  for (const media of after.filter((media) => !before.includes(media))) {
+    await queueUpload(db, media);
+  }
+  return before.filter((media) => !after.includes(media));
 }
 
 /** Does nothing if the file is known already, for example because another device added it. */
@@ -267,7 +497,7 @@ async function altTextsOf(db: Db, images: string[]) {
  * Whether the alt text of one of these images waits behind the change `n`. The server has to get it
  * before the removal of the image, unless it never gets to know the image.
  */
-async function hasLaterAltText(db: Db, n: number, base: Segment[], images: string[]) {
+async function hasLaterAltText(db: Db, n: number, base: Segment[] | null, images: string[]) {
   for (const image of images) {
     const isKnown = mediaOf(base).includes(image) || (await getRow(db, "media", image))?.server;
     const waiting = await db.outbox.where("[entity+row]").equals(["media", image]).toArray();
@@ -283,7 +513,9 @@ async function hasLaterAltText(db: Db, n: number, base: Segment[], images: strin
 async function isNamedLater(db: Db, n: number, post: string, image: string) {
   const waiting = await db.outbox.where("[entity+row]").equals(["post", post]).toArray();
   return waiting.some(
-    ({ n: later, change }) => later > n && "alt_texts" in change && image in change.alt_texts,
+    ({ n: later, change }) =>
+      later > n &&
+      (change.type === "publish" || ("alt_texts" in change && image in change.alt_texts)),
   );
 }
 
@@ -291,6 +523,20 @@ async function isNamedLater(db: Db, n: number, post: string, image: string) {
 async function lastUnsent(db: Db, entity: Entity, row: string) {
   const last = await db.outbox.where("[entity+row]").equals([entity, row]).last();
   return last?.sent ? undefined : last;
+}
+
+/** Every change of a post brings it back if it was deleted. */
+function updatePost(db: Db, id: string, update: (post: Post) => Post) {
+  return updateLocal(db, "post", id, (post) =>
+    update({ segments: [], copies: [], ...NO_CHANNELS, ...post, deleted_at: null }),
+  );
+}
+
+function updateVariant(db: Db, id: string, channel: string, update: (variant: Variant) => Variant) {
+  return updatePost(db, id, (post) => {
+    const variant = post.variants[channel] ?? { segments: null, settings: {}, reminder: null };
+    return { ...post, variants: { ...post.variants, [channel]: update(variant) } };
+  });
 }
 
 async function updateLocal<E extends Entity>(

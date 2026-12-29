@@ -1,7 +1,9 @@
-import { type ClipboardEvent, type RefCallback, useRef } from "react";
+import { type ClipboardEvent, type RefCallback, useId, useRef } from "react";
 import { Icon } from "../Icon";
 import type { Copy, Segment } from "../sync/db";
 import { CopyNotice } from "./CopyNotice";
+import { FitCounter } from "./FitCounter";
+import type { Fit } from "./fit";
 import { GrowingTextarea } from "./GrowingTextarea";
 import { ACCEPTED_TYPES, MAX_TEXT } from "./limits";
 import { MediaItem } from "./MediaItem";
@@ -12,6 +14,7 @@ interface Props {
   index: number;
   count: number;
   copies: Copy[];
+  fit?: Fit;
   fieldRef: RefCallback<HTMLTextAreaElement>;
   onText: (text: string) => void;
   onFiles: (files: File[]) => void;
@@ -24,7 +27,8 @@ interface Props {
 
 /** One post of the thread. */
 export function SegmentEditor(props: Props) {
-  const { segment, index, count, copies } = props;
+  const { segment, index, count, copies, fit } = props;
+  const fitId = useId();
   const picker = useRef<HTMLInputElement>(null);
   const name = count > 1 ? `Post ${index + 1} of ${count}` : "Post";
 
@@ -78,7 +82,10 @@ export function SegmentEditor(props: Props) {
         onPaste={paste}
         maxLength={MAX_TEXT}
         placeholder={index === 0 ? "What do you want to say?" : "And then?"}
+        overflowAt={fit?.overflowAt}
+        aria-describedby={fit && fitId}
       />
+      {fit && <FitCounter id={fitId} fit={fit} />}
       {copies
         .filter((copy) => copy.of === segment.id)
         .map((copy) => (

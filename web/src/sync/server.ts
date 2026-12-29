@@ -11,7 +11,8 @@ export class Server {
 
   async push(mutations: Mutation[], signal: AbortSignal): Promise<PushAnswer> {
     const answer = await this.#json("POST", "/api/sync/push", {
-      body: { mutations },
+      // Tells the server how old a change is, even if the clock of this device is wrong.
+      body: { mutations, now: Date.now() },
       signal,
       timeout: 30_000,
     });

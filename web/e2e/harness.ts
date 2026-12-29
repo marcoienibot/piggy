@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { vi } from "vitest";
-import { Db, getRow, type Segment, view } from "../src/sync/db";
+import { named } from "../src/channels/useChannels";
+import { Db, getRow, type Row, rowsOf, type Segment, view } from "../src/sync/db";
 import { Engine } from "../src/sync/engine";
 import { newId } from "../src/sync/ids";
 import { deletePost, savePost } from "../src/sync/mutations";
@@ -17,10 +18,13 @@ export class TestServer {
   #process: ChildProcess | undefined;
   #dataDir = "";
   #port = "0";
+  #env: Record<string, string> = {};
   origin = "";
 
-  static async start() {
+  /** `env` has the options that only a test needs. */
+  static async start(env: Record<string, string> = {}) {
     const server = new TestServer();
+    server.#env = env;
     server.#dataDir = await mkdtemp(join(tmpdir(), "piggy-e2e-"));
     const setupCode = await server.run({ isNew: true });
     const response = await fetch(`${server.origin}/api/setup`, {
@@ -38,7 +42,10 @@ export class TestServer {
   async run({ isNew = false } = {}) {
     const program = process.env.PIGGY_BIN ?? "../target/debug/piggy";
     const args = ["--listen", `127.0.0.1:${this.#port}`, "--data-dir", join(this.#dataDir, "data")];
-    this.#process = spawn(program, args, { stdio: ["ignore", "pipe", "inherit"] });
+    this.#process = spawn(program, args, {
+      stdio: ["ignore", "pipe", "inherit"],
+      env: { ...process.env, ...this.#env },
+    });
     let output = "";
     let setupCode: string | undefined;
     this.#process.stdout?.on("data", (chunk) => {
@@ -56,9 +63,10 @@ export class TestServer {
     return setupCode;
   }
 
-  async kill() {
-    if (this.#process?.exitCode === null) {
-      this.#process.kill();
+  /** With "SIGKILL" it gets no chance to finish anything. */
+  async kill(signal?: NodeJS.Signals) {
+    if (this.#process?.exitCode === null && this.#process.signalCode === null) {
+      this.#process.kill(signal);
       await once(this.#process, "exit");
     }
   }
@@ -213,6 +221,35 @@ export class Device {
     if (post) {
       await deletePost(this.db, id, post);
     }
+  }
+
+  /** Asks the server for something that does not sync, such as a new connection. */
+  async call(method: string, path: string, body?: object) {
+    const response = await this.fetch(path, {
+      method,
+      headers: body && { "Content-Type": "application/json" },
+      body: body && JSON.stringify(body),
+    });
+    const text = await response.text();
+    if (!response.ok) {
+      throw new Error(text);
+    }
+    return text ? JSON.parse(text) : null;
+  }
+
+  async channels() {
+    const rows = (await rowsOf(this.db, "channel").toArray()) as Row<"channel">[];
+    return rows.flatMap((row) => {
+      const channel = view(row);
+      return channel ? [named(row.id, channel)] : [];
+    });
+  }
+
+  /** What became of a post on every channel. */
+  async deliveries(post: string) {
+    const rows = (await rowsOf(this.db, "delivery").toArray()) as Row<"delivery">[];
+    const deliveries = rows.map(view).filter((delivery) => delivery !== null);
+    return deliveries.filter((delivery) => delivery.post === post);
   }
 
   async waiting() {

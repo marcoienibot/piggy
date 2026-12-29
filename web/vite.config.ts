@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import type { Plugin } from "vite";
 import { configDefaults, defineConfig } from "vitest/config";
@@ -30,8 +31,12 @@ function precache(): Plugin {
   };
 }
 
+/** Built from crates/rules with wasm-pack. See the README. */
+const rules = fileURLToPath(new URL("../crates/rules/pkg/", import.meta.url));
+
 export default defineConfig({
   plugins: [react(), precache()],
+  resolve: { alias: { "piggy-rules": join(rules, "piggy_rules.js") } },
   build: {
     // The server's Content-Security-Policy does not allow data: URLs.
     assetsInlineLimit: 0,
@@ -46,10 +51,11 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: { "/api": "http://127.0.0.1:4747" },
+    fs: { allow: [".", rules] },
   },
   test: {
     environment: "jsdom",
     exclude: [...configDefaults.exclude, "e2e"],
-    setupFiles: ["fake-indexeddb/auto"],
+    setupFiles: ["fake-indexeddb/auto", "src/rules/testing.ts"],
   },
 });

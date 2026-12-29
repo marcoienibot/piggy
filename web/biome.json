@@ -1,5 +1,7 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
-  "files": { "includes": ["**", "!dist", "!public", "!package-lock.json"] },
+  "files": {
+    "includes": ["**", "!dist", "!public", "!e2e/fakes/buffer.graphql", "!package-lock.json"]
+  },
   "formatter": { "indentStyle": "space", "lineWidth": 100 }
 }
