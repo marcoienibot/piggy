@@ -3,6 +3,7 @@ name = "piggy-rules"
 description = "Platform catalog, character counting and post validation for Piggy."
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 publish = false
 
 [lib]

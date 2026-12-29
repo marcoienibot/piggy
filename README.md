@@ -82,4 +82,8 @@ const { counts, problems } = check({
 
 `counts[0].overflow_at` is where the text goes over the limit, ready for `text.slice()`.
 
+## License
+
+[MIT](LICENSE)
+
 Created in [T3 Code](https://t3.codes).
