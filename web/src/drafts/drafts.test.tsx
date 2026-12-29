@@ -5,7 +5,7 @@ import { App } from "../App";
 import { type Copy, db, type Post, type Row, rowsOf, type Segment, view } from "../sync/db";
 import { newId } from "../sync/ids";
 import { savePost } from "../sync/mutations";
-import { finishPull } from "../sync/outbox";
+import { finishPull, finishPush, takeBatch } from "../sync/outbox";
 import { closeBrowser, fetchMock, openBrowser, rememberSignedIn, session } from "../testing";
 
 beforeEach(() => {
@@ -265,12 +265,18 @@ test("an undo comes after everything that was typed before it", async () => {
 test("a deletion comes after everything that was typed before it, and knows it", async () => {
   const one = segment("Hello");
   const id = await openDraft(one);
-  await receive(id, { segments: [{ ...one, text: "Hello " }] });
-  const text = await screen.findByDisplayValue("Hello ", { normalizer: (text) => text });
+  const [first] = await takeBatch(db, 100);
+  const text = screen.getByDisplayValue("Hello");
   for (const value of ["Hello w", "Hello world"]) {
     fireEvent.change(text, { target: { value } });
   }
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  // The answer to an earlier change of this browser arrives in the meantime.
+  const data = { segments: [one], copies: [], deleted_at: null };
+  await finishPush(db, {
+    results: [{ id: first?.id ?? "", error: null }],
+    rows: [{ entity: "post", id, seq: 1, data }],
+  });
   await screen.findByRole("button", { name: "Undo" });
   // Otherwise the server would say that the draft was changed on another device.
   const changes = (await db.outbox.toArray()).map(({ change }) => change);

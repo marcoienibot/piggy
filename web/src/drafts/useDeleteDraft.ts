@@ -9,11 +9,14 @@ export function useDeleteDraft() {
     const { id } = row;
     try {
       const undo = await inOrder(async () => {
-        // The last words can still have been on their way to the database. But what came from another
-        // device in the meantime was not on the screen.
-        const now = await getRow(db, "post", id);
-        const post = view(now?.seq === row.seq ? now : row);
-        const { segments, copies } = post ?? { segments: [], copies: [] };
+        const shown = view(row) ?? { segments: [], copies: [] };
+        // The last changes of the user can have been on their way to the database. What came from another
+        // device in the meantime is not in `local`.
+        const local = (await getRow(db, "post", id))?.local;
+        const segments = local?.segments ?? shown.segments;
+        const copies = local
+          ? shown.copies.filter(({ id }) => local.copies.some((copy) => copy.id === id))
+          : shown.copies;
         const files = await filesOf(db, segments);
         await deletePost(db, id, { segments, copies });
         return () => inOrder(() => restorePost(db, id, segments, files));

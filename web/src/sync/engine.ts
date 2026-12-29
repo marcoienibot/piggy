@@ -232,7 +232,7 @@ export class Engine {
       this.#connection = connection;
       const onSeq = (seq: number) => {
         pause = 0;
-        if (seq !== this.#cursor) {
+        if (this.#unchecked || seq !== this.#cursor) {
           this.#behind = true;
           this.#exchangeBell.ring();
         }

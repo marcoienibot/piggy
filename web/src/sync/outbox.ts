@@ -38,7 +38,7 @@ const MAX_BATCH_LENGTH = 500_000;
 /**
  * Picks the changes to send now and marks them as sent: from here on the server may have them.
  * Words never wait for a file. A post goes without the files that are not uploaded yet, and a change
- * after its last one adds them later.
+ * at the end of the outbox adds them later.
  */
 export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
@@ -65,14 +65,22 @@ export function takeBatch(db: Db, maxCount: number): Promise<Mutation[]> {
           ? last.type === "delete_post"
           : (await getRow(db, "post", entry.row))?.server?.deleted_at;
         const segments = without(change.segments, uploading);
-        const onlyAddsFiles = isSame(segments, change.base) && change.drop_copies.length === 0;
-        if (onlyAddsFiles && next.length === 0 && !isDeleted) {
+        // A change that started with a file adds or removes it itself. One from another tab may not know it.
+        const known = next.flatMap(({ change }) =>
+          change.type === "save_post" ? mediaOf(change.base) : [],
+        );
+        const rest = without(change.segments, new Set(known.filter((id) => uploading.has(id))));
+        const onlyAddsFiles =
+          isSame(rest, change.segments) &&
+          isSame(segments, change.base) &&
+          change.drop_copies.length === 0;
+        if (onlyAddsFiles && !isDeleted) {
           continue;
         }
         now = { ...change, segments };
-        if (next.length === 0) {
+        if (uses(rest, uploading)) {
           const isSent = { alt_texts: {}, add_copies: [], drop_copies: [] };
-          later = { ...change, ...isSent, id: newId(), base: segments };
+          later = { ...change, ...isSent, id: newId(), base: segments, segments: rest };
         }
       }
 
@@ -183,8 +191,14 @@ async function waitingChanges(db: Db): Promise<Waiting[]> {
   if (useless.length === 0) {
     return waiting;
   }
-  for (const { row } of useless) {
-    await forgetMedia(db, row);
+  for (const { n, row } of useless) {
+    if ((await getRow(db, "media", row))?.server) {
+      // The server has or had it, so changes that name it still mean something there.
+      await db.outbox.delete(n);
+      await settle(db, "media", row);
+    } else {
+      await forgetMedia(db, row);
+    }
   }
   return db.outbox.orderBy("n").toArray();
 }

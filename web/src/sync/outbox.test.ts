@@ -175,6 +175,24 @@ test("a change that waits does not lose its words when the server lost what it b
   ]);
 });
 
+test("a deleted draft keeps what was done to its image when the server lost changes", async () => {
+  const media = newId();
+  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "A pig" };
+  const image: WireRow = { entity: "media", id: media, seq: 2, data };
+  await finishPull(db, 0, { rows: [wirePost(1, text("a", media)), image], seq: 2 });
+  await db.blobs.put({ id: media, blob: new Blob(["bytes"], { type: "image/png" }) });
+  await saveAltText(db, media, POST, "A pig", "A boar");
+  await deletePost(db, POST, { segments: text("a", media), copies: [] });
+  await finishPull(db, 2, { rows: [], seq: 1 });
+  // The upload is of no use, but the server may have the image and its old alt text.
+  expect(await takeBatch(db, 100)).toMatchObject([
+    { type: "save_post", segments: text("a", media) },
+    { type: "save_alt_text", base: "", text: "A pig" },
+    { type: "save_alt_text", base: "A pig", text: "A boar" },
+    { type: "delete_post", alt_texts: { [media]: "A boar" } },
+  ]);
+});
+
 test("an answer to an old question does not move the cursor", async () => {
   await finishPull(db, 0, { rows: [wirePost(5, text("a"))], seq: 5 });
   expect(await finishPull(db, 0, { rows: [wirePost(3, text("b"))], seq: 3 })).toBe(true);
@@ -395,6 +413,43 @@ test("nothing waits for the file of a draft that was deleted and came back", asy
   await finishUpload(db, { entity: "media", id: other, seq: 3, data });
   expect((await takeBatch(db, 100)).slice(4)).toMatchObject([
     { base: text("a", media), segments: both },
+  ]);
+});
+
+test("a change of another tab that does not know a file does not remove it", async () => {
+  await finishPull(db, 0, { rows: [wirePost(1, text("Look"))], seq: 1 });
+  const media = await attach(text("Look"), (media) => text("Look", media));
+  await saveAltText(db, media, POST, "", "A pig");
+  await savePost(db, POST, text("Look"), text("Look here"));
+  const words = { base: text("Look"), segments: text("Look here") };
+  expect(await takeBatch(db, 100)).toMatchObject([words]);
+
+  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+  await finishUpload(db, { entity: "media", id: media, seq: 2, data });
+  expect(await takeBatch(db, 100)).toMatchObject([
+    { base: text("Look"), segments: text("Look", media) },
+    { type: "save_alt_text", text: "A pig" },
+    words,
+  ]);
+});
+
+test("files of two tabs that do not know each other wait side by side", async () => {
+  await finishPull(db, 0, { rows: [wirePost(1, text("Look"))], seq: 1 });
+  const first = await attach(text("Look"), (media) => text("Look here", media));
+  const second = await attach(text("Look"), (media) => text("Look", media));
+  const batch = await takeBatch(db, 100);
+  expect(batch).toMatchObject([{ base: text("Look"), segments: text("Look here") }]);
+  const [id] = batch.map(({ id }) => id);
+  await finishPush(db, { results: [accept(id ?? "")], rows: [wirePost(2, text("Look here"))] });
+  // Otherwise the engine would never stop sending.
+  expect(await takeBatch(db, 100)).toEqual([]);
+
+  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
+  await finishUpload(db, { entity: "media", id: first, seq: 3, data });
+  await finishUpload(db, { entity: "media", id: second, seq: 4, data });
+  expect(await takeBatch(db, 100)).toMatchObject([
+    { base: text("Look"), segments: text("Look", second) },
+    { base: text("Look here"), segments: text("Look here", first) },
   ]);
 });
 
