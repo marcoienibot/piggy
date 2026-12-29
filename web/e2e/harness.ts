@@ -1,8 +1,8 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rename, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { vi } from "vitest";
 import { named } from "../src/channels/useChannels";
@@ -42,6 +42,8 @@ export class TestServer {
   async run({ isNew = false } = {}) {
     const program = process.env.PIGGY_BIN ?? "../target/debug/piggy";
     const args = ["--listen", `127.0.0.1:${this.#port}`, "--data-dir", join(this.#dataDir, "data")];
+    // Missing, unless a test creates them. The tests must never start the real programs.
+    args.push("--claude-path", this.#program("claude"), "--codex-path", this.#program("codex"));
     this.#process = spawn(program, args, {
       stdio: ["ignore", "pipe", "inherit"],
       env: { ...process.env, ...this.#env },
@@ -69,6 +71,21 @@ export class TestServer {
       this.#process.kill(signal);
       await once(this.#process, "exit");
     }
+  }
+
+  #program(name: string) {
+    return join(this.#dataDir, name);
+  }
+
+  /** Installs a shell script in the place of an AI program. */
+  async install(name: string, script: string) {
+    await writeFile(this.#program(`${name}.sh`), script);
+    await symlink(resolve("../crates/server/src/tests/program.sh"), this.#program(name));
+  }
+
+  /** What such a script left in a file. */
+  left(name: string) {
+    return readFile(this.#program(name), "utf8");
   }
 
   /** The memory that the process uses now, in MB. */

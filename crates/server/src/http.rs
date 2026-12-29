@@ -22,6 +22,7 @@ use tokio::sync::watch;
 use tracing::error;
 
 use crate::{
+    ai::{self, Ai},
     auth::{self, RateLimit},
     config::PublicUrl,
     connection,
@@ -39,6 +40,7 @@ pub struct App {
     pub setup_code: String,
     pub rate_limit: Mutex<RateLimit>,
     pub media: MediaDir,
+    pub ai: Ai,
     /// `None` after a start, so that the first browser that is up to date starts a cleanup.
     pub last_cleanup: Mutex<Option<Instant>>,
     /// Wakes the browsers. `None` when the server stops, which ends their event streams.
@@ -54,6 +56,7 @@ impl App {
         data_dir: &Path,
         public_url: PublicUrl,
         services: services::Options,
+        ai: ai::Options,
     ) -> anyhow::Result<Arc<Self>> {
         let mut conn = db::open(data_dir)?;
         publisher::recover(&mut conn, services.lookup_delay)?;
@@ -66,6 +69,7 @@ impl App {
             setup_code: auth::new_setup_code()?,
             rate_limit: Mutex::default(),
             media,
+            ai: Ai::new(ai),
             last_cleanup: Mutex::default(),
             latest_seq: watch::Sender::new(Some(latest_seq)),
             services: Services::new(services),
@@ -97,6 +101,12 @@ impl App {
         };
         self.db.call(work).await
     }
+
+    /// Resolves when the server stops.
+    pub async fn stopping(&self) {
+        let mut latest_seq = self.latest_seq.subscribe();
+        let _ = latest_seq.wait_for(Option::is_none).await;
+    }
 }
 
 pub fn router(app: Arc<App>) -> Router {
@@ -116,6 +126,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/connections/{service}/refresh", post(connection::refresh))
         .route("/channels/{id}/lookup", post(connection::look_up))
         .route("/deliveries/check", post(publisher::check_now))
+        .route("/ai", get(ai::status))
+        .route("/ai/edit", post(ai::edit))
+        .route("/ai/alt-text", post(ai::alt_text::request))
         .route_layer(middleware::from_fn_with_state(
             app.clone(),
             auth::require_session,

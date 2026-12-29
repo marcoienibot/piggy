@@ -1,3 +1,4 @@
+mod ai;
 mod auth;
 mod channel;
 mod cleanup;
@@ -62,7 +63,7 @@ async fn main() -> anyhow::Result<()> {
     let public_url = config
         .public_url
         .unwrap_or_else(|| PublicUrl::localhost(address.port()));
-    let app = App::new(&data_dir, public_url, services)?;
+    let app = App::new(&data_dir, public_url, services, config.ai)?;
     let needs_setup = !app.db.call(|conn| auth::has_owner(conn)).await?;
 
     info!("listening on {address}, open {}", app.public_url.origin());
@@ -90,11 +91,12 @@ async fn serve(
     let (stopping, stopped) = oneshot::channel();
     let router = http::router(app.clone());
     let publisher = tokio::spawn(publisher::run(app.clone()));
+    let stopped_app = app.clone();
     let server = axum::serve(listener, router).with_graceful_shutdown(async move {
         stop.await;
         // Event streams never finish by themselves.
-        app.latest_seq.send_replace(None);
-        app.publisher.stop();
+        stopped_app.latest_seq.send_replace(None);
+        stopped_app.publisher.stop();
         let _ = stopping.send(());
     });
     let server = async {
@@ -105,11 +107,14 @@ async fn serve(
         let _ = stopped.await;
         tokio::time::sleep(grace).await;
     };
-    tokio::select! {
+    let result = tokio::select! {
         result = server => result,
+        () = ai::alt_text::work(&app) => unreachable!("it never returns"),
         () = deadline => {
             warn!("some requests did not finish in time");
             Ok(())
         }
-    }
+    };
+    app.ai.stop().await;
+    result
 }

@@ -1,4 +1,5 @@
 import { Navigate, NavLink, Route, Routes } from "react-router";
+import { AiProvider } from "./ai/AiProvider";
 import { DraftList } from "./drafts/DraftList";
 import { DraftPage } from "./drafts/DraftPage";
 import { Icon } from "./Icon";
@@ -36,19 +37,21 @@ export function Shell(props: {
       </nav>
       <main>
         <SyncStatus offline={props.offline} />
-        <NoticeProvider>
-          <Routes>
-            <Route path="/drafts" element={<DraftList />} />
-            <Route path="/drafts/:id" element={<DraftPage />} />
-            <Route path="/scheduled" element={<ScheduledPage />} />
-            <Route path="/published" element={<PublishedPage />} />
-            <Route
-              path="/settings"
-              element={<Settings stopSync={stopSync} onSignedOut={props.onSignedOut} />}
-            />
-            <Route path="*" element={<Navigate to="/drafts" replace />} />
-          </Routes>
-        </NoticeProvider>
+        <AiProvider offline={props.offline}>
+          <NoticeProvider>
+            <Routes>
+              <Route path="/drafts" element={<DraftList />} />
+              <Route path="/drafts/:id" element={<DraftPage />} />
+              <Route path="/scheduled" element={<ScheduledPage />} />
+              <Route path="/published" element={<PublishedPage />} />
+              <Route
+                path="/settings"
+                element={<Settings stopSync={stopSync} onSignedOut={props.onSignedOut} />}
+              />
+              <Route path="*" element={<Navigate to="/drafts" replace />} />
+            </Routes>
+          </NoticeProvider>
+        </AiProvider>
       </main>
     </div>
   );

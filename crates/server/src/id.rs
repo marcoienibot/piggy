@@ -13,6 +13,9 @@ use uuid::Uuid;
 pub struct Id(Uuid);
 
 impl Id {
+    /// The id of a row that there is only one of.
+    pub const NIL: Self = Self(Uuid::nil());
+
     pub fn new() -> Self {
         Self(Uuid::now_v7())
     }

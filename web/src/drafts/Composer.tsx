@@ -1,5 +1,6 @@
 import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { AiNotice } from "../ai/AiNotice";
 import { UNDO_MS, useNotify } from "../Notice";
 import { type Copy, db, type Row, type Segment, view } from "../sync/db";
 import { newId } from "../sync/ids";
@@ -199,6 +200,7 @@ export function Composer({ id, row, channel = null, measure }: Props) {
           onRemove={() => removeSegment(segment, index)}
         />
       ))}
+      <AiNotice />
       {segments.length < MAX_SEGMENTS && (
         <button type="button" className="button secondary" onClick={addSegment}>
           Add a post to the thread

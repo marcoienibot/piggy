@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { expect, test } from "vitest";
+import { storedImage } from "../testing";
 import { Db, getRow, type Mutation, type Post, type Segment, view, type WireRow } from "./db";
 import { newId } from "./ids";
 import { publish, savePost, saveVariant } from "./mutations";
@@ -126,8 +127,7 @@ class FakeServer {
 
   upload(id: string): WireRow<"media"> {
     this.#files.add(id);
-    const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
-    return { entity: "media", id, seq: ++this.#seq, data };
+    return { entity: "media", id, seq: ++this.#seq, data: storedImage() };
   }
 
   #apply(change: Mutation) {

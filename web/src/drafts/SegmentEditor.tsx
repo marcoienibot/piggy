@@ -1,4 +1,5 @@
 import { type ClipboardEvent, type RefCallback, useId, useRef } from "react";
+import { AiEditor } from "../ai/AiEditor";
 import { Icon } from "../Icon";
 import type { Copy, Segment } from "../sync/db";
 import { CopyNotice } from "./CopyNotice";
@@ -86,6 +87,7 @@ export function SegmentEditor(props: Props) {
         aria-describedby={fit && fitId}
       />
       {fit && <FitCounter id={fitId} fit={fit} />}
+      <AiEditor text={segment.text} onText={props.onText} />
       {copies
         .filter((copy) => copy.of === segment.id)
         .map((copy) => (

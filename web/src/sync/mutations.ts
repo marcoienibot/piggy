@@ -1,10 +1,14 @@
 import {
+  type ActionChanges,
+  AI_SETTINGS,
+  type AiSettings,
   type Asked,
   type Db,
   type Entities,
   type Entity,
   emptyRow,
   getRow,
+  isByAi,
   NO_CHANNELS,
   type Post,
   type Publish,
@@ -323,6 +327,7 @@ export function saveAltText(
     const last = await lastUnsent(db, "media", media);
     if (
       last?.change.type === "save_alt_text" &&
+      !last.change.by_ai &&
       last.change.text === from &&
       !(await isNamedLater(db, last.n, post, media))
     ) {
@@ -342,13 +347,39 @@ export function saveAltText(
       if (!current) {
         throw new Error("This image does not exist any more.");
       }
-      return { ...current, alt_text: to };
+      return { ...current, alt_text: to, alt_source: "user", alt_problem: null };
     });
+  });
+}
+
+/** Changes the fields of an AI button that are in `changes`. */
+export function saveAiAction(db: Db, action: string, changes: ActionChanges) {
+  return db.transaction("rw", db.rows, db.outbox, async () => {
+    const change = { ...changes, id: newId(), type: "save_ai_action" as const, action };
+    await queue(db, "ai_action", action, change);
+    return updateLocal(db, "ai_action", action, (current) => ({ ...current, ...changes }));
+  });
+}
+
+/** Makes a default AI button what it was, and removes another one. */
+export function resetAiAction(db: Db, action: string) {
+  return db.transaction("rw", db.rows, db.outbox, async () => {
+    await queue(db, "ai_action", action, { id: newId(), type: "reset_ai_action", action });
+    return updateLocal(db, "ai_action", action, () => ({}));
+  });
+}
+
+export function saveAiSettings(db: Db, changes: AiSettings) {
+  return db.transaction("rw", db.rows, db.outbox, async () => {
+    const change = { ...changes, id: newId(), type: "save_ai_settings" as const };
+    await queue(db, "ai_settings", AI_SETTINGS, change);
+    return updateLocal(db, "ai_settings", AI_SETTINGS, (current) => ({ ...current, ...changes }));
   });
 }
 
 /** A file with what is needed to add it again. */
 export interface KeptFile extends StoredFile {
+  /** Of the user. */
   alt_text: string;
 }
 
@@ -363,7 +394,7 @@ export function filesOf(db: Db, segments: Segment[]): Promise<KeptFile[]> {
       const media = view(await getRow(db, "media", id));
       const stored = await db.blobs.get(id);
       if (media && stored) {
-        files.push({ ...stored, alt_text: media.alt_text });
+        files.push({ ...stored, alt_text: isByAi(media) ? "" : media.alt_text });
       }
     }
     return files;
@@ -443,8 +474,9 @@ export function saveWithFiles(db: Db, id: string, files: KeptFile[], save: () =>
       if (!row) {
         await db.blobs.put(file);
       }
-      // The file can have reached the server without its alt text.
-      if (!view(row)?.alt_text) {
+      // The file can have reached the server without its alt text. Then the AI may have written one.
+      const now = view(row);
+      if (!now?.alt_text || isByAi(now)) {
         texts.push([file.id, alt_text]);
       }
     }
@@ -478,6 +510,8 @@ async function queueUpload(db: Db, id: string) {
     width: null,
     height: null,
     alt_text: "",
+    alt_source: "none",
+    alt_problem: null,
   }));
 }
 

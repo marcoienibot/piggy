@@ -9,7 +9,8 @@ use crate::{
     db::Json,
     delivery,
     id::Id,
-    media, merge,
+    media::{self, Media},
+    merge,
     sync::{Entity, touch},
     time::unix_now,
 };
@@ -518,7 +519,7 @@ fn problem(segments: &[Segment]) -> Option<String> {
     }
 }
 
-/// The images with an alt text that is not the one the user saw.
+/// The images with an alt text that another device wrote and the user did not see.
 fn unseen_alt_texts<'a>(
     conn: &Connection,
     segments: impl IntoIterator<Item = &'a Segment>,
@@ -526,8 +527,8 @@ fn unseen_alt_texts<'a>(
 ) -> rusqlite::Result<HashSet<Id>> {
     let mut unseen = HashSet::new();
     for id in segments.into_iter().flat_map(|segment| &segment.media_ids) {
-        let alt_text = media::read(conn, *id)?.map_or(String::new(), |media| media.alt_text);
-        if !alt_text.is_empty() && seen.get(id) != Some(&alt_text) {
+        let media = media::read(conn, *id)?.filter(Media::has_alt_text_of_user);
+        if media.is_some_and(|media| seen.get(id) != Some(&media.alt_text)) {
             unseen.insert(*id);
         }
     }

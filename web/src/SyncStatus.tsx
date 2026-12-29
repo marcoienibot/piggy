@@ -96,6 +96,11 @@ function describe(change: Failure["change"]): { what: string; text: string } {
       return { what: "A draft was not deleted", text: "" };
     case "save_alt_text":
       return { what: "An alt text was not saved", text: change.text };
+    case "save_ai_action":
+    case "reset_ai_action":
+      return { what: "An AI button was not saved", text: "" };
+    case "save_ai_settings":
+      return { what: "The AI settings were not saved", text: "" };
     case "save_post":
       return { what: "A draft was not saved completely", text: textOf(change.segments) };
     case "save_channels":

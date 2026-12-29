@@ -1,9 +1,11 @@
 import {
+  AI_SETTINGS,
   type Db,
   type Delivery,
   type Entity,
   emptyRow,
   getRow,
+  isByAi,
   type Media,
   type Mutation,
   type Post,
@@ -240,16 +242,28 @@ export function finishPull(
   });
 }
 
+export interface NextUpload {
+  id: string;
+  blob: Blob | undefined;
+  /** Whether the AI may write an alt text. That of the user can only follow after the image. */
+  describe: boolean;
+}
+
 /** The next file to upload, except those in `skip`. */
-export function nextUpload(
-  db: Db,
-  skip: Set<string> = new Set(),
-): Promise<{ id: string; blob: Blob | undefined } | undefined> {
+export function nextUpload(db: Db, skip: Set<string> = new Set()): Promise<NextUpload | undefined> {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
-    const next = (await waitingChanges(db)).find(
-      ({ row, change }) => change.type === "upload" && !skip.has(row),
-    );
-    return next && { id: next.row, blob: (await db.blobs.get(next.row))?.blob };
+    const waiting = await waitingChanges(db);
+    const next = waiting.find(({ row, change }) => change.type === "upload" && !skip.has(row));
+    // They say whether the AI may see an image, and which one, so the server must know them first.
+    if (!next || waiting.some(({ change }) => change.type === "save_ai_settings")) {
+      return undefined;
+    }
+    const media = view(await getRow(db, "media", next.row));
+    return {
+      id: next.row,
+      blob: (await db.blobs.get(next.row))?.blob,
+      describe: !media?.alt_text,
+    };
   });
 }
 
@@ -321,9 +335,11 @@ async function sendDraftsAgain(db: Db) {
   const sendAltTexts = async (post: string, segments: Segment[] | null) => {
     for (const media of mediaOf(segments).filter((id) => !images.has(id))) {
       images.add(media);
-      const text = (await getRow(db, "media", media))?.server?.alt_text;
-      if (text) {
-        const change = { type: "save_alt_text" as const, media, post, base: "", text };
+      const server = (await getRow(db, "media", media))?.server;
+      if (server?.alt_text) {
+        const { alt_text: text } = server;
+        const by_ai = isByAi(server);
+        const change = { type: "save_alt_text" as const, media, post, base: "", text, by_ai };
         await sendAgain(db, "media", media, change);
       }
     }
@@ -353,6 +369,7 @@ async function sendDraftsAgain(db: Db) {
     }
   }
   await sendDeliveriesAgain(db);
+  await sendAiAgain(db);
   // As new changes, because one that was sent can get other files now.
   for (const { entity, row, change, sent } of waiting) {
     if (change.type === "publish" && sent) {
@@ -383,6 +400,19 @@ async function sendVariantAgain(db: Db, post: string, channel: string, variant: 
   }
   if (Object.keys(settings).length > 0 || reminder !== null) {
     await sendAgain(db, "post", post, { type: "save_settings", post, channel, settings, reminder });
+  }
+}
+
+/** The AI buttons and settings. */
+async function sendAiAgain(db: Db) {
+  for (const { id, server } of (await rowsOf(db, "ai_action").toArray()) as Row<"ai_action">[]) {
+    if (server) {
+      await sendAgain(db, "ai_action", id, { ...server, type: "save_ai_action", action: id });
+    }
+  }
+  const settings = (await getRow(db, "ai_settings", AI_SETTINGS))?.server;
+  if (settings) {
+    await sendAgain(db, "ai_settings", AI_SETTINGS, { ...settings, type: "save_ai_settings" });
   }
 }
 

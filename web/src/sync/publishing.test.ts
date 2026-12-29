@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { deliveryLike } from "../publish/testing";
+import { storedImage } from "../testing";
 import {
   Db,
   getRow,
@@ -72,8 +73,7 @@ async function storeFile() {
 }
 
 function wireMedia(id: string, seq: number): WireRow<"media"> {
-  const data = { mime: "image/png", size: 5, width: 1, height: 1, alt_text: "" };
-  return { entity: "media", id, seq, data };
+  return { entity: "media", id, seq, data: storedImage() };
 }
 
 /** The server takes over whatever a batch has. */

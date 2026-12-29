@@ -1,4 +1,5 @@
 import { useId, useMemo } from "react";
+import { AltTextAi } from "../ai/AltTextAi";
 import { type Copy, db } from "../sync/db";
 import { saveAltText } from "../sync/mutations";
 import { CopyNotice } from "./CopyNotice";
@@ -35,7 +36,15 @@ export function MediaItem(props: {
       </div>
       <div className="media-details">
         {!isVideo && (
-          <AltText {...props} key={props.id} text={media.alt_text} version={row.version} />
+          <>
+            <AltText {...props} key={props.id} text={media.alt_text} version={row.version} />
+            <AltTextAi
+              id={props.id}
+              media={media}
+              version={row.version}
+              isSynced={isUploaded && !row.local}
+            />
+          </>
         )}
         <div className="actions">
           <button type="button" className="button secondary" onClick={props.onRemove}>

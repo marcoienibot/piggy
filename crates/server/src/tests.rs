@@ -1,5 +1,6 @@
 //! Tests of the HTTP interface, through the real router.
 
+mod ai;
 mod backups;
 mod channels;
 mod connections;
@@ -28,10 +29,12 @@ use tokio::net::TcpListener;
 use tower::ServiceExt;
 use url::Url;
 
-use crate::{auth::SESSION_LIFETIME, cleanup, http, http::App, serve, services};
+use crate::{ai::Options, auth::SESSION_LIFETIME, cleanup, http, http::App, serve, services};
 
 const ORIGIN: &str = "http://localhost:4747";
 const PASSWORD: &str = "correct horse battery";
+/// How long an AI run may take.
+const MAX_RUN: Duration = Duration::from_secs(5);
 
 /// Services that nobody can reach. No test talks to the real ones.
 fn services() -> services::Options {
@@ -58,16 +61,32 @@ impl Server {
     }
 
     fn with_public_url(public_url: &str) -> Self {
-        Self::open(tempfile::tempdir().unwrap(), public_url, services())
+        Self::open(
+            tempfile::tempdir().unwrap(),
+            public_url,
+            services(),
+            MAX_RUN,
+        )
     }
 
     fn with_services(services: services::Options) -> Self {
-        Self::open(tempfile::tempdir().unwrap(), ORIGIN, services)
+        Self::open(tempfile::tempdir().unwrap(), ORIGIN, services, MAX_RUN)
     }
 
-    fn open(data_dir: TempDir, public_url: &str, services: services::Options) -> Self {
+    fn open(
+        data_dir: TempDir,
+        public_url: &str,
+        services: services::Options,
+        max_run: Duration,
+    ) -> Self {
         let public_url = public_url.parse().unwrap();
-        let app = App::new(&data_dir.path().join("data"), public_url, services).unwrap();
+        // Missing, unless a test creates them. The tests must never start the real programs.
+        let ai = Options {
+            claude_path: Some(data_dir.path().join("claude")),
+            codex_path: Some(data_dir.path().join("codex")),
+            max_run,
+        };
+        let app = App::new(&data_dir.path().join("data"), public_url, services, ai).unwrap();
         Self {
             router: http::router(app.clone()),
             app,
@@ -81,7 +100,7 @@ impl Server {
     }
 
     fn restart_with(self, services: services::Options) -> Self {
-        Self::open(self.data_dir, ORIGIN, services)
+        Self::open(self.data_dir, ORIGIN, services, MAX_RUN)
     }
 
     /// Runs the cleanup, as if the last one was long ago.

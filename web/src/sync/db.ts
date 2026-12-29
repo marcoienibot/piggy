@@ -41,6 +41,27 @@ export interface Media {
   width: number | null;
   height: number | null;
   alt_text: string;
+  /** Who wrote the alt text. `pending` while the AI is writing it. */
+  alt_source: "none" | "pending" | "ai" | "user";
+  /** Why the AI wrote none. */
+  alt_problem: string | null;
+}
+
+/** What the user changed about an AI button. Without a default and without a name, there is no button. */
+export interface ActionChanges {
+  label?: string;
+  prompt?: string;
+  /** Like `claude/sonnet`, or empty for the one from the settings. */
+  model?: string;
+  position?: number;
+  removed?: boolean;
+}
+
+/** What the user changed. */
+export interface AiSettings {
+  /** Like `claude/sonnet`, or empty for the one that the server picks. */
+  model?: string;
+  describe_images?: boolean;
 }
 
 export type Service = "buffer" | "postiz";
@@ -116,7 +137,12 @@ export interface Entities {
   media: Media;
   channel: Channel;
   delivery: Delivery;
+  ai_action: ActionChanges;
+  /** Only one row, with the id `AI_SETTINGS`. */
+  ai_settings: AiSettings;
 }
+
+export const AI_SETTINGS = "00000000-0000-0000-0000-000000000000";
 
 export type Entity = keyof Entities;
 
@@ -170,6 +196,23 @@ export interface SaveAltText {
   post: string;
   base: string;
   text: string;
+  /** The AI wrote it, and the server may have lost it. */
+  by_ai?: boolean;
+}
+
+export interface SaveAiAction extends ActionChanges {
+  type: "save_ai_action";
+  action: string;
+}
+
+/** Makes a default button what it was, and removes another one. */
+export interface ResetAiAction {
+  type: "reset_ai_action";
+  action: string;
+}
+
+export interface SaveAiSettings extends AiSettings {
+  type: "save_ai_settings";
 }
 
 export interface SaveChannels {
@@ -255,7 +298,9 @@ export type PostChange =
   | Unschedule
   | ResolveDelivery;
 
-export type Mutation = { id: string } & (PostChange | RestoreDelivery);
+export type AiChange = SaveAiAction | ResetAiAction | SaveAiSettings;
+
+export type Mutation = { id: string } & (PostChange | RestoreDelivery | AiChange);
 
 export interface Waiting {
   n: number;
@@ -326,6 +371,11 @@ export async function getRow<E extends Entity>(db: Db, entity: E, id: string) {
 
 export function rowsOf<E extends Entity>(db: Db, entity: E) {
   return db.rows.where("[entity+id]").between([entity, Dexie.minKey], [entity, Dexie.maxKey]);
+}
+
+/** The server still has a text of the AI, or can get it again. So it is not worth much here. */
+export function isByAi({ alt_source, alt_text }: Media) {
+  return alt_source === "ai" || (alt_source === "pending" && alt_text !== "");
 }
 
 export function emptyRow<E extends Entity>(entity: E, id: string): Row<E> {

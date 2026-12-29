@@ -24,9 +24,11 @@ A browser shows its own copy, works offline, and catches up later.
 | Entity | `data` |
 |---|---|
 | `post` | `segments`: list of `{ id, text, media_ids }`<br>`copies`: list of `{ id, of, text }`, where `of` is the segment or image that the text belongs to<br>`channels`: ids of the selected channels<br>`variants`: `{ segments, settings, reminder }` by channel id, only for channels that differ. `segments` is `null` for the shared text, and otherwise has segments with ids of their own. `reminder` is `null` for the default of the channel.<br>`deleted_at`: Unix seconds or `null` |
-| `media` | `mime`, `size`, `width`, `height` (`null` when unknown), `alt_text` |
+| `media` | `mime`, `size`, `width`, `height` (`null` when unknown), `alt_text`<br>`alt_source`: who wrote the alt text, `none`, `ai` or `user`, or `pending` while the AI is writing it<br>`alt_problem`: why the AI wrote none, or `null` |
 | `channel` | Where to publish, and what Buffer or Postiz say about it. The fields are in `crates/server/src/channel.rs`. `state` is `ready`, `reconnect` or `gone`: a channel that the service does not have any more stays as a row. `defaults` are the settings of the last post that was handed over. |
 | `delivery` | What became of a post on a channel. There is one for each pair, and a retry uses it again.<br>`post`, `channel`, `state`, `requested_at`, `due_at` (`null` to publish now), `published_at`, `url`, `reminder`, `canceling`<br>`request`: the id of the `publish` that it is about<br>`error`: a sentence for the user, in any state<br>`retry_at`: when the limit of the service ends<br>`check_at`: when Piggy asks the service about it again, or `null` if it only does that when the user wants to know. For a `scheduled` or `published` post this can be old, because a change of it alone gets no new seq.<br>`remote_id`: the post at the service, which browsers only keep for `restore_delivery`<br>`content`: `segments` as `{ id, text, media: [{ id, alt_text }] }` and `settings`, exactly as they were handed over |
+| `ai_action` | What the user changed about an AI button, all optional: `label`, `prompt`, `model`, `position`, `removed`. The web app has the default buttons. |
+| `ai_settings` | What the user chose, all optional: `model`, `describe_images`. There is one row, with an id of zeros. |
 
 Browsers never change channels and deliveries themselves. All times are Unix seconds.
 
@@ -36,7 +38,7 @@ Browsers never change channels and deliveries themselves. All times are Unix sec
 |---|---|---|
 | `save_post` | `post`, `base`, `segments`, `alt_texts`, `drop_copies`, `add_copies` | Creates the post, or merges `segments` into it. `base` is the segments the edit started from. Brings a deleted post back. `alt_texts` is what the user saw as the alt texts of the images that the edit removes, by id. `drop_copies` are ids of copies the user is done with. `add_copies` are copies that the server may have lost. |
 | `delete_post` | `post`, `segments`, `variants`, `alt_texts`, `copies` | Marks the post as deleted. `segments`, `variants` (the segments of single channels, by channel id), `alt_texts` and `copies` (ids) are what the user saw. If the post has another text, file, alt text or copy by now, the server refuses, so that nobody deletes what they never saw. |
-| `save_alt_text` | `media`, `post`, `base`, `text` | Merges the alt text. `post` gets the copy if there is a conflict. Brings a deleted post back. Refused if the image was removed from the post. |
+| `save_alt_text` | `media`, `post`, `base`, `text`, `by_ai` | Merges the alt text. `post` gets the copy if there is a conflict. Brings a deleted post back. Refused if the image was removed from the post. With `by_ai`, it only puts a text of the AI back that the server may have lost. |
 | `save_channels` | `post`, `add`, `remove` | Selects channels, or takes them away. Brings a deleted post back. |
 | `save_variant` | `post`, `channel`, `base`, `segments`, `alt_texts` | The text of one channel, merged like a `save_post`. `null` is the shared text. |
 | `save_settings` | `post`, `channel`, `settings`, `reminder` | The settings of one channel. Only what changed: the last write wins for each key, and `null` removes one. Without the field `reminder`, that stays as it is. |
@@ -44,6 +46,9 @@ Browsers never change channels and deliveries themselves. All times are Unix sec
 | `unschedule` | `post`, `deliveries` | Takes the post back, unless it goes out within a minute. `deliveries` is what the user saw: a list of `{ channel, request }`. |
 | `resolve_delivery` | `post`, `channel`, `request`, `published` | The user looked at the service themselves, because Piggy does not know what became of the post. Refused if it knows, or if the post is there but not due yet. |
 | `restore_delivery` | `delivery` | What a browser knows about a delivery that the server may have lost: its `data` with its `id`. |
+| `save_ai_action` | `action`, and any field of the row | Changes those fields. The last change of a field wins. |
+| `reset_ai_action` | `action` | Removes the row: a default button is what it was, another one is gone. |
+| `save_ai_settings` | Any field of the row | Changes those fields. The last change of a field wins. |
 
 If the post was published again since the user saw it, `request` is another one, and `unschedule` and
 `resolve_delivery` are refused.
@@ -69,6 +74,10 @@ Only the server merges. It compares both texts with the base, word by word.
 
 - If two browsers give a channel its own text at the same time, the server's stays, and the other one becomes
   a copy, without its images and videos, which the `error` says. Going back to the shared text loses against an edit that the user did not see.
+
+Only texts of the user are merged. An alt text of the AI is replaced by any text of the user, whatever that one
+started from, and never becomes a copy. It also does not keep an image or a post from being deleted. The AI
+writes only while `alt_source` is `pending`, so it cannot replace what the user wrote while it was working.
 
 A browser with unsent changes keeps showing its own version. It takes over the server's version when
 nothing is waiting for that row any more.
@@ -103,10 +112,11 @@ cursor. The browser asks again until `rows` is empty.
 An empty page with a `seq` lower than one that the browser knows, from any answer, means that the server lost
 changes, for example because a backup was restored. The browser then starts over from 0. It first sends what
 the server had once more: every draft as a `save_post` with an empty `base`, its alt texts, the files that
-the server no longer has, and every delivery as a `restore_delivery`. So missing drafts are created, and texts
-that differ become copies. What was removed after the backup was made comes back. What was waiting in the outbox
-follows after that. To notice the loss in time, the browser pulls before it pushes or uploads anything after
-every interruption. It cannot notice it once the server has made as many changes again.
+the server no longer has, every delivery as a `restore_delivery`, and the AI buttons and settings. So missing
+drafts are created, and texts that differ become copies. What was removed after the backup was made comes back,
+also an alt text that the user cleared. What was waiting in the outbox follows after that. To notice the loss in
+time, the browser pulls before it pushes or uploads anything after every interruption. It cannot notice it once
+the server has made as many changes again.
 
 `GET /api/sync/events` streams the latest seq: once on connecting and after every change. So a browser that
 missed some only has to compare the number with its cursor.
@@ -186,6 +196,13 @@ Server code can ask `delivery::preview` what a channel would get, and what is wr
 file waits in the outbox as an `upload`, which never goes through push. Until it is done, posts are sent
 without the file, and a second `save_post` adds it. So words never wait for a video, and the server never
 has a post with a missing file. A draft that is deleted before its file was uploaded is sent without the file.
+
+An image that arrives starts as `pending` if the AI is to describe it. The browser adds `?describe=false` if
+the image has an alt text already, which can only follow after the image. An upload waits for any
+`save_ai_settings` in the outbox, because that says whether the AI may see the image, and which one. The AI
+starts four seconds later, because the post that has the image follows it, and its text helps the AI. A
+`save_ai_settings` that turns the descriptions off takes back everything that is `pending`, except what the
+user asked for with the button.
 
 ## What the server may forget
 

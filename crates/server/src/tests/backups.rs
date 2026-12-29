@@ -30,7 +30,7 @@ impl Server {
         let data = data_dir.path().join("data");
         DirBuilder::new().mode(0o700).create(&data).unwrap();
         std::fs::copy(backup, data.join("piggy.db")).unwrap();
-        Self::open(data_dir, ORIGIN, fake.options())
+        Self::open(data_dir, ORIGIN, fake.options(), MAX_RUN)
     }
 }
 
