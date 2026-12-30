@@ -4,6 +4,8 @@
 //! rely on it. So Piggy looks for a post that got no clear answer among the messages of the channel, and the bot has to be
 //! allowed to read them.
 
+use std::time::Duration;
+
 use piggy_rules::Service;
 use reqwest::{
     Method, RequestBuilder, StatusCode,
@@ -85,6 +87,8 @@ const MAX_PAGES: usize = 10;
 /// How far from an attempt its messages can be, in seconds, before or after it. No clock is more wrong than this, not
 /// even one with another idea of summer time.
 const FARTHEST: i64 = 60 * 60 + LATE;
+/// In seconds. When Discord wants a pause that is not longer than this between two questions, Piggy just waits for it.
+const SHORT_PAUSE: i64 = 10;
 /// How many servers Piggy looks at for channels. A bot that somebody made for Piggy is in one or two.
 const MAX_SERVERS: usize = 20;
 
@@ -539,8 +543,17 @@ impl<'a> Discord<'a> {
     }
 
     async fn ask<T: DeserializeOwned>(&self, url: Url) -> Result<T, Failure> {
-        let request = self.request(Method::GET, url).await?;
-        read(check(&self.send(request).await?)?)
+        let request = self.request(Method::GET, url.clone()).await?;
+        let mut answer = check(&self.send(request).await?);
+        // A look can take many questions, and the next one would start with the first page again.
+        let limit = answer.as_ref().err().and_then(Failure::retry_at);
+        let pause = limit.map(|until| (until - unix_now()).max(1));
+        if let Some(pause) = pause.filter(|pause| *pause <= SHORT_PAUSE) {
+            tokio::time::sleep(Duration::from_secs(pause as u64)).await;
+            let request = self.request(Method::GET, url).await?;
+            answer = check(&self.send(request).await?);
+        }
+        read(answer?)
     }
 
     fn messages(&self) -> Url {

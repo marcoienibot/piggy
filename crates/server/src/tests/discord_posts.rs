@@ -759,6 +759,22 @@ async fn a_post_can_be_behind_many_others() {
 }
 
 #[tokio::test]
+async fn a_short_limit_does_not_end_a_look() {
+    let setup = Setup::discord().await;
+    for _ in 0..250 {
+        setup.fake.service().discord.add("77", "Thank you", 0);
+    }
+    setup.fake.next(POST, problem());
+    setup.fake.next(LIST, works());
+    setup.fake.next(LIST, limit(0.3));
+    let post = setup.publish("Fresh bread", None).await;
+    let delivery = setup.browser().outcome(&post, &setup.channel).await;
+    assert_eq!(delivery["error"], NOT_THERE);
+    // Four pages, and one of them twice.
+    assert_eq!(setup.fake.count(LIST), 5);
+}
+
+#[tokio::test]
 async fn piggy_does_not_mix_up_a_post_with_news_about_its_bot() {
     let setup = Setup::discord().await;
     {
