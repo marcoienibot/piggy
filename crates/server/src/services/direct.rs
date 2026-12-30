@@ -46,6 +46,14 @@ pub struct Part {
     pub at: i64,
 }
 
+/// What an account is called.
+#[derive(Clone)]
+pub struct Names {
+    pub name: String,
+    /// Without "@".
+    pub handle: Option<String>,
+}
+
 /// A post that could be one that Piggy sent.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Posted {
@@ -149,7 +157,7 @@ impl Direct<'_> {
         match self {
             Self::Mastodon(mastodon) => {
                 let part = mastodon.create(submission).await?;
-                Ok(Created::Out(part))
+                Ok(Created::Out(part, None))
             }
             Self::Telegram(telegram) => telegram.create(submission).await,
         }

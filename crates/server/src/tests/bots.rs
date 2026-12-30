@@ -995,6 +995,8 @@ async fn a_group_stays_the_same_channel_when_it_gets_another_id() {
     assert_eq!(delivery["url"], "https://t.me/c/9876543210/1");
     // The channel has the new id from then on.
     assert_eq!(setup.fake.take(), [TEXT, TEXT, TEXT]);
+    let data = browser.channel_data(&setup.channel).await;
+    assert_eq!(data["name"], "The Bakers");
     let files = [&*image, &*other];
     let post = setup.publish_files("An album", &files, json!({})).await;
     setup.wait(&post, "published").await;
@@ -1003,11 +1005,7 @@ async fn a_group_stays_the_same_channel_when_it_gets_another_id() {
 
     let mut refreshed = browser.refresh_account(&setup.channel).await;
     assert_eq!(json_body(&mut refreshed).await["error"], Value::Null);
-    let data = browser.channel_data(&setup.channel).await;
-    assert_eq!(
-        (&data["name"], &data["state"]),
-        (&json!("The Bakers"), &json!("ready"))
-    );
+    assert_eq!(browser.channel_data(&setup.channel).await["state"], "ready");
     // The form has the id from before. People copy the link to a new post.
     let account = browser.accounts().await[0].take();
     assert_eq!(account["chat"], TEAM.to_string());
@@ -1083,6 +1081,21 @@ async fn piggy_notices_that_a_group_has_another_id() {
     let new = BAKERS.to_string();
     let channel = browser.connect_chat(&setup.fake, TOKEN, &new).await;
     assert_ne!(channel, setup.channel);
+}
+
+#[tokio::test]
+async fn a_post_tells_what_its_chat_is_called_now() {
+    let setup = Setup::telegram(NEWS).await;
+    let renamed = json!({ "id": NEWS, "type": "channel", "title": "Acme", "username": "acme_inc" });
+    setup.fake.service().telegram.chats[0] = renamed;
+    let post = setup.publish("Fresh bread", None).await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["url"], "https://t.me/acme_inc/1");
+    let data = setup.browser().channel_data(&setup.channel).await;
+    assert_eq!(
+        (&data["name"], &data["handle"]),
+        (&json!("Acme"), &json!("acme_inc"))
+    );
 }
 
 #[tokio::test]

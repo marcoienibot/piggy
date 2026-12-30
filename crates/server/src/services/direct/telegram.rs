@@ -26,7 +26,7 @@ use reqwest::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
-use super::Part;
+use super::{Names, Part};
 use crate::{
     channel::{Channel, Reminders, State, Stored},
     services::{ApiKey, Cause, Created, Failure, Media, Segment, Services, Submission, http},
@@ -300,14 +300,15 @@ impl Telegram<'_> {
 
     fn store(&self, chat: Chat, note: Option<String>) -> Stored {
         let first = self.login.chat;
+        let Names { name, handle } = chat.names();
         Stored {
             remote_id: remote_id(first),
             organization: (chat.id != first).then(|| chat.id.to_string()),
             channel: Channel {
                 service: Service::Direct,
                 platform: PLATFORM.into(),
-                name: chat.name(),
-                handle: chat.username,
+                name,
+                handle,
                 kind: None,
                 state: State::Ready,
                 note,
@@ -441,7 +442,7 @@ impl Telegram<'_> {
                     url: message.url(),
                     at: message.date,
                 };
-                Ok(Created::Out(part))
+                Ok(Created::Out(part, Some(message.chat.names())))
             }
             Ok(Reply::Moved(id)) if chat > FIRST_CHANNEL => Ok(Created::Moved(id.to_string())),
             Ok(Reply::Moved(_)) => Err(nonsense()),
@@ -681,6 +682,13 @@ impl Chat {
     fn name(&self) -> String {
         let name = self.title.as_ref().or(self.username.as_ref());
         name.cloned().unwrap_or_else(|| self.id.to_string())
+    }
+
+    fn names(&self) -> Names {
+        Names {
+            name: self.name(),
+            handle: self.username.clone(),
+        }
     }
 }
 

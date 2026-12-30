@@ -101,7 +101,7 @@ pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
                 }
             }
             match &result {
-                Ok(Created::Out(part)) => {
+                Ok(Created::Out(part, _)) => {
                     submission.parts.push(part.id.clone());
                     start = Instant::now();
                 }
@@ -419,7 +419,7 @@ async fn settle(
         let mut sent = None;
         change(conn, id, request, State::Submitting, |delivery| {
             match &result {
-                Ok(Created::Out(part)) => {
+                Ok(Created::Out(part, _)) => {
                     delivery.is_out(part, service);
                     goes_on = delivery.state == State::Submitting;
                 }
@@ -463,9 +463,13 @@ async fn settle(
         };
         match &result {
             Ok(Created::Moved(to)) => channel::has_moved(conn, channel, to)?,
-            Ok(_) => {
-                channel::update(conn, channel, |channel| channel.defaults = content.settings)?;
-            }
+            Ok(created) => channel::update(conn, channel, |channel| {
+                channel.defaults = content.settings;
+                if let Created::Out(_, Some(names)) = created {
+                    channel.name.clone_from(&names.name);
+                    channel.handle.clone_from(&names.handle);
+                }
+            })?,
             Err(failure) => {
                 if failure.cause == Cause::Refused && !service.is_direct() {
                     // Maybe the service does not have a file any more. A retry uploads them again.

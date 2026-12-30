@@ -32,7 +32,7 @@ use crate::{
     time::unix_now,
 };
 use buffer::Buffer;
-use direct::{Direct, Part, Posts};
+use direct::{Direct, Names, Part, Posts};
 use http::Http;
 use postiz::Postiz;
 
@@ -319,8 +319,8 @@ pub struct Candidate {
 pub enum Created {
     /// The service has the whole post, and calls it this.
     Held(String),
-    /// A network has published the next post of the thread.
-    Out(Part),
+    /// A network has published the next post of the thread. Some also say what the account is called now.
+    Out(Part, Option<Names>),
     /// The network did nothing, because it knows the channel by this id now. See [`Stored::organization`].
     Moved(String),
 }
