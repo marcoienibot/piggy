@@ -403,6 +403,13 @@ async fn a_thread_is_a_chain_of_answers() {
     assert_eq!(delivery["url"], format!("{}/{}", link(NEWS), ids[0]));
     let chain: Vec<_> = messages.iter().map(|one| one.reply_to.as_ref()).collect();
     assert_eq!(chain, [None, Some(ids[0]), Some(ids[1])]);
+    // An answer must not notify the author of the one before either.
+    let body = setup.fake.last(POST);
+    assert_eq!(body["allowed_mentions"], json!({ "parse": [] }));
+    assert_eq!(
+        body["message_reference"],
+        json!({ "message_id": messages[1].id })
+    );
     let [first, second, third] = [0, 1, 2].map(|index| setup.look_at(index));
     assert_eq!(
         setup.fake.take(),
@@ -942,6 +949,9 @@ async fn a_backup_publishes_nothing_twice() {
     let setup = Setup::discord().await;
     let at = unix_now() + 1;
     let post = setup.publish("Fresh bread", Some(at)).await;
+    // The user asked for it a week before, so that is not when Piggy sent it.
+    let sql = "UPDATE delivery SET requested_at = requested_at - 7 * 86400 RETURNING 1";
+    setup.server.sql(sql).await;
     let backup = setup.server.back_up().await;
     let delivery = setup.wait(&post, "published").await;
     assert!(delivery["published_at"].as_i64().unwrap() >= at);
