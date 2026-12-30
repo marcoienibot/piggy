@@ -25,8 +25,8 @@ use crate::{
     delivery::{Attempt, Content, Draft},
     id::Id,
     services::{
-        ApiKey, Cause, Failure, File, Look, Media, RemoteFile, Segment, Services, Submission,
-        Written, html, http, photo::Limits,
+        ApiKey, Cause, Failure, File, Look, MayGo, Media, RemoteFile, Segment, Services,
+        Submission, Written, html, http, photo::Limits,
     },
     time::{from_iso, unix_now},
 };
@@ -376,9 +376,14 @@ impl WordPress<'_> {
     }
 
     /// The draft for this post, which is there afterwards with everything that is in the submission.
-    pub async fn draft(&self, submission: &Submission) -> Result<Written, Failure> {
+    pub async fn draft(
+        &self,
+        submission: &Submission,
+        may_go: &MayGo<'_>,
+    ) -> Result<Written, Failure> {
         let segment = submission.segments.first().ok_or_else(nonsense)?;
-        let mut post = self.post(segment, &submission.settings).await?;
+        let settings = &submission.settings;
+        let mut post = self.post(segment, settings, may_go).await?;
         let known = match &submission.draft {
             Some(id) => Some(id.clone()),
             None => {
@@ -388,6 +393,7 @@ impl WordPress<'_> {
             }
         };
         if let Some(id) = known {
+            may_go().await?;
             let answer = self.change(&["posts", &id], &post).await?;
             // The user can have deleted it.
             if !is_problem(&answer, "rest_post_invalid_id") {
@@ -402,6 +408,7 @@ impl WordPress<'_> {
         }
         post["status"] = "draft".into();
         post["slug"] = self.mark(submission.key).into();
+        may_go().await?;
         let created: Post = self.read(self.change(&["posts"], &post).await?)?;
         if created.status != "draft" {
             return Err(nonsense());
@@ -415,6 +422,7 @@ impl WordPress<'_> {
         &self,
         segment: &Segment,
         settings: &Map<String, Value>,
+        may_go: &MayGo<'_>,
     ) -> Result<Value, Failure> {
         let text = |name| {
             let text = settings.get(name).and_then(Value::as_str);
@@ -423,6 +431,7 @@ impl WordPress<'_> {
         let names = settings.get("tags").and_then(Value::as_array);
         let mut tags = Vec::new();
         for name in names.into_iter().flatten().filter_map(Value::as_str) {
+            may_go().await?;
             tags.push(self.tag(name).await?);
         }
         let cover = cover(segment).and_then(|(_, cover)| cover.file.id.parse::<u64>().ok());

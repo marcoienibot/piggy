@@ -15,8 +15,8 @@ use crate::{
     id::Id,
     media,
     services::{
-        Cause, Client, Created, Failure, File, Login, Look, Media, Outlet, RemoteFile, Segment,
-        Submission, Written,
+        Cause, Client, Created, Failure, File, Login, Look, MayGo, Media, Outlet, RemoteFile,
+        Segment, Submission, Written,
     },
     time::unix_now,
 };
@@ -191,7 +191,10 @@ async fn prepare(
         Ok(true) => return Ok(None),
         Ok(false) => match delivery.is_late(service, unix_now()) {
             Some(reason) => Err(Failure::refused(reason)),
-            None => upload_in_time(app, client, channel, delivery).await?,
+            None => {
+                let may_go: &MayGo = &|| Box::pin(may_change(app, id, delivery, service, login));
+                upload_in_time(app, client, channel, delivery, may_go).await?
+            }
         },
         Err(failure) => Err(failure),
     };
@@ -228,14 +231,11 @@ async fn write_draft(
     submission: &mut Submission,
 ) -> anyhow::Result<bool> {
     let (service, request) = (submission.channel.outlet(), delivery.request);
-    // The user can have taken the post back during the upload.
-    if !is_wanted(app, id, delivery, service, login.clone()).await? {
-        return Ok(false);
-    }
     let of_doubt = || delivery.doubt.as_ref()?.draft.as_ref();
     let known = delivery.draft.as_ref().or_else(of_doubt);
     submission.draft = known.map(|draft| draft.id.clone());
-    let failure = match client.draft(submission).await {
+    let may_go: &MayGo = &|| Box::pin(may_change(app, id, delivery, service, login));
+    let failure = match client.draft(submission, may_go).await {
         Ok(Some(Written { draft, problem })) => {
             submission.draft = Some(draft.id.clone());
             // Before anybody can see it, so that Piggy always finds it again.
@@ -253,24 +253,28 @@ async fn write_draft(
     Ok(false)
 }
 
-/// Whether the post still waits to be sent with this login.
-async fn is_wanted(
+/// Fails if the post does not wait to be sent with this login any more. The user can take it back at any time.
+async fn may_change(
     app: &App,
     id: Id,
     delivery: &Delivery,
     service: Outlet,
-    login: Login,
-) -> anyhow::Result<bool> {
+    login: &Login,
+) -> Result<(), Failure> {
     let Delivery {
         request, channel, ..
     } = *delivery;
-    let is_it = move |now: Delivery| now.request == request && now.state == State::Pending;
-    app.db
-        .call(move |conn| {
-            Ok(delivery::read(conn, id)?.is_some_and(is_it)
-                && obstacle(conn, channel, service, &login)?.is_none())
-        })
-        .await
+    let login = login.clone();
+    let reason = store(app, move |conn| {
+        let now = delivery::read(conn, id)?;
+        let waits = |now: Delivery| now.request == request && now.state == State::Pending;
+        if !now.is_some_and(waits) {
+            return Ok(Some("The post was taken back.".into()));
+        }
+        obstacle(conn, channel, service, &login)
+    });
+    let reason: Option<String> = reason.await;
+    reason.map_or(Ok(()), |reason| Err(Failure::refused(reason)))
 }
 
 /// Looks for an earlier attempt that had no clear answer. If it is or could be at the service, the delivery
@@ -302,7 +306,7 @@ async fn is_done(
         let is_out = !parts.is_empty();
         let mut is_done = is_out || verdict != Verdict::NotThere;
         let looked_for = attempt.draft.as_ref().map(|draft| draft.id.clone());
-        change(conn, id, request, State::Pending, |delivery| {
+        let is_pending = change(conn, id, request, State::Pending, |delivery| {
             if let Some(draft) = &gone {
                 delivery.lost_draft(draft);
             }
@@ -346,7 +350,8 @@ async fn is_done(
                 }
             }
         })?;
-        Ok(Ok(is_done))
+        // The user can have taken it back during the look.
+        Ok(Ok(is_done || !is_pending))
     })
     .await
 }
@@ -357,9 +362,10 @@ async fn upload_in_time(
     client: &Client<'_>,
     channel: &Stored,
     delivery: &Delivery,
+    may_go: &MayGo<'_>,
 ) -> anyhow::Result<Result<Vec<Segment>, Failure>> {
     let service = channel.outlet();
-    let upload = upload(app, client, channel, delivery);
+    let upload = upload(app, client, channel, delivery, may_go);
     if !service.is_direct() {
         return upload.await;
     }
@@ -376,6 +382,7 @@ async fn upload(
     client: &Client<'_>,
     channel: &Stored,
     delivery: &Delivery,
+    may_go: &MayGo<'_>,
 ) -> anyhow::Result<Result<Vec<Segment>, Failure>> {
     let segments = &delivery.content.segments;
     let owner = client.file_owner(channel, delivery.key());
@@ -408,8 +415,16 @@ async fn upload(
                 mime: media.mime,
                 alt_text: alt_text.clone(),
             };
-            let remote = match known.get(&id) {
-                Some(remote) => remote.clone(),
+            let known_file = known.get(&id).cloned();
+            // The files of an article stay at the network, whether it goes out or not.
+            if known_file.is_none()
+                && client.has_drafts()
+                && let Err(failure) = may_go().await
+            {
+                return Ok(Err(failure));
+            }
+            let remote = match known_file {
+                Some(remote) => remote,
                 None => match upload_file(app, client, owner.clone(), id, &local).await? {
                     Ok(remote) => remote,
                     Err(failure) => return Ok(Err(failure)),

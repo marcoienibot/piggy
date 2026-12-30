@@ -1220,49 +1220,78 @@ async fn piggy_knows_which_version_of_an_article_is_online() {
     }
 }
 
-/// The user can take a post back while Piggy still prepares it.
+/// The user can take a post back while Piggy still prepares it, and then publish the draft at the network.
 #[tokio::test]
 async fn a_post_that_was_taken_back_changes_nothing_any_more() {
-    for network in NETWORKS {
-        let upload = match network {
-            Devto => "POST /api/images",
-            WordPress => "POST /wp/v2/media",
-        };
-        for is_retry in [true, false] {
-            let setup = network.setup().await;
-            let (post, request) = with_images(&setup).await;
-            let (go_on, ready) = oneshot::channel();
-            let waits_at = if is_retry {
-                setup.fake.next(network.publish(), network.error(422, "No"));
-                setup
-                    .article_with(request.clone(), network.settings())
-                    .await;
-                setup.wait(&post, "failed").await;
-                setup.fake.take();
-                "GET /"
-            } else {
-                upload
-            };
-            setup.fake.next(waits_at, Reaction::Wait(ready));
+    let (image, file, tag) = ("POST /api/images", "POST /wp/v2/media", "POST /wp/v2/tags");
+    // A retry has a draft already.
+    for (network, waits_at, is_retry, tags) in [
+        (Devto, image, false, vec!["rye"]),
+        (Devto, "GET /", true, vec!["rye"]),
+        (WordPress, file, false, vec!["rye"]),
+        (WordPress, tag, false, vec!["rye"]),
+        (WordPress, "GET /", true, vec!["rye"]),
+        (WordPress, tag, true, vec!["rye"]),
+        (WordPress, tag, true, vec!["rye", "flour"]),
+    ] {
+        let setup = network.setup().await;
+        let (post, request) = with_images(&setup).await;
+        if is_retry {
+            setup.fake.next(network.publish(), network.error(422, "No"));
             setup
-                .article_with(with_id(request), network.settings())
+                .article_with(request.clone(), network.settings())
                 .await;
-            setup.fake.until(waits_at).await;
-            let browser = setup.browser();
-            let error = browser.unschedule(&post, &setup.channel).await;
-            assert_eq!(error, Value::Null);
-            go_on.send(None).unwrap();
-
-            let other = setup.article(network, "Other", None).await;
-            setup.wait(&other, "published").await;
-            setup.wait(&post, "canceled").await;
-            assert_eq!(network.published(&setup.fake).len(), 1);
-            assert_eq!(network.count(&setup.fake), 1 + usize::from(is_retry));
-            if is_retry {
-                assert_eq!(setup.fake.count(network.publish()), 0);
-            }
+            setup.wait(&post, "failed").await;
+            setup.fake.take();
         }
+        let (go_on, ready) = oneshot::channel();
+        setup.fake.next(waits_at, Reaction::Wait(ready));
+        let mut settings = network.settings();
+        settings["title"] = "Another title".into();
+        settings["tags"] = json!(tags);
+        setup.article_with(with_id(request), settings).await;
+        setup.fake.until(waits_at).await;
+        let browser = setup.browser();
+        let error = browser.unschedule(&post, &setup.channel).await;
+        assert_eq!(error, Value::Null);
+        if is_retry {
+            network.publish_by_hand(&setup.fake);
+        }
+        setup.fake.take();
+        go_on.send(None).unwrap();
+        nothing_but_another_article_goes_out(network, &setup).await;
+        setup.wait(&post, "canceled").await;
+        let count = 1 + usize::from(is_retry);
+        assert_eq!(network.published(&setup.fake), vec!["Our bread"; count]);
     }
+}
+
+async fn nothing_but_another_article_goes_out(network: Network, setup: &Setup) {
+    let other = setup.article(network, "Other", None).await;
+    setup.wait(&other, "published").await;
+    let mut changes = setup.fake.take();
+    changes.retain(|request| !request.starts_with("GET"));
+    assert_eq!(changes.len(), 2, "{network:?}: {changes:?}");
+    assert_eq!(changes[0], network.draft());
+}
+
+/// Dev.to makes Piggy wait before each change.
+#[tokio::test]
+async fn a_post_can_be_taken_back_right_before_the_draft_changes() {
+    let pause = |options: &mut services::Options| options.devto_pause = Duration::from_millis(300);
+    let connect = async |browser: &Browser<'_>, fake: &Fake| browser.connect_devto(fake, KEY).await;
+    let setup = Setup::connect(pause, connect).await;
+    setup.fake.next(Devto.publish(), Devto.error(422, "No"));
+    let post = setup.article(Devto, "Fresh bread", None).await;
+    setup.wait(&post, "failed").await;
+    setup.fake.take();
+    let texts = ["Fresh bread", "Fresh cake"];
+    setup.article_changed(Devto, &post, texts, None).await;
+    setup.fake.until("GET /").await;
+    setup.browser().unschedule(&post, &setup.channel).await;
+    Devto.publish_by_hand(&setup.fake);
+    nothing_but_another_article_goes_out(Devto, &setup).await;
+    assert_eq!(setup.fake.service().devto.articles[0].body, "Fresh bread");
 }
 
 /// Whatever happens in the meantime, the next try uses the draft that is there.

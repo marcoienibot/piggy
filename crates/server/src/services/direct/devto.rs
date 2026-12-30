@@ -20,8 +20,8 @@ use crate::{
     delivery::{Attempt, Content, Draft},
     id::Id,
     services::{
-        ApiKey, Cause, Failure, File, Look, RemoteFile, Segment, Services, Submission, Written,
-        http, photo::Limits,
+        ApiKey, Cause, Failure, File, Look, MayGo, RemoteFile, Segment, Services, Submission,
+        Written, http, photo::Limits,
     },
     time::{from_iso, unix_now},
 };
@@ -161,7 +161,8 @@ impl Devto<'_> {
             .request(Method::POST, self.address(&["images"]))
             .await?;
         let request = request.timeout(timeout).multipart(form);
-        let Uploaded { url } = read(check(&self.change(request).await?)?)?;
+        self.pause().await;
+        let Uploaded { url } = read(check(&self.send(request).await?)?)?;
         Ok(RemoteFile {
             id: url.into(),
             ..RemoteFile::default()
@@ -170,8 +171,12 @@ impl Devto<'_> {
 
     /// The draft for this article, which is there afterwards with everything but the title. It can be published right
     /// away then.
-    pub async fn draft(&self, submission: &Submission) -> Result<Written, Failure> {
-        let changed = self.save(submission).await?;
+    pub async fn draft(
+        &self,
+        submission: &Submission,
+        may_go: &MayGo<'_>,
+    ) -> Result<Written, Failure> {
+        let changed = self.save(submission, may_go).await?;
         self.pause().await;
         // Dev.to only shows the author the page on which they can change it.
         let url = changed.url.map(|url| format!("{url}/edit"));
@@ -185,7 +190,7 @@ impl Devto<'_> {
         })
     }
 
-    async fn save(&self, submission: &Submission) -> Result<Changed, Failure> {
+    async fn save(&self, submission: &Submission, may_go: &MayGo<'_>) -> Result<Changed, Failure> {
         let mut article = article(submission).ok_or_else(nonsense)?;
         let title = mark(submission.key);
         let known = match &submission.draft {
@@ -196,7 +201,9 @@ impl Devto<'_> {
             let request = self
                 .request(Method::PUT, self.address(&["articles", &id]))
                 .await?;
-            let answer = self.change(with(request, &article)).await?;
+            self.pause().await;
+            may_go().await?;
+            let answer = self.send(with(request, &article)).await?;
             // The user can have deleted it.
             if answer.status != StatusCode::NOT_FOUND {
                 let changed: Changed = read(check(&answer)?)?;
@@ -209,7 +216,9 @@ impl Devto<'_> {
         let request = self
             .request(Method::POST, self.address(&["articles"]))
             .await?;
-        let answer = self.change(with(request, &article)).await?;
+        self.pause().await;
+        may_go().await?;
+        let answer = self.send(with(request, &article)).await?;
         read(check(&answer)?)
     }
 
@@ -321,13 +330,8 @@ impl Devto<'_> {
         http::send(NAME, SECRET, &[&self.login.key], request).await
     }
 
-    /// Sends a request that changes something, at a time at which Dev.to takes it.
-    async fn change(&self, request: RequestBuilder) -> Result<http::Answer, Failure> {
-        self.pause().await;
-        self.send(request).await
-    }
-
-    /// Dev.to takes one change in a second, and the last one can be from the article before this one.
+    /// Call this before a request that changes something. Dev.to takes one in a second, and the last one can be from the
+    /// article before this one.
     async fn pause(&self) {
         tokio::time::sleep(self.services.options.devto_pause).await;
     }

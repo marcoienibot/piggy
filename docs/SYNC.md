@@ -235,7 +235,8 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   database has the other one next to it, so the channel stays the same with both.
 - On Dev.to and WordPress, the post is a draft at the network first. Piggy makes it after the uploads, while the delivery
   is still `pending`, and stores it as `draft`, also if the user has taken the post back in the meantime. The one request
-  after `submitting` publishes the draft with this id.
+  after `submitting` publishes the draft with this id. Before each request that changes something there, and before each
+  upload, Piggy looks whether the post is still `pending`: the user can take it back and publish the draft at the network.
   - If that gets no clear answer, Piggy asks for this id, so it does not wait for another post that is going out. If the
     article is public, the delivery is `published`. If it is still a draft, it is `failed`. In every other case the user
     has to look, for example if somebody planned it for later there. If they say that it is not there, Piggy forgets the

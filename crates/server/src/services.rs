@@ -13,6 +13,7 @@ use std::{
     collections::HashMap,
     fmt::{self, Display},
     path::PathBuf,
+    pin::Pin,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -269,6 +270,10 @@ pub struct Submission {
     /// The id of the draft. See [`Delivery::draft`].
     pub draft: Option<String>,
 }
+
+/// Has the last word right before a request that changes something. It fails if nobody wants that any more.
+pub type MayGo<'a> =
+    dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), Failure>> + Send + 'a>> + Sync + 'a;
 
 /// A draft that a network has now.
 pub struct Written {
@@ -570,10 +575,14 @@ impl Client<'_> {
 
     /// The draft that [`Client::create`] publishes, with everything that is in the submission. `None` if there is no
     /// such step.
-    pub async fn draft(&self, submission: &Submission) -> Result<Option<Written>, Failure> {
+    pub async fn draft(
+        &self,
+        submission: &Submission,
+        may_go: &MayGo<'_>,
+    ) -> Result<Option<Written>, Failure> {
         match self {
             Self::Buffer(_) | Self::Postiz(_) => Ok(None),
-            Self::Direct(direct) => direct.draft(submission).await,
+            Self::Direct(direct) => direct.draft(submission, may_go).await,
         }
     }
 

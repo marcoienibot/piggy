@@ -15,7 +15,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
 
-use super::{Created, Failure, File, Look, RemoteFile, Segment, Services, Submission, Written};
+use super::{
+    Created, Failure, File, Look, MayGo, RemoteFile, Segment, Services, Submission, Written,
+};
 use crate::{
     channel::Stored,
     delivery::{self, Attempt, Content},
@@ -340,10 +342,14 @@ impl Direct<'_> {
     }
 
     /// See [`Client::draft`](super::Client::draft).
-    pub async fn draft(&self, submission: &Submission) -> Result<Option<Written>, Failure> {
+    pub async fn draft(
+        &self,
+        submission: &Submission,
+        may_go: &MayGo<'_>,
+    ) -> Result<Option<Written>, Failure> {
         match self {
-            Self::Devto(devto) => devto.draft(submission).await.map(Some),
-            Self::WordPress(wordpress) => wordpress.draft(submission).await.map(Some),
+            Self::Devto(devto) => devto.draft(submission, may_go).await.map(Some),
+            Self::WordPress(wordpress) => wordpress.draft(submission, may_go).await.map(Some),
             _ => Ok(None),
         }
     }
