@@ -120,8 +120,13 @@ fn ending(text: &str) -> Option<&str> {
         .take_while(|(_, c)| *c != '.')
         .map(|(at, c)| &text[..at + c.len_utf8()])
         .filter(is_over)
-        .filter(|ending| TLDS.binary_search(&&*ending.to_ascii_lowercase()).is_ok())
+        .filter(|ending| is_ending(ending))
         .last()
+}
+
+/// Whether domains can end with this, such as `com`.
+pub fn is_ending(text: &str) -> bool {
+    TLDS.binary_search(&&*text.to_ascii_lowercase()).is_ok()
 }
 
 fn port_length(text: &str) -> usize {

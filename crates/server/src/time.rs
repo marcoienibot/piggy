@@ -22,10 +22,15 @@ fn since_epoch() -> std::time::Duration {
 
 /// Writes Unix seconds like `2026-03-10T15:00:00.000Z`, which is what JavaScript writes too.
 pub fn to_iso(seconds: i64) -> String {
+    to_iso_ms(seconds * 1000)
+}
+
+pub fn to_iso_ms(milliseconds: i64) -> String {
+    let (seconds, rest) = (milliseconds.div_euclid(1000), milliseconds.rem_euclid(1000));
     let (year, month, day) = date(seconds.div_euclid(DAY));
     let time = seconds.rem_euclid(DAY);
     let (hour, minute, second) = (time / 3600, time / 60 % 60, time % 60);
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.000Z")
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{rest:03}Z")
 }
 
 /// Reads a date such as `2026-03-10T15:00:00.000Z` or `2026-03-10T16:00:00+01:00`. The services send
@@ -102,6 +107,8 @@ mod tests {
             (4_107_542_400, "2100-03-01T00:00:00.000Z"),
         ] {
             assert_eq!(to_iso(seconds), text);
+            let later = to_iso_ms(seconds * 1000 + 42);
+            assert_eq!(later, text.replace(".000Z", ".042Z"));
             assert_eq!(from_iso(text), Some(seconds));
         }
         for text in [

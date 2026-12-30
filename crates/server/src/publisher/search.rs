@@ -19,6 +19,8 @@ pub enum Verdict {
     NotThere,
     /// Only the user can tell. Why that is so follows the name of the service.
     Unsure(&'static str),
+    /// Another version of the post is there, at this address.
+    Other(String),
 }
 
 const SIMILAR: &str =
@@ -27,8 +29,8 @@ const TOO_MANY: &str = "has so many posts that Piggy cannot tell whether this on
 const NO_LOOK: &str = "does not let Piggy look for posts, and this one may be there already.";
 
 impl Look {
-    /// What became of an attempt of which `parts` are certainly out. Returns the posts of the thread after them that
-    /// are out too, and whether the next one is there.
+    /// What became of an attempt of which `parts` are certainly out, or of its rival if that one is there. Returns the
+    /// posts of the thread after them that are out too, and whether the next one is there.
     pub fn judge(
         &self,
         attempt: &Attempt,
@@ -38,6 +40,11 @@ impl Look {
         match self {
             Self::Held(found) => (Vec::new(), judge(attempt, found, claimed)),
             Self::Out(posts) => follow(attempt, parts, posts, claimed),
+            Self::Keyed(out) | Self::Rival(out) => {
+                let more = out.iter().skip(parts.len()).cloned();
+                (more.collect(), Verdict::NotThere)
+            }
+            Self::Other(url) => (Vec::new(), Verdict::Other(url.clone())),
             Self::Never => (Vec::new(), Verdict::Unsure(NO_LOOK)),
         }
     }

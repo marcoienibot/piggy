@@ -5,13 +5,15 @@ pub mod buffer;
 pub mod direct;
 mod html;
 mod http;
+mod photo;
 pub mod postiz;
+mod video;
 
 use std::{
     collections::HashMap,
     fmt::{self, Display},
     path::PathBuf,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -27,12 +29,13 @@ use url::Url;
 use crate::{
     auth::lock,
     channel::Stored,
-    delivery::{Attempt, Delivery},
+    db::Db,
+    delivery::{Attempt, Content, Delivery},
     id::Id,
     time::unix_now,
 };
 use buffer::Buffer;
-use direct::{Direct, Names, Part, Posts};
+use direct::{Direct, Names, Part, Posts, bluesky};
 use http::Http;
 use postiz::Postiz;
 
@@ -83,6 +86,7 @@ pub enum Outlet {
         network: &'static str,
         /// See [`piggy_rules::Rules`].
         shows_posts: bool,
+        takes_ids: bool,
     },
 }
 
@@ -97,6 +101,7 @@ impl Outlet {
             channel,
             network: rules.map_or("the network", |rules| rules.platform.name),
             shows_posts: rules.is_none_or(|rules| rules.shows_posts),
+            takes_ids: platform == bluesky::PLATFORM,
         }
     }
 
@@ -119,6 +124,18 @@ impl Outlet {
             Self::Service(_) => true,
             Self::Direct { shows_posts, .. } => shows_posts,
         }
+    }
+
+    /// Piggy chooses the ids of the posts there, and a post always has the same. The network refuses a second one with
+    /// that id, also if something else is in it, and it always knows whether there is one.
+    pub fn takes_ids(self) -> bool {
+        matches!(
+            self,
+            Self::Direct {
+                takes_ids: true,
+                ..
+            }
+        )
     }
 }
 
@@ -145,6 +162,8 @@ pub struct Failure {
     pub message: String,
     /// The login does not work any more, whatever became of the request.
     pub is_locked_out: bool,
+    /// Where another version of the post is, if there is one.
+    pub other: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -167,6 +186,7 @@ impl Failure {
             cause,
             message: message.into(),
             is_locked_out: cause == Cause::Unauthorized,
+            other: None,
         }
     }
 
@@ -219,17 +239,23 @@ pub struct File {
 }
 
 /// What a service calls an uploaded file.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RemoteFile {
     pub id: String,
     /// The address, from Postiz.
     pub path: Option<String>,
+    /// What a post on Bluesky says about the file, instead of an id.
+    #[serde(default)]
+    pub embed: Value,
 }
 
 /// A post for one channel.
 pub struct Submission {
-    /// What a network recognizes the post by. See [`Delivery::key`].
+    pub post: Id,
+    /// What a network recognizes the post by, if it does not take ids. See [`Delivery::key`].
     pub key: Id,
+    /// Tells it from another version of the post. See [`Content::version`].
+    pub version: u32,
     pub channel: Stored,
     pub segments: Vec<Segment>,
     pub settings: Map<String, Value>,
@@ -330,8 +356,8 @@ pub struct Candidate {
 pub enum Created {
     /// The service has the whole post, and calls it this.
     Held(String),
-    /// A network has published the next post of the thread. Some also say what the account is called now.
-    Out(Part, Option<Names>),
+    /// A network has published the next posts of the thread, at least one. Some also say what the account is called now.
+    Out(Vec<Part>, Option<Names>),
     /// The network did nothing, because it knows the channel by this id now. See [`Stored::organization`].
     Moved(String),
 }
@@ -347,6 +373,13 @@ pub struct Found {
 pub enum Look {
     Held(Found),
     Out(Posts),
+    /// The posts of the thread that are certainly there. Piggy chose their ids, so there is nothing to compare, and the
+    /// others are certainly not there.
+    Keyed(Vec<Part>),
+    /// The posts of the other attempt, which are there instead.
+    Rival(Vec<Part>),
+    /// A version of the post that is neither of the two is there, at this address.
+    Other(String),
     /// Nowhere. See [`Outlet::can_look`].
     Never,
 }
@@ -355,6 +388,12 @@ pub enum Look {
 pub struct Options {
     pub buffer_api: Url,
     pub buffer_uploads: Url,
+    /// Knows which account has a handle.
+    pub bluesky_api: Url,
+    /// Knows the server of each account.
+    pub bluesky_directory: Url,
+    /// Converts videos for Bluesky.
+    pub bluesky_video: Url,
     pub telegram_api: Url,
     pub discord_api: Url,
     /// How long a service can take to answer, once it is reached.
@@ -380,6 +419,13 @@ pub struct Services {
     options: Options,
     /// A service takes no request before this.
     limited_until: Mutex<HashMap<Service, i64>>,
+    /// For the logins that a network renews.
+    db: Db,
+    /// Held while the login of an account is renewed. The keys are what the network calls the accounts, and each value
+    /// is when Piggy may log in with the password again.
+    renewing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<i64>>>>,
+    /// Held while Piggy gets an image ready for a network. A large photo needs a lot of memory for that.
+    drawing: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// What it takes to use a service.
@@ -397,11 +443,14 @@ pub enum Login {
 }
 
 impl Services {
-    pub fn new(options: Options) -> Self {
+    pub fn new(options: Options, db: Db) -> Self {
         Self {
             http: Http::default(),
             options,
             limited_until: Mutex::default(),
+            db,
+            renewing: Mutex::default(),
+            drawing: Arc::default(),
         }
     }
 
@@ -426,6 +475,11 @@ impl Services {
 
     pub fn retry_delay(&self) -> i64 {
         self.options.retry_delay
+    }
+
+    fn renewing(&self, account: &str) -> Arc<tokio::sync::Mutex<i64>> {
+        let mut renewing = lock(&self.renewing);
+        renewing.entry(account.to_owned()).or_default().clone()
     }
 
     /// Forgets the limit, because it belongs to another account.
@@ -503,8 +557,9 @@ impl Client<'_> {
         }
     }
 
-    /// Finds what would go wrong when a part of a post is out already, as far as the network can say that before.
-    /// Returns the id that it knows the channel by now, if that is another one.
+    /// Finds what would go wrong when a part of a post is out already, as far as the network can say that before. It also
+    /// does what else can take a while. After that, Piggy looks again whether it may send the post. Returns the id that
+    /// the network knows the channel by now, if that is another one.
     pub async fn check(
         &self,
         channel: &Stored,
@@ -541,12 +596,19 @@ impl Client<'_> {
         }
     }
 
-    /// The posts that could be the one that Piggy sent.
-    pub async fn look(&self, channel: &Stored, attempt: &Attempt) -> Result<Look, Failure> {
+    /// The posts that could be the one that Piggy sent, which is an attempt to publish `post`. A network that takes only
+    /// one version of a post can have the one of another attempt instead, which is the `rival`.
+    pub async fn look(
+        &self,
+        channel: &Stored,
+        post: Id,
+        attempt: &Attempt,
+        rival: Option<&Content>,
+    ) -> Result<Look, Failure> {
         match self {
             Self::Buffer(buffer) => buffer.candidates(channel, attempt).await.map(Look::Held),
             Self::Postiz(postiz) => postiz.candidates(channel, attempt).await.map(Look::Held),
-            Self::Direct(direct) => direct.look(attempt).await,
+            Self::Direct(direct) => direct.look(post, attempt, rival).await,
         }
     }
 }

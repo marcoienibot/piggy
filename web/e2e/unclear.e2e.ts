@@ -1,6 +1,6 @@
 import { test as base } from "vitest";
 import type { Delivery, WireRow } from "../src/sync/db";
-import { resolveDelivery } from "../src/sync/mutations";
+import { resolveDelivery, saveSettings } from "../src/sync/mutations";
 import type { BufferPost } from "./fakes/buffer";
 import { expectSoon } from "./harness";
 import { channel, draft, expectStates, inAnHour, publishAll, World } from "./world";
@@ -104,6 +104,77 @@ test.concurrent("a post that Telegram published without an answer is left to the
   await expectStates(phone, id, "published");
   expect(telegram.count("/sendMessage")).toBe(1);
 });
+
+test.concurrent(
+  "a thread on Bluesky is found at once, and published again only if it is not there",
+  async ({ world, expect }) => {
+    const { bluesky } = world;
+    const phone = await world.device();
+    const acme = await world.blueskyAccount(phone);
+    const texts = () =>
+      [...bluesky.records.values()].flatMap(({ text }) => (text === undefined ? [] : [text]));
+    const publishThread = async (...thread: [string, ...string[]]) => {
+      const id = await draft(phone, thread[0], [[acme]]);
+      await phone.write(id, ...thread);
+      await publishAll(phone, id, null, [acme]);
+      return id;
+    };
+    bluesky.trouble = "drop-after";
+    const found = await publishThread("One", "Two");
+    await expectStates(phone, found, "published");
+    expect(texts()).toEqual(["One", "Two"]);
+
+    bluesky.trouble = "crash";
+    const lost = await publishThread("Three", "Four");
+    await expectStates(phone, lost, "unknown");
+    await expect
+      .poll(async () => (await phone.deliveries(lost))[0]?.state, { timeout: LOOK_UP_MS })
+      .toBe("failed");
+    expect(texts()).toEqual(["One", "Two"]);
+    await publishAll(phone, lost, null, [acme]);
+    await expectStates(phone, lost, "published");
+    expect(texts()).toEqual(["One", "Two", "Three", "Four"]);
+  },
+  LOOK_UP_MS + 20_000,
+);
+
+for (const [replies, rules] of [
+  ["followers", [[{ $type: "app.bsky.feed.threadgate#followerRule" }]]],
+  ["everyone", []],
+] as const) {
+  test.concurrent(
+    `a post that was deleted on Bluesky goes out again, and ${replies} can reply`,
+    async ({ world, expect }) => {
+      const { bluesky, server } = world;
+      const phone = await world.device();
+      const acme = await world.blueskyAccount(phone);
+      const id = await draft(phone, "Closed", [[acme, { replies: "nobody" }]]);
+      bluesky.trouble = "hang";
+      await publishAll(phone, id, null, [acme]);
+      const posts = () => [...bluesky.records.keys()].filter((uri) => uri.includes("feed.post"));
+      await expect.poll(posts, { timeout: 5_000 }).toHaveLength(1);
+      await server.kill("SIGKILL");
+      // The app of Bluesky deletes the post, but not who can reply to it.
+      for (const uri of posts()) {
+        bluesky.records.delete(uri);
+      }
+      await server.run();
+      phone.goOnline();
+      await expect
+        .poll(async () => (await phone.deliveries(id))[0]?.state, { timeout: LOOK_UP_MS })
+        .toBe("failed");
+
+      await phone.write(id, "Open");
+      await saveSettings(phone.db, id, acme.id, { settings: { replies } });
+      await publishAll(phone, id, null, [acme]);
+      await expectStates(phone, id, "published");
+      const records = [...bluesky.records.values()];
+      expect(records.flatMap(({ text = [] }) => text)).toEqual(["Open"]);
+      expect(records.flatMap(({ allow }) => (allow === undefined ? [] : [allow]))).toEqual(rules);
+    },
+    LOOK_UP_MS + 20_000,
+  );
+}
 
 test.concurrent(
   "a post is found no matter how many came after it",

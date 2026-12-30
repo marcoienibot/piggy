@@ -107,6 +107,38 @@ test("adds an account, and explains why a token does not work", async () => {
   await panel("Mastodon (The Bakery)");
 });
 
+test("adds an account on Bluesky with an app password", async () => {
+  openSettings([]);
+  const accounts = await panel("Accounts");
+  accounts.getByText(
+    /^Piggy publishes to your accounts on Mastodon, Bluesky, Telegram and Discord by itself/,
+  );
+  await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
+  await userEvent.click(accounts.getByRole("radio", { name: "Bluesky" }));
+  expect(accounts.queryByLabelText("Access token")).toBeNull();
+  expect(accounts.getByRole("link", { name: "Open that page" }).getAttribute("href")).toBe(
+    "https://bsky.app/settings/app-passwords",
+  );
+  accounts.getByText(/Never enter the password of your account here/);
+  await userEvent.type(accounts.getByLabelText("Handle"), "@bakery.example");
+  const password = accounts.getByLabelText<HTMLInputElement>("App password");
+  expect(password.type).toBe("password");
+  await userEvent.type(password, "abcd-efgh-ijkl-mnop");
+  const { channel, checked_at, error } = account;
+  const bakery = { channel, network: "bluesky", handle: "bakery.example", checked_at, error };
+  answer = () => Response.json(bakery);
+  stored = [bakery];
+  await userEvent.click(accounts.getByRole("button", { name: "Connect" }));
+  // The user never chose a server, so none is shown.
+  await accounts.findByText("Connected.");
+  const login = { handle: "@bakery.example", password: "abcd-efgh-ijkl-mnop" };
+  expect(requests).toEqual([["POST /api/accounts", { network: "bluesky", ...login }]]);
+
+  await userEvent.click(accounts.getByRole("button", { name: "Replace the app password" }));
+  expect(accounts.getByLabelText<HTMLInputElement>("Handle").value).toBe("bakery.example");
+  expect(accounts.getByLabelText<HTMLInputElement>("App password").value).toBe("");
+});
+
 const NEWS = channelLike({
   service: "direct",
   platform: "telegram",

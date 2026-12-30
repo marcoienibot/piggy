@@ -12,6 +12,7 @@ use piggy_rules::{Report, Service, Severity};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 
 use crate::{
     ai::alt_text,
@@ -112,6 +113,14 @@ pub struct Content {
 }
 
 impl Content {
+    /// A number of six digits that another version of the post does not have, as good as certainly. It stays the same
+    /// when a browser brings the content back.
+    pub fn version(&self) -> u32 {
+        let hash = Sha256::digest(serde_json::to_vec(self).unwrap_or_default());
+        let start = hash.iter().take(4);
+        start.fold(0, |number, byte| number << 8 | u32::from(*byte)) % 1_000_000
+    }
+
     fn alt_texts(&self) -> impl Iterator<Item = (Id, String)> {
         let files = self.segments.iter().flat_map(|segment| &segment.media);
         files.map(|file| (file.id, file.alt_text.clone()))
@@ -698,6 +707,7 @@ fn ignore_unseen_ai(conn: &Connection, now: &mut Content, seen: &Content) -> rus
 }
 
 const TOO_LATE: &str = "You wanted to publish this a while ago, but Piggy could not do it then. Publish it again if you still want to.";
+const ANOTHER: &str = "Another version of this post is online, and not the one that you see here.";
 const REPLACED: &str = "This post was published again on another device in the meantime. Look at it again before you change it.";
 const NO_ACCOUNT: &str = "A backup was restored that does not have this account. Add the account again in the settings, and then publish the post again.";
 const MISSED: &str = "The time that you chose has passed, and Piggy could not publish the post in time. Choose a new time.";
@@ -776,6 +786,12 @@ impl Delivery {
 
     pub fn key(&self) -> Id {
         self.key.unwrap_or(self.request)
+    }
+
+    /// An earlier attempt is in doubt, and the network takes only one of the two. So this one can go out without another
+    /// look, and Piggy looks for both if the network has one of them.
+    pub fn has_rival(&self, outlet: Outlet) -> bool {
+        outlet.takes_ids() && self.doubt.is_some()
     }
 
     /// For comparing two deliveries of a post on the same channel: the greater one is what is known later.
@@ -881,7 +897,9 @@ pub fn resolve(conn: &Connection, answer: &Resolve) -> rusqlite::Result<Option<S
         _ => return Ok(Some("Piggy knows by now what became of this post.".into())),
     };
     let stored = channel::read(conn, channel)?;
-    let can_look = stored.is_none_or(|stored| stored.outlet().can_look());
+    let outlet = stored.map(|stored| stored.outlet());
+    let can_look = outlet.is_none_or(Outlet::can_look);
+    let takes_ids = outlet.is_some_and(Outlet::takes_ids);
     if answer.published && delivery.time() > unix_now() {
         return Ok(Some(
             "This post is not due yet. If it is there, wait until it went out, and say so then."
@@ -892,16 +910,24 @@ pub fn resolve(conn: &Connection, answer: &Resolve) -> rusqlite::Result<Option<S
         if answer.published {
             delivery.published_at = Some(delivery.time());
             delivery.state = State::Published;
-            delivery.error = None;
+            // Piggy knows the address only if it has found another version there.
+            let is_another = delivery.url.is_some();
+            delivery.error = is_another.then(|| ANOTHER.into());
         } else {
             if !can_look {
                 // Nobody knows better than the user, so they are not asked about the same attempt again.
                 let key = delivery.key();
                 delivery.doubt.take_if(|doubt| doubt.key == Some(key));
-            } else if delivery.check_at.is_some() {
+            } else if takes_ids || delivery.check_at.is_some() {
                 // Piggy did not finish looking. Otherwise the user knows better than another look, which would only
-                // find the same again.
-                delivery.doubt = Some(delivery.attempt());
+                // find the same again. But where Piggy asks for ids, it sees if the user has deleted only a part. The
+                // longer attempt has more ids.
+                let attempt = delivery.attempt();
+                let amount = |attempt: &Attempt| attempt.content.segments.len();
+                let is_longer = |doubt: &Attempt| takes_ids && amount(doubt) > amount(&attempt);
+                if !delivery.doubt.as_ref().is_some_and(is_longer) {
+                    delivery.doubt = Some(attempt);
+                }
             }
             delivery.is_gone("The post did not arrive. You can publish it again.", None);
         }

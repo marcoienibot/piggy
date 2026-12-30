@@ -5,6 +5,7 @@
 //! There is no I/O here. The server uses this crate directly and the browser uses it as WASM, so
 //! that the counter a user sees offline is the check that the server applies.
 
+pub mod bluesky;
 pub mod catalog;
 mod check;
 mod count;

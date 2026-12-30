@@ -22,7 +22,7 @@ const LIST: &str = "GET /api/v1/accounts/1/statuses";
 /// Whether a post is there, or what was written in it.
 const TOOT: &str = "GET /api/v1/statuses/";
 /// Nobody listens there.
-const NOWHERE: &str = "http://127.0.0.1:1/";
+pub const NOWHERE: &str = "http://127.0.0.1:1/";
 const NOT_THERE: &str =
     "The post is not on Mastodon, so it was not published. You can publish it again.";
 const MISSED: &str = "The time that you chose has passed, and Piggy could not publish the post in time. Choose a new time.";
@@ -41,8 +41,8 @@ fn refusal() -> Reaction {
 }
 
 impl Server {
-    /// Makes Piggy look for Mastodon at another address.
-    async fn move_account(&self, address: &str) {
+    /// Makes Piggy look for the server of an account at another address.
+    pub async fn move_account(&self, address: &str) {
         let sql = format!(
             "UPDATE account SET login = json_set(login, '$.server', '{address}') RETURNING 1"
         );
@@ -50,7 +50,7 @@ impl Server {
     }
 }
 
-/// A server that publishes to an account of the fake Mastodon.
+/// A server that publishes to an account of a fake network, which is Mastodon if nothing else is said.
 pub struct Setup {
     pub fake: Fake,
     pub server: Server,
@@ -114,26 +114,37 @@ impl Setup {
     }
 
     pub async fn publish_with(&self, texts: &[&str], settings: Value) -> String {
+        let post = self.browser().draft(texts[0], &[&self.channel]).await;
+        let draft = [segment(&post, texts[0])];
+        self.publish_version(&post, &draft, texts, settings).await;
+        post
+    }
+
+    /// Changes a post and publishes it. Returns the parts that it has now, instead of the ones that it had `before`.
+    pub async fn publish_version(
+        &self,
+        post: &str,
+        before: &[Value],
+        texts: &[&str],
+        settings: Value,
+    ) -> Vec<Value> {
         let browser = self.browser();
-        let post = browser.draft(texts[0], &[&self.channel]).await;
         let ids: Vec<String> = texts.iter().skip(1).map(|_| id()).collect();
-        let ids = [vec![post.clone()], ids].concat();
+        let ids = [vec![post.to_owned()], ids].concat();
         let segments = ids.iter().zip(texts);
         let segments: Vec<Value> = segments.map(|(id, text)| segment(id, text)).collect();
-        browser
-            .push(save(&post, &[segment(&post, texts[0])], &segments))
-            .await;
+        browser.push(save(post, before, &segments)).await;
         let choice = json!({
             "type": "save_settings", "post": post, "channel": self.channel, "settings": settings,
         });
         browser.push(with_id(choice)).await;
-        let mut request = publish(&post, "", None, &[&self.channel]);
+        let mut request = publish(post, "", None, &[&self.channel]);
         let texts = ids.iter().zip(texts);
         let texts = texts.map(|(id, text)| json!({ "id": id, "text": text, "media": [] }));
         request["deliveries"][0]["segments"] = texts.collect();
         request["deliveries"][0]["settings"] = settings;
         assert_eq!(browser.push(request).await.0, Value::Null);
-        post
+        segments
     }
 
     /// Publishes a post with an image that is due now. During the upload, that changes by some seconds.
@@ -158,6 +169,27 @@ impl Setup {
             WHERE state = 'pending' RETURNING 1";
         self.server.sql(sql).await;
         self.server.app.publisher.wake();
+    }
+
+    /// Publishes a post that was for later before, and restores a backup in which it still is. No browser says what
+    /// happened since, so it goes out again when it is due.
+    pub async fn publish_what_a_backup_has_for_later(self) -> Self {
+        let post = self.publish("Fresh bread", later()).await;
+        let backup = self.server.back_up().await;
+        self.browser().unschedule(&post, &self.channel).await;
+        self.wait(&post, "canceled").await;
+        let browser = self.browser();
+        browser.retry(&post, "Fresh bread", &self.channel).await;
+        let published = self.wait(&post, "published").await;
+        let requests = self.fake.count("POST");
+
+        let setup = self.crash().await.restore(backup);
+        setup.wait(&post, "pending").await;
+        setup.make_due().await;
+        let delivery = setup.wait(&post, "published").await;
+        assert_eq!(delivery["remote_id"], published["remote_id"]);
+        assert!(setup.fake.count("POST") > requests);
+        setup
     }
 
     /// The keys that posts came with.
@@ -196,7 +228,7 @@ pub struct Stopped {
     /// How long it is supposed to have been running after the next start.
     pub uptime: Duration,
     cookie: String,
-    channel: String,
+    pub channel: String,
 }
 
 impl Stopped {
@@ -1889,4 +1921,44 @@ async fn a_thread_that_has_begun_is_published_although_it_was_canceled_later() {
     browser.restore(&id, begun, 0).await;
     let delivery = setup.wait(&post, "published").await;
     assert_eq!(delivery["parts"], json!(["toot-1"]));
+}
+
+#[tokio::test]
+async fn a_post_for_later_in_a_backup_is_not_published_twice() {
+    let setup = Setup::new().await;
+    let setup = setup.publish_what_a_backup_has_for_later().await;
+    assert_eq!(setup.texts(), ["Fresh bread"]);
+}
+
+/// The user took back a later attempt with the same key, which says nothing about the first one.
+#[tokio::test]
+async fn a_first_attempt_that_arrives_late_is_not_repeated() {
+    let setup = Setup::new().await;
+    let (browser, channel) = (setup.browser(), &setup.channel);
+    setup.fake.next(POST, problem());
+    let post = setup.publish("Fresh bread", None).await;
+    setup.wait(&post, "failed").await;
+    let request = publish(&post, "Fresh bread", later(), &[channel]);
+    browser.push(request).await;
+    let waits = |delivery: &Value| delivery["check_at"] == delivery["due_at"];
+    browser.wait_until(&post, channel, waits).await;
+    browser.unschedule(&post, channel).await;
+    setup.wait(&post, "canceled").await;
+    {
+        let mut service = setup.fake.service();
+        let mut requests = service.requests.iter();
+        let first = requests.find(|request| request.name == POST).unwrap();
+        let (headers, body) = (first.headers.clone(), first.body.clone());
+        let mastodon = &mut service.mastodon;
+        mastodon.answer(
+            Some(KEY),
+            &Method::POST,
+            "/api/v1/statuses",
+            &headers,
+            &body,
+        );
+    }
+    browser.retry(&post, "Fresh bread", channel).await;
+    setup.wait(&post, "published").await;
+    assert_eq!(setup.texts(), ["Fresh bread"]);
 }

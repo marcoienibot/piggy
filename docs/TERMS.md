@@ -1,12 +1,12 @@
 # Terms of service
 
-What the terms of the other services mean for you and for Piggy. Checked on 29 December 2026, Mastodon, Telegram and Discord
-a day later. This is a careful reading, not legal advice, and terms change: the links go to the originals.
+What the terms of the other services mean for you and for Piggy. Checked on 29 December 2026, Mastodon, Bluesky, Telegram
+and Discord a day later. This is a careful reading, not legal advice, and terms change: the links go to the originals.
 
 Piggy is made for **one person who uses their own accounts**. All of this holds only as long as that is true.
 
-Piggy is not made, checked or endorsed by Mastodon, Telegram, Discord, Buffer, Postiz, Anthropic or OpenAI, and none of them
-gives any warranty or takes any liability for it.
+Piggy is not made, checked or endorsed by Mastodon, Bluesky, Telegram, Discord, Buffer, Postiz, Anthropic or OpenAI, and
+none of them gives any warranty or takes any liability for it.
 
 ## Mastodon
 
@@ -15,6 +15,19 @@ gives any warranty or takes any liability for it.
 - **Say so if an AI wrote it.** The rules of [mastodon.social](https://mastodon.social/about) want that "use of generative AI
   must be disclosed", and that accounts do not "solely post AI-generated content". Other servers can be stricter. Piggy
   adds no such note. If its AI buttons or an agent helped you with a post, you have to say so in it yourself.
+
+## Bluesky
+
+- **Posting to your own account by a program is welcome.** The
+  [guide for bots](https://atproto.com/guides/bot-tutorial) says so for programs that post at regular times, and that they
+  may only like, repost or answer posts of others if these people asked for it. Piggy does nothing of that.
+- **No spam.** The [guidelines for developers](https://bsky.network/docs/developer-guidelines) and the
+  [community guidelines](https://bsky.social/about/support/community-guidelines) forbid it, and to get around the limits.
+  Piggy stops when Bluesky says that it is too much.
+- **Is it a bot?** If an account mostly posts by itself, the guide wants a label for it on the profile. For posts that you
+  write and schedule yourself, nothing asks for that.
+- **You answer for what is done with your login.** The [terms](https://bsky.social/about/support/tos) say nothing about
+  programs like Piggy. If your account is on a server that is not run by Bluesky, that one has its own rules.
 
 ## Telegram
 

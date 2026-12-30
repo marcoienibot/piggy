@@ -135,10 +135,13 @@ impl Stored {
     /// Always the same for the same channel. So nothing is published twice after the service was
     /// connected again, not even with a backup from before it was connected.
     pub fn id(&self) -> Id {
-        let service = self.channel.service;
-        let hash = Sha256::digest(format!("{service:?} {}", self.remote_id));
-        Id::from_hash(&hash.into())
+        id(self.channel.service, &self.remote_id)
     }
+}
+
+pub fn id(service: Service, remote_id: &str) -> Id {
+    let hash = Sha256::digest(format!("{service:?} {remote_id}"));
+    Id::from_hash(&hash.into())
 }
 
 fn from_row(row: &Row) -> rusqlite::Result<Stored> {

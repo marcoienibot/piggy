@@ -58,6 +58,15 @@ pub fn login(conn: &Connection, channel: Id) -> rusqlite::Result<Option<Login>> 
     login.optional()
 }
 
+/// Stores what a network has changed in a login, unless the user has entered another one in the meantime.
+pub fn renew(conn: &Connection, channel: Id, now: Login) -> rusqlite::Result<()> {
+    if login(conn, channel)?.as_ref() == Some(&now) {
+        let sql = "UPDATE account SET login = ?2 WHERE channel_id = ?1";
+        conn.execute(sql, (channel, db::Json(now)))?;
+    }
+    Ok(())
+}
+
 /// Notes that the network does not accept the login any more. `reason` says what to do.
 pub fn has_no_access(conn: &Connection, id: Id, reason: &str) -> rusqlite::Result<()> {
     conn.execute(

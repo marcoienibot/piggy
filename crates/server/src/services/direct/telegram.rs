@@ -464,7 +464,7 @@ impl Telegram<'_> {
                     url: message.url(),
                     at: message.date,
                 };
-                Ok(Created::Out(part, Some(message.chat.names())))
+                Ok(Created::Out(vec![part], Some(message.chat.names())))
             }
             Ok(Reply::Moved(id)) if chat > FIRST_CHANNEL => Ok(Created::Moved(id.to_string())),
             Ok(Reply::Moved(_)) => Err(nonsense()),
@@ -566,7 +566,7 @@ impl Telegram<'_> {
         // The part before the colon is the id of the bot, which everybody can see.
         let secret = self.login.token.0.split(':').next_back();
         let secret = ApiKey(secret.unwrap_or_default().to_owned());
-        http::exchange(NAME, &secret, request).await
+        http::exchange(NAME, &[&secret], request).await
     }
 }
 

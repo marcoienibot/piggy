@@ -325,32 +325,19 @@ fn count_attempt(app: &App) -> Result<(), ApiError> {
 }
 
 /// Hashes on the server's only thread on purpose. It takes about 20 ms, a few times a minute at most,
-/// and needs 19 MiB. On other threads, glibc could keep that much memory for each of them.
+/// and needs 19 MiB, so there is never more than one at a time.
 fn hash_password(password: &str) -> anyhow::Result<String> {
-    let hash = Argon2::default().hash_password(password.as_bytes());
-    give_memory_back();
-    Ok(hash?.to_string())
+    let hash = Argon2::default().hash_password(password.as_bytes())?;
+    Ok(hash.to_string())
 }
 
 /// See [`hash_password`].
 fn is_password(password: &str, password_hash: &str) -> anyhow::Result<bool> {
     let password_hash = PasswordHash::new(password_hash)?;
-    let verified = Argon2::default().verify_password(password.as_bytes(), &password_hash);
-    give_memory_back();
-    match verified {
+    match Argon2::default().verify_password(password.as_bytes(), &password_hash) {
         Ok(()) => Ok(true),
         Err(password_hash::Error::PasswordInvalid) => Ok(false),
         Err(error) => Err(error.into()),
-    }
-}
-
-/// glibc keeps what was freed for the next time. The memory of a password hash would stay with Piggy until it
-/// stops, and is more than everything else together. macOS takes it back by itself when it runs short.
-fn give_memory_back() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: it only touches memory that is free, and can be called at any time.
-    unsafe {
-        libc::malloc_trim(0);
     }
 }
 

@@ -8,7 +8,7 @@ use serde_json::Value;
 use tsify::Tsify;
 
 use crate::catalog::{ANY_MEDIA, find, unknown};
-use crate::count::{Counting, TextCount, count, grapheme_length};
+use crate::count::{Counting, TextCount, byte_length, count, grapheme_length};
 use crate::links::scheme_length;
 use crate::rules::{Check, MediaRule, Replies, Rules, Service, Setting, When};
 
@@ -273,6 +273,14 @@ impl<'a> Checker<'a> {
             let excess = plural(count.used - limit, "character");
             let message = format!("This text is {excess} over the limit of {limit} on {name}.");
             self.segment_error(index, Code::TextTooLong, message);
+        } else if let Some(limit) = self.rules.max_text_bytes {
+            let used = byte_length(&segment.text, self.rules.counting);
+            if used > limit {
+                let message = format!(
+                    "This text needs {used} bytes, and {name} takes at most {limit}. Emoji and accents need more than other letters."
+                );
+                self.segment_error(index, Code::TextTooLong, message);
+            }
         }
         if segment.text.trim().is_empty() {
             let required = self.rules.text_required;
@@ -457,7 +465,7 @@ impl<'a> Checker<'a> {
                 Code::MediaTooLarge,
                 format!(
                     "This file is too large for {name}. The limit is {} MB.",
-                    files.max_bytes / 1024 / 1024
+                    megabytes(files.max_bytes)
                 ),
             )),
             Some(_) => {}
@@ -489,13 +497,17 @@ impl<'a> Checker<'a> {
             let ratio = rule
                 .max_ratio
                 .filter(|max| long > short.saturating_mul(*max));
-            let limit = match (sides, ratio) {
-                (Some(max), _) => {
+            let pixels = rule
+                .max_pixels
+                .filter(|max| u64::from(width) * u64::from(height) > *max);
+            let limit = match (sides, ratio, pixels) {
+                (Some(max), ..) => {
                     format!("whose width and height are at most {max} pixels together")
                 }
-                (_, Some(max)) => {
+                (_, Some(max), _) => {
                     format!("whose longer side is at most {max} times as long as the other one")
                 }
+                (.., Some(max)) => format!("with at most {} megapixels", max / 1_000_000),
                 _ => String::new(),
             };
             if !limit.is_empty() {
@@ -836,6 +848,15 @@ fn kind(mime: &str) -> Kind {
         Some("image") => Kind::Image,
         Some("video") => Kind::Video,
         _ => Kind::Document,
+    }
+}
+
+/// Some networks count a megabyte as 1,000,000 bytes, and others as 1024 × 1024.
+fn megabytes(bytes: u64) -> u64 {
+    if bytes.is_multiple_of(1_000_000) {
+        bytes / 1_000_000
+    } else {
+        bytes / 1024 / 1024
     }
 }
 

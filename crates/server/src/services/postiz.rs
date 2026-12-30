@@ -192,6 +192,7 @@ impl Postiz<'_> {
         Ok(RemoteFile {
             id: uploaded.id,
             path: Some(uploaded.path),
+            ..RemoteFile::default()
         })
     }
 
@@ -325,7 +326,7 @@ impl Postiz<'_> {
     }
 
     async fn send(&self, request: RequestBuilder) -> Result<http::Answer, Failure> {
-        http::send(Service::Postiz, "API key", &self.key, request).await
+        http::send(Service::Postiz, "API key", &[&self.key], request).await
     }
 
     async fn answer<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T, Failure> {

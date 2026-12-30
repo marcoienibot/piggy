@@ -40,6 +40,10 @@ impl Delivery {
         }
         self.parts.push(part.id.clone());
         if self.parts.len() >= self.content.segments.len() {
+            // The network does not take the other one any more.
+            if self.has_rival(network) {
+                self.doubt = None;
+            }
             self.state = State::Published;
             self.error = None;
             self.retry_at = None;
@@ -128,6 +132,7 @@ impl Delivery {
         }
         self.canceling = false;
         self.check_at = None;
+        self.url = None;
     }
 
     /// If an earlier attempt may be at the service, the delivery is about that one again, and Piggy looks for
@@ -144,6 +149,13 @@ impl Delivery {
         self.key = attempt.key;
         self.check_at = Some(unix_now());
         true
+    }
+
+    /// Says that this is an attempt from before, if there is nothing more important.
+    pub fn had_arrived(&mut self, service: Outlet) {
+        self.error.get_or_insert_with(|| {
+            format!("The post had arrived at {service} the first time, so it was not sent again.")
+        });
     }
 
     /// Piggy tries again later to find out whether the post is at the service.
@@ -180,6 +192,17 @@ impl Delivery {
             "{reason} Look {places}, and then say here what you found."
         ));
         self.check_at = None;
+    }
+
+    /// Another version of the post is there, and Piggy does not know any more what was in it.
+    pub fn is_another(&mut self, url: String, service: Outlet) {
+        self.state = State::Unknown;
+        self.error = Some(format!(
+            "{service} has another version of this post, and takes only one. If you want this one instead, delete the \
+             other one there first, with all posts of its thread. Then say here what you found."
+        ));
+        self.check_at = None;
+        self.url = Some(url);
     }
 
     /// The user wanted to take the post back, and that came too late.

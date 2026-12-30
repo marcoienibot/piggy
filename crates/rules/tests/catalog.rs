@@ -75,7 +75,12 @@ fn every_platform_of_every_service() {
     );
     assert_eq!(
         limits(Service::Direct),
-        [("mastodon", 500), ("telegram", 4_096), ("discord", 2_000)]
+        [
+            ("mastodon", 500),
+            ("bluesky", 300),
+            ("telegram", 4_096),
+            ("discord", 2_000)
+        ]
     );
 }
 
@@ -178,6 +183,7 @@ fn smallest_posts() -> Vec<(&'static str, &'static str, Value)> {
         ("postiz x", "", json!({ "who_can_reply_post": "everyone" })),
         ("postiz youtube", "v", json!({ "title": "Ti", "type": "public" })),
         ("direct mastodon", "", json!({})),
+        ("direct bluesky", "", json!({})),
         ("direct telegram", "", json!({})),
         ("direct discord", "", json!({})),
     ]
@@ -379,6 +385,8 @@ fn every_value_that_a_setting_accepts() {
         ("postiz wordpress", "status", "publish draft pending private"),
         ("postiz mewe", "postType", "timeline"),
         ("direct mastodon", "visibility", "public unlisted followers_only"),
+        ("direct bluesky", "replies", "everyone mentioned following followers nobody"),
+        ("direct bluesky", "content_warning", "suggestive nudity adult graphic_media"),
     ];
     for (channel, path, values) in rows {
         for value in values.split(' ') {
@@ -576,6 +584,8 @@ fn settings() {
         ("direct mastodon", none(), "visibility", json!("public"), json!("direct"), SettingInvalid),
         ("direct mastodon", none(), "spoiler_text", json!("Food"), json!(true), SettingInvalid),
         ("direct mastodon", none(), "sensitive", json!(true), json!("yes"), SettingInvalid),
+        ("direct bluesky", none(), "replies", json!("nobody"), json!("friends"), SettingInvalid),
+        ("direct bluesky", none(), "content_warning", json!("nudity"), json!("porn"), SettingInvalid),
         ("direct telegram", none(), "disable_notification", json!(true), json!("yes"), SettingInvalid),
         ("direct telegram", none(), "disable_link_preview", json!(true), json!("yes"), SettingInvalid),
         ("direct telegram", none(), "has_spoiler", json!(true), json!("yes"), SettingInvalid),
@@ -702,6 +712,10 @@ fn media() {
         ("direct mastodon", none(), "iiii", "iiiii", vec![MediaTooMany]),
         ("direct mastodon", none(), "v", "iv", vec![MediaMixed]),
         ("direct mastodon", none(), "", "d", vec![MediaUnsupported]),
+        ("direct bluesky", none(), images(10), images(11), vec![MediaTooMany]),
+        ("direct bluesky", none(), "v", "vv", vec![MediaTooMany]),
+        ("direct bluesky", none(), "v", "iv", vec![MediaMixed]),
+        ("direct bluesky", none(), "", "d", vec![MediaUnsupported]),
         ("direct telegram", none(), "iiiiivvvvv", "iiiiiivvvvv", vec![MediaTooMany]),
         ("direct telegram", none(), "", "d", vec![MediaUnsupported]),
         ("direct discord", none(), "iiiiivvvvv", "iiiiiivvvvv", vec![MediaTooMany]),
@@ -939,19 +953,16 @@ fn files_of_each_service() {
         ("direct discord", &discord[..], "image/heic"),
     ];
     for (channel, types, refused) in channels {
-        let mut post = post(channel);
-        for (mimes, megabytes) in types {
-            for mime in mimes.split(' ') {
-                let bytes = megabytes * 1024 * 1024;
-                post["segments"][0]["media"] = json!([{ "mime": mime, "bytes": bytes }]);
-                assert_eq!(codes(&post), [], "{channel} {mime}");
-                post["segments"][0]["media"][0]["bytes"] = json!(bytes + 1);
-                assert_eq!(codes(&post), [Code::MediaTooLarge], "{channel} {mime}");
-            }
-        }
-        post["segments"][0]["media"] = json!([{ "mime": refused, "bytes": 1 }]);
-        assert_eq!(codes(&post), [Code::MediaFormat], "{channel} {refused}");
+        let types = types
+            .iter()
+            .map(|(mimes, megabytes)| (*mimes, megabytes * 1024 * 1024));
+        files_of(channel, types.collect(), refused);
     }
+    let bluesky = vec![
+        ("image/jpeg image/png image/webp", 50_000_000),
+        ("video/mp4", 300_000_000),
+    ];
+    files_of("direct bluesky", bluesky, "image/gif");
 
     let mut shot = post("postiz dribbble");
     for (width, height, expected) in [
@@ -963,6 +974,17 @@ fn files_of_each_service() {
         shot["segments"][0]["media"][0]["width"] = json!(width);
         shot["segments"][0]["media"][0]["height"] = json!(height);
         assert_eq!(codes(&shot), expected, "{width}×{height}");
+    }
+    let mut photo = post("direct bluesky");
+    photo["segments"][0]["media"] = files("i");
+    for (width, height, expected) in [
+        (8_000_u32, 8_000_u32, vec![]),
+        (8_001, 8_000, vec![Code::MediaDimensions]),
+        (u32::MAX, u32::MAX, vec![Code::MediaDimensions]),
+    ] {
+        photo["segments"][0]["media"][0]["width"] = json!(width);
+        photo["segments"][0]["media"][0]["height"] = json!(height);
+        assert_eq!(codes(&photo), expected, "{width}×{height}");
     }
 
     let mut message = post("direct telegram");
@@ -1025,6 +1047,26 @@ fn files_of_each_service() {
         message["segments"][index]["media"][1]["alt_text"] = letters(1_501);
     }
     assert_eq!(codes(&message), [Code::AltTextIgnored]);
+    toot["platform"] = "bluesky".into();
+    toot["segments"][0]["media"][0]["alt_text"] = letters(2_000);
+    assert_eq!(codes(&toot), []);
+    toot["segments"][0]["media"][0]["alt_text"] = letters(2_001);
+    assert_eq!(codes(&toot), [Code::AltTextTooLong]);
+}
+
+/// The channel takes files up to these sizes, in bytes, and refuses the last type.
+fn files_of(channel: &str, types: Vec<(&str, u64)>, refused: &str) {
+    let mut post = post(channel);
+    for (mimes, bytes) in types {
+        for mime in mimes.split(' ') {
+            post["segments"][0]["media"] = json!([{ "mime": mime, "bytes": bytes }]);
+            assert_eq!(codes(&post), [], "{channel} {mime}");
+            post["segments"][0]["media"][0]["bytes"] = json!(bytes + 1);
+            assert_eq!(codes(&post), [Code::MediaTooLarge], "{channel} {mime}");
+        }
+    }
+    post["segments"][0]["media"] = json!([{ "mime": refused, "bytes": 1 }]);
+    assert_eq!(codes(&post), [Code::MediaFormat], "{channel} {refused}");
 }
 
 /// <https://developers.buffer.com/guides/posts-and-scheduling.md#automatic-and-notification-publishing>
