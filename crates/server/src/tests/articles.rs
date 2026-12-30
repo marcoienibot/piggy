@@ -933,12 +933,78 @@ async fn a_draft_that_the_user_deleted_is_written_again() {
             } else {
                 continue;
             }
+            setup.fake.take();
+            let texts = ["Fresh bread", "Fresh cake"];
+            setup.article_changed(network, &post, texts, None).await;
+            setup.wait(&post, "published").await;
+            assert_eq!(network.published(&setup.fake), ["Our bread"]);
+            if is_in_trash {
+                assert_eq!(setup.fake.count(network.publish()), 0);
+                let service = setup.fake.service();
+                assert_eq!(service.wordpress.posts[0].content, "<p>Fresh bread</p>\n");
+            }
+        }
+    }
+}
+
+/// Otherwise the user would get a link that leads nowhere.
+#[tokio::test]
+async fn a_draft_that_is_gone_is_forgotten() {
+    for network in NETWORKS {
+        for has_answer in [true, false] {
+            let setup = network.setup().await;
+            let (go_on, ready) = oneshot::channel();
+            setup.fake.next(network.publish(), Reaction::Wait(ready));
+            let post = setup.article(network, "Fresh bread", None).await;
+            setup.fake.until(network.publish()).await;
+            network.forget_all(&setup.fake);
+            let answer = Reaction::Answer(502, &[], json!("<html>"));
+            go_on.send((!has_answer).then_some(answer)).unwrap();
+            let delivery = setup.wait(&post, "failed").await;
+            assert_eq!(delivery["draft"], Value::Null, "{network:?} {has_answer}");
+            assert_eq!(
+                delivery["error"],
+                format!(
+                    "The post is not on {}, so it was not published. You can publish it again.",
+                    network.name()
+                )
+            );
             setup
                 .article_again(network, &post, "Fresh bread", None)
                 .await;
-            setup.wait(&post, "published").await;
-            assert_eq!(network.published(&setup.fake), ["Our bread"]);
+            assert_eq!(setup.error(&post, "published").await, Value::Null);
+            assert_eq!(network.count(&setup.fake), 1);
         }
+    }
+}
+
+/// The user deleted the first draft, and the retry made another one. The backup only knows the first one.
+#[tokio::test]
+async fn an_article_from_another_draft_is_found_after_a_backup_is_restored() {
+    let texts = ["Fresh bread", "Fresh **cake**"];
+    for network in NETWORKS {
+        let setup = network.setup().await;
+        setup.fake.next(network.publish(), network.error(422, "No"));
+        let post = setup.article(network, texts[0], None).await;
+        setup.wait(&post, "failed").await;
+        network.forget_all(&setup.fake);
+        // The next draft gets another id.
+        network.add(&setup.fake, "Other", "Something else");
+        let at = Some(unix_now() + 2);
+        setup.article_changed(network, &post, texts, at).await;
+        setup.wait(&post, "pending").await;
+        let backup = setup.server.back_up().await;
+        let published = setup.wait(&post, "published").await;
+        assert_ne!(published["remote_id"], network.first_id());
+
+        let setup = setup.crash().await.restore(backup);
+        let browser = setup.browser();
+        let delivery = browser.outcome(&post, &setup.channel).await;
+        assert_eq!(network.published(&setup.fake), ["Other", "Our bread"]);
+        assert_eq!(delivery["state"], "published", "{delivery}");
+        assert_eq!(delivery["remote_id"], published["remote_id"]);
+        assert_eq!(delivery["content"], published["content"]);
+        assert_eq!(delivery["draft"], Value::Null);
     }
 }
 

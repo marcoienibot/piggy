@@ -466,11 +466,8 @@ impl WordPress<'_> {
             Ok(post) => post,
             // A plugin can fail after the post is public.
             Err(failure) if is_clear && failure.cause == Cause::Refused => {
-                let look = self.find_post(id).await.map(|post| match post {
-                    Some(post) => post.state(),
-                    None => Look::Keyed(Vec::new()),
-                });
-                let Ok(Look::Keyed(parts)) = look else {
+                let post = self.find_post(id).await;
+                let Ok(Some(Look::Keyed(parts))) = post.map(|post| Some(post?.state())) else {
                     return Err(Failure::unclear(failure.message));
                 };
                 return parts.into_iter().next().ok_or(failure);
@@ -512,7 +509,7 @@ impl WordPress<'_> {
         };
         if let Some(draft) = &attempt.draft {
             let post = self.find_post(&draft.id).await?;
-            return Ok(post.map_or(Look::Keyed(Vec::new()), state));
+            return Ok(post.map_or(Look::Gone, state));
         }
         if let Some(key) = attempt.key {
             let marked = self.marked(key).await?.into_iter();
@@ -685,7 +682,9 @@ impl Post {
     fn state(&self) -> Look {
         match &*self.status {
             "publish" => Look::Keyed(vec![self.part()]),
-            "draft" | "auto-draft" | "trash" => Look::Keyed(Vec::new()),
+            "draft" | "auto-draft" => Look::Keyed(Vec::new()),
+            // Nobody wants that one any more.
+            "trash" => Look::Gone,
             _ => Look::Unsure(NOT_PUBLIC),
         }
     }

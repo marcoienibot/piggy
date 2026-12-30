@@ -42,6 +42,7 @@ impl Look {
                 let more = out.iter().skip(parts.len()).cloned();
                 (more.collect(), Verdict::NotThere)
             }
+            Self::Gone => (Vec::new(), Verdict::NotThere),
             Self::Other(url) => (Vec::new(), Verdict::Other(url.clone())),
             Self::Unsure(reason) => (Vec::new(), Verdict::Unsure(reason)),
             Self::Never => (Vec::new(), Verdict::Unsure(NO_LOOK)),

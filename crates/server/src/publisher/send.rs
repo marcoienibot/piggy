@@ -5,7 +5,7 @@ use std::{collections::HashMap, time::Duration};
 use rusqlite::{Connection, OptionalExtension};
 use tokio::time::{sleep, timeout};
 
-use super::{interference, note_failure, search::Verdict, store};
+use super::{interference, look, note_failure, search::Verdict, store};
 use crate::{
     channel::{self, Stored},
     connection,
@@ -285,14 +285,13 @@ async fn is_done(
     channel: &Stored,
 ) -> anyhow::Result<Result<bool, Failure>> {
     let of_draft = || delivery.draft.is_some().then(|| delivery.attempt());
-    let Some(attempt) = delivery.doubt.clone().or_else(of_draft) else {
+    let Some(mut attempt) = delivery.doubt.clone().or_else(of_draft) else {
         return Ok(Ok(false));
     };
     let (service, request) = (channel.outlet(), delivery.request);
     let content = Some(&delivery.content);
-    let look = client.look(channel, delivery.post, &attempt, content).await;
-    let look = match look {
-        Ok(look) => look,
+    let (look, gone) = match look(client, channel, delivery, &mut attempt, content).await {
+        Ok(found) => found,
         Err(failure) => return Ok(Err(failure)),
     };
     app.write(move |conn| {
@@ -304,6 +303,9 @@ async fn is_done(
         let mut is_done = is_out || verdict != Verdict::NotThere;
         let looked_for = attempt.draft.as_ref().map(|draft| draft.id.clone());
         change(conn, id, request, State::Pending, |delivery| {
+            if let Some(draft) = &gone {
+                delivery.lost_draft(draft);
+            }
             if is_done {
                 delivery.doubt = Some(attempt);
             }
@@ -326,6 +328,8 @@ async fn is_done(
                     let draft = delivery.draft.as_ref().map(|draft| &draft.id);
                     let has_another = draft.is_some() && draft != looked_for.as_ref();
                     is_done = has_another || delivery.waits(service, unix_now());
+                    // The delivery is not what it was when this began.
+                    is_done |= gone.is_some();
                 }
                 Verdict::Found(remote_id) => {
                     delivery.is_earlier_attempt();

@@ -22,11 +22,12 @@ use tracing::error;
 use crate::{
     account,
     auth::lock,
-    channel, connection,
-    delivery::{self, Delivery, State, change},
+    channel::{self, Stored},
+    connection,
+    delivery::{self, Attempt, Content, Delivery, State, change},
     http::App,
     id::Id,
-    services::{Failure, Login, Look, Outlet},
+    services::{Client, Failure, Login, Look, Outlet},
     time::unix_now,
 };
 pub use check::check_now;
@@ -287,6 +288,33 @@ fn note_failure(
     }
 }
 
+/// Looks for an attempt at a delivery, or for another version of it, the `rival`. If its draft is gone, a later attempt
+/// can have made another one. Piggy only does not know about that after a backup was restored, which leaves a doubt. Then
+/// it looks for the latest attempt instead, without an id. Also returns the id of the draft that is gone.
+async fn look(
+    client: &Client<'_>,
+    channel: &Stored,
+    delivery: &Delivery,
+    attempt: &mut Attempt,
+    rival: Option<&Content>,
+) -> Result<(Look, Option<String>), Failure> {
+    let look = client.look(channel, delivery.post, attempt, rival).await?;
+    if !matches!(look, Look::Gone) {
+        return Ok((look, None));
+    }
+    let gone = attempt.draft.take().map(|draft| draft.id);
+    if delivery.state == State::Pending && delivery.doubt.is_none() {
+        return Ok((look, gone));
+    }
+    *attempt = Attempt {
+        content: delivery.content.clone(),
+        draft: None,
+        ..delivery.attempt()
+    };
+    let look = client.look(channel, delivery.post, attempt, None).await?;
+    Ok((look, gone))
+}
+
 /// Why a look for a delivery counts for nothing, if that is so. Another post that is going out on the account can be
 /// online already, and Piggy does not know its id yet. That is no problem if Piggy looks for an id, and not for a text.
 /// `look` is what it found, if there was an answer.
@@ -298,7 +326,7 @@ fn interference(
 ) -> rusqlite::Result<Option<Failure>> {
     let is_known = matches!(
         look,
-        Some(Look::Keyed(_) | Look::Rival(_) | Look::Other(_) | Look::Unsure(_))
+        Some(Look::Keyed(_) | Look::Rival(_) | Look::Gone | Look::Other(_) | Look::Unsure(_))
     );
     let by_id = network.takes_ids() || is_known;
     let compares = network.is_direct() && network.can_look() && !by_id;

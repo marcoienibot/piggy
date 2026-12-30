@@ -223,8 +223,10 @@ impl Devto<'_> {
             .await?;
         let keys = [&self.login.key];
         let answer = http::exchange(NAME, &keys, with(request, &article)).await?;
-        // One from a server in between says nothing about the article. The limits are checked before anything else.
-        let is_clear = is_error(&answer) || answer.status == StatusCode::TOO_MANY_REQUESTS;
+        // One from a server in between says nothing about the article. The limits are checked before anything else. If
+        // the draft is gone, a look for it finds that out.
+        let is_clear = (is_error(&answer) && answer.status != StatusCode::NOT_FOUND)
+            || answer.status == StatusCode::TOO_MANY_REQUESTS;
         let answer = http::judge(NAME, SECRET, answer).and_then(|answer| check(&answer));
         let changed: Changed = match answer {
             Ok(answer) => read(answer)?,
@@ -265,7 +267,7 @@ impl Devto<'_> {
         let is_all = articles.len() < PAGE || oldest.is_some_and(|oldest| oldest < time - DAY);
         if attempt.draft.is_some() {
             return Ok(if is_all {
-                Look::Keyed(Vec::new())
+                Look::Gone
             } else {
                 Look::Unsure(TOO_MANY)
             });

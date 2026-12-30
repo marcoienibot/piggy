@@ -237,9 +237,12 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   is still `pending`, and stores it as `draft`, also if the user has taken the post back in the meantime. The one request
   after `submitting` publishes the draft with this id.
   - If that gets no clear answer, Piggy asks for this id, so it does not wait for another post that is going out. If the
-    article is public, the delivery is `published`. If it is still a draft, or is not there any more, it is `failed`. In
-    every other case the user has to look, for example if somebody planned it for later there. If they say that it is not
-    there, Piggy forgets the draft.
+    article is public, the delivery is `published`. If it is still a draft, it is `failed`. In every other case the user
+    has to look, for example if somebody planned it for later there. If they say that it is not there, Piggy forgets the
+    draft.
+  - If the draft is gone, or in the trash of WordPress, Piggy forgets it, and a retry makes another one. A restored backup
+    does not know that other one. So if there is a doubt whether something was sent, Piggy goes on looking as if it had
+    never known an id.
   - A retry keeps the `draft`, also with other content. It looks first whether the article is public already. Then the
     delivery gets the content of the draft, because that is what is online. If not, Piggy changes the draft and publishes
     it.

@@ -389,6 +389,9 @@ pub enum Look {
     Rival(Vec<Part>),
     /// A version of the post that is neither of the two is there, at this address.
     Other(String),
+    /// The draft of the attempt is not there any more. So nothing became of it, but a later attempt can have made
+    /// another one.
+    Gone,
     /// Only the user can tell. Why that is so follows the name of the network.
     Unsure(&'static str),
     /// Nowhere. See [`Outlet::can_look`].

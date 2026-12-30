@@ -868,6 +868,14 @@ impl Delivery {
         }
     }
 
+    /// The network does not have the draft with this id any more.
+    pub fn lost_draft(&mut self, id: &str) {
+        let of_doubt = self.doubt.as_mut().map(|doubt| &mut doubt.draft);
+        for draft in [Some(&mut self.draft), of_doubt].into_iter().flatten() {
+            draft.take_if(|draft| draft.id == id);
+        }
+    }
+
     /// Takes out the draft for a delivery with other content.
     pub fn leave_draft(&mut self) -> Option<Draft> {
         let mut draft = self.draft.take()?;

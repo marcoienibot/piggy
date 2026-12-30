@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::{extract, http::StatusCode};
 use rusqlite::Connection;
 
-use super::{interference, note_failure, search::Verdict};
+use super::{interference, look, note_failure, search::Verdict};
 use crate::{
     channel::{self, Stored},
     connection,
@@ -202,13 +202,14 @@ async fn find(
     channel: &Stored,
 ) -> anyhow::Result<Result<(), Failure>> {
     let service = channel.outlet();
-    let attempt = delivery.attempt();
+    let mut attempt = delivery.attempt();
     let earlier = delivery.doubt.as_ref().map(|doubt| &doubt.content);
-    let look = client.look(channel, delivery.post, &attempt, earlier).await;
+    let look = look(client, channel, &delivery, &mut attempt, earlier).await;
     let result = look.as_ref().map(drop).map_err(Clone::clone);
     let login = login.clone();
     app.write(move |conn| {
-        let interference = interference(conn, id, service, look.as_ref().ok())?;
+        let found = look.as_ref().ok().map(|(look, _)| look);
+        let interference = interference(conn, id, service, found)?;
         let is_busy = interference.is_some();
         let look = match interference {
             Some(failure) => look.and(Err(failure)),
@@ -221,7 +222,10 @@ async fn find(
             delivery.request,
             delivery.state,
             |delivery| match &look {
-                Ok(look) => {
+                Ok((look, gone)) => {
+                    if let Some(draft) = gone {
+                        delivery.lost_draft(draft);
+                    }
                     let is_earlier = matches!(look, Look::Rival(_));
                     if is_earlier {
                         delivery.is_earlier_attempt();
