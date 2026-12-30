@@ -1,4 +1,3 @@
-import { useLiveQuery } from "dexie-react-hooks";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { SERVICE_NAMES } from "../channels/useChannels";
 import { isOpen } from "../publish/progress";
@@ -98,7 +97,8 @@ function ServicePanel(props: {
           checkedAt={connection.checked_at}
           problem={connection.error}
           heading={heading}
-          removal={<Removal service={service} />}
+          countPosts={() => countOpenPosts(service)}
+          removal={(open) => <Removal {...{ service, open }} />}
           form={form}
           onRefresh={async () => onChange(await refresh(service))}
           onRemove={async () => {
@@ -123,8 +123,7 @@ function ServicePanel(props: {
   );
 }
 
-function Removal({ service }: { service: Service }) {
-  const open = useOpenPosts(service);
+function Removal({ service, open }: { service: Service; open: number }) {
   const name = SERVICE_NAMES[service];
   return (
     <>
@@ -140,14 +139,11 @@ function Removal({ service }: { service: Service }) {
 }
 
 /** How many posts the service still has to publish. */
-function useOpenPosts(service: Service) {
-  const count = useLiveQuery(async () => {
-    const channels = (await rowsOf(db, "channel").toArray()) as Row<"channel">[];
-    const ids = channels.filter((row) => view(row)?.service === service).map(({ id }) => id);
-    const deliveries = (await rowsOf(db, "delivery").toArray()) as Row<"delivery">[];
-    const open = deliveries.map(view).filter((delivery) => delivery && isOpen(delivery));
-    const there = open.filter((delivery) => delivery && ids.includes(delivery.channel));
-    return new Set(there.map((delivery) => delivery?.post)).size;
-  }, [service]);
-  return count ?? 0;
+async function countOpenPosts(service: Service) {
+  const channels = (await rowsOf(db, "channel").toArray()) as Row<"channel">[];
+  const ids = channels.filter((row) => view(row)?.service === service).map(({ id }) => id);
+  const deliveries = (await rowsOf(db, "delivery").toArray()) as Row<"delivery">[];
+  const open = deliveries.map(view).filter((delivery) => delivery && isOpen(delivery));
+  const there = open.filter((delivery) => delivery && ids.includes(delivery.channel));
+  return new Set(there.map((delivery) => delivery?.post)).size;
 }

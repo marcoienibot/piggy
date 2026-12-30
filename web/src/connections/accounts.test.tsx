@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { App } from "../App";
@@ -23,11 +23,15 @@ const account: Account = {
   error: null,
 };
 
+/** What the server has. */
+let stored: Account[];
+
 /** Requests that change something, and the answer to the next one. */
 const requests: [string, unknown][] = [];
 let answer: () => Response | Promise<Response>;
 
-function openSettings(accounts: Account[]) {
+function openSettings(known: Account[]) {
+  stored = known;
   fetchMock.mockImplementation(async (path, init) => {
     if (path === "/api/connections") {
       return Response.json({ buffer: null, postiz: null });
@@ -36,7 +40,7 @@ function openSettings(accounts: Account[]) {
       return session("signed_in");
     }
     if (init.method === "GET") {
-      return Response.json(accounts);
+      return Response.json(stored);
     }
     requests.push([`${init.method} ${path}`, init.body && JSON.parse(String(init.body))]);
     return answer();
@@ -96,6 +100,7 @@ test("adds an account, and explains why a token does not work", async () => {
   ]);
 
   // Sync brings its name.
+  stored = [account];
   await act(() => receive("channel", BAKERY, account.channel));
   await panel("Mastodon (The Bakery)");
 });
@@ -127,7 +132,8 @@ test("shows whose account it is, where, and whether it works", async () => {
 
   answer = () => Response.json({ ...account, error: "Mastodon cannot be reached." });
   await userEvent.click(shown.getByRole("button", { name: "Test and refresh" }));
-  await shown.findByText(/^Mastodon cannot be reached\. Last checked/);
+  const status = shown.getByRole("status");
+  await expect.poll(() => status.textContent).toMatch(/^Mastodon cannot be reached\. Last checked/);
   expect(requests).toEqual([[`POST /api/accounts/${account.channel}/refresh`, undefined]]);
 });
 
@@ -138,26 +144,59 @@ test("shows at once that a token stopped working while Piggy published", async (
   await shown.findByText(/^Mastodon does not accept the access token any more\. Last checked/);
 });
 
-test("replaces a token, and says so if it is for another account", async () => {
+test("follows what another device adds and removes", async () => {
+  const cafe = { ...account, channel: newId() };
+  await openBakery();
+  stored = [account, cafe];
+  await act(() => receive("channel", { ...BAKERY, name: "Cafe" }, cafe.channel));
+  await panel("Mastodon (Cafe)");
+
+  stored = [cafe];
+  await act(() => receive("channel", { ...BAKERY, state: "gone" }, account.channel));
+  const isShown = () => screen.queryByRole("region", { name: "Mastodon (The Bakery)" }) !== null;
+  await expect.poll(isShown).toBe(false);
+  await panel("Mastodon (Cafe)");
+});
+
+test("says why the accounts cannot be shown, and tries again", async () => {
+  openSettings([account]);
+  const load = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation(async (path, init) =>
+    path === "/api/accounts"
+      ? Response.json({ error: "Something went wrong." }, { status: 500 })
+      : (load?.(path, init) as Promise<Response>),
+  );
+  const shown = await panel("Accounts");
+  const alert = await shown.findByRole("alert");
+  expect(alert.textContent).toBe("Something went wrong.");
+  // It is not clear whether there are any.
+  expect(shown.queryByRole("button", { name: "Add an account" })).toBeNull();
+  if (load) {
+    fetchMock.mockImplementation(load);
+  }
+  await userEvent.click(shown.getByRole("button", { name: "Try again" }));
+  await shown.findByText("Connected to example.social.");
+  expect(shown.queryByText("Something went wrong.")).toBeNull();
+});
+
+test("replaces a token, but not with that of another account", async () => {
   const shown = await openBakery();
   await userEvent.click(shown.getByRole("button", { name: "Replace the token" }));
   expect(document.activeElement?.textContent).toContain("The Bakery");
   const server = shown.getByLabelText<HTMLInputElement>("Address of your server");
   expect(server.value).toBe("https://example.social/");
   await userEvent.type(shown.getByLabelText("Access token"), "new");
-  const other = { ...account, channel: newId() };
-  answer = () => Response.json(other);
+  const error = "This belongs to another account, @cafe@example.social. Nothing was changed.";
+  answer = () => Response.json({ error }, { status: 422 });
   await userEvent.click(shown.getByRole("button", { name: "Connect" }));
-  await shown.findByText(
-    "This token is for another account, which is connected now, too. Mastodon (The Bakery) still has the old one.",
-  );
-  await panel("Mastodon");
+  await shown.findByText(error);
 
   answer = () => Response.json(account);
   await userEvent.click(shown.getByRole("button", { name: "Connect" }));
   await shown.findByRole("button", { name: "Replace the token" });
   const login = { network: "mastodon", server: "https://example.social/", token: "new" };
-  expect(requests).toEqual(Array(2).fill(["POST /api/accounts", login]));
+  // The server has to know which account it is for.
+  expect(requests).toEqual(Array(2).fill([`PUT /api/accounts/${account.channel}`, login]));
 });
 
 test("warns about the posts that wait for an account before it is removed", async () => {
@@ -167,8 +206,12 @@ test("warns about the posts that wait for an account before it is removed", asyn
   await receive("delivery", deliveryLike({ ...later, state: "published" }));
   const row = await receive("delivery", deliveryLike({ ...later, channel: newId() }));
   const shown = await openBakery();
-  await userEvent.click(shown.getByRole("button", { name: "Remove" }));
-  await shown.findByText(
+  fireEvent.click(shown.getByRole("button", { name: "Remove" }));
+  // Until the browser has counted them, there is no warning.
+  const remove = shown.getByRole<HTMLButtonElement>("button", { name: /^Remove Mastodon/ });
+  expect(remove.disabled).toBe(true);
+  await expect.poll(() => remove.disabled).toBe(false);
+  shown.getByText(
     "1 post waits in Piggy for this account. It does not go out unless you add the account again before its time.",
   );
   await act(() => receive("delivery", deliveryLike(later), row));

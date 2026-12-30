@@ -1,16 +1,15 @@
-import { useLiveQuery } from "dexie-react-hooks";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ChannelName, PlatformMark } from "../channels/ChannelName";
 import { listed, type NamedChannel, useChannels } from "../channels/useChannels";
 import { db, type Row, rowsOf, view } from "../sync/db";
-import { useAction } from "../useAction";
 import {
   type Account,
   connectAccount,
   disconnectAccount,
   getAccounts,
   refreshAccount,
+  replaceLogin,
 } from "./api";
 import { Connected } from "./Connected";
 import { Loading } from "./Loading";
@@ -20,17 +19,32 @@ import { NETWORKS } from "./networks";
 /** The accounts that Piggy publishes to by itself. */
 export function Accounts() {
   const [accounts, setAccounts] = useState<Account[]>();
+  const [error, setError] = useState("");
   const [isAdding, setIsAdding] = useState(false);
   const channels = useChannels();
-  const { error, run } = useAction();
   const heading = useRef<HTMLHeadingElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `run` only keeps a second one from starting
-  const load = useCallback(() => run(async () => setAccounts(await getAccounts())), []);
+  const load = useCallback(async () => {
+    setError("");
+    try {
+      setAccounts(await getAccounts());
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error));
+    }
+  }, []);
+  // Another device can add and remove accounts too, and sync brings only their channels.
+  const connected =
+    channels &&
+    [...channels.values()]
+      .filter(({ service, state }) => service === "direct" && state !== "gone")
+      .map(({ id }) => id)
+      .join();
   useEffect(() => {
-    load();
-  }, [load]);
+    if (connected !== undefined) {
+      load();
+    }
+  }, [load, connected]);
 
   function store(account: Account) {
     setAccounts((accounts = []) => {
@@ -164,7 +178,8 @@ function AccountItem(props: {
         checkedAt={account.checked_at}
         problem={problem}
         heading={heading}
-        removal={<Removal id={account.channel} name={name} secret={secret} />}
+        countPosts={() => countWaitingPosts(account.channel)}
+        removal={(waiting) => <Removal {...{ name, secret, waiting }} />}
         form={
           network &&
           ((close) => (
@@ -172,13 +187,7 @@ function AccountItem(props: {
               login={network}
               known={account}
               onSubmit={async (values) => {
-                const connected = await connectAccount(network.id, values);
-                onChange(connected);
-                if (connected.channel !== account.channel) {
-                  throw new Error(
-                    `This ${secret} is for another account, which is connected now, too. ${name} still has the old one.`,
-                  );
-                }
+                onChange(await replaceLogin(account, values));
                 close();
               }}
               onCancel={close}
@@ -195,8 +204,8 @@ function AccountItem(props: {
   );
 }
 
-function Removal({ id, name, secret }: { id: string; name: string; secret: string }) {
-  const waiting = useWaitingPosts(id);
+function Removal(props: { name: string; secret: string; waiting: number }) {
+  const { name, secret, waiting } = props;
   return (
     <>
       Piggy forgets the {secret}, and you cannot publish to {name} until you add it again.{" "}
@@ -212,11 +221,8 @@ function Removal({ id, name, secret }: { id: string; name: string; secret: strin
 }
 
 /** How many posts Piggy keeps for an account until they are due. */
-function useWaitingPosts(channel: string) {
-  const count = useLiveQuery(async () => {
-    const deliveries = (await rowsOf(db, "delivery").toArray()) as Row<"delivery">[];
-    const known = deliveries.map(view);
-    return known.filter((one) => one?.channel === channel && one.state === "pending").length;
-  }, [channel]);
-  return count ?? 0;
+async function countWaitingPosts(channel: string) {
+  const deliveries = (await rowsOf(db, "delivery").toArray()) as Row<"delivery">[];
+  const known = deliveries.map(view);
+  return known.filter((one) => one?.channel === channel && one.state === "pending").length;
 }

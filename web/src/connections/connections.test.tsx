@@ -104,7 +104,8 @@ test("shows what is wrong with a connection after a test", async () => {
   const buffer = await panel("Buffer");
   answer = () => Response.json({ ...connection, error: "Buffer cannot be reached." });
   await userEvent.click(buffer.getByRole("button", { name: "Test and refresh" }));
-  await buffer.findByText(/^Buffer cannot be reached\. Last checked/);
+  const status = buffer.getByRole("status");
+  await expect.poll(() => status.textContent).toMatch(/^Buffer cannot be reached\. Last checked/);
   expect(requests[0]?.[0]).toBe("POST /api/connections/buffer/refresh");
 });
 

@@ -1,3 +1,4 @@
+import { useLiveQuery } from "dexie-react-hooks";
 import { type ReactNode, type RefObject, useState } from "react";
 import { formatTime } from "../publish/time";
 import { useAction } from "../useAction";
@@ -14,14 +15,16 @@ export function Connected(props: {
   problem: string | null;
   /** Gets the focus when a button goes away that had it. */
   heading: RefObject<HTMLElement | null>;
+  /** The posts that removing it has consequences for. */
+  countPosts: () => Promise<number>;
   /** What happens when it is removed. */
-  removal: ReactNode;
+  removal: (posts: number) => ReactNode;
   /** To enter another login. Missing if this version of the app does not know how. */
   form?: (close: () => void) => ReactNode;
   onRefresh: () => Promise<void>;
   onRemove: () => Promise<void>;
 }) {
-  const { name, secret, where, checkedAt, problem, heading, removal, form } = props;
+  const { name, secret, where, checkedAt, problem, heading, form } = props;
   const [mode, setMode] = useState<"show" | "replace" | "remove">("show");
   const { busy, error, run } = useAction();
 
@@ -33,7 +36,7 @@ export function Connected(props: {
   return (
     <div className="connected" aria-busy={busy}>
       <p>{where ? `Connected to ${where}.` : "Connected."}</p>
-      <p className={problem ? "error" : "muted"}>
+      <p role="status" className={problem ? "error" : "muted"}>
         {problem ?? "It works."} Last checked {formatTime(checkedAt)}.
       </p>
       <p role="alert" className="error">
@@ -41,17 +44,13 @@ export function Connected(props: {
       </p>
       {mode === "replace" && form?.(() => show("show"))}
       {mode === "remove" && (
-        <>
-          <p role="alert">{removal}</p>
-          <div className="actions">
-            <button type="button" className="button secondary" onClick={() => run(props.onRemove)}>
-              Remove {name}
-            </button>
-            <button type="button" className="button" disabled={busy} onClick={() => show("show")}>
-              Keep it
-            </button>
-          </div>
-        </>
+        <Removal
+          {...{ name, busy }}
+          countPosts={props.countPosts}
+          warning={props.removal}
+          onRemove={() => run(props.onRemove)}
+          onKeep={() => show("show")}
+        />
       )}
       {mode === "show" && (
         <div className="actions">
@@ -79,5 +78,31 @@ export function Connected(props: {
         </div>
       )}
     </div>
+  );
+}
+
+function Removal(props: {
+  name: string;
+  busy: boolean;
+  countPosts: () => Promise<number>;
+  warning: (posts: number) => ReactNode;
+  onRemove: () => void;
+  onKeep: () => void;
+}) {
+  const { name, busy, countPosts, warning, onRemove, onKeep } = props;
+  const posts = useLiveQuery(countPosts);
+  const isKnown = posts !== undefined;
+  return (
+    <>
+      <p role="alert">{isKnown && warning(posts)}</p>
+      <div className="actions">
+        <button type="button" className="button secondary" disabled={!isKnown} onClick={onRemove}>
+          Remove {name}
+        </button>
+        <button type="button" className="button" disabled={busy} onClick={onKeep}>
+          Keep it
+        </button>
+      </div>
+    </>
   );
 }

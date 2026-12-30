@@ -67,6 +67,15 @@ export async function connectAccount(
   return (await call("POST", "/api/accounts", { network, ...login })) as unknown as Account;
 }
 
+/** Refused if the login is for another account. */
+export async function replaceLogin(
+  { channel, network }: Account,
+  login: Record<string, string>,
+): Promise<Account> {
+  const form = { network, ...login };
+  return (await call("PUT", `/api/accounts/${channel}`, form)) as unknown as Account;
+}
+
 export async function refreshAccount(channel: string): Promise<Account> {
   return (await call("POST", `/api/accounts/${channel}/refresh`)) as unknown as Account;
 }
