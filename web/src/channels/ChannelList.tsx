@@ -22,7 +22,7 @@ export function ChannelList() {
           {describeSame(group)} Choose only one of them for a post, or it appears twice.
         </p>
       ))}
-      {(["buffer", "postiz"] as Service[]).map((service) => (
+      {(["buffer", "postiz", "direct"] as Service[]).map((service) => (
         <ServiceChannels
           key={service}
           service={service}

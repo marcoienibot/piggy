@@ -232,9 +232,9 @@ export function finishPull(
     const startOver = rows.length === 0 && seq < seen;
     if (startOver) {
       await db.meta.delete(SEEN);
-      await rowsOf(db, "channel").delete();
       await db.rows.toCollection().modify({ seq: 0 });
       await sendDraftsAgain(db);
+      await rowsOf(db, "channel").delete();
     }
     await storeRows(db, rows);
     await db.meta.put({ key: "cursor", value: startOver ? 0 : seq });
@@ -421,12 +421,18 @@ async function sendAiAgain(db: Db) {
 async function sendDeliveriesAgain(db: Db) {
   for (const row of (await rowsOf(db, "delivery").toArray()) as Row<"delivery">[]) {
     const delivery = view(row);
-    if (delivery && !["failed", "canceled"].includes(delivery.state)) {
+    const isOver = delivery?.state === "failed" || delivery?.state === "canceled";
+    if (delivery && (!isOver || (await isByPiggy(db, delivery)))) {
       const change = { type: "restore_delivery" as const, delivery: { id: row.id, ...delivery } };
       await sendAgain(db, "delivery", row.id, change);
     }
     await forgetServer(db, row);
   }
+}
+
+/** Such a post can still wait for its time in a backup. Then only the browser knows that it must not go out any more. */
+async function isByPiggy(db: Db, { channel }: Delivery) {
+  return view(await getRow(db, "channel", channel))?.service === "direct";
 }
 
 /** The server may have published this before it lost it, and it would not know. */

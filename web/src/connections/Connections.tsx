@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { SERVICE_NAMES } from "../channels/useChannels";
 import { isOpen } from "../publish/progress";
 import { formatTime } from "../publish/time";
-import { db, type Row, rowsOf, type Service, view } from "../sync/db";
+import { db, type Row, rowsOf, view } from "../sync/db";
 import { useAction } from "../useAction";
 import {
   type Connection,
@@ -11,6 +11,7 @@ import {
   getConnections,
   type Connections as Known,
   refresh,
+  type Service,
 } from "./api";
 import { ConnectForm } from "./ConnectForm";
 

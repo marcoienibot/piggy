@@ -66,9 +66,10 @@ export interface AiSettings {
   describe_images?: boolean;
 }
 
-export type Service = "buffer" | "postiz";
+/** Who publishes a post. `direct` is Piggy itself. */
+export type Service = "buffer" | "postiz" | "direct";
 
-/** An account that Buffer or Postiz publishes to. Only the server writes it. See docs/SYNC.md. */
+/** An account that Buffer, Postiz or Piggy itself publishes to. Only the server writes it. See docs/SYNC.md. */
 export interface Channel {
   service: Service;
   /** The name that the service has for the platform, such as `twitter`. */
@@ -119,11 +120,13 @@ export interface Delivery {
   error: string | null;
   /** When the service accepts requests again. */
   retry_at: number | null;
-  /** When Piggy asks the service about it. */
+  /** When Piggy asks the service about it, or sends it itself. */
   check_at: number | null;
   url: string | null;
   /** The post at the service. It is only here so that a server that lost it can get it back. */
   remote_id: string | null;
+  /** The same goes for the posts of a thread that Piggy publishes itself. */
+  parts?: string[];
   /** Exactly what went to the service. */
   content: Content;
 }

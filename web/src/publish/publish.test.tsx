@@ -544,6 +544,26 @@ test("asks the user only what they can know", async () => {
   expect(screen.queryByRole("button", { name: "It was published" })).toBeNull();
 });
 
+test("a post that Piggy publishes itself is with Piggy or on the platform", async () => {
+  const mastodon = channelLike({ service: "direct", platform: "mastodon", name: "Bakery" });
+  const { id, channels } = await open("Hello", mastodon);
+  const known = deliveryLike({ post: id, channel: channels[0], state: "pending" });
+  const later = { due_at: now() + 7200, check_at: now() + 7200 };
+  const row = await act(() => receive("delivery", { ...known, ...later }));
+  await screen.findByText(/^Scheduled for/);
+  await button("Unschedule to edit");
+
+  const unknown = { ...known, state: "unknown" } as const;
+  await act(() => receive("delivery", { ...unknown, check_at: now() + 30 }, row));
+  await screen.findByText(/^Piggy looks on Mastodon within a minute/);
+  await act(() => receive("delivery", unknown, row));
+  await screen.findByText(
+    "Is it on Mastodon (Bakery)? Piggy does not publish it again before it knows.",
+  );
+  await button("It was published");
+  await button("It is not there");
+});
+
 test("only offers another look while Piggy finds out whether a post was taken back", async () => {
   const { id, channels } = await open("Hello", X);
   const unknown = deliveryLike({ post: id, channel: channels[0], state: "unknown" });

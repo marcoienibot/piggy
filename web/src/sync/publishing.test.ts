@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { deliveryLike } from "../publish/testing";
+import { channelLike, deliveryLike } from "../publish/testing";
 import { storedImage } from "../testing";
 import {
   Db,
@@ -441,6 +441,24 @@ test("a server that lost everything gets channels, texts, settings and what is p
   // The server did not send them again, so it does not have them.
   expect(await getRow(db, "delivery", live)).toBeUndefined();
   expect(await getRow(db, "delivery", failed)).toBeUndefined();
+});
+
+test("a server hears that a post that Piggy publishes itself must not go out any more", async () => {
+  const [canceled, failed] = [newId(), newId()];
+  const delivery = deliveryLike({ post: POST, channel: X });
+  const rows: WireRow[] = [
+    { entity: "channel", id: X, seq: 1, data: channelLike({ service: "direct" }) },
+    { entity: "delivery", id: canceled, seq: 2, data: { ...delivery, state: "canceled" } },
+    { entity: "delivery", id: failed, seq: 3, data: { ...delivery, state: "failed" } },
+  ];
+  await finishPull(db, { since: 0 }, { rows, seq: 3 });
+  // It could be waiting for its time in the backup.
+  await finishPull(db, { since: 3 }, { rows: [], seq: 1 });
+  const states = (await sendAll()).map((change) =>
+    change.type === "restore_delivery" ? change.delivery.state : change.type,
+  );
+  expect(states.sort()).toEqual(["canceled", "failed"]);
+  expect(await getRow(db, "channel", X)).toBeUndefined();
 });
 
 test("a server that lost a publish without an answer does not get it again", async () => {

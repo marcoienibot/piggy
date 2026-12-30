@@ -17,7 +17,11 @@ export function describe(progress: Progress, channel: NamedChannel, now: number)
         : `Waiting to be sent, for ${formatTime(due_at)}`;
     case "pending":
     case "submitting":
-      return isLater ? `Being scheduled for ${formatTime(due_at)}` : "Going out now";
+      if (!isLater) {
+        return "Going out now";
+      }
+      // Piggy keeps what it publishes itself until its time.
+      return `${channel.service === "direct" ? "Scheduled" : "Being scheduled"} for ${formatTime(due_at)}`;
     case "scheduled":
       if (isOverdue(progress, now)) {
         return `Should have gone out ${formatTime(due_at ?? requested_at)}`;
