@@ -485,25 +485,18 @@ test("a server that lost a publish without an answer does not get it again", asy
   expect(typesOf(await changes())).not.toContain("publish");
 });
 
-test("a schedule without an answer goes on if Piggy publishes it, because it cannot be out yet", async () => {
+test("a schedule that a server may have refused does not go on by itself after a backup was restored", async () => {
   const data = channelLike({ service: "direct" });
-  await finishPull(
-    db,
-    { since: 0 },
-    { rows: [{ entity: "channel", id: X, seq: 1, data }], seq: 1 },
-  );
+  const rows: WireRow[] = [{ entity: "channel", id: X, seq: 1, data }];
+  await finishPull(db, { since: 0 }, { rows, seq: 1 });
   await savePost(db, POST, [], text("a"));
   const at = Math.floor(Date.now() / 1000) + 3600;
-  await publishNow([X, LINKEDIN], text("a"), at);
+  await publishNow([X], text("a"), at);
   await takeBatch(db, 100);
   await finishPull(db, { since: 1, seen: 5 }, { rows: [], seq: 0 });
-  const restored = (await changes()).filter((change) => change.type === "restore_delivery");
-  expect(restored.map(({ delivery }) => delivery)).toMatchObject([
-    { channel: X, state: "pending", due_at: at, check_at: at },
-    // Buffer or Postiz can have this one.
-    { channel: LINKEDIN, state: "unknown", due_at: at },
-  ]);
-  expect(restored[0]).not.toHaveProperty("delivery.key");
+  const last = (await changes()).at(-1);
+  expect(last).toMatchObject({ delivery: { channel: X, state: "unknown", due_at: at } });
+  expect(last).not.toHaveProperty("delivery.key");
 });
 
 test("a second tap does not publish twice", async () => {

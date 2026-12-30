@@ -431,24 +431,22 @@ async function sendDeliveriesAgain(db: Db) {
 }
 
 /** Such a post can still wait for its time in a backup. Then only the browser knows that it must not go out any more. */
-async function isByPiggy(db: Db, { channel }: Pick<Delivery, "channel">) {
+async function isByPiggy(db: Db, { channel }: Delivery) {
   return view(await getRow(db, "channel", channel))?.service === "direct";
 }
 
-/** The server may have published this before it lost it, and it would not know. Before its time, it cannot have. */
+/** The server may have published this before it lost it, and it would not know. */
 async function restoreSentDeliveries(
   db: Db,
   { id: request, post, at, requested_at, deliveries }: { id: string } & Publish,
 ) {
   for (const { channel, reminder, ...content } of deliveries) {
     const id = newId();
-    const isKept = at !== null && (await isByPiggy(db, { channel }));
     const local: Delivery = {
       post,
       channel,
       request,
-      // The server has to know better whether its time has come.
-      state: isKept ? "pending" : "unknown",
+      state: "unknown",
       // By the clock of this device. The server corrects it, like that of a `publish`.
       requested_at: Math.floor(requested_at / 1000),
       due_at: at,
@@ -457,8 +455,8 @@ async function restoreSentDeliveries(
       canceling: false,
       error: null,
       retry_at: null,
-      // Otherwise, the server looks for it as soon as it gets this.
-      check_at: isKept ? at : Math.floor(Date.now() / 1000),
+      // The server looks for it as soon as it gets this.
+      check_at: Math.floor(Date.now() / 1000),
       url: null,
       remote_id: null,
       // There is no `key`. That tells the server that this `publish` may never have arrived.

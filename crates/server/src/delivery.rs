@@ -942,11 +942,8 @@ fn choose_direct(known: &Delivery, lost: &Delivery, now: i64, is_applied: bool) 
     let is_out = matches!(known.state, State::Submitting | State::Published);
     // Otherwise only this browser knows that it sent the request.
     let has_answer = lost.key.is_some();
-    // Nobody can have it yet, so it can go on. But the server knows better than the browser if it had it, and one post
-    // of the two is enough if the known one can still go out.
-    let is_early = lost.state == State::Pending && lost.due_at > Some(now);
-    let goes_on = is_early && !is_applied && !known.state.is_live();
-    let may_be_out = lost.state.is_live() && !is_early;
+    let may_be_out =
+        lost.state.is_live() && !(lost.state == State::Pending && lost.due_at > Some(now));
     // Both know the same request, but this browser saw more posts of the thread go out.
     let is_further = known.request == lost.request && lost.parts.len() > known.parts.len();
     // The known request is a later one that is over. So this one only leaves a doubt, unless its posts are certainly
@@ -955,8 +952,7 @@ fn choose_direct(known: &Delivery, lost: &Delivery, now: i64, is_applied: bool) 
         && lost.state != State::Published
         && lost.parts.is_empty()
         && known.doubt.is_none();
-    let is_later = lost.progress() > known.progress();
-    if !is_out && (is_further || ((has_answer || goes_on) && is_later)) {
+    if !is_out && (is_further || (has_answer && lost.progress() > known.progress())) {
         Choice::Replace
     } else if is_applied || !may_be_out || known.request == lost.request {
         Choice::Keep

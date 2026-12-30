@@ -244,7 +244,7 @@ knows counts:
   another `doubt` already, it replaces the other one, and Piggy looks at once.
 - If both are about the same request, the one with more `parts` counts.
 - A `publish` that no server has answered may never have arrived. So it does not replace what can still go out, and Piggy
-  only looks for it. If it is for later, the browser brings it back as `pending`.
+  only looks for it, also if it is for later: the server may have refused it, or another device may have taken it back.
 - A `pending` one that is not due cannot be anywhere, and stays `pending` after a start and after a `restore_delivery`. If
   the backup does not have its account, it is `failed`, and `error` says to add the account again. What was `failed` or
   `canceled` comes back without the account too.
