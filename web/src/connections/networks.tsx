@@ -1,3 +1,4 @@
+import { findChats } from "./api";
 import type { Login, Values } from "./LoginForm";
 
 /** A network that Piggy publishes to by itself, and what it needs for that. */
@@ -26,6 +27,35 @@ export const NETWORKS: [Network, ...Network[]] = [
     ],
     Steps: MastodonSteps,
   },
+  {
+    id: "telegram",
+    name: "Telegram",
+    secret: "token",
+    fields: [
+      { name: "token", label: "Token of the bot", kind: "secret" },
+      {
+        name: "chat",
+        label: "Channel or group",
+        kind: "text",
+        placeholder: "@acmenews",
+        search: {
+          label: "Find it",
+          nothing:
+            "Telegram says nothing about a channel or group of this bot. Write something in the channel, or add the bot to it again, and then look again.",
+          find: async ({ token = "" }) =>
+            (await findChats(token)).map(({ chat, name, handle, is_channel }) => {
+              const kind = is_channel ? "channel" : "group";
+              return {
+                value: chat,
+                name,
+                detail: handle ? `${kind} @${handle}` : `private ${kind}`,
+              };
+            }),
+        },
+      },
+    ],
+    Steps: TelegramSteps,
+  },
 ];
 
 function MastodonSteps({ values }: { values: Values }) {
@@ -50,6 +80,30 @@ function MastodonSteps({ values }: { values: Values }) {
         <code>read:accounts</code> instead of <code>profile</code>.
       </li>
       <li>Submit it, open the new application, and copy “Your access token”.</li>
+    </ol>
+  );
+}
+
+function TelegramSteps() {
+  return (
+    <ol className="steps">
+      <li>
+        In Telegram, open{" "}
+        <a href="https://t.me/BotFather" target="_blank" rel="noreferrer">
+          @BotFather
+        </a>{" "}
+        and send <code>/newbot</code>. Choose a name, which people see in groups, and a user name
+        that ends in “bot”. BotFather answers with the token.
+      </li>
+      <li>
+        For a channel: open its settings, then Administrators, and add the bot. It only needs the
+        right to post messages.
+      </li>
+      <li>For a group: add the bot like a person. It does not have to be an administrator.</li>
+      <li>
+        Enter the name of the channel or group, or the link to one of its posts. If it is private,
+        let Piggy find it. That works for a day after you added the bot.
+      </li>
     </ol>
   );
 }

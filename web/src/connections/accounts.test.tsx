@@ -107,6 +107,73 @@ test("adds an account, and explains why a token does not work", async () => {
   await panel("Mastodon (The Bakery)");
 });
 
+const NEWS = channelLike({
+  service: "direct",
+  platform: "telegram",
+  name: "Acme News",
+  handle: "acmenews",
+});
+
+const chat: Account = {
+  channel: newId(),
+  network: "telegram",
+  bot: "acme_bot",
+  chat: "-1001234567890",
+  checked_at: 1_700_000_000,
+  error: null,
+};
+
+test("finds the channels and groups of a bot on Telegram", async () => {
+  openSettings([]);
+  const accounts = await panel("Accounts");
+  await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
+  await userEvent.click(accounts.getByRole("radio", { name: "Telegram" }));
+  accounts.getByRole("link", { name: "@BotFather" });
+  const find = accounts.getByRole("button", { name: "Find it" });
+  answer = () => Response.json({ error: "Enter the token of the bot." }, { status: 422 });
+  await userEvent.click(find);
+  await accounts.findByText("Enter the token of the bot.");
+
+  await userEvent.type(accounts.getByLabelText("Token of the bot"), "123:secret");
+  answer = () => Response.json([]);
+  await userEvent.click(find);
+  await accounts.findByText(/^Telegram says nothing about a channel or group of this bot/);
+  expect(accounts.queryByText("Enter the token of the bot.")).toBeNull();
+
+  const group = { chat: "-4567", name: "The Team", handle: null, is_channel: false };
+  const news = { chat: "-1001234567890", name: "Acme News", handle: "acmenews", is_channel: true };
+  answer = () => Response.json([group, news]);
+  await userEvent.click(find);
+  await userEvent.click(await accounts.findByRole("radio", { name: "The Team private group" }));
+  const field = accounts.getByLabelText<HTMLInputElement>("Channel or group");
+  expect(field.value).toBe("-4567");
+  await userEvent.click(accounts.getByRole("radio", { name: "Acme News channel @acmenews" }));
+  expect(field.value).toBe("-1001234567890");
+  answer = () => Response.json(chat);
+  await userEvent.click(accounts.getByRole("button", { name: "Connect" }));
+  await accounts.findByText("Connected to the bot @acme_bot.");
+  const search = "POST /api/accounts/telegram/chats";
+  const login = { network: "telegram", token: "123:secret", chat: "-1001234567890" };
+  expect(requests).toEqual([
+    [search, { token: "" }],
+    [search, { token: "123:secret" }],
+    [search, { token: "123:secret" }],
+    ["POST /api/accounts", login],
+  ]);
+});
+
+test("a new token for a chat does not need the chat again", async () => {
+  await receive("channel", NEWS, chat.channel);
+  openSettings([chat]);
+  const shown = await panel("Telegram (Acme News)");
+  await userEvent.click(shown.getByRole("button", { name: "Replace the token" }));
+  answer = () => Response.json(chat);
+  await userEvent.type(shown.getByLabelText("Token of the bot"), "123:new{Enter}");
+  await shown.findByRole("button", { name: "Replace the token" });
+  const login = { network: "telegram", token: "123:new", chat: "-1001234567890" };
+  expect(requests).toEqual([[`PUT /api/accounts/${chat.channel}`, login]]);
+});
+
 test("the network cannot be changed while the server tries the login", async () => {
   openSettings([]);
   const accounts = await panel("Accounts");

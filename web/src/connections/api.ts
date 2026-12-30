@@ -27,6 +27,10 @@ export interface Account {
   network: string;
   /** An address, if the network has more than one server. */
   server?: string;
+  /** The id of a channel or group on Telegram. */
+  chat?: string;
+  /** The user name of the bot that writes there. */
+  bot?: string;
   /** Unix seconds. */
   checked_at: number;
   /** Why the last check failed. */
@@ -74,6 +78,20 @@ export async function replaceLogin(
 ): Promise<Account> {
   const form = { network, ...login };
   return (await call("PUT", `/api/accounts/${channel}`, form)) as unknown as Account;
+}
+
+/** A channel or group on Telegram. */
+export interface Chat {
+  /** What the form takes. */
+  chat: string;
+  name: string;
+  handle: string | null;
+  is_channel: boolean;
+}
+
+/** Where a bot was added, or where something happened that it got to know, during the last 24 hours. */
+export async function findChats(token: string): Promise<Chat[]> {
+  return (await call("POST", "/api/accounts/telegram/chats", { token })) as unknown as Chat[];
 }
 
 export async function refreshAccount(channel: string): Promise<Account> {
