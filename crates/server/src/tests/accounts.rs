@@ -30,6 +30,12 @@ impl Browser<'_> {
         account["channel"].as_str().unwrap().to_owned()
     }
 
+    async fn replace_login(&self, channel: &str, server: &str, token: &str) -> Response<Body> {
+        let path = format!("/api/accounts/{channel}");
+        let body = json!({ "network": "mastodon", "server": server, "token": token });
+        self.send(Method::PUT, &path, body.to_string()).await
+    }
+
     async fn accounts(&self) -> Value {
         let path = "/api/accounts";
         json_body(&mut self.send(Method::GET, path, Body::empty()).await).await
@@ -219,6 +225,32 @@ async fn an_account_stays_the_same_channel() {
     browser.retry(&post, "Fresh cake", &bakery).await;
     browser.wait(&post, &bakery, "published").await;
     assert_eq!(browser.accounts().await.as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_login_is_not_replaced_by_that_of_another_account() {
+    let fake = Fake::start().await;
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let bakery = browser.connect_mastodon(&fake, KEY).await;
+    let cafe = browser.connect_mastodon(&fake, OTHER_KEY).await;
+    // Posts can still wait for it, and must not go out.
+    browser.remove_account(&cafe).await;
+    let before = (browser.accounts().await, browser.rows("channel").await);
+
+    let url = fake.url.as_str();
+    let response = browser.replace_login(&bakery, url, OTHER_KEY).await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        error(response).await,
+        "This belongs to another account, @cafe@example.social. Nothing was changed."
+    );
+    let after = (browser.accounts().await, browser.rows("channel").await);
+    assert_eq!(after, before);
+
+    let mut response = browser.replace_login(&bakery, url, NEW_KEY).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json_body(&mut response).await["channel"], *bakery);
 }
 
 #[tokio::test]

@@ -15,7 +15,8 @@ use serde::Serialize;
 use url::Url;
 
 use crate::{
-    channel, db,
+    channel::{self, Channel},
+    db,
     http::{ApiError, App},
     id::Id,
     services::{
@@ -94,10 +95,33 @@ pub async fn connect(
     form: Result<Json<Form>, JsonRejection>,
 ) -> Result<Json<Account>, ApiError> {
     let Json(form) = form?;
+    log_in(&app, form, None).await
+}
+
+/// `PUT /api/accounts/{channel id}`: replaces the login of an account. One of another account changes nothing: posts
+/// could be waiting for that one, and would go out.
+pub async fn replace(
+    State(app): State<Arc<App>>,
+    id: Result<Path<Id>, PathRejection>,
+    form: Result<Json<Form>, JsonRejection>,
+) -> Result<Json<Account>, ApiError> {
+    let (Path(id), Json(form)) = (id?, form?);
+    log_in(&app, form, Some(id)).await
+}
+
+/// `expected` is the only account that it can be for.
+async fn log_in(app: &App, form: Form, expected: Option<Id>) -> Result<Json<Account>, ApiError> {
+    let refused = |message| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message);
     let connected = direct::connect(&app.services, form).await;
-    let (login, stored) = connected
-        .map_err(|failure| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, failure.message))?;
+    let (login, stored) = connected.map_err(|failure| refused(failure.message))?;
     let id = stored.id();
+    if expected.is_some_and(|expected| expected != id) {
+        let Channel { name, handle, .. } = stored.channel;
+        let whose = handle.map_or(name, |handle| format!("@{handle}"));
+        return Err(refused(format!(
+            "This belongs to another account, {whose}. Nothing was changed."
+        )));
+    }
     app.write(move |conn| {
         channel::store(conn, stored)?;
         conn.execute(
@@ -108,7 +132,7 @@ pub async fn connect(
     })
     .await?;
     app.publisher.wake();
-    answer(&app, id).await
+    answer(app, id).await
 }
 
 /// `POST /api/accounts/{channel id}/refresh`: loads the name and the limits again.
