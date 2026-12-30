@@ -70,7 +70,7 @@ impl Http {
         Ok(request.header(AUTHORIZATION, key))
     }
 
-    /// For a service that takes the key somewhere else.
+    /// For a service that takes the key somewhere else, or needs none.
     pub async fn without_key(&self, method: Method, url: Url) -> Result<RequestBuilder, Failure> {
         let client = self.0.get_or_try_init(async || client()).await;
         let client = client.map_err(|error| {
@@ -99,15 +99,16 @@ fn client() -> reqwest::Result<Client> {
 }
 
 /// Sends a request and reads the answer. `service` and `secret` are the names of the service and its key for the user.
+/// `keys` is everything in the request that nobody may see.
 pub async fn send(
     service: impl Display + Copy,
     secret: &str,
-    key: &ApiKey,
+    keys: &[&ApiKey],
     request: RequestBuilder,
 ) -> Result<Answer, Failure> {
     let response = start(service, request).await?;
     let address = response.url().clone();
-    let answer = receive(service, key, response).await?;
+    let answer = receive(service, keys, response).await?;
     let (status, headers) = (answer.status, &answer.headers);
     if status == StatusCode::UNAUTHORIZED {
         return Err(Failure::unauthorized(service, secret));
@@ -127,11 +128,11 @@ pub async fn send(
 /// Sends a request to a service that says in the answer itself what became of it. So this takes every answer.
 pub async fn exchange(
     service: impl Display + Copy,
-    key: &ApiKey,
+    keys: &[&ApiKey],
     request: RequestBuilder,
 ) -> Result<Answer, Failure> {
     let response = start(service, request).await?;
-    receive(service, key, response).await
+    receive(service, keys, response).await
 }
 
 async fn start(service: impl Display, request: RequestBuilder) -> Result<Response, Failure> {
@@ -141,7 +142,7 @@ async fn start(service: impl Display, request: RequestBuilder) -> Result<Respons
 
 async fn receive(
     service: impl Display + Copy,
-    key: &ApiKey,
+    keys: &[&ApiKey],
     mut response: Response,
 ) -> Result<Answer, Failure> {
     let mut body = Vec::new();
@@ -157,14 +158,18 @@ async fn receive(
     Ok(Answer {
         status: response.status(),
         headers: response.headers().clone(),
-        body: without(key, &String::from_utf8_lossy(&body)),
+        body: without(keys, &String::from_utf8_lossy(&body)),
     })
 }
 
-/// Nothing that a service says about the key can end up in an error or a log. JSON can have it in another form, such as
+/// Nothing that a service says about a key can end up in an error or a log. JSON can have it in another form, such as
 /// with `\u003a` for a colon.
-fn without(key: &ApiKey, body: &str) -> String {
-    let hide = |text: &str| text.replace(&key.0, "…");
+fn without(keys: &[&ApiKey], body: &str) -> String {
+    let hide = |text: &str| {
+        let text = text.to_owned();
+        keys.iter()
+            .fold(text, |text, key| text.replace(&key.0, "…"))
+    };
     let json = Some(body).filter(|body| body.contains('\\'));
     match json.and_then(|body| serde_json::from_str(body).ok()) {
         Some(json) => map_texts(json, &hide).to_string(),
@@ -244,6 +249,24 @@ pub async fn read(file: &File, offset: u64, length: u64) -> Result<Body, Failure
     stream(file, offset, length).await.map(Body::wrap_stream)
 }
 
+/// Streams a whole file as the body. `change` gets each part of it, and where that starts.
+pub async fn with_changed_file(
+    request: RequestBuilder,
+    file: &File,
+    change: impl Fn(u64, &mut [u8]) + Send + 'static,
+) -> Result<RequestBuilder, Failure> {
+    let mut at = 0;
+    let bytes = stream(file, 0, file.size).await?;
+    let bytes = bytes.map_ok(move |part| {
+        let mut part = Vec::from(part);
+        change(at, &mut part);
+        at += part.len() as u64;
+        part
+    });
+    let body = Body::wrap_stream(bytes);
+    Ok(request.header(CONTENT_LENGTH, file.size).body(body))
+}
+
 async fn stream(
     file: &File,
     offset: u64,
@@ -254,11 +277,13 @@ async fn stream(
         open.seek(SeekFrom::Start(offset)).await?;
         io::Result::Ok(open)
     };
-    let open = open().await.map_err(|error| {
-        tracing::error!("cannot read {}: {error}", file.path.display());
-        Failure::refused("An image or video of this post cannot be read on the server.")
-    })?;
+    let open = open().await.map_err(|error| unreadable(file, &error))?;
     Ok(ReaderStream::new(open.take(length)))
+}
+
+pub fn unreadable(file: &File, error: &io::Error) -> Failure {
+    tracing::error!("cannot read {}: {error}", file.path.display());
+    Failure::refused("An image or video of this post cannot be read on the server.")
 }
 
 /// How long it may take to send this many bytes.
@@ -389,7 +414,7 @@ mod tests {
 
     #[test]
     fn a_key_is_removed_in_every_form() {
-        let key = ApiKey("1:a/b".into());
+        let keys = [&ApiKey("1:a/b".into()), &ApiKey("token".into())];
         for (body, expected) in [
             (r#"The key 1:a/b is wrong"#, "The key … is wrong"),
             (r#"{"error":"1:a/b"}"#, r#"{"error":"…"}"#),
@@ -397,10 +422,14 @@ mod tests {
                 r#"{"\u0031:a/b":[{"error":"No \"1\u003aa\/b\"","code":4}]}"#,
                 r#"{"…":[{"code":4,"error":"No \"…\""}]}"#,
             ),
+            (
+                r#"{"error":"tok\u0065n 1:a/b token"}"#,
+                r#"{"error":"… … …"}"#,
+            ),
             // This is no JSON.
             (r#"\ 1:a/b"#, r#"\ …"#),
         ] {
-            assert_eq!(without(&key, body), expected);
+            assert_eq!(without(&keys, body), expected);
         }
     }
 }

@@ -135,7 +135,7 @@ impl Setup {
         let media = Media {
             file: RemoteFile {
                 id: String::new(),
-                path: None,
+                ..RemoteFile::default()
             },
             local: File {
                 path: self.server.app.media.file(image),
@@ -148,6 +148,8 @@ impl Setup {
             alt_text: String::new(),
         };
         let submission = Submission {
+            post: image,
+            version: 0,
             key: image,
             channel,
             segments: vec![Segment {

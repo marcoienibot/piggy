@@ -493,7 +493,7 @@ impl Buffer<'_> {
             .timeout(options.answer_timeout)
             .header(CONTENT_TYPE, "application/json")
             .body(body);
-        let answer = http::send(Service::Buffer, "API key", &self.key, request).await;
+        let answer = http::send(Service::Buffer, "API key", &[&self.key], request).await;
         self.services.note_limit(Service::Buffer, &answer);
         let answer = answer?;
         // An answer that lacks a field is no answer. If it was an error, that is what is in `errors`.
@@ -754,7 +754,7 @@ mod tests {
         let media = |id: &str, is_video, alt_text: &str| Media {
             file: RemoteFile {
                 id: id.into(),
-                path: None,
+                ..RemoteFile::default()
             },
             local: File::default(),
             is_video,
@@ -766,7 +766,9 @@ mod tests {
         };
         let settings = json!({ "retweet": { "id": "20" } });
         let mut submission = Submission {
+            post: Id::new(),
             key: Id::new(),
+            version: 0,
             channel: remote.store("org", None).unwrap(),
             segments: vec![
                 segment(

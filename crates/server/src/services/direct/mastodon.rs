@@ -246,7 +246,10 @@ impl Mastodon<'_> {
         if answer.status == StatusCode::ACCEPTED {
             self.wait_for(&id).await?;
         }
-        Ok(RemoteFile { id, path: None })
+        Ok(RemoteFile {
+            id,
+            ..RemoteFile::default()
+        })
     }
 
     /// A post cannot have a file that the server is still converting.
@@ -392,7 +395,7 @@ impl Mastodon<'_> {
     }
 
     async fn send(&self, request: RequestBuilder) -> Result<http::Answer, Failure> {
-        http::send(NAME, "access token", &self.login.token, request).await
+        http::send(NAME, "access token", &[&self.login.token], request).await
     }
 }
 

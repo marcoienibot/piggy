@@ -69,8 +69,9 @@ impl App {
         let media = MediaDir::open(data_dir)?;
         media.remove_unfinished()?;
         let latest_seq = sync::latest_seq(&conn)?;
+        let db = Db::new(conn);
         Ok(Arc::new(Self {
-            db: Db::new(conn),
+            db: db.clone(),
             started_at: Instant::now(),
             public_url,
             setup_code: auth::new_setup_code()?,
@@ -81,7 +82,7 @@ impl App {
             ai: Ai::new(ai),
             last_cleanup: Mutex::default(),
             latest_seq: watch::Sender::new(Some(latest_seq)),
-            services: Services::new(services),
+            services: Services::new(services, db),
             publisher: Publisher::default(),
         }))
     }

@@ -452,7 +452,7 @@ impl<'a> Discord<'a> {
         }
         let is_deleted = [self.is_deleted(&message.id), self.is_deleted(&message.id)];
         make_sure(self.services, submission, DELETED, is_deleted).await?;
-        Ok(Created::Out(self.part(&message)?, None))
+        Ok(Created::Out(vec![self.part(&message)?], None))
     }
 
     fn part(&self, message: &Message) -> Result<Part, Failure> {
@@ -600,7 +600,7 @@ impl<'a> Discord<'a> {
     }
 
     async fn send(&self, request: RequestBuilder) -> Result<http::Answer, Failure> {
-        http::exchange(NAME, &self.login.token, request).await
+        http::exchange(NAME, &[&self.login.token], request).await
     }
 }
 

@@ -5,7 +5,10 @@ use std::sync::Arc;
 use axum::{extract, http::StatusCode};
 use rusqlite::Connection;
 
-use super::{interference, note_failure, search::Verdict};
+use super::{
+    interference, note_failure,
+    search::{self, Verdict},
+};
 use crate::{
     channel::{self, Stored},
     connection,
@@ -203,7 +206,8 @@ async fn find(
 ) -> anyhow::Result<Result<(), Failure>> {
     let service = channel.outlet();
     let attempt = delivery.attempt();
-    let look = client.look(channel, &attempt).await;
+    let earlier = delivery.doubt.as_ref().map(|doubt| &doubt.content);
+    let look = search::look(client, channel, delivery.post, &attempt, earlier).await;
     let result = look.as_ref().map(drop).map_err(Clone::clone);
     let login = login.clone();
     app.write(move |conn| {
@@ -220,9 +224,15 @@ async fn find(
             delivery.request,
             delivery.state,
             |delivery| match &look {
-                Ok(look) => {
+                Ok((look, is_earlier)) => {
+                    if *is_earlier {
+                        delivery.is_earlier_attempt();
+                    }
                     let (parts, verdict) = look.judge(&attempt, &delivery.parts, &claimed);
                     if delivery.was_found(&parts, &verdict, service) {
+                        if *is_earlier {
+                            delivery.had_arrived(service);
+                        }
                         return;
                     }
                     match verdict {
@@ -234,6 +244,9 @@ async fn find(
                                 service.place()
                             );
                             delivery.is_gone(&reason, None);
+                            if delivery.has_rival(service) {
+                                delivery.doubt = None;
+                            }
                             // An older attempt was not looked for.
                             let attempt = delivery.attempt();
                             delivery.doubt.get_or_insert(attempt);
@@ -243,6 +256,7 @@ async fn find(
                             delivery.doubt.take_if(|doubt| *doubt == attempt);
                             delivery.is_unclear(&format!("{service} {reason}"), service);
                         }
+                        Verdict::Other(url) => delivery.is_another(url, service),
                     }
                 }
                 // This was not one of the few looks at the rest of a thread.

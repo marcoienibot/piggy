@@ -45,11 +45,14 @@ const PASSWORD: &str = "correct horse battery";
 const MAX_RUN: Duration = Duration::from_secs(5);
 
 /// Services that nobody can reach. No test talks to the real ones.
-fn services() -> services::Options {
+pub fn services() -> services::Options {
     let nowhere: Url = "http://127.0.0.1:1".parse().unwrap();
     services::Options {
         buffer_api: nowhere.clone(),
         buffer_uploads: nowhere.clone(),
+        bluesky_api: nowhere.clone(),
+        bluesky_directory: nowhere.clone(),
+        bluesky_video: nowhere.clone(),
         telegram_api: nowhere.clone(),
         discord_api: nowhere,
         answer_timeout: Duration::from_secs(10),

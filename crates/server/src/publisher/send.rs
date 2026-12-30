@@ -3,9 +3,13 @@
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension};
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
-use super::{interference, note_failure, search::Verdict, store};
+use super::{
+    interference, note_failure,
+    search::{self, Verdict},
+    store,
+};
 use crate::{
     channel::{self, Stored},
     connection,
@@ -31,6 +35,11 @@ const LONGEST_UPLOAD: i64 = OVERDUE - MAX_AGE;
 /// A thread does not wait longer than this until a network takes its next post.
 const PATIENCE: Duration = Duration::from_secs(60);
 
+/// When nobody wants a post any more that goes out now, whatever took so long.
+fn until(delivery: &Delivery) -> i64 {
+    delivery.due_at.unwrap_or(delivery.requested_at) + OVERDUE
+}
+
 /// Sends a post to the channels of a service that are waiting for it, one after the other.
 pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
     loop {
@@ -54,7 +63,7 @@ pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
             let problem =
                 problem.unwrap_or_else(|| format!("{service} is not connected any more."));
             let failure = Failure::refused(problem);
-            fail(app, id, delivery.request, service, None, failure).await?;
+            fail(app, id, delivery.request, service, None, failure, false).await?;
             continue;
         };
         let client = app.services.client(login.clone());
@@ -65,13 +74,15 @@ pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
         };
         let Some(segments) = segments else { continue };
         let mut submission = Submission {
+            post,
             key: delivery.key(),
+            version: delivery.content.version(),
             channel,
             segments,
             settings: delivery.content.settings.clone(),
             reminder: delivery.reminder,
             due_at: delivery.due_at,
-            until: delivery.due_at.unwrap_or(delivery.requested_at) + OVERDUE,
+            until: until(&delivery),
             parts: Vec::new(),
         };
         if !claim(app, id, &delivery, service, login.clone()).await? {
@@ -79,7 +90,7 @@ pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
         }
         // How long the next post of a thread has waited because the network asked for it.
         let mut waited = Duration::ZERO;
-        // A network gets the posts of a thread one by one.
+        // A network can get the posts of a thread one by one.
         loop {
             if !submission.parts.is_empty() {
                 sleep(client.pause()).await;
@@ -109,8 +120,9 @@ pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
                 }
             }
             match &result {
-                Ok(Created::Out(part, _)) => {
-                    submission.parts.push(part.id.clone());
+                Ok(Created::Out(parts, _)) => {
+                    let ids = parts.iter().map(|part| part.id.clone());
+                    submission.parts.extend(ids);
                     waited = Duration::ZERO;
                 }
                 Ok(Created::Moved(to)) => submission.channel.organization = Some(to.clone()),
@@ -124,7 +136,7 @@ pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
 }
 
 /// Gives up a delivery that was not sent, or lets it wait for the next try. That says nothing about an earlier
-/// attempt. `login` is the one that was used, if there was one.
+/// attempt, except if Piggy `has_looked` for that one. `login` is the one that was used, if there was one.
 async fn fail(
     app: &App,
     id: Id,
@@ -132,6 +144,7 @@ async fn fail(
     service: Outlet,
     login: Option<&Login>,
     failure: Failure,
+    has_looked: bool,
 ) -> anyhow::Result<()> {
     let pause = app.services.retry_delay();
     let login = login.cloned();
@@ -140,7 +153,8 @@ async fn fail(
             if delivery.tries_again(service, &failure, pause) {
                 return;
             }
-            if delivery.is_earlier_attempt() {
+            let is_known = has_looked && delivery.has_rival(service);
+            if !is_known && delivery.is_earlier_attempt() {
                 delivery.could_not_look(service, &failure);
             } else {
                 delivery.is_gone(&failure.message, failure.retry_at());
@@ -165,11 +179,13 @@ async fn prepare(
     channel: &Stored,
 ) -> anyhow::Result<Option<Vec<Segment>>> {
     let service = channel.outlet();
-    let result = match is_done(app, client, id, delivery, channel).await? {
+    let is_done = is_done(app, client, id, delivery, channel).await?;
+    let has_looked = is_done.is_ok();
+    let result = match is_done {
         Ok(true) => return Ok(None),
         Ok(false) => match delivery.is_late(service, unix_now()) {
             Some(reason) => Err(Failure::refused(reason)),
-            None => upload(app, client, channel, &delivery.content).await?,
+            None => upload_in_time(app, client, channel, delivery).await?,
         },
         Err(failure) => Err(failure),
     };
@@ -188,7 +204,10 @@ async fn prepare(
             app.write(move |conn| channel::has_moved(conn, channel, &to))
                 .await?;
         }
-        Err(failure) => fail(app, id, delivery.request, service, Some(login), failure).await?,
+        Err(failure) => {
+            let request = delivery.request;
+            fail(app, id, request, service, Some(login), failure, has_looked).await?;
+        }
     }
     Ok(None)
 }
@@ -206,7 +225,15 @@ async fn is_done(
         return Ok(Ok(false));
     };
     let (service, request) = (channel.outlet(), delivery.request);
-    let look = match client.look(channel, &attempt).await {
+    let look = search::look(
+        client,
+        channel,
+        delivery.post,
+        &attempt,
+        Some(&delivery.content),
+    )
+    .await;
+    let (look, is_current) = match look {
         Ok(look) => look,
         Err(failure) => return Ok(Err(failure)),
     };
@@ -218,34 +245,58 @@ async fn is_done(
         let is_out = !parts.is_empty();
         let mut is_done = is_out || verdict != Verdict::NotThere;
         change(conn, id, request, State::Pending, |delivery| {
-            let had_arrived = format!(
-                "The post had arrived at {service} the first time, so it was not sent again."
-            );
             if is_out {
-                delivery.is_earlier_attempt();
+                if !is_current {
+                    delivery.is_earlier_attempt();
+                }
                 delivery.was_found(&parts, &verdict, service);
-                delivery.error.get_or_insert(had_arrived);
+                delivery.had_arrived(service);
                 return;
             }
             match &verdict {
                 Verdict::NotThere => {
-                    delivery.doubt = None;
+                    if !delivery.has_rival(service) {
+                        delivery.doubt = None;
+                    }
                     is_done = delivery.waits(service, unix_now());
                 }
                 Verdict::Found(remote_id) => {
                     delivery.is_earlier_attempt();
                     delivery.arrived(remote_id);
-                    delivery.error = Some(had_arrived);
+                    delivery.had_arrived(service);
                 }
                 Verdict::Unsure(reason) => {
                     delivery.is_earlier_attempt();
                     delivery.is_unclear(&format!("{service} {reason}"), service);
+                }
+                Verdict::Other(url) => {
+                    delivery.is_earlier_attempt();
+                    delivery.is_another(url.clone(), service);
                 }
             }
         })?;
         Ok(Ok(is_done))
     })
     .await
+}
+
+/// Uploads the files of a post as long as somebody wants it. A service can use them for the next try, so there it goes on.
+async fn upload_in_time(
+    app: &App,
+    client: &Client<'_>,
+    channel: &Stored,
+    delivery: &Delivery,
+) -> anyhow::Result<Result<Vec<Segment>, Failure>> {
+    let service = channel.outlet();
+    let upload = upload(app, client, channel, &delivery.content);
+    if !service.is_direct() {
+        return upload.await;
+    }
+    let end = until(delivery);
+    let left = Duration::from_secs((end - unix_now()).max(0) as u64);
+    let too_late = || Failure::refused(delivery.is_late(service, end).unwrap_or_default());
+    let result = timeout(left, upload).await;
+    result.unwrap_or_else(|_| Ok(Err(too_late())))
 }
 
 /// Uploads the images and videos, except the ones that the service has already.
@@ -381,7 +432,7 @@ async fn claim(
         let mut is_claimed = false;
         change(conn, id, request, State::Pending, |delivery| {
             // A browser brought back what a restored backup had lost. Piggy has to look for that first.
-            if delivery.doubt.is_some() {
+            if delivery.doubt.is_some() && !delivery.has_rival(service) {
                 return;
             }
             // The clock of the computer can go back.
@@ -427,8 +478,10 @@ async fn settle(
         let mut sent = None;
         change(conn, id, request, State::Submitting, |delivery| {
             match &result {
-                Ok(Created::Out(part, _)) => {
-                    delivery.is_out(part, service);
+                Ok(Created::Out(parts, _)) => {
+                    for part in parts {
+                        delivery.is_out(part, service);
+                    }
                     goes_on = delivery.state == State::Submitting;
                 }
                 Ok(Created::Moved(_)) => goes_on = true,

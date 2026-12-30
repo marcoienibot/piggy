@@ -55,8 +55,20 @@ fn init_log() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// When a large block of memory is free, glibc gives it back to the system. But then it keeps the next ones of that size,
+/// for the time after them. So the memory of a password hash or a photo would stay with Piggy until it stops. macOS takes
+/// it back by itself when it runs short.
+fn keep_no_large_blocks() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: it only changes how memory is managed from now on. This is the limit that glibc starts with, in bytes.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024);
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
+    keep_no_large_blocks();
     init_log()?;
     let config = Config::parse();
 

@@ -5,9 +5,11 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use crate::{
-    delivery::Attempt,
+    channel::Stored,
+    delivery::{Attempt, Content},
+    id::Id,
     services::{
-        Candidate, Found, Look,
+        Candidate, Client, Failure, Found, Look,
         direct::{Part, Posts},
     },
 };
@@ -19,12 +21,37 @@ pub enum Verdict {
     NotThere,
     /// Only the user can tell. Why that is so follows the name of the service.
     Unsure(&'static str),
+    /// Another version of the post is there, at this address.
+    Other(String),
 }
 
 const SIMILAR: &str =
     "has a post with this text or at this time, but Piggy cannot tell whether it is this one.";
 const TOO_MANY: &str = "has so many posts that Piggy cannot tell whether this one is there.";
 const NO_LOOK: &str = "does not let Piggy look for posts, and this one may be there already.";
+
+/// Looks for an attempt to publish `post`. If the network has another version of that in its place, it can be `other`.
+/// Returns whether it is.
+pub async fn look(
+    client: &Client<'_>,
+    channel: &Stored,
+    post: Id,
+    attempt: &Attempt,
+    other: Option<&Content>,
+) -> Result<(Look, bool), Failure> {
+    let look = client.look(channel, post, attempt).await?;
+    let (Look::Other(_), Some(other)) = (&look, other) else {
+        return Ok((look, false));
+    };
+    let content = other.clone();
+    let other = Attempt {
+        content,
+        ..attempt.clone()
+    };
+    let look = client.look(channel, post, &other).await?;
+    let is_there = matches!(&look, Look::Keyed(parts) if !parts.is_empty());
+    Ok((look, is_there))
+}
 
 impl Look {
     /// What became of an attempt of which `parts` are certainly out. Returns the posts of the thread after them that
@@ -38,6 +65,11 @@ impl Look {
         match self {
             Self::Held(found) => (Vec::new(), judge(attempt, found, claimed)),
             Self::Out(posts) => follow(attempt, parts, posts, claimed),
+            Self::Keyed(out) => {
+                let more = out.iter().skip(parts.len()).cloned();
+                (more.collect(), Verdict::NotThere)
+            }
+            Self::Other(url) => (Vec::new(), Verdict::Other(url.clone())),
             Self::Never => (Vec::new(), Verdict::Unsure(NO_LOOK)),
         }
     }

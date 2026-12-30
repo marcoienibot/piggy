@@ -39,6 +39,33 @@ pub struct Config {
     )]
     buffer_uploads: Url,
 
+    /// For tests with a fake Bluesky
+    #[arg(
+        long,
+        env = "PIGGY_BLUESKY_API",
+        default_value = "https://public.api.bsky.app",
+        hide = true
+    )]
+    bluesky_api: Url,
+
+    /// For tests with a fake Bluesky
+    #[arg(
+        long,
+        env = "PIGGY_BLUESKY_DIRECTORY",
+        default_value = "https://plc.directory",
+        hide = true
+    )]
+    bluesky_directory: Url,
+
+    /// For tests with a fake Bluesky
+    #[arg(
+        long,
+        env = "PIGGY_BLUESKY_VIDEO",
+        default_value = "https://video.bsky.app",
+        hide = true
+    )]
+    bluesky_video: Url,
+
     /// For tests with a fake Telegram
     #[arg(
         long,
@@ -66,6 +93,9 @@ impl Config {
         services::Options {
             buffer_api: self.buffer_api.clone(),
             buffer_uploads: self.buffer_uploads.clone(),
+            bluesky_api: self.bluesky_api.clone(),
+            bluesky_directory: self.bluesky_directory.clone(),
+            bluesky_video: self.bluesky_video.clone(),
             telegram_api: self.telegram_api.clone(),
             discord_api: self.discord_api.clone(),
             answer_timeout: Duration::from_secs(90),

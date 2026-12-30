@@ -12,6 +12,7 @@ use piggy_rules::{Report, Service, Severity};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 
 use crate::{
     ai::alt_text,
@@ -112,6 +113,14 @@ pub struct Content {
 }
 
 impl Content {
+    /// A number of six digits that another version of the post does not have, as good as certainly. It stays the same
+    /// when a browser brings the content back.
+    pub fn version(&self) -> u32 {
+        let hash = Sha256::digest(serde_json::to_vec(self).unwrap_or_default());
+        let start = hash.iter().take(4);
+        start.fold(0, |number, byte| number << 8 | u32::from(*byte)) % 1_000_000
+    }
+
     fn alt_texts(&self) -> impl Iterator<Item = (Id, String)> {
         let files = self.segments.iter().flat_map(|segment| &segment.media);
         files.map(|file| (file.id, file.alt_text.clone()))
@@ -698,6 +707,7 @@ fn ignore_unseen_ai(conn: &Connection, now: &mut Content, seen: &Content) -> rus
 }
 
 const TOO_LATE: &str = "You wanted to publish this a while ago, but Piggy could not do it then. Publish it again if you still want to.";
+const ANOTHER: &str = "Another version of this post is online, and not the one that you see here.";
 const REPLACED: &str = "This post was published again on another device in the meantime. Look at it again before you change it.";
 const NO_ACCOUNT: &str = "A backup was restored that does not have this account. Add the account again in the settings, and then publish the post again.";
 const MISSED: &str = "The time that you chose has passed, and Piggy could not publish the post in time. Choose a new time.";
@@ -776,6 +786,12 @@ impl Delivery {
 
     pub fn key(&self) -> Id {
         self.key.unwrap_or(self.request)
+    }
+
+    /// An earlier attempt is in doubt, and the network takes only one of the two. So this one can go out without another
+    /// look, and Piggy looks for both if the network has one of them.
+    pub fn has_rival(&self, outlet: Outlet) -> bool {
+        outlet.takes_ids() && self.doubt.is_some()
     }
 
     /// For comparing two deliveries of a post on the same channel: the greater one is what is known later.
@@ -892,7 +908,9 @@ pub fn resolve(conn: &Connection, answer: &Resolve) -> rusqlite::Result<Option<S
         if answer.published {
             delivery.published_at = Some(delivery.time());
             delivery.state = State::Published;
-            delivery.error = None;
+            // Piggy knows the address only if it has found another version there.
+            let is_another = delivery.url.is_some();
+            delivery.error = is_another.then(|| ANOTHER.into());
         } else {
             if !can_look {
                 // Nobody knows better than the user, so they are not asked about the same attempt again.
