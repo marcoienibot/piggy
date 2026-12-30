@@ -5,11 +5,9 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use crate::{
-    channel::Stored,
-    delivery::{Attempt, Content},
-    id::Id,
+    delivery::Attempt,
     services::{
-        Candidate, Client, Failure, Found, Look,
+        Candidate, Found, Look,
         direct::{Part, Posts},
     },
 };
@@ -30,40 +28,9 @@ const SIMILAR: &str =
 const TOO_MANY: &str = "has so many posts that Piggy cannot tell whether this one is there.";
 const NO_LOOK: &str = "does not let Piggy look for posts, and this one may be there already.";
 
-/// Looks for an attempt to publish `post`. If the network has another version of that in its place, it can be `other`.
-/// Returns whether it is.
-pub async fn look(
-    client: &Client<'_>,
-    channel: &Stored,
-    post: Id,
-    attempt: &Attempt,
-    other: Option<&Content>,
-) -> Result<(Look, bool), Failure> {
-    let look = client.look(channel, post, attempt).await?;
-    let may_be_other = |other: &&Content| match &look {
-        Look::Other(_) => true,
-        // The user can have deleted the posts at its beginning.
-        Look::Keyed(parts) => {
-            parts.is_empty() && other.segments.len() > attempt.content.segments.len()
-        }
-        _ => false,
-    };
-    let Some(other) = other.filter(may_be_other) else {
-        return Ok((look, false));
-    };
-    let content = other.clone();
-    let other = Attempt {
-        content,
-        ..attempt.clone()
-    };
-    let look = client.look(channel, post, &other).await?;
-    let is_there = matches!(&look, Look::Keyed(parts) if !parts.is_empty());
-    Ok((look, is_there))
-}
-
 impl Look {
-    /// What became of an attempt of which `parts` are certainly out. Returns the posts of the thread after them that
-    /// are out too, and whether the next one is there.
+    /// What became of an attempt of which `parts` are certainly out, or of its rival if that one is there. Returns the
+    /// posts of the thread after them that are out too, and whether the next one is there.
     pub fn judge(
         &self,
         attempt: &Attempt,
@@ -73,7 +40,7 @@ impl Look {
         match self {
             Self::Held(found) => (Vec::new(), judge(attempt, found, claimed)),
             Self::Out(posts) => follow(attempt, parts, posts, claimed),
-            Self::Keyed(out) => {
+            Self::Keyed(out) | Self::Rival(out) => {
                 let more = out.iter().skip(parts.len()).cloned();
                 (more.collect(), Verdict::NotThere)
             }

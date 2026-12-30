@@ -1220,10 +1220,7 @@ async fn a_post_and_its_edited_retry_are_not_both_online() {
                 assert!(setup.arrive(0));
             }
             if arrival == "after" {
-                (0..old.len()).for_each(|_| setup.hide_next());
-                if new.len() > old.len() {
-                    (0..new.len()).for_each(|_| setup.hide_next());
-                }
+                (0..old.len().max(new.len())).for_each(|_| setup.hide_next());
             }
             let rule = new_rule.clone();
             setup.publish_version(&post, &before, new, rule).await;
@@ -1314,6 +1311,72 @@ async fn piggy_looks_for_all_posts_of_both_versions() {
     let delivery = setup.wait(&post, "published").await;
     assert_eq!(delivery["error"], HAD_ARRIVED);
     assert_eq!(delivery["parts"].as_array().unwrap().len(), 2);
+    assert_eq!(setup.out(), ["Two"]);
+}
+
+/// Piggy asks for each post once, so it does not take that one for another version.
+#[tokio::test]
+async fn an_attempt_can_arrive_while_piggy_looks_for_it() {
+    let setup = Setup::bluesky().await;
+    setup.fake.next(POST, problem());
+    let post = setup.publish("One", None).await;
+    assert_eq!(setup.error(&post, "failed").await, NOT_THERE);
+    let looks = setup.fake.count(RECORD);
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next(RECORD, works());
+    setup.fake.next(RECORD, Reaction::Wait(ready));
+    let draft = [segment(&post, "One")];
+    let new = &["New", "Two"];
+    setup.publish_version(&post, &draft, new, json!({})).await;
+    let wait = async {
+        while setup.fake.count(RECORD) < looks + 2 {
+            time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    time::timeout(Duration::from_secs(5), wait).await.unwrap();
+    assert!(setup.arrive(0));
+    go_on.send(None).unwrap();
+    let delivery = setup.browser().outcome(&post, &setup.channel).await;
+    assert_eq!(delivery["state"], "published");
+    assert_eq!(delivery["error"], HAD_ARRIVED);
+    assert_eq!(setup.out(), ["One"]);
+}
+
+/// Another question could get no answer, and Piggy would not know any more what it has seen.
+#[tokio::test]
+async fn one_answer_shows_which_version_is_there() {
+    let setup = Setup::bluesky().await;
+    let (go_on, ready) = oneshot::channel();
+    let (old, new) = (&["Meet at 5"], &["Meet at 6"]);
+    let post = setup.publish_two(old, new, Reaction::Wait(ready)).await;
+    setup.fake.next(RECORD, problem());
+    go_on.send(None).unwrap();
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["error"], HAD_ARRIVED);
+    assert_eq!(delivery["content"]["segments"][0]["text"], "Meet at 5");
+}
+
+/// Piggy does not know what was in it, and the user has deleted its beginning.
+#[tokio::test]
+async fn piggy_finds_the_rest_of_a_version_that_it_has_forgotten() {
+    let setup = Setup::bluesky().await;
+    let post = setup.browser().draft("", &[&setup.channel]).await;
+    let mut before = vec![segment(&post, "")];
+    for texts in [["One", "Two"], ["Other", "End"]] {
+        setup.fake.next(POST, problem());
+        before = setup
+            .publish_version(&post, &before, &texts, json!({}))
+            .await;
+        assert_eq!(setup.error(&post, "failed").await, NOT_THERE);
+    }
+    assert!(setup.arrive(0));
+    setup.delete(&["One"]);
+    setup
+        .publish_version(&post, &before, &["New"], json!({}))
+        .await;
+    let delivery = setup.browser().outcome(&post, &setup.channel).await;
+    assert_eq!(delivery["state"], "unknown");
+    assert_eq!(delivery["error"], OTHER_VERSION);
     assert_eq!(setup.out(), ["Two"]);
 }
 

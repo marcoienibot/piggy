@@ -12,7 +12,11 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use super::{Created, Failure, File, Look, RemoteFile, Segment, Services, Submission};
-use crate::{channel::Stored, delivery::Attempt, id::Id};
+use crate::{
+    channel::Stored,
+    delivery::{Attempt, Content},
+    id::Id,
+};
 use bluesky::Bluesky;
 use discord::Discord;
 use mastodon::Mastodon;
@@ -262,11 +266,16 @@ impl Direct<'_> {
         }
     }
 
-    /// What the network shows of an attempt, if it does.
-    pub async fn look(&self, post: Id, attempt: &Attempt) -> Result<Look, Failure> {
+    /// What the network shows of an attempt, if it does. See [`super::Client::look`].
+    pub async fn look(
+        &self,
+        post: Id,
+        attempt: &Attempt,
+        rival: Option<&Content>,
+    ) -> Result<Look, Failure> {
         match self {
             Self::Mastodon(mastodon) => mastodon.posts(attempt).await.map(Look::Out),
-            Self::Bluesky(bluesky) => bluesky.find(post, attempt).await,
+            Self::Bluesky(bluesky) => bluesky.look(post, &attempt.content, rival).await,
             Self::Telegram(_) => Ok(Look::Never),
             Self::Discord(discord) => discord.posts(attempt).await.map(Look::Out),
         }

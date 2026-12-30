@@ -5,11 +5,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension};
 use tokio::time::{sleep, timeout};
 
-use super::{
-    interference, note_failure,
-    search::{self, Verdict},
-    store,
-};
+use super::{interference, note_failure, search::Verdict, store};
 use crate::{
     channel::{self, Stored},
     connection,
@@ -19,7 +15,7 @@ use crate::{
     id::Id,
     media,
     services::{
-        Cause, Client, Created, Failure, File, Login, Media, Outlet, RemoteFile, Segment,
+        Cause, Client, Created, Failure, File, Login, Look, Media, Outlet, RemoteFile, Segment,
         Submission,
     },
     time::unix_now,
@@ -225,15 +221,9 @@ async fn is_done(
         return Ok(Ok(false));
     };
     let (service, request) = (channel.outlet(), delivery.request);
-    let look = search::look(
-        client,
-        channel,
-        delivery.post,
-        &attempt,
-        Some(&delivery.content),
-    )
-    .await;
-    let (look, is_current) = match look {
+    let content = Some(&delivery.content);
+    let look = client.look(channel, delivery.post, &attempt, content).await;
+    let look = match look {
         Ok(look) => look,
         Err(failure) => return Ok(Err(failure)),
     };
@@ -246,7 +236,7 @@ async fn is_done(
         let mut is_done = is_out || verdict != Verdict::NotThere;
         change(conn, id, request, State::Pending, |delivery| {
             if is_out {
-                if !is_current {
+                if !matches!(look, Look::Rival(_)) {
                     delivery.is_earlier_attempt();
                 }
                 delivery.was_found(&parts, &verdict, service);

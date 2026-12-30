@@ -25,7 +25,7 @@ use crate::{
     auth::lock,
     channel::{self, Channel, Reminders, State, Stored},
     config,
-    delivery::Attempt,
+    delivery::Content,
     id::Id,
     services::{
         ApiKey, Cause, Failure, File, Look, Media, RemoteFile, Segment, Services, Submission, http,
@@ -536,11 +536,11 @@ impl<'a> Bluesky<'a> {
             Err(failure) => return Err(failure),
         };
         // The same answer comes if an earlier attempt with these keys arrived.
-        match self.look(&keys, submission.version).await {
-            Ok(Look::Keyed(parts)) if !parts.is_empty() => Ok(parts),
+        match self.first(&keys).await {
+            Ok(Some(first)) if first.is(submission.version) => Ok(self.parts(&keys, first.at())),
             // Piggy may still know that one, and finds out when it looks again.
-            Ok(Look::Other(url)) => Err(Failure {
-                other: Some(url),
+            Ok(Some(first)) => Err(Failure {
+                other: Some(first.url),
                 ..failure
             }),
             _ => Err(failure),
@@ -666,26 +666,38 @@ impl<'a> Bluesky<'a> {
         Ok(writes)
     }
 
-    /// Whether the posts of an attempt are there.
-    pub async fn find(&self, post: Id, attempt: &Attempt) -> Result<Look, Failure> {
-        let content = &attempt.content;
-        let keys = record::keys(post, content.segments.len());
-        self.look(&keys, content.version()).await
+    /// Which version of a post is there: this one, its `rival`, or another one.
+    pub async fn look(
+        &self,
+        post: Id,
+        content: &Content,
+        rival: Option<&Content>,
+    ) -> Result<Look, Failure> {
+        let amount = |content: &Content| content.segments.len();
+        let keys = record::keys(post, amount(content).max(rival.map_or(0, amount)));
+        let Some(first) = self.first(&keys).await? else {
+            return Ok(Look::Keyed(Vec::new()));
+        };
+        let parts = |content| self.parts(&keys[..amount(content)], first.at());
+        Ok(match rival {
+            _ if first.is(content.version()) => Look::Keyed(parts(content)),
+            Some(rival) if first.is(rival.version()) => Look::Rival(parts(rival)),
+            _ => Look::Other(first.url),
+        })
     }
 
-    /// Bluesky took all of them or none. So one is enough, because the user can delete the others.
-    async fn look(&self, keys: &[String], version: u32) -> Result<Look, Failure> {
+    /// The first of these posts that is there. Bluesky took all posts of an attempt or none, so one is enough to know
+    /// which attempt it was, and the user can have deleted the others.
+    async fn first(&self, keys: &[String]) -> Result<Option<Written>, Failure> {
         for key in keys {
             if let Some(record) = self.record(POST, key).await? {
-                let time = record["createdAt"].as_str().unwrap_or_default();
-                if !time.ends_with(&mark(version)) {
-                    return Ok(Look::Other(self.address(key)));
-                }
-                let at = from_iso(time).unwrap_or_else(unix_now);
-                return Ok(Look::Keyed(self.parts(keys, at)));
+                return Ok(Some(Written {
+                    time: record["createdAt"].as_str().unwrap_or_default().to_owned(),
+                    url: self.address(key),
+                }));
             }
         }
-        Ok(Look::Keyed(Vec::new()))
+        Ok(None)
     }
 
     fn parts(&self, keys: &[String], at: i64) -> Vec<Part> {
@@ -893,6 +905,23 @@ impl<'a> Bluesky<'a> {
         if let Err(error) = stored.await {
             tracing::error!("cannot store the new login of an account: {error:#}");
         }
+    }
+}
+
+/// A post that is there.
+struct Written {
+    /// See [`written_at`].
+    time: String,
+    url: String,
+}
+
+impl Written {
+    fn is(&self, version: u32) -> bool {
+        self.time.ends_with(&mark(version))
+    }
+
+    fn at(&self) -> i64 {
+        from_iso(&self.time).unwrap_or_else(unix_now)
     }
 }
 

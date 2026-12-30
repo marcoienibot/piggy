@@ -30,7 +30,7 @@ use crate::{
     auth::lock,
     channel::Stored,
     db::Db,
-    delivery::{Attempt, Delivery},
+    delivery::{Attempt, Content, Delivery},
     id::Id,
     time::unix_now,
 };
@@ -376,7 +376,9 @@ pub enum Look {
     /// The posts of the thread that are certainly there. Piggy chose their ids, so there is nothing to compare, and the
     /// others are certainly not there.
     Keyed(Vec<Part>),
-    /// Another version of the post is there, at this address.
+    /// The posts of the other attempt, which are there instead.
+    Rival(Vec<Part>),
+    /// A version of the post that is neither of the two is there, at this address.
     Other(String),
     /// Nowhere. See [`Outlet::can_look`].
     Never,
@@ -594,17 +596,19 @@ impl Client<'_> {
         }
     }
 
-    /// The posts that could be the one that Piggy sent, which is an attempt to publish `post`.
+    /// The posts that could be the one that Piggy sent, which is an attempt to publish `post`. A network that takes only
+    /// one version of a post can have the one of another attempt instead, which is the `rival`.
     pub async fn look(
         &self,
         channel: &Stored,
         post: Id,
         attempt: &Attempt,
+        rival: Option<&Content>,
     ) -> Result<Look, Failure> {
         match self {
             Self::Buffer(buffer) => buffer.candidates(channel, attempt).await.map(Look::Held),
             Self::Postiz(postiz) => postiz.candidates(channel, attempt).await.map(Look::Held),
-            Self::Direct(direct) => direct.look(post, attempt).await,
+            Self::Direct(direct) => direct.look(post, attempt, rival).await,
         }
     }
 }
