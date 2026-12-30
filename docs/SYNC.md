@@ -182,8 +182,8 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
 
 - A post for later stays `pending`, and `check_at` is its time. `unschedule` cancels it at once, until the moment in
   which it becomes `submitting`.
-- If an earlier attempt may have arrived, Piggy looks for it at once, while the user is there. If it is not there, the
-  post waits for its time, and Piggy looks once more before it sends the post.
+- If an earlier attempt may have arrived, Piggy looks for it at once, while the user is there, and not when the post is
+  due. If it is not there, the post waits for its time.
 - While one is waiting, Piggy sleeps for at most a minute, because its timers stand still while the computer sleeps.
 - If it is late, it still goes out up to 15 minutes after its time, or after `requested_at` if it is for now. Later than
   that it is `failed`. Only the start has to be in time: after a long upload, it still goes out up to an hour late.
@@ -193,7 +193,7 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
 - With a clear answer it is `published` at once, with its `url`. Without one it is `unknown`, and Piggy looks for it among
   the posts of the account. If it is there, with the same content warning and as many files, it is `published`. If another
   application has written that one, the user has to look, because they can have connected the account with a new one since.
-  While another post is going out on the account, the two can be mixed up, so Piggy looks again later.
+  While another post is going out on the account, the two can be mixed up, so Piggy looks again a minute later.
 - The posts of a thread go out one by one, and `parts` has those that are out. If one fails, or if the account
   was removed or connected again in the meantime, the thread is `published`, and `error` says how much of it is missing. If
   nobody knows whether the next one arrived, Piggy looks for that one, also while no browser is open. It never sends the
@@ -222,6 +222,9 @@ knows counts:
 - The delivery with the later `requested_at` replaces the other one. In the same second, the ids of the requests tell which
   one is later. If both are about the same request, `published` comes last, and `pending` first.
 - What is `submitting` or `published` on the server stays.
+- One with an earlier `requested_at` that may be out does not replace the other one either, unless it is `published`. Piggy
+  looks for it before it sends anything there again.
+- If both are about the same request, the one with more `parts` counts.
 - A `publish` that no server has answered may never have arrived. So it does not replace what can still go out, and Piggy
   only looks for it.
 - A `pending` one that is not due cannot be anywhere, and stays `pending` after a start and after a `restore_delivery`. If

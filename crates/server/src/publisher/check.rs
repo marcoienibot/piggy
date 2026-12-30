@@ -16,6 +16,9 @@ use crate::{
     time::unix_now,
 };
 
+/// How long until the next look for a post, if another one was going out on its account. In seconds.
+const BUSY: i64 = 60;
+
 const GONE: &str =
     "This channel is not connected any more, so Piggy cannot find out what became of this post.";
 
@@ -196,7 +199,9 @@ async fn find(
     let result = look.as_ref().map(drop).map_err(Clone::clone);
     let login = login.clone();
     app.write(move |conn| {
-        let look = match interference(conn, id, service)? {
+        let interference = interference(conn, id, service)?;
+        let is_busy = interference.is_some();
+        let look = match interference {
             Some(failure) => look.and(Err(failure)),
             None => look,
         };
@@ -231,6 +236,13 @@ async fn find(
                             delivery.is_unclear(&format!("{service} {reason}"), service);
                         }
                     }
+                }
+                // This was not one of the few looks at the rest of a thread.
+                Err(failure) if is_busy => {
+                    if delivery.state == State::Unknown {
+                        delivery.could_not_look(service, failure);
+                    }
+                    delivery.check_at = Some(unix_now() + BUSY).max(failure.retry_at());
                 }
                 Err(failure) if delivery.state == State::Published => {
                     delivery.may_be_unfinished(failure, unix_now());

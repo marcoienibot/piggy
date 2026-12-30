@@ -180,11 +180,8 @@ async fn is_done(
             }
             match &verdict {
                 Verdict::NotThere => {
+                    delivery.doubt = None;
                     is_done = delivery.waits(service, unix_now());
-                    // The attempt can still arrive until this one is due. Then Piggy looks again.
-                    if !is_done {
-                        delivery.doubt = None;
-                    }
                 }
                 Verdict::Found(remote_id) => {
                     delivery.is_earlier_attempt();

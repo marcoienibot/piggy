@@ -930,11 +930,15 @@ fn choose_direct(known: &Delivery, lost: &Delivery, now: i64, is_applied: bool) 
     let has_answer = lost.key.is_some();
     let may_be_out =
         lost.state.is_live() && !(lost.state == State::Pending && lost.due_at > Some(now));
-    if !is_out && has_answer && lost.progress() > known.progress() {
+    // Both know the same request, but this browser saw more posts of the thread go out.
+    let is_further = known.request == lost.request && lost.parts.len() > known.parts.len();
+    // The user made the known request after this one was over, or Piggy had a doubt.
+    let is_over = lost.progress() < known.progress() && lost.state != State::Published;
+    if !is_out && (is_further || (has_answer && lost.progress() > known.progress())) {
         Choice::Replace
     } else if is_applied || !may_be_out || known.request == lost.request {
         Choice::Keep
-    } else if known.state.is_live() {
+    } else if known.state.is_live() || is_over {
         Choice::Look
     } else {
         Choice::Replace
