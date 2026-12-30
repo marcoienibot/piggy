@@ -9,19 +9,21 @@ import { type Delivery, getRow, type Post, type Settings, view } from "../src/sy
 import { newId } from "../src/sync/ids";
 import { addChannel, publish, savePost, unschedule } from "../src/sync/mutations";
 import type { FakeBuffer } from "./fakes/buffer";
+import type { FakeDiscord } from "./fakes/discord";
 import type { FakeMastodon } from "./fakes/mastodon";
 import type { FakePostiz } from "./fakes/postiz";
 import { startFakes } from "./fakes/seed";
 import type { FakeTelegram } from "./fakes/telegram";
 import { Device, expectSoon, TestServer } from "./harness";
 
-/** Piggy with a Buffer, a Postiz, a Mastodon and a Telegram that only exist here. */
+/** Piggy with a Buffer, a Postiz, a Mastodon, a Telegram and a Discord that only exist here. */
 export class World {
   readonly server: TestServer;
   readonly buffer: FakeBuffer;
   readonly postiz: FakePostiz;
   readonly mastodon: FakeMastodon;
   readonly telegram: FakeTelegram;
+  readonly discord: FakeDiscord;
   readonly #devices: Device[] = [];
 
   private constructor(server: TestServer, fakes: Awaited<ReturnType<typeof startFakes>>) {
@@ -30,6 +32,7 @@ export class World {
     this.postiz = fakes.postiz;
     this.mastodon = fakes.mastodon;
     this.telegram = fakes.telegram;
+    this.discord = fakes.discord;
   }
 
   static async start() {
@@ -38,6 +41,7 @@ export class World {
       PIGGY_BUFFER_API: fakes.buffer.url,
       PIGGY_BUFFER_UPLOADS: fakes.buffer.url,
       PIGGY_TELEGRAM_API: fakes.telegram.url,
+      PIGGY_DISCORD_API: `${fakes.discord.url}/api/v10`,
     });
     return new World(server, fakes);
   }
@@ -48,8 +52,9 @@ export class World {
       await device.db.delete();
     }
     await this.server.stop();
-    const { buffer, postiz, mastodon, telegram } = this;
-    await Promise.all([buffer, postiz, mastodon, telegram].map((fake) => fake.stop()));
+    const { buffer, postiz, mastodon, telegram, discord } = this;
+    const fakes = [buffer, postiz, mastodon, telegram, discord];
+    await Promise.all(fakes.map((fake) => fake.stop()));
   }
 
   async device() {
@@ -66,6 +71,12 @@ export class World {
   /** Connects a channel or group on Telegram. */
   chat(device: Device, chat = "@acmenews") {
     return this.#connect(device, { network: "telegram", token: "123456:acme-token", chat });
+  }
+
+  /** Connects a channel of a server on Discord. */
+  room(device: Device, channel = "200") {
+    const link = `https://discord.com/channels/100/${channel}`;
+    return this.#connect(device, { network: "discord", token: "acme-token", link });
   }
 
   async #connect(device: Device, form: object): Promise<NamedChannel> {

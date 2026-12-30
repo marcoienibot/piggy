@@ -139,6 +139,46 @@ test("an album and the rest of its thread go to a private group on Telegram", as
   expect(delivery).toMatchObject({ parts: ["1", "3"], url: "https://t.me/c/1000000002/1" });
 });
 
+test("a thread with images goes to a channel on Discord", async () => {
+  const phone = await world.device();
+  const token = "acme-token";
+  const found = await phone.call("POST", "/api/accounts/discord/channels", { token });
+  expect(found.channels).toMatchObject([
+    { name: "#news", server: "Acme" },
+    { name: "#announcements", server: "Acme" },
+  ]);
+  expect(found.invitation).toMatch(/^https:\/\/discord\.com\/oauth2\/authorize\?client_id=800&/);
+  await expect(world.room(phone, "203")).rejects.toThrow(/The bot cannot see this channel/);
+  const news = await world.room(phone);
+  expect(news).toMatchObject({ platform: "discord", name: "Acme #news", handle: "Acme Piggy" });
+  expect(JSON.stringify(await phone.call("GET", "/api/accounts"))).not.toContain(token);
+
+  const id = await draft(phone, "Two pigs", [[news, { disable_notification: true }]]);
+  const media = await attach(phone, id);
+  await saveAltText(phone.db, media, id, "", "A pig");
+  await attach(phone, id);
+  await phone.write(id, "Two pigs", "And no more");
+  await publishAll(phone, id, null, [news]);
+  await expectStates(phone, id, "published");
+  const [first, second] = world.discord.messages;
+  const file = { mime: "image/png", content: PNG };
+  expect(world.discord.messages).toMatchObject([
+    {
+      text: "Two pigs",
+      reply_to: null,
+      flags: 1 << 12,
+      files: [
+        { ...file, description: "A pig" },
+        { ...file, description: "" },
+      ],
+    },
+    { text: "And no more", reply_to: first?.id, files: [] },
+  ]);
+  const [delivery] = await phone.deliveries(id);
+  const url = `https://discord.com/channels/100/200/${first?.id}`;
+  expect(delivery).toMatchObject({ parts: [first?.id, second?.id], url });
+});
+
 test("a thread that stops in the middle says what is missing", async () => {
   const phone = await world.device();
   const mastodon = await world.account(phone);

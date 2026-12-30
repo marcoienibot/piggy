@@ -1,4 +1,5 @@
 import { type BufferChannel, FakeBuffer } from "./buffer.ts";
+import { FakeDiscord } from "./discord.ts";
 import { FakeMastodon } from "./mastodon.ts";
 import { FakePostiz, type PostizChannel, type PostizTool } from "./postiz.ts";
 import { FakeTelegram } from "./telegram.ts";
@@ -186,19 +187,26 @@ const POSTIZ_CHANNELS: PostizChannel[] = [
 const MASTODON_SCOPES = ["profile", "read:statuses", "write:statuses", "write:media"];
 
 /**
- * Buffer and Postiz with a few channels, a Mastodon with two accounts, and a Telegram with a bot that is in a channel and
- * in a private group, for the tests and for trying things out.
+ * Buffer and Postiz with a few channels, a Mastodon with two accounts, a Telegram with a bot that is in a channel and in
+ * a private group, and a Discord with a bot on a server, for the tests and for trying things out.
  */
 export async function startFakes(
-  ports: { buffer?: number; postiz?: number; mastodon?: number; telegram?: number } = {},
+  ports: {
+    buffer?: number;
+    postiz?: number;
+    mastodon?: number;
+    telegram?: number;
+    discord?: number;
+  } = {},
 ) {
   const fakes = {
     buffer: new FakeBuffer(),
     postiz: new FakePostiz(),
     mastodon: new FakeMastodon(),
     telegram: new FakeTelegram(),
+    discord: new FakeDiscord(),
   };
-  const { buffer, postiz, mastodon, telegram } = fakes;
+  const { buffer, postiz, mastodon, telegram, discord } = fakes;
   buffer.channels = BUFFER_CHANNELS.map((channel) => ({ ...channel }));
   postiz.channels = POSTIZ_CHANNELS.map((channel) => ({ ...channel }));
   mastodon.accounts = [
@@ -217,11 +225,21 @@ export async function startFakes(
   ];
   telegram.roles.set(-1001000000002, "member");
   telegram.roles.set(-1001000000001, "administrator");
+  discord.tokens.add("acme-token");
+  discord.servers = [{ id: "100", name: "Acme" }];
+  const inAcme = { server: "100", type: 0, isOpen: true };
+  discord.channels = [
+    { ...inAcme, id: "200", name: "news" },
+    { ...inAcme, id: "201", name: "announcements", type: 5 },
+    { ...inAcme, id: "202", name: "questions", type: 15 },
+    { ...inAcme, id: "203", name: "team", isOpen: false },
+  ];
   await Promise.all([
     buffer.start(ports.buffer),
     postiz.start(ports.postiz),
     mastodon.start(ports.mastodon),
     telegram.start(ports.telegram),
+    discord.start(ports.discord),
   ]);
   return fakes;
 }
