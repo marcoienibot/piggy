@@ -739,7 +739,7 @@ fn asset(media: &Media) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::RemoteFile;
+    use crate::{id::Id, services::RemoteFile};
 
     #[test]
     fn a_thread_has_its_first_post_twice() {
@@ -763,6 +763,7 @@ mod tests {
         };
         let settings = json!({ "retweet": { "id": "20" } });
         let mut submission = Submission {
+            request: Id::new(),
             channel: remote.store("org", None).unwrap(),
             segments: vec![
                 segment(
@@ -774,6 +775,7 @@ mod tests {
             settings: settings.as_object().unwrap().clone(),
             reminder: true,
             due_at: Some(1_900_000_000),
+            parts: Vec::new(),
         };
         let first = json!([
             { "image": { "id": "1", "metadata": { "altText": "A loaf" } } },

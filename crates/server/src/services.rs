@@ -1,18 +1,26 @@
-//! Buffer and Postiz, which publish the posts. Everything that knows how they work is in here.
+//! Buffer and Postiz, which publish the posts, and the networks that Piggy publishes to by itself. Everything
+//! that knows how they work is in here.
 
 pub mod buffer;
+pub mod direct;
 mod html;
 mod http;
 pub mod postiz;
 
-use std::{collections::HashMap, fmt, path::PathBuf, sync::Mutex, time::Duration};
+use std::{
+    collections::HashMap,
+    fmt::{self, Display},
+    path::PathBuf,
+    sync::Mutex,
+    time::Duration,
+};
 
 use piggy_rules::Service;
 use rusqlite::{
     ToSql,
     types::{Assign, FromSql, FromSqlResult, ValueRef},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map, Value};
 use url::Url;
 
@@ -20,9 +28,11 @@ use crate::{
     auth::lock,
     channel::Stored,
     delivery::{Attempt, Delivery},
+    id::Id,
     time::unix_now,
 };
 use buffer::Buffer;
+use direct::{Direct, Part, Posts};
 use http::Http;
 use postiz::Postiz;
 
@@ -35,6 +45,11 @@ impl ApiKey {
     pub fn trimmed(&self) -> Option<Self> {
         let key = self.0.trim();
         (!key.is_empty()).then(|| Self(key.to_owned()))
+    }
+
+    /// For a login that is stored as JSON. There is no `Serialize`, so that nothing else can write it.
+    fn store<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(&self.0)
     }
 }
 
@@ -56,6 +71,56 @@ impl FromSql for ApiKey {
     }
 }
 
+/// Who publishes a post. Each of them has its own login, its own limits and its own bad days. It is written as
+/// the name that the user knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Outlet {
+    /// Buffer or Postiz.
+    Service(Service),
+    /// A network, for one account of the user.
+    Direct { channel: Id, network: &'static str },
+}
+
+impl Outlet {
+    /// Who publishes to a channel.
+    pub fn new(service: Service, channel: Id, platform: &str) -> Self {
+        if service != Service::Direct {
+            return Self::Service(service);
+        }
+        let rules = piggy_rules::find(service, platform);
+        let network = rules.map_or("the network", |rules| rules.platform.name);
+        Self::Direct { channel, network }
+    }
+
+    /// Where a post is that arrived there.
+    pub fn place(self) -> String {
+        match self {
+            Self::Service(service) => format!("in {service}"),
+            Self::Direct { network, .. } => format!("on {network}"),
+        }
+    }
+
+    /// It publishes a post as soon as it gets it, so Piggy keeps the post until it is due.
+    pub fn is_direct(self) -> bool {
+        matches!(self, Self::Direct { .. })
+    }
+}
+
+impl From<Service> for Outlet {
+    fn from(service: Service) -> Self {
+        Self::Service(service)
+    }
+}
+
+impl Display for Outlet {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Service(service) => service.fmt(f),
+            Self::Direct { network, .. } => f.write_str(network),
+        }
+    }
+}
+
 /// Why a service did not do what it was asked for.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Failure {
@@ -70,7 +135,7 @@ pub enum Cause {
     Unreachable,
     /// The service did not do it, and will not do it the next time either.
     Refused,
-    /// The service does not accept the API key.
+    /// The service does not accept the login.
     Unauthorized,
     /// Too many requests. The service takes the next one at this time.
     Limited { until: i64 },
@@ -94,16 +159,16 @@ impl Failure {
         Self::new(Cause::Unclear, message)
     }
 
-    fn unauthorized(service: Service) -> Self {
+    fn unauthorized(service: impl Display) -> Self {
         let message = format!(
-            "{service:?} does not accept the API key any more. Replace it in the settings of Piggy."
+            "{service} does not accept the API key any more. Replace it in the settings of Piggy."
         );
         Self::new(Cause::Unauthorized, message)
     }
 
-    fn limited(service: Service, until: i64) -> Self {
+    fn limited(service: impl Display, until: i64) -> Self {
         let message =
-            format!("{service:?} takes no more requests for now, because there were too many.");
+            format!("{service} takes no more requests for now, because there were too many.");
         Self::new(Cause::Limited { until }, message)
     }
 
@@ -128,6 +193,8 @@ pub struct File {
     pub name: String,
     pub mime: String,
     pub size: u64,
+    /// For networks that want it together with the file.
+    pub alt_text: String,
 }
 
 /// What a service calls an uploaded file.
@@ -140,12 +207,16 @@ pub struct RemoteFile {
 
 /// A post for one channel.
 pub struct Submission {
+    /// The same for the same post, even after a backup was restored.
+    pub request: Id,
     pub channel: Stored,
     pub segments: Vec<Segment>,
     pub settings: Map<String, Value>,
     pub reminder: bool,
     /// `None` to publish now.
     pub due_at: Option<i64>,
+    /// What a network has published of it, by the ids that it gave.
+    pub parts: Vec<String>,
 }
 
 pub struct Segment {
@@ -216,11 +287,26 @@ pub struct Candidate {
     pub same_time: bool,
 }
 
+/// The answer to a submission.
+#[derive(Clone)]
+pub enum Created {
+    /// The service has the whole post, and calls it this.
+    Held(String),
+    /// A network has published the next post of the thread.
+    Out(Part),
+}
+
 /// What was found at the service.
 pub struct Found {
     pub posts: Vec<Candidate>,
     /// Whether there cannot be another one.
     pub is_all: bool,
+}
+
+/// Where to look for a post that got no clear answer.
+pub enum Look {
+    Held(Found),
+    Out(Posts),
 }
 
 /// How to use the services.
@@ -231,10 +317,13 @@ pub struct Options {
     pub answer_timeout: Duration,
     /// How much of a file goes to Buffer in one request, in bytes.
     pub upload_part: u64,
-    /// How long to wait before going on with an interrupted upload.
+    /// How long to wait before going on with an interrupted upload, or before asking again whether a network is
+    /// done with a file.
     pub upload_retry: Duration,
     /// How long to wait before looking for a post, in seconds. The service may still be working on it.
     pub lookup_delay: i64,
+    /// How long to wait before trying again to publish a post by itself, in seconds.
+    pub retry_delay: i64,
 }
 
 /// What Piggy knows about the services until it stops.
@@ -256,15 +345,7 @@ pub enum Login {
         key: ApiKey,
         url: Url,
     },
-}
-
-impl Login {
-    pub fn service(&self) -> Service {
-        match self {
-            Self::Buffer { .. } => Service::Buffer,
-            Self::Postiz { .. } => Service::Postiz,
-        }
-    }
+    Direct(direct::Login),
 }
 
 impl Services {
@@ -287,11 +368,16 @@ impl Services {
                 key,
                 url,
             }),
+            Login::Direct(login) => Client::Direct(login.client(self)),
         }
     }
 
     pub fn lookup_delay(&self) -> i64 {
         self.options.lookup_delay
+    }
+
+    pub fn retry_delay(&self) -> i64 {
+        self.options.retry_delay
     }
 
     /// Forgets the limit, because it belongs to another account.
@@ -321,7 +407,11 @@ impl Services {
 pub enum Client<'a> {
     Buffer(Buffer<'a>),
     Postiz(Postiz<'a>),
+    Direct(Direct<'a>),
 }
+
+/// The publisher has nothing to ask about a post that is online, and does not delete one.
+const NOT_HELD: &str = "Piggy publishes to this channel by itself, so no service has the post.";
 
 impl Client<'_> {
     /// The name of the account and its channels. Shows whether the key works.
@@ -329,15 +419,20 @@ impl Client<'_> {
         match self {
             Self::Buffer(buffer) => buffer.account().await,
             Self::Postiz(postiz) => postiz.account().await,
+            Self::Direct(direct) => Ok(Account {
+                name: None,
+                channels: vec![direct.channel().await?],
+            }),
         }
     }
 
     /// Where uploaded files belong to: one that was uploaded for a channel works for every channel with
-    /// the same owner.
-    pub fn file_owner(&self, channel: &Stored) -> String {
+    /// the same owner. `None` if it only works for one post.
+    pub fn file_owner(&self, channel: &Stored) -> Option<String> {
         match self {
-            Self::Buffer(_) => channel.organization.clone().unwrap_or_default(),
-            Self::Postiz(postiz) => postiz.url.to_string(),
+            Self::Buffer(_) => Some(channel.organization.clone().unwrap_or_default()),
+            Self::Postiz(postiz) => Some(postiz.url.to_string()),
+            Self::Direct(_) => None,
         }
     }
 
@@ -345,14 +440,15 @@ impl Client<'_> {
         match self {
             Self::Buffer(buffer) => buffer.upload(owner, file).await,
             Self::Postiz(postiz) => postiz.upload(file).await,
+            Self::Direct(direct) => direct.upload(file).await,
         }
     }
 
-    /// Returns the id that the post got.
-    pub async fn create(&self, submission: &Submission) -> Result<String, Failure> {
+    pub async fn create(&self, submission: &Submission) -> Result<Created, Failure> {
         match self {
-            Self::Buffer(buffer) => buffer.create(submission).await,
-            Self::Postiz(postiz) => postiz.create(submission).await,
+            Self::Buffer(buffer) => buffer.create(submission).await.map(Created::Held),
+            Self::Postiz(postiz) => postiz.create(submission).await.map(Created::Held),
+            Self::Direct(direct) => direct.create(submission).await.map(Created::Out),
         }
     }
 
@@ -360,6 +456,7 @@ impl Client<'_> {
         match self {
             Self::Buffer(buffer) => buffer.delete(id).await,
             Self::Postiz(postiz) => postiz.delete(id).await,
+            Self::Direct(_) => Err(Failure::refused(NOT_HELD)),
         }
     }
 
@@ -368,14 +465,16 @@ impl Client<'_> {
         match self {
             Self::Buffer(buffer) => buffer.statuses(posts).await,
             Self::Postiz(postiz) => postiz.statuses(posts).await,
+            Self::Direct(_) => Err(Failure::refused(NOT_HELD)),
         }
     }
 
     /// The posts that could be the one that Piggy sent.
-    pub async fn candidates(&self, channel: &Stored, attempt: &Attempt) -> Result<Found, Failure> {
+    pub async fn look(&self, channel: &Stored, attempt: &Attempt) -> Result<Look, Failure> {
         match self {
-            Self::Buffer(buffer) => buffer.candidates(channel, attempt).await,
-            Self::Postiz(postiz) => postiz.candidates(channel, attempt).await,
+            Self::Buffer(buffer) => buffer.candidates(channel, attempt).await.map(Look::Held),
+            Self::Postiz(postiz) => postiz.candidates(channel, attempt).await.map(Look::Held),
+            Self::Direct(direct) => direct.posts(channel, attempt).await.map(Look::Out),
         }
     }
 }

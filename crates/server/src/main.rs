@@ -1,3 +1,4 @@
+mod account;
 mod ai;
 mod auth;
 mod channel;

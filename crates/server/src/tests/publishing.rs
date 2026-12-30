@@ -684,7 +684,7 @@ async fn a_deletion_without_an_answer_is_looked_at_again() {
     };
 
     // It did not answer a week ago, and nobody asked since.
-    let silence = (Service::Buffer, unix_now() - 7 * 24 * 60 * 60);
+    let silence = (Service::Buffer.into(), unix_now() - 7 * 24 * 60 * 60);
     lock(&server.app.publisher.silent_since).extend([silence]);
     for (deletion, requests) in [
         (Reaction::Lost, vec!["Statuses"]),

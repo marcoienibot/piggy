@@ -1,4 +1,4 @@
-//! Postiz takes and stores texts as HTML.
+//! Postiz takes and stores texts as HTML, and Mastodon shows them like that.
 
 /// Every line becomes a paragraph, because that is how the editor of Postiz writes line breaks.
 pub fn from_text(text: &str) -> String {

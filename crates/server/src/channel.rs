@@ -1,4 +1,4 @@
-//! The channels that the services publish to. Browsers only read them.
+//! The channels that the services and Piggy itself publish to. Browsers only read them.
 
 use piggy_rules::Service;
 use rusqlite::{Connection, OptionalExtension, Row};
@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     db::{Json, Name},
     id::Id,
+    services::Outlet,
     sync::{Entity, touch},
 };
 
@@ -107,7 +108,7 @@ impl Channel {
             State::Ready => None,
             State::Reconnect => Some(self.note.clone().unwrap_or_else(|| {
                 format!(
-                    "{:?} has lost access to this channel. Connect it again there.",
+                    "{} has lost access to this channel. Connect it again there.",
                     self.service
                 )
             })),
@@ -126,6 +127,10 @@ impl Channel {
 }
 
 impl Stored {
+    pub fn outlet(&self) -> Outlet {
+        Outlet::new(self.channel.service, self.id(), &self.channel.platform)
+    }
+
     /// Always the same for the same channel. So nothing is published twice after the service was
     /// connected again, not even with a backup from before it was connected.
     pub fn id(&self) -> Id {
@@ -197,13 +202,15 @@ pub fn replace(conn: &Connection, service: Service, now: Vec<Stored>) -> rusqlit
             write(conn, &old)?;
         }
     }
-    for mut stored in now {
-        if let Some(before) = read(conn, stored.id())? {
-            stored.channel.defaults = before.channel.defaults;
-        }
-        write(conn, &stored)?;
+    now.into_iter().try_for_each(|stored| store(conn, stored))
+}
+
+/// Stores a channel that was loaded just now.
+pub fn store(conn: &Connection, mut stored: Stored) -> rusqlite::Result<()> {
+    if let Some(before) = read(conn, stored.id())? {
+        stored.channel.defaults = before.channel.defaults;
     }
-    Ok(())
+    write(conn, &stored)
 }
 
 /// Changes what Piggy itself knows about a channel.

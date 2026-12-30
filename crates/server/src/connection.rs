@@ -17,11 +17,11 @@ use serde_json::{Map, Value};
 use url::Url;
 
 use crate::{
-    channel,
+    account, channel,
     db::Name,
     http::{ApiError, App},
     id::Id,
-    services::{Account, ApiKey, Cause, Failure, Login, postiz},
+    services::{Account, ApiKey, Cause, Failure, Login, Outlet, postiz},
     time::unix_now,
 };
 
@@ -41,7 +41,7 @@ pub struct Connections {
     postiz: Option<Connection>,
 }
 
-/// The services with a key.
+/// The services with a key. Accounts at a network have their own routes, see `account.rs`.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Remote {
@@ -77,7 +77,13 @@ pub struct Found {
     output: Value,
 }
 
-pub fn login(conn: &Database, service: Service) -> rusqlite::Result<Option<Login>> {
+pub fn login(conn: &Database, outlet: Outlet) -> rusqlite::Result<Option<Login>> {
+    let service = match outlet {
+        Outlet::Service(service) => service,
+        Outlet::Direct { channel, .. } => {
+            return Ok(account::login(conn, channel)?.map(Login::Direct));
+        }
+    };
     let sql = "SELECT api_key, url FROM connection WHERE service = ?1";
     let login = conn.query_row(sql, [Name(service)], |row| {
         let key = row.get(0)?;
@@ -201,13 +207,13 @@ pub async fn refresh(
     service: Result<Path<Remote>, PathRejection>,
 ) -> Result<Json<Connection>, ApiError> {
     let service = Service::from(service?.0);
-    let login = app.db.call(move |conn| login(conn, service));
+    let login = app.db.call(move |conn| login(conn, service.into()));
     let login = login.await?;
     let login = login.ok_or_else(|| not_connected(service))?;
     let account = app.services.client(login.clone()).account().await;
     app.write(move |conn| {
         // The user can connect another account in the meantime.
-        if self::login(conn, service)? != Some(login) {
+        if self::login(conn, service.into())? != Some(login) {
             return Ok(());
         }
         let (name, error) = match account {
@@ -254,7 +260,12 @@ pub async fn look_up(
     let Json(Lookup { tool, data }) = body?;
     let (channel, login) = app
         .db
-        .call(move |conn| Ok((channel::read(conn, id)?, login(conn, Service::Postiz)?)))
+        .call(move |conn| {
+            Ok((
+                channel::read(conn, id)?,
+                login(conn, Service::Postiz.into())?,
+            ))
+        })
         .await?;
     let channel = channel.filter(|stored| stored.channel.tools.iter().any(|t| t.name == tool));
     let (Some(channel), Some(Login::Postiz { key, url })) = (channel, login) else {

@@ -1,11 +1,14 @@
 //! Tests of the HTTP interface, through the real router.
 
+mod accounts;
 mod agents;
 mod ai;
 mod backups;
 mod channels;
 mod connections;
+mod direct;
 mod fake;
+mod mastodon;
 mod media;
 mod publishing;
 mod sync;
@@ -47,6 +50,7 @@ fn services() -> services::Options {
         upload_part: 48,
         upload_retry: Duration::ZERO,
         lookup_delay: 0,
+        retry_delay: 1,
     }
 }
 

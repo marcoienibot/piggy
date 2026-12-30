@@ -2,7 +2,6 @@
 
 use std::slice::from_ref;
 
-use piggy_rules::Service;
 use rusqlite::Connection;
 
 use super::{note_failure, store};
@@ -10,7 +9,7 @@ use crate::{
     channel, connection,
     delivery::{self, Delivery, State, change},
     http::App,
-    services::{Cause, Client, Failure, Known, Status},
+    services::{Cause, Client, Failure, Known, Outlet, Status},
     time::unix_now,
 };
 
@@ -28,9 +27,9 @@ enum Outcome {
     Unclear(Failure),
 }
 
-pub async fn unschedule(app: &App, service: Service) -> anyhow::Result<()> {
+pub async fn unschedule(app: &App, service: Outlet) -> anyhow::Result<()> {
     let read = move |conn: &mut Connection| {
-        let mut deliveries = delivery::of_service(conn, State::Scheduled, service)?;
+        let mut deliveries = delivery::of_outlet(conn, State::Scheduled, service)?;
         deliveries.retain(|(_, delivery, _)| delivery.canceling);
         Ok((deliveries, connection::login(conn, service)?))
     };
@@ -43,7 +42,7 @@ pub async fn unschedule(app: &App, service: Service) -> anyhow::Result<()> {
         let outcome = match client {
             Some(client) => take_back(app, service, client, &before).await,
             None => Outcome::Failed(Failure::refused(format!(
-                "Connect the channel again, or delete the post in {service:?}."
+                "Connect the channel again, or delete the post in {service}."
             ))),
         };
         let is_clear = !matches!(outcome, Outcome::Unclear(_));
@@ -90,7 +89,7 @@ pub async fn unschedule(app: &App, service: Service) -> anyhow::Result<()> {
 /// already would only hide that it is.
 async fn take_back(
     app: &App,
-    service: Service,
+    service: Outlet,
     client: &Client<'_>,
     delivery: &Delivery,
 ) -> Outcome {

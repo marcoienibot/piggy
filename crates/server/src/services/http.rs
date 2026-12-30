@@ -1,14 +1,16 @@
 //! Requests to the services.
 
 use std::{
+    fmt::Display,
     io::{self, SeekFrom},
     time::Duration,
 };
 
-use piggy_rules::Service;
 use reqwest::{
     Body, Client, Method, RequestBuilder, StatusCode,
-    header::{AUTHORIZATION, CONTENT_LENGTH, HeaderMap, HeaderValue, LOCATION, RETRY_AFTER},
+    header::{
+        AUTHORIZATION, CONTENT_LENGTH, HeaderMap, HeaderName, HeaderValue, LOCATION, RETRY_AFTER,
+    },
     redirect, retry,
 };
 use serde_json::Value;
@@ -20,7 +22,7 @@ use tokio_util::io::ReaderStream;
 use url::Url;
 
 use super::{ApiKey, Cause, Failure, File};
-use crate::time::unix_now;
+use crate::time::{from_iso, unix_now};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// In bytes. An answer is held in memory.
@@ -29,6 +31,7 @@ const MAX_ANSWER: usize = 16 * 1024 * 1024;
 const DEFAULT_WAIT: i64 = 15 * 60;
 /// In seconds. The limits of Buffer are for 30 days at most.
 const LONGEST_WAIT: i64 = 30 * 24 * 60 * 60;
+const LIMIT_RESET: HeaderName = HeaderName::from_static("x-ratelimit-reset");
 /// In bytes per second. An upload that is slower than this is given up.
 const SLOWEST_UPLOAD: u64 = 50 * 1024;
 /// In characters, for an error of a service.
@@ -61,7 +64,7 @@ impl Http {
             )
         })?;
         let mut key = HeaderValue::try_from(format!("{prefix}{}", key.0))
-            .map_err(|_| Failure::refused("This is not an API key."))?;
+            .map_err(|_| Failure::refused("This is not an API key or access token."))?;
         key.set_sensitive(true);
         Ok(client.request(method, url).header(AUTHORIZATION, key))
     }
@@ -82,9 +85,9 @@ fn client() -> reqwest::Result<Client> {
         .build()
 }
 
-/// Sends a request and reads the answer.
+/// Sends a request and reads the answer. `service` is the name for the user.
 pub async fn send(
-    service: Service,
+    service: impl Display + Copy,
     key: &ApiKey,
     request: RequestBuilder,
 ) -> Result<Answer, Failure> {
@@ -94,7 +97,7 @@ pub async fn send(
     while let Some(chunk) = response.chunk().await.map_err(lost)? {
         if body.len() + chunk.len() > MAX_ANSWER {
             return Err(Failure::unclear(format!(
-                "The answer of {service:?} is too long."
+                "The answer of {service} is too long."
             )));
         }
         body.extend_from_slice(&chunk);
@@ -111,7 +114,7 @@ pub async fn send(
     }
     if status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT {
         return Err(Failure::unclear(format!(
-            "{service:?} has a problem at the moment ({status})."
+            "{service} has a problem at the moment ({status})."
         )));
     }
     if status.is_redirection() {
@@ -124,29 +127,46 @@ pub async fn send(
     })
 }
 
-fn redirected(service: Service, from: &Url, headers: &HeaderMap) -> Failure {
+fn redirected(service: impl Display, from: &Url, headers: &HeaderMap) -> Failure {
     let to = headers.get(LOCATION).and_then(|to| to.to_str().ok());
     let to = to.and_then(|to| Some(from.join(to).ok()?.origin()));
     let Some(to) = to.filter(|to| *to != from.origin()) else {
-        return Failure::refused(format!("There is no {service:?} at this address."));
+        return Failure::refused(format!("There is no {service} at this address."));
     };
     let to = to.ascii_serialization();
     Failure::refused(format!(
-        "The address of {service:?} leads to {to}. Piggy does not send the API key there. If that is the right address, enter it instead."
+        "The address of {service} leads to {to}. Piggy does not send the API key there. If that is the right address, enter it instead."
     ))
 }
 
-fn lost(service: Service, error: &reqwest::Error) -> Failure {
+fn lost(service: impl Display, error: &reqwest::Error) -> Failure {
     if error.is_connect() {
-        let message = format!("{service:?} cannot be reached at the moment.");
+        let message = format!("{service} cannot be reached at the moment.");
         Failure::new(Cause::Unreachable, message)
     } else if error.is_builder() {
-        Failure::refused(format!("The address of {service:?} does not work."))
+        Failure::refused(format!("The address of {service} does not work."))
     } else if error.is_timeout() {
-        Failure::unclear(format!("{service:?} did not answer in time."))
+        Failure::unclear(format!("{service} did not answer in time."))
     } else {
-        Failure::unclear(format!("The connection to {service:?} was interrupted."))
+        Failure::unclear(format!("The connection to {service} was interrupted."))
     }
+}
+
+/// Reads an address that a person wrote.
+pub fn parse_address(address: &str) -> Option<Url> {
+    let address = address.trim();
+    let address = if address.contains("://") {
+        address.to_owned()
+    } else if address.starts_with("localhost") || address.starts_with("127.") {
+        format!("http://{address}")
+    } else {
+        format!("https://{address}")
+    };
+    let mut url = Url::parse(&address).ok()?;
+    url.set_query(None);
+    url.set_fragment(None);
+    let is_plain = url.username().is_empty() && url.password().is_none();
+    (matches!(url.scheme(), "http" | "https") && url.has_host() && is_plain).then_some(url)
 }
 
 /// Streams a part of a file as the body, so that it is never in memory as a whole.
@@ -180,17 +200,19 @@ pub fn upload_time(bytes: u64) -> Duration {
 
 /// How long to wait, in seconds.
 fn wait(headers: &HeaderMap) -> i64 {
-    let wait = headers.get(RETRY_AFTER);
-    let wait = wait.and_then(|wait| wait.to_str().ok()?.trim().parse().ok());
+    let text = |name| headers.get(name)?.to_str().ok();
+    let wait = text(RETRY_AFTER).and_then(|wait| wait.trim().parse().ok());
+    // Mastodon only says when it is over.
+    let end = || text(LIMIT_RESET).and_then(from_iso);
+    let wait = wait.or_else(|| end().map(|end| end - unix_now()));
     wait.unwrap_or(DEFAULT_WAIT).clamp(1, LONGEST_WAIT)
 }
 
 impl Answer {
     /// The answer as JSON. Nobody knows what happened if it is something else.
-    pub fn json(&self, service: Service) -> Result<Value, Failure> {
-        serde_json::from_str(&self.body).map_err(|_| {
-            Failure::unclear(format!("{service:?} gave an answer that makes no sense."))
-        })
+    pub fn json(&self, service: impl Display) -> Result<Value, Failure> {
+        serde_json::from_str(&self.body)
+            .map_err(|_| Failure::unclear(format!("{service} gave an answer that makes no sense.")))
     }
 
     /// What the service says about an error, if it does.

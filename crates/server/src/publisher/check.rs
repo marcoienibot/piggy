@@ -3,20 +3,16 @@
 use std::sync::Arc;
 
 use axum::{extract, http::StatusCode};
-use piggy_rules::Service;
 use rusqlite::Connection;
 
-use super::{
-    note_failure,
-    search::{Verdict, judge},
-};
+use super::{note_failure, search::Verdict};
 use crate::{
     channel::{self, Stored},
     connection,
     delivery::{self, Delivery, State, change},
     http::{ApiError, App},
     id::Id,
-    services::{Client, Failure, Known},
+    services::{Client, Failure, Known, Outlet},
     time::unix_now,
 };
 
@@ -27,11 +23,19 @@ const GONE: &str =
 pub async fn check_now(
     extract::State(app): extract::State<Arc<App>>,
 ) -> Result<StatusCode, ApiError> {
-    let buffer = check(&app, Service::Buffer, true).await?;
-    let postiz = check(&app, Service::Postiz, true).await?;
+    let mut outlets = Vec::new();
+    for delivery in app.db.call(|conn| delivery::open(conn)).await? {
+        if !outlets.contains(&delivery.outlet) {
+            outlets.push(delivery.outlet);
+        }
+    }
+    let mut result = Ok(());
+    for outlet in outlets {
+        result = result.and(check(&app, outlet, true).await?);
+    }
     // A post that is still there may be one that the user wanted to take back.
     app.publisher.wake();
-    match buffer.and(postiz) {
+    match result {
         Ok(()) => Ok(StatusCode::NO_CONTENT),
         Err(failure) => Err(ApiError::new(StatusCode::BAD_GATEWAY, failure.message)),
     }
@@ -41,7 +45,7 @@ pub async fn check_now(
 /// could have gone out. The inner error is for the user.
 pub async fn check(
     app: &App,
-    service: Service,
+    service: Outlet,
     is_wanted: bool,
 ) -> anyhow::Result<Result<(), Failure>> {
     let _asking = app.publisher.asking.lock().await;
@@ -59,9 +63,9 @@ pub async fn check(
         is_due || (is_wanted && is_worth_it)
     };
     let read = move |conn: &mut Connection| {
-        let mut deliveries = delivery::of_service(conn, State::Scheduled, service)?;
+        let mut deliveries = delivery::of_outlet(conn, State::Scheduled, service)?;
         deliveries.retain(|(_, delivery, _)| !delivery.canceling);
-        deliveries.extend(delivery::of_service(conn, State::Unknown, service)?);
+        deliveries.extend(delivery::of_outlet(conn, State::Unknown, service)?);
         deliveries.extend(delivery::unfinished(conn, service)?);
         deliveries.retain(|(_, delivery, _)| is_time(delivery));
         Ok((deliveries, connection::login(conn, service)?))
@@ -79,9 +83,10 @@ pub async fn check(
         return Ok(Ok(()));
     };
     let client = app.services.client(login);
+    // A network publishes at once, so there is nothing to ask it about a post that arrived.
     let (known, lost): (Vec<_>, Vec<_>) = deliveries
         .into_iter()
-        .partition(|(_, delivery, _)| delivery.remote_id.is_some());
+        .partition(|(_, delivery, _)| delivery.remote_id.is_some() && !service.is_direct());
     let mut result = ask(app, &client, service, known).await?;
     for (id, delivery, channel) in lost {
         result = result.and(find(app, &client, id, delivery, &channel).await?);
@@ -92,7 +97,7 @@ pub async fn check(
 /// Leaves it to the user to find out what became of posts.
 async fn give_up(
     app: &App,
-    service: Service,
+    service: Outlet,
     deliveries: Vec<(Id, Delivery, Stored)>,
 ) -> anyhow::Result<()> {
     app.write(move |conn| {
@@ -123,7 +128,7 @@ async fn give_up(
 async fn ask(
     app: &App,
     client: &Client<'_>,
-    service: Service,
+    service: Outlet,
     deliveries: Vec<(Id, Delivery, Stored)>,
 ) -> anyhow::Result<Result<(), Failure>> {
     if deliveries.is_empty() {
@@ -148,10 +153,7 @@ async fn ask(
                         delivery.may_be_gone(service, failure, pause);
                     }
                     Err(failure) if delivery.state == State::Published => {
-                        match delivery.next_check(now) {
-                            Some(at) => delivery.check_at = Some(at).max(failure.retry_at()),
-                            None => delivery.is_unfinished(&failure.message),
-                        }
+                        delivery.may_be_unfinished(failure, now);
                     }
                     // Piggy only wanted to be sure that it is still there.
                     Err(failure) if delivery.is_waiting(now) => {
@@ -185,40 +187,50 @@ async fn find(
     delivery: Delivery,
     channel: &Stored,
 ) -> anyhow::Result<Result<(), Failure>> {
-    let service = channel.channel.service;
+    let service = channel.outlet();
     let attempt = delivery.attempt();
-    let found = client.candidates(channel, &attempt).await;
-    let result = found.as_ref().map(drop).map_err(Clone::clone);
+    let look = client.look(channel, &attempt).await;
+    let result = look.as_ref().map(drop).map_err(Clone::clone);
     app.write(move |conn| {
         let claimed = delivery::claimed(conn, id)?;
         change(
             conn,
             id,
             delivery.request,
-            State::Unknown,
-            |delivery| match &found {
-                Ok(found) => match judge(&attempt, found, &claimed) {
-                    Verdict::Found(remote_id) => delivery.arrived(&remote_id),
-                    Verdict::NotThere => {
-                        let reason = format!(
-                            "The post is not in {service:?}, so it was not published. \
-                             You can publish it again."
-                        );
-                        delivery.is_gone(&reason, None);
-                        // An older attempt was not looked for.
-                        let attempt = delivery.attempt();
-                        delivery.doubt.get_or_insert(attempt);
+            delivery.state,
+            |delivery| match &look {
+                Ok(look) => {
+                    let (parts, verdict) = look.judge(&attempt, &delivery.parts, &claimed);
+                    if delivery.was_found(&parts, &verdict, service) {
+                        return;
                     }
-                    Verdict::Unsure(reason) => {
-                        // Another look would find the same again.
-                        delivery.doubt.take_if(|doubt| *doubt == attempt);
-                        delivery.is_unclear(&format!("{service:?} {reason}"), service);
+                    match verdict {
+                        Verdict::Found(remote_id) => delivery.arrived(&remote_id),
+                        Verdict::NotThere => {
+                            let reason = format!(
+                                "The post is not {}, so it was not published. \
+                                 You can publish it again.",
+                                service.place()
+                            );
+                            delivery.is_gone(&reason, None);
+                            // An older attempt was not looked for.
+                            let attempt = delivery.attempt();
+                            delivery.doubt.get_or_insert(attempt);
+                        }
+                        Verdict::Unsure(reason) => {
+                            // Another look would find the same again.
+                            delivery.doubt.take_if(|doubt| *doubt == attempt);
+                            delivery.is_unclear(&format!("{service} {reason}"), service);
+                        }
                     }
-                },
+                }
+                Err(failure) if delivery.state == State::Published => {
+                    delivery.may_be_unfinished(failure, unix_now());
+                }
                 Err(failure) => delivery.could_not_look(service, failure),
             },
         )?;
-        match &found {
+        match &look {
             Ok(_) => Ok(()),
             Err(failure) => note_failure(conn, service, failure),
         }

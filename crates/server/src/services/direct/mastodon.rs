@@ -1,0 +1,411 @@
+//! Mastodon: <https://docs.joinmastodon.org/client/intro/>. Everybody can run a server, so each one has its own
+//! address, version and limits.
+
+use std::time::{Duration, Instant};
+
+use piggy_rules::Service;
+use reqwest::{
+    Method, RequestBuilder, StatusCode,
+    header::CONTENT_TYPE,
+    multipart::{self, Part as FormPart},
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value, json};
+use url::Url;
+
+use super::{Part, Posted, Posts};
+use crate::{
+    channel::{Channel, Reminders, State, Stored},
+    config,
+    delivery::Attempt,
+    services::{ApiKey, Cause, Failure, File, RemoteFile, Services, Submission, html, http},
+    time::{from_iso, unix_now},
+};
+
+/// In the catalog.
+pub const PLATFORM: &str = "mastodon";
+const NAME: &str = "Mastodon";
+/// How many posts a server lists at most.
+const PAGE: usize = 40;
+/// A video can take minutes.
+const LONGEST_PROCESSING: Duration = Duration::from_secs(10 * 60);
+const DAY: i64 = 24 * 60 * 60;
+/// How much earlier than Piggy sent it a post can be, in seconds, because no two clocks are the same.
+const EARLY: i64 = 5 * 60;
+/// How long after its time a post can come, in seconds: Piggy sends it late if it could not do it before.
+const LATE: i64 = 20 * 60;
+
+/// What the access token has to allow, and the wider scopes that include it.
+/// <https://docs.joinmastodon.org/api/oauth-scopes/>
+const SCOPES: [&[&str]; 4] = [
+    &["profile", "read:accounts", "read"],
+    &["read:statuses", "read"],
+    &["write:statuses", "write"],
+    &["write:media", "write"],
+];
+
+/// A server answers as if it had published a post with something that its administrators see as spam.
+/// <https://github.com/mastodon/mastodon/blob/v5.0.4/app/lib/antispam.rb>
+const DROPPED: &str = "Mastodon did not publish this, because your server takes something in it for spam. Change it before you publish it again.";
+
+#[derive(Deserialize)]
+pub struct Form {
+    server: String,
+    token: ApiKey,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Login {
+    /// Without a path.
+    pub server: Url,
+    #[serde(serialize_with = "ApiKey::store")]
+    token: ApiKey,
+}
+
+pub struct Mastodon<'a> {
+    pub services: &'a Services,
+    pub login: Login,
+}
+
+#[derive(Deserialize)]
+struct Instance {
+    domain: String,
+    configuration: Configuration,
+}
+
+#[derive(Deserialize)]
+struct Configuration {
+    statuses: StatusLimits,
+}
+
+#[derive(Deserialize)]
+struct StatusLimits {
+    max_characters: u32,
+}
+
+#[derive(Deserialize)]
+struct Application {
+    /// Since version 4.3.
+    scopes: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct Me {
+    id: String,
+    username: String,
+    #[serde(default)]
+    display_name: String,
+}
+
+#[derive(Deserialize)]
+struct Uploaded {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct Status {
+    id: String,
+    url: Option<String>,
+    created_at: String,
+    in_reply_to_id: Option<String>,
+    /// HTML.
+    #[serde(default)]
+    content: String,
+}
+
+#[derive(Deserialize)]
+struct Source {
+    text: String,
+}
+
+/// The login that the user entered, if it works, and the channel of the account.
+pub async fn connect(services: &Services, form: Form) -> Result<(Login, Stored), Failure> {
+    let server = http::parse_address(&form.server).filter(config::is_secure);
+    let server = server.ok_or_else(|| {
+        Failure::refused(
+            "Enter the address of your Mastodon server. It starts with https://, such as https://mastodon.social.",
+        )
+    })?;
+    let token = form.token.trimmed();
+    let token = token.ok_or_else(|| Failure::refused("Enter the access token."))?;
+    let login = Login {
+        server: server.join("/").map_err(|_| nonsense())?,
+        token,
+    };
+    let mastodon = Mastodon { services, login };
+    let stored = mastodon.channel().await;
+    let stored = stored.map_err(|failure| match failure.cause {
+        Cause::Unauthorized => Failure::new(
+            failure.cause,
+            "Mastodon does not accept this access token. Copy it again from the application in Mastodon.",
+        ),
+        _ => failure,
+    })?;
+    Ok((mastodon.login, stored))
+}
+
+impl Mastodon<'_> {
+    pub async fn channel(&self) -> Result<Stored, Failure> {
+        let instance = self.instance().await?;
+        self.check_scopes().await?;
+        let me: Me = self
+            .get(&["api", "v1", "accounts", "verify_credentials"])
+            .await?;
+        let server = self.login.server.origin().ascii_serialization();
+        let name = me.display_name.trim();
+        Ok(Stored {
+            // `posts` needs the last word.
+            remote_id: format!("{PLATFORM} {server} {}", me.id),
+            organization: None,
+            channel: Channel {
+                service: Service::Direct,
+                platform: PLATFORM.into(),
+                name: if name.is_empty() { &me.username } else { name }.to_owned(),
+                handle: Some(format!("{}@{}", me.username, instance.domain)),
+                kind: None,
+                state: State::Ready,
+                note: None,
+                text_limit: Some(instance.configuration.statuses.max_characters),
+                reminders: Reminders::Never,
+                default_reminder: false,
+                slots: None,
+                boards: None,
+                schema: None,
+                tools: Vec::new(),
+                defaults: Map::new(),
+            },
+        })
+    }
+
+    async fn instance(&self) -> Result<Instance, Failure> {
+        let url = self.address(&["api", "v2", "instance"]);
+        let answer = self.send(self.request(Method::GET, url).await?).await?;
+        serde_json::from_str(&answer.body)
+            .map_err(|_| Failure::refused("There is no Mastodon at this address."))
+    }
+
+    /// Otherwise the first post would show what the access token does not allow, or worse, the first one that
+    /// Piggy has to look for.
+    async fn check_scopes(&self) -> Result<(), Failure> {
+        let path = ["api", "v1", "apps", "verify_credentials"];
+        let Application { scopes } = self.get(&path).await?;
+        let Some(scopes) = scopes else {
+            return Ok(());
+        };
+        let is_missing = |fine: &&&[&str]| {
+            let mut fine = fine.iter();
+            !fine.any(|scope| scopes.iter().any(|has| has == scope))
+        };
+        let missing: Vec<&str> = SCOPES
+            .iter()
+            .filter(is_missing)
+            .map(|fine| fine[0])
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        Err(Failure::refused(format!(
+            "The access token does not allow everything that Piggy needs. Change the application in Mastodon so that it has {} too, and copy its new access token.",
+            missing.join(", ")
+        )))
+    }
+
+    /// Uploads a file for one post: Mastodon does not let another post have it.
+    pub async fn upload(&self, file: &File) -> Result<RemoteFile, Failure> {
+        let body = http::read(file, 0, file.size).await?;
+        let part = FormPart::stream_with_length(body, file.size).file_name(file.name.clone());
+        let part = part.mime_str(&file.mime).map_err(|_| nonsense())?;
+        let mut form = multipart::Form::new().part("file", part);
+        if !file.alt_text.is_empty() {
+            form = form.text("description", file.alt_text.clone());
+        }
+        let url = self.address(&["api", "v2", "media"]);
+        let timeout = self.services.options.answer_timeout + http::upload_time(file.size);
+        let request = self.request(Method::POST, url).await?;
+        let answer = self.send(request.timeout(timeout).multipart(form)).await?;
+        let Uploaded { id } = read(check(&answer)?)?;
+        if answer.status == StatusCode::ACCEPTED {
+            self.wait_for(&id).await?;
+        }
+        Ok(RemoteFile { id, path: None })
+    }
+
+    /// A post cannot have a file that the server is still converting.
+    async fn wait_for(&self, file: &str) -> Result<(), Failure> {
+        let start = Instant::now();
+        while start.elapsed() < LONGEST_PROCESSING {
+            tokio::time::sleep(self.services.options.upload_retry).await;
+            let url = self.address(&["api", "v1", "media", file]);
+            let answer = self.send(self.request(Method::GET, url).await?).await?;
+            check(&answer)?;
+            if answer.status != StatusCode::PARTIAL_CONTENT {
+                return Ok(());
+            }
+        }
+        Err(Failure::refused(
+            "Mastodon takes too long to convert a video of this post.",
+        ))
+    }
+
+    pub async fn create(&self, submission: &Submission) -> Result<Part, Failure> {
+        let index = submission.parts.len();
+        let segment = submission.segments.get(index).ok_or_else(nonsense)?;
+        let files: Vec<&str> = segment.media.iter().map(|file| &*file.file.id).collect();
+        let mut body = json!({ "status": segment.text, "media_ids": files });
+        if let Some(before) = submission.parts.last() {
+            body["in_reply_to_id"] = json!(before);
+        }
+        for name in ["visibility", "spoiler_text", "sensitive"] {
+            if let Some(value) = submission.settings.get(name) {
+                body[name] = value.clone();
+            }
+        }
+        if body["visibility"] == "followers_only" {
+            body["visibility"] = json!("private");
+        }
+        let url = self.address(&["api", "v1", "statuses"]);
+        let request = self.request(Method::POST, url).await?;
+        let request = request
+            .header(CONTENT_TYPE, "application/json")
+            // For an hour, Mastodon does not publish anything again that comes with the same key.
+            .header("Idempotency-Key", format!("{}-{index}", submission.request))
+            .body(body.to_string());
+        let answer = self.send(request).await?;
+        if answer.status == StatusCode::NOT_FOUND && index > 0 {
+            return Err(Failure::refused(
+                "The post before it is not on Mastodon any more.",
+            ));
+        }
+        let status: Status = read(check(&answer)?)?;
+        if self.is_dropped(&status.id).await {
+            return Err(Failure::refused(DROPPED));
+        }
+        Ok(status.into_part())
+    }
+
+    /// Whether the server says that it does not have a post, although it said before that it is online. It asks
+    /// twice, because a large server can need a moment.
+    async fn is_dropped(&self, id: &str) -> bool {
+        let is_missing = async || {
+            let url = self.address(&["api", "v1", "statuses", id]);
+            let answer = self.send(self.request(Method::GET, url).await?).await?;
+            Ok::<_, Failure>(answer.status == StatusCode::NOT_FOUND)
+        };
+        if !is_missing().await.unwrap_or(false) {
+            return false;
+        }
+        tokio::time::sleep(self.services.options.upload_retry).await;
+        is_missing().await.unwrap_or(false)
+    }
+
+    /// Costs one request, and one more for each post that came at the same time.
+    pub async fn posts(&self, channel: &Stored, attempt: &Attempt) -> Result<Posts, Failure> {
+        // Nothing is sent before it is due.
+        let time = attempt.submitted_at.max(attempt.due_at.unwrap_or(0));
+        let account = channel.remote_id.rsplit(' ').next().unwrap_or_default();
+        let mut url = self.address(&["api", "v1", "accounts", account, "statuses"]);
+        url.query_pairs_mut()
+            .append_pair("limit", &PAGE.to_string())
+            .append_pair("exclude_reblogs", "true");
+        let answer = self.send(self.request(Method::GET, url).await?).await?;
+        let statuses: Vec<Status> = read(check(&answer)?)?;
+        // The newest one comes first.
+        let is_all = statuses.len() < PAGE
+            || statuses
+                .last()
+                .is_some_and(|oldest| oldest.time() < time - EARLY);
+        let mut posts = Vec::new();
+        for status in statuses {
+            let at = status.time();
+            if at < time - DAY {
+                continue;
+            }
+            let same_time = (time - EARLY..=time + LATE).contains(&at);
+            let text = if same_time {
+                self.text(&status.id).await?
+            } else {
+                Some(html::to_text(&status.content))
+            };
+            // It can be deleted by now.
+            let Some(text) = text else { continue };
+            posts.push(Posted {
+                text,
+                reply_to: status.in_reply_to_id.clone(),
+                same_time,
+                part: status.into_part(),
+            });
+        }
+        Ok(Posts { posts, is_all })
+    }
+
+    /// What was written, without what Mastodon made of it. `None` if the post is gone.
+    async fn text(&self, id: &str) -> Result<Option<String>, Failure> {
+        let url = self.address(&["api", "v1", "statuses", id, "source"]);
+        let answer = self.send(self.request(Method::GET, url).await?).await?;
+        if answer.status == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let Source { text } = read(check(&answer)?)?;
+        Ok(Some(text))
+    }
+
+    async fn get<T: DeserializeOwned>(&self, path: &[&str]) -> Result<T, Failure> {
+        let request = self.request(Method::GET, self.address(path)).await?;
+        read(check(&self.send(request).await?)?)
+    }
+
+    fn address(&self, path: &[&str]) -> Url {
+        let mut url = self.login.server.clone();
+        if let Ok(mut segments) = url.path_segments_mut() {
+            segments.pop_if_empty().extend(path);
+        }
+        url
+    }
+
+    async fn request(&self, method: Method, url: Url) -> Result<RequestBuilder, Failure> {
+        let http = &self.services.http;
+        let request = http.request(method, url, "Bearer ", &self.login.token);
+        Ok(request.await?.timeout(self.services.options.answer_timeout))
+    }
+
+    async fn send(&self, request: RequestBuilder) -> Result<http::Answer, Failure> {
+        let answer = http::send(NAME, &self.login.token, request).await;
+        answer.map_err(|failure| Failure {
+            // That is what Mastodon calls it.
+            message: failure.message.replace("API key", "access token"),
+            ..failure
+        })
+    }
+}
+
+impl Status {
+    fn time(&self) -> i64 {
+        from_iso(&self.created_at).unwrap_or_else(unix_now)
+    }
+
+    fn into_part(self) -> Part {
+        Part {
+            at: self.time(),
+            id: self.id,
+            url: self.url,
+        }
+    }
+}
+
+fn check(answer: &http::Answer) -> Result<Value, Failure> {
+    if answer.status.is_success() {
+        return answer.json(NAME);
+    }
+    Err(Failure::refused(match answer.reason() {
+        Some(reason) => format!("Mastodon refused this: {reason}"),
+        None => format!("Mastodon refused this ({}).", answer.status),
+    }))
+}
+
+fn read<T: DeserializeOwned>(answer: Value) -> Result<T, Failure> {
+    serde_json::from_value(answer).map_err(|_| nonsense())
+}
+
+fn nonsense() -> Failure {
+    Failure::unclear("Mastodon gave an answer that makes no sense.")
+}

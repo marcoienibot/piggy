@@ -119,7 +119,7 @@ struct IntegrationId {
 /// Finds the public API of the Postiz at an address. That can be the address of the web app, or of the
 /// API as the docs of Postiz write it.
 pub async fn find(services: &Services, key: &ApiKey, address: &str) -> Result<Url, Failure> {
-    let mut address = parse(address).ok_or_else(|| {
+    let mut address = http::parse_address(address).ok_or_else(|| {
         Failure::refused("Enter the address of your Postiz, such as https://postiz.example.com.")
     })?;
     let path = address.path().trim_end_matches('/');
@@ -141,22 +141,6 @@ pub async fn find(services: &Services, key: &ApiKey, address: &str) -> Result<Ur
         }
     }
     Err(problem)
-}
-
-fn parse(address: &str) -> Option<Url> {
-    let address = address.trim();
-    let address = if address.contains("://") {
-        address.to_owned()
-    } else if address.starts_with("localhost") || address.starts_with("127.") {
-        format!("http://{address}")
-    } else {
-        format!("https://{address}")
-    };
-    let mut url = Url::parse(&address).ok()?;
-    url.set_query(None);
-    url.set_fragment(None);
-    let is_plain = url.username().is_empty() && url.password().is_none();
-    (matches!(url.scheme(), "http" | "https") && url.has_host() && is_plain).then_some(url)
 }
 
 impl Postiz<'_> {

@@ -196,7 +196,7 @@ impl From<Stored> for ChannelView {
 #[tool_router]
 impl Mcp {
     #[tool(
-        description = "Lists the social media channels that the user connected. Only the user can connect, reconnect or remove one, in the settings of Piggy.",
+        description = "Lists the social media channels that the user connected. `service` is what publishes there, and `direct` means Piggy itself. Only the user can connect, reconnect or remove one, in the settings of Piggy.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_channels(&self) -> Answer {
@@ -204,7 +204,7 @@ impl Mcp {
             let channels: Vec<ChannelView> =
                 channel::connected(conn)?.into_iter().map(ChannelView::from).collect();
             let note = channels.is_empty().then_some(
-                "No channel is connected. You can write a draft without one. The user connects Buffer or Postiz in the settings of Piggy.",
+                "No channel is connected. You can write a draft without one. The user connects accounts in the settings of Piggy.",
             );
             Ok(Ok(ChannelList { channels, note }))
         })
