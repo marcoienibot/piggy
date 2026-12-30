@@ -19,7 +19,8 @@ interface Props {
 
 /** What nobody expects who only sees the text. */
 const NOTES: Record<string, string> = {
-  discord: "Mentions such as @everyone are shown in the message, but they notify nobody.",
+  discord:
+    "Discord reads the text as Markdown, so characters such as * and _ can change how it looks. Mentions such as @everyone are shown in the message, but they notify nobody.",
 };
 
 /** What only this platform wants to know about the post. */

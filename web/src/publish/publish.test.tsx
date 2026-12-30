@@ -1108,11 +1108,11 @@ test("the form shows every setting that goes out", async () => {
   expect(input("detailsEvent.endDate")?.type).toBe("datetime-local");
 });
 
-test("says before a post goes out on Discord that mentions notify nobody", async () => {
+test("says before a post goes out what Discord does with the text", async () => {
   await open("Hello @everyone", DISCORD);
   await userEvent.click(await tab(/^Discord/));
   const settings = within(await screen.findByRole("region", { name: /^Settings for Discord/ }));
-  settings.getByText(/^Mentions such as @everyone .* notify nobody\.$/);
+  settings.getByText(/^Discord reads the text as Markdown.* @everyone .* notify nobody\.$/);
   settings.getByRole("checkbox", { name: "Send it without a sound" });
 });
 
