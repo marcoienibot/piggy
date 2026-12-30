@@ -1,3 +1,4 @@
+import { FakeBluesky } from "./bluesky.ts";
 import { type BufferChannel, FakeBuffer } from "./buffer.ts";
 import { FakeDiscord } from "./discord.ts";
 import { FakeMastodon } from "./mastodon.ts";
@@ -187,14 +188,15 @@ const POSTIZ_CHANNELS: PostizChannel[] = [
 const MASTODON_SCOPES = ["profile", "read:statuses", "write:statuses", "write:media"];
 
 /**
- * Buffer and Postiz with a few channels, a Mastodon with two accounts, a Telegram with a bot that is in a channel and in
- * a private group, and a Discord with a bot on a server, for the tests and for trying things out.
+ * Buffer and Postiz with a few channels, a Mastodon and a Bluesky with two accounts each, a Telegram with a bot that is in
+ * a channel and in a private group, and a Discord with a bot on a server, for the tests and for trying things out.
  */
 export async function startFakes(
   ports: {
     buffer?: number;
     postiz?: number;
     mastodon?: number;
+    bluesky?: number;
     telegram?: number;
     discord?: number;
   } = {},
@@ -203,10 +205,11 @@ export async function startFakes(
     buffer: new FakeBuffer(),
     postiz: new FakePostiz(),
     mastodon: new FakeMastodon(),
+    bluesky: new FakeBluesky(),
     telegram: new FakeTelegram(),
     discord: new FakeDiscord(),
   };
-  const { buffer, postiz, mastodon, telegram, discord } = fakes;
+  const { buffer, postiz, mastodon, bluesky, telegram, discord } = fakes;
   buffer.channels = BUFFER_CHANNELS.map((channel) => ({ ...channel }));
   postiz.channels = POSTIZ_CHANNELS.map((channel) => ({ ...channel }));
   mastodon.accounts = [
@@ -216,6 +219,25 @@ export async function startFakes(
   for (const { id, username } of mastodon.accounts) {
     const token = { account: id, application: "Piggy", scopes: MASTODON_SCOPES };
     mastodon.tokens.set(`${username}-token`, token);
+  }
+  bluesky.accounts = [
+    {
+      // The same account as in Buffer and Postiz.
+      did: "did:plc:acmeacmeacmeacmeacmeacme",
+      handle: "acme.example",
+      displayName: "Acme",
+      appPasswords: ["acme-acme-acme-acme"],
+    },
+    {
+      did: "did:plc:bakerybakerybakerybakery",
+      handle: "bakery.example.com",
+      displayName: "The Bakery",
+      appPasswords: ["bake-bake-bake-bake"],
+    },
+  ];
+  for (const { did, displayName } of bluesky.accounts) {
+    const profile = { $type: "app.bsky.actor.profile", displayName };
+    bluesky.records.set(`at://${did}/app.bsky.actor.profile/self`, profile);
   }
   telegram.tokens.add("123456:acme-token");
   telegram.chats = [
@@ -238,6 +260,7 @@ export async function startFakes(
     buffer.start(ports.buffer),
     postiz.start(ports.postiz),
     mastodon.start(ports.mastodon),
+    bluesky.start(ports.bluesky),
     telegram.start(ports.telegram),
     discord.start(ports.discord),
   ]);

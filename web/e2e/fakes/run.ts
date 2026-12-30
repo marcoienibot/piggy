@@ -7,19 +7,26 @@ const fakes = await startFakes({
   buffer: 4801,
   postiz: 4802,
   mastodon: 4803,
+  bluesky: 4804,
   telegram: 4805,
   discord: 4806,
 });
-const { buffer, postiz, mastodon, telegram, discord } = fakes;
+const { buffer, postiz, mastodon, bluesky, telegram, discord } = fakes;
+const logins = bluesky.accounts.map(
+  ({ handle, appPasswords }) => `${handle} with ${appPasswords[0]}`,
+);
 
 console.log(`Start Piggy with:
 
-  PIGGY_BUFFER_API=${buffer.url} PIGGY_BUFFER_UPLOADS=${buffer.url} PIGGY_TELEGRAM_API=${telegram.url} \\
+  PIGGY_BUFFER_API=${buffer.url} PIGGY_BUFFER_UPLOADS=${buffer.url} \\
+  PIGGY_BLUESKY_API=${bluesky.url} PIGGY_BLUESKY_DIRECTORY=${bluesky.url} \\
+  PIGGY_BLUESKY_VIDEO=${bluesky.url} PIGGY_TELEGRAM_API=${telegram.url} \\
   PIGGY_DISCORD_API=${discord.url}/api/v10 piggy
 
 Then connect in the settings what you want to try:
 
   Mastodon: ${[...mastodon.tokens.keys()].join(" or ")} at ${mastodon.url}
+  Bluesky:  ${logins.join(" or ")}
   Telegram: ${[...telegram.tokens][0]} for @acmenews, or let Piggy find the chats
   Discord:  ${[...discord.tokens][0]}, and let Piggy find the channels
   Buffer:   ${[...buffer.keys.keys()][0]}

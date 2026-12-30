@@ -106,6 +106,39 @@ test.concurrent("a post that Telegram published without an answer is left to the
 });
 
 test.concurrent(
+  "a thread on Bluesky is found at once, and published again only if it is not there",
+  async ({ world, expect }) => {
+    const { bluesky } = world;
+    const phone = await world.device();
+    const acme = await world.blueskyAccount(phone);
+    const texts = () =>
+      [...bluesky.records.values()].flatMap(({ text }) => (text === undefined ? [] : [text]));
+    const publishThread = async (...thread: [string, ...string[]]) => {
+      const id = await draft(phone, thread[0], [[acme]]);
+      await phone.write(id, ...thread);
+      await publishAll(phone, id, null, [acme]);
+      return id;
+    };
+    bluesky.trouble = "drop-after";
+    const found = await publishThread("One", "Two");
+    await expectStates(phone, found, "published");
+    expect(texts()).toEqual(["One", "Two"]);
+
+    bluesky.trouble = "crash";
+    const lost = await publishThread("Three", "Four");
+    await expectStates(phone, lost, "unknown");
+    await expect
+      .poll(async () => (await phone.deliveries(lost))[0]?.state, { timeout: LOOK_UP_MS })
+      .toBe("failed");
+    expect(texts()).toEqual(["One", "Two"]);
+    await publishAll(phone, lost, null, [acme]);
+    await expectStates(phone, lost, "published");
+    expect(texts()).toEqual(["One", "Two", "Three", "Four"]);
+  },
+  LOOK_UP_MS + 20_000,
+);
+
+test.concurrent(
   "a post is found no matter how many came after it",
   async ({ world, expect }) => {
     const { buffer } = world;

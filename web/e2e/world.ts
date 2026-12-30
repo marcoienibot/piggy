@@ -8,6 +8,7 @@ import { loadMediaOf } from "../src/publish/usePublishing";
 import { type Delivery, getRow, type Post, type Settings, view } from "../src/sync/db";
 import { newId } from "../src/sync/ids";
 import { addChannel, publish, savePost, unschedule } from "../src/sync/mutations";
+import type { FakeBluesky } from "./fakes/bluesky";
 import type { FakeBuffer } from "./fakes/buffer";
 import type { FakeDiscord } from "./fakes/discord";
 import type { FakeMastodon } from "./fakes/mastodon";
@@ -16,12 +17,13 @@ import { startFakes } from "./fakes/seed";
 import type { FakeTelegram } from "./fakes/telegram";
 import { Device, expectSoon, TestServer } from "./harness";
 
-/** Piggy with a Buffer, a Postiz, a Mastodon, a Telegram and a Discord that only exist here. */
+/** Piggy with a Buffer, a Postiz, a Mastodon, a Bluesky, a Telegram and a Discord that only exist here. */
 export class World {
   readonly server: TestServer;
   readonly buffer: FakeBuffer;
   readonly postiz: FakePostiz;
   readonly mastodon: FakeMastodon;
+  readonly bluesky: FakeBluesky;
   readonly telegram: FakeTelegram;
   readonly discord: FakeDiscord;
   readonly #devices: Device[] = [];
@@ -31,6 +33,7 @@ export class World {
     this.buffer = fakes.buffer;
     this.postiz = fakes.postiz;
     this.mastodon = fakes.mastodon;
+    this.bluesky = fakes.bluesky;
     this.telegram = fakes.telegram;
     this.discord = fakes.discord;
   }
@@ -40,6 +43,9 @@ export class World {
     const server = await TestServer.start({
       PIGGY_BUFFER_API: fakes.buffer.url,
       PIGGY_BUFFER_UPLOADS: fakes.buffer.url,
+      PIGGY_BLUESKY_API: fakes.bluesky.url,
+      PIGGY_BLUESKY_DIRECTORY: fakes.bluesky.url,
+      PIGGY_BLUESKY_VIDEO: fakes.bluesky.url,
       PIGGY_TELEGRAM_API: fakes.telegram.url,
       PIGGY_DISCORD_API: `${fakes.discord.url}/api/v10`,
     });
@@ -52,8 +58,8 @@ export class World {
       await device.db.delete();
     }
     await this.server.stop();
-    const { buffer, postiz, mastodon, telegram, discord } = this;
-    const fakes = [buffer, postiz, mastodon, telegram, discord];
+    const { buffer, postiz, mastodon, bluesky, telegram, discord } = this;
+    const fakes = [buffer, postiz, mastodon, bluesky, telegram, discord];
     await Promise.all(fakes.map((fake) => fake.stop()));
   }
 
@@ -66,6 +72,11 @@ export class World {
   /** Connects an account of the Mastodon, which needs no service. */
   account(device: Device, token = "acme-token") {
     return this.#connect(device, { network: "mastodon", server: this.mastodon.url, token });
+  }
+
+  /** Connects an account of the Bluesky. */
+  blueskyAccount(device: Device, handle = "acme.example", password = "acme-acme-acme-acme") {
+    return this.#connect(device, { network: "bluesky", handle, password });
   }
 
   /** Connects a channel or group on Telegram. */
