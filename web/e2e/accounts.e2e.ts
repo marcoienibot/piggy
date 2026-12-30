@@ -113,9 +113,11 @@ test("the posts of a thread answer each other", async () => {
 test("an album and the rest of its thread go to a private group on Telegram", async () => {
   const phone = await world.device();
   const token = "123456:acme-token";
-  const chats = await phone.call("POST", "/api/accounts/telegram/chats", { token });
-  expect(chats).toMatchObject([{ name: "Acme News", is_channel: true }, { handle: null }]);
-  const group = await world.chat(phone, chats[1].chat);
+  const found = await phone.call("POST", "/api/accounts/telegram/chats", { token });
+  const [news, friends] = found.chats;
+  expect(news).toMatchObject({ name: "Acme News", is_channel: true });
+  expect(friends).toMatchObject({ handle: null, is_channel: false });
+  const group = await world.chat(phone, friends.chat);
   expect(group).toMatchObject({ platform: "telegram", name: "Friends of Acme", state: "ready" });
   expect(JSON.stringify(await phone.call("GET", "/api/accounts"))).not.toContain("acme-token");
 

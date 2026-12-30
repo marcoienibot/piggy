@@ -9,17 +9,25 @@ export interface Choice {
   detail: string;
 }
 
+export interface Found {
+  choices: Choice[];
+  /** Whether there cannot be another one. */
+  isAll: boolean;
+}
+
 /** How to find the values for a field. */
 export interface Search {
   /** For the button. */
   label: string;
   /** What to do if there are none. */
   nothing: string;
+  /** What to do if one can be missing. */
+  more: string;
   /** Gets what is in the form. */
-  find: (login: Record<string, string>) => Promise<Choice[]>;
+  find: (login: Record<string, string>) => Promise<Found>;
 }
 
-/** Asks the server for the values that a field can have. */
+/** Asks the server for the values that a field can have. Give it another key when they are not for this login any more. */
 export function Choices(props: {
   search: Search;
   value: string;
@@ -29,7 +37,7 @@ export function Choices(props: {
   onChoose: (value: string) => void;
 }) {
   const { search, value, isDisabled, read, onChoose } = props;
-  const [found, setFound] = useState<Choice[]>();
+  const [found, setFound] = useState<Found>();
   const { busy, error, run } = useAction();
   const name = useId();
 
@@ -51,13 +59,13 @@ export function Choices(props: {
         {error}
       </p>
       <p role="status" className="muted">
-        {found?.length === 0 && search.nothing}
+        {found && describe(found, search)}
       </p>
-      {found && found.length > 0 && (
+      {found && found.choices.length > 0 && (
         <fieldset disabled={isDisabled}>
           <legend>Choose one</legend>
           <div className="chips">
-            {found.map((choice) => (
+            {found.choices.map((choice) => (
               <label key={choice.value} className="chip">
                 <input
                   type="radio"
@@ -73,4 +81,13 @@ export function Choices(props: {
       )}
     </>
   );
+}
+
+/** Also for people who do not see the list appear. */
+function describe({ choices, isAll }: Found, { nothing, more }: Search): string {
+  const amount = `Found ${choices.length}.`;
+  if (!isAll) {
+    return `${amount} ${more}`;
+  }
+  return choices.length === 0 ? nothing : amount;
 }

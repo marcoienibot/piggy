@@ -1,4 +1,5 @@
-import { findChats } from "./api";
+import { type Chat, findChats } from "./api";
+import type { Choice } from "./Choices";
 import type { Login, Values } from "./LoginForm";
 
 /** A network that Piggy publishes to by itself, and what it needs for that. */
@@ -42,21 +43,24 @@ export const NETWORKS: [Network, ...Network[]] = [
           label: "Find it",
           nothing:
             "Telegram says nothing about a channel or group of this bot. Write something in the channel, or add the bot to it again, and then look again.",
-          find: async ({ token = "" }) =>
-            (await findChats(token)).map(({ chat, name, handle, is_channel }) => {
-              const kind = is_channel ? "channel" : "group";
-              return {
-                value: chat,
-                name,
-                detail: handle ? `${kind} @${handle}` : `private ${kind}`,
-              };
-            }),
+          more: "Telegram only tells about the first 100 things that happened, so a new channel or group can be missing. Then enter the link to one of its posts instead.",
+          find: async ({ token = "" }) => {
+            const { chats, is_all } = await findChats(token);
+            return { choices: chats.map((chat) => toChoice(chat, chats)), isAll: is_all };
+          },
         },
       },
     ],
     Steps: TelegramSteps,
   },
 ];
+
+function toChoice({ chat, name, handle, is_channel }: Chat, chats: Chat[]): Choice {
+  const kind = is_channel ? "channel" : "group";
+  const isTwin = chats.some((other) => other.chat !== chat && other.name === name);
+  const privately = isTwin ? `private ${kind} ${chat}` : `private ${kind}`;
+  return { value: chat, name, detail: handle ? `${kind} @${handle}` : privately };
+}
 
 function MastodonSteps({ values }: { values: Values }) {
   const page = pageOf(values.server ?? "", "/settings/applications/new");

@@ -87,9 +87,9 @@ export class FakeTelegram extends Fake {
     return { user: this.bot, status, ...rights };
   }
 
-  /** Telegram keeps them for 24 hours. */
+  /** Telegram keeps them for 24 hours, and gives the oldest ones. */
   #updates() {
-    return [...this.roles.keys()].map((id, index) => ({
+    return [...this.roles.keys()].slice(0, 100).map((id, index) => ({
       update_id: 1000 + index,
       my_chat_member: {
         chat: this.chats.find((chat) => chat.id === id),

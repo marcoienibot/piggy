@@ -90,8 +90,9 @@ export interface Chat {
 }
 
 /** Where a bot was added, or where something happened that it got to know, during the last 24 hours. */
-export async function findChats(token: string): Promise<Chat[]> {
-  return (await call("POST", "/api/accounts/telegram/chats", { token })) as unknown as Chat[];
+export async function findChats(token: string): Promise<{ chats: Chat[]; is_all: boolean }> {
+  const answer = await call("POST", "/api/accounts/telegram/chats", { token });
+  return answer as unknown as { chats: Chat[]; is_all: boolean };
 }
 
 export async function refreshAccount(channel: string): Promise<Account> {

@@ -129,21 +129,23 @@ test("finds the channels and groups of a bot on Telegram", async () => {
   await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
   await userEvent.click(accounts.getByRole("radio", { name: "Telegram" }));
   accounts.getByRole("link", { name: "@BotFather" });
-  const find = accounts.getByRole("button", { name: "Find it" });
+  const find = () => userEvent.click(accounts.getByRole("button", { name: "Find it" }));
   answer = () => Response.json({ error: "Enter the token of the bot." }, { status: 422 });
-  await userEvent.click(find);
+  await find();
   await accounts.findByText("Enter the token of the bot.");
 
   await userEvent.type(accounts.getByLabelText("Token of the bot"), "123:secret");
-  answer = () => Response.json([]);
-  await userEvent.click(find);
+  const found = (chats: object[], is_all = true) => Response.json({ chats, is_all });
+  answer = () => found([]);
+  await find();
   await accounts.findByText(/^Telegram says nothing about a channel or group of this bot/);
   expect(accounts.queryByText("Enter the token of the bot.")).toBeNull();
 
   const group = { chat: "-4567", name: "The Team", handle: null, is_channel: false };
   const news = { chat: "-1001234567890", name: "Acme News", handle: "acmenews", is_channel: true };
-  answer = () => Response.json([group, news]);
-  await userEvent.click(find);
+  answer = () => found([group, news]);
+  await find();
+  await accounts.findByText("Found 2.");
   await userEvent.click(await accounts.findByRole("radio", { name: "The Team private group" }));
   const field = accounts.getByLabelText<HTMLInputElement>("Channel or group");
   expect(field.value).toBe("-4567");
@@ -160,6 +162,35 @@ test("finds the channels and groups of a bot on Telegram", async () => {
     [search, { token: "123:secret" }],
     ["POST /api/accounts", login],
   ]);
+});
+
+test("what was found on Telegram can be told apart, can be incomplete, and is for one bot", async () => {
+  openSettings([]);
+  const accounts = await panel("Accounts");
+  await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
+  await userEvent.click(accounts.getByRole("radio", { name: "Telegram" }));
+  const token = accounts.getByLabelText("Token of the bot");
+  await userEvent.type(token, "123:secret");
+  const group = { name: "The Team", handle: null, is_channel: false };
+  const chats = [
+    { ...group, chat: "-1" },
+    { ...group, chat: "-2" },
+  ];
+  answer = () => Response.json({ chats, is_all: false });
+  await userEvent.click(accounts.getByRole("button", { name: "Find it" }));
+  const status = await accounts.findByText(/^Found 2\. Telegram only tells about the first 100/);
+  expect(status.textContent).toContain("enter the link to one of its posts");
+  expect(status.role).toBe("status");
+  await userEvent.click(accounts.getByRole("radio", { name: "The Team private group -2" }));
+  accounts.getByRole("radio", { name: "The Team private group -1" });
+  const field = accounts.getByLabelText<HTMLInputElement>("Channel or group");
+  await userEvent.type(field, "0");
+  expect(accounts.queryAllByRole("radio", { name: /^The Team/ })).toHaveLength(2);
+
+  await userEvent.type(token, "s");
+  expect(accounts.queryAllByRole("radio", { name: /^The Team/ })).toEqual([]);
+  expect(accounts.queryByText(/^Found/)).toBeNull();
+  expect(field.value).toBe("-20");
 });
 
 test("a new token for a chat does not need the chat again", async () => {

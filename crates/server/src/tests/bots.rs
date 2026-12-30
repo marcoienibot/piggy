@@ -324,7 +324,10 @@ async fn piggy_finds_the_chats_of_a_bot() {
     let server = Server::with_services(fake.options());
     let browser = Browser::first(&server).await;
     let mut nothing = browser.find_chats(TOKEN).await;
-    assert_eq!(json_body(&mut nothing).await, json!([]));
+    assert_eq!(
+        json_body(&mut nothing).await,
+        json!({ "chats": [], "is_all": true })
+    );
 
     {
         let telegram = &mut fake.service().telegram;
@@ -359,13 +362,23 @@ async fn piggy_finds_the_chats_of_a_bot() {
     let mut found = browser.find_chats(&format!(" {TOKEN} ")).await;
     assert_eq!(
         json_body(&mut found).await,
-        json!([
+        json!({ "is_all": true, "chats": [
             { "chat": BAKERS.to_string(), "name": "The Bakers", "handle": null, "is_channel": false },
             { "chat": NEWS.to_string(), "name": "Acme News", "handle": "acmenews", "is_channel": true },
-        ])
+        ] })
     );
     // Anything else would take the updates away from another program, or change which ones it gets.
     assert_eq!(fake.last("POST getUpdates"), json!({}));
+
+    // Telegram begins with the oldest ones, so the new chat can be missing.
+    {
+        let updates = &mut fake.service().telegram.updates;
+        let last = updates.last().unwrap().clone();
+        updates.resize(100, last);
+    }
+    let mut found = json_body(&mut browser.find_chats(TOKEN).await).await;
+    assert_eq!(found["is_all"], false);
+    assert_eq!(found["chats"].take().as_array().unwrap().len(), 2);
 
     let wrong = browser.find_chats("123456:wrong").await;
     assert_eq!(wrong.status(), StatusCode::UNPROCESSABLE_ENTITY);

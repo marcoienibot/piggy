@@ -37,6 +37,8 @@ use crate::{
 pub const PLATFORM: &str = "telegram";
 const NAME: &str = "Telegram";
 const SECRET: &str = "bot token";
+/// How many updates Telegram gives at once: the oldest ones.
+const MAX_UPDATES: usize = 100;
 /// The ids of channels and large groups start here, and go down. Links have them without this.
 /// <https://core.telegram.org/api/bots/ids>
 const FIRST_CHANNEL: i64 = -1_000_000_000_000;
@@ -74,9 +76,16 @@ pub struct Telegram<'a> {
     pub login: Login,
 }
 
-/// A chat that the user can choose.
-#[derive(Debug, PartialEq, Serialize)]
-pub struct Found {
+/// The chats that the user can choose.
+#[derive(Serialize)]
+pub struct Chats {
+    chats: Vec<Found>,
+    /// Whether Telegram has told everything that it knows.
+    is_all: bool,
+}
+
+#[derive(Serialize)]
+struct Found {
     /// What the form takes.
     chat: String,
     name: String,
@@ -185,7 +194,7 @@ pub async fn connect(
 
 /// The channels and groups in which something happened that the bot got to know during the last 24 hours, such as that
 /// somebody added it. The newest one comes first.
-pub async fn find_chats(services: &Services, search: &Search) -> Result<Vec<Found>, Failure> {
+pub async fn find_chats(services: &Services, search: &Search) -> Result<Chats, Failure> {
     let login = Login {
         token: token(&search.token)?,
         bot: String::new(),
@@ -205,6 +214,7 @@ pub async fn find_chats(services: &Services, search: &Search) -> Result<Vec<Foun
         return Err(nonsense());
     };
     let updates: Vec<Map<String, Value>> = read(updates)?;
+    let is_all = updates.len() < MAX_UPDATES;
     let mut chats: Vec<Chat> = Vec::new();
     for (kind, content) in updates.into_iter().flatten() {
         let Ok(chat) = serde_json::from_value::<Chat>(content["chat"].clone()) else {
@@ -226,7 +236,10 @@ pub async fn find_chats(services: &Services, search: &Search) -> Result<Vec<Foun
         is_channel: chat.is_channel(),
         handle: chat.username,
     });
-    Ok(found.collect())
+    Ok(Chats {
+        chats: found.collect(),
+        is_all,
+    })
 }
 
 /// The token, if it looks like one. Anything else would end up in the address of a request.

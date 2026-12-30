@@ -147,7 +147,7 @@ async fn log_in(app: &App, form: Form, expected: Option<Id>) -> Result<Json<Acco
 pub async fn find_chats(
     State(app): State<Arc<App>>,
     search: Result<Json<telegram::Search>, JsonRejection>,
-) -> Result<Json<Vec<telegram::Found>>, ApiError> {
+) -> Result<Json<telegram::Chats>, ApiError> {
     let Json(search) = search?;
     let found = telegram::find_chats(&app.services, &search).await;
     let refused =
