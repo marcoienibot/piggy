@@ -198,8 +198,10 @@ test("signing out keeps what another tab wrote in the meantime", async () => {
   fetchMock.mockResolvedValue(session("signed_in"));
   render(<App />);
   await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
-  fetchMock.mockImplementation(async () => {
-    await savePost(db, newId(), [], [{ id: newId(), text: "Precious", media_ids: [] }]);
+  fetchMock.mockImplementation(async (_, { method }) => {
+    if (method === "DELETE") {
+      await savePost(db, newId(), [], [{ id: newId(), text: "Precious", media_ids: [] }]);
+    }
     return done();
   });
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
