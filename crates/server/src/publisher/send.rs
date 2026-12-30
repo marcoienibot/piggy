@@ -505,6 +505,7 @@ async fn settle(
                 }
                 Err(failure) if failure.cause == Cause::Unclear => {
                     delivery.state = State::Unknown;
+                    delivery.url.clone_from(&failure.other);
                     delivery.check_at = Some(now + lookup_delay);
                     delivery.error = Some(format!(
                         "{} The post may have arrived anyway, so Piggy is going to look for it.",

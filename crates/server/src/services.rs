@@ -162,6 +162,8 @@ pub struct Failure {
     pub message: String,
     /// The login does not work any more, whatever became of the request.
     pub is_locked_out: bool,
+    /// Where another version of the post is, if there is one.
+    pub other: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -184,6 +186,7 @@ impl Failure {
             cause,
             message: message.into(),
             is_locked_out: cause == Cause::Unauthorized,
+            other: None,
         }
     }
 

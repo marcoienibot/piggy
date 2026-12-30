@@ -538,6 +538,11 @@ impl<'a> Bluesky<'a> {
         // The same answer comes if an earlier attempt with these keys arrived.
         match self.look(&keys, submission.version).await {
             Ok(Look::Keyed(parts)) if !parts.is_empty() => Ok(parts),
+            // Piggy may still know that one, and finds out when it looks again.
+            Ok(Look::Other(url)) => Err(Failure {
+                other: Some(url),
+                ..failure
+            }),
             _ => Err(failure),
         }
     }

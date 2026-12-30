@@ -1317,6 +1317,22 @@ async fn piggy_looks_for_all_posts_of_both_versions() {
     assert_eq!(setup.out(), ["Two"]);
 }
 
+/// The user can look faster than Piggy.
+#[tokio::test]
+async fn piggy_remembers_another_version_if_it_cannot_look_again() {
+    let setup = Setup::bluesky().await;
+    let post = setup
+        .publish_two(&["Meet at 5"], &["Meet at 6"], problem())
+        .await;
+    let (browser, channel) = (setup.browser(), &setup.channel);
+    browser.wait_until(&post, channel, could_not_look).await;
+    browser.resolve(&post, channel, true).await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["content"]["segments"][0]["text"], "Meet at 6");
+    assert_eq!(delivery["error"], IS_OTHER_VERSION);
+    assert_eq!(setup.out(), ["Meet at 5"]);
+}
+
 /// Piggy knows then that the first attempt has not arrived, although it still could.
 #[tokio::test]
 async fn a_problem_before_an_edited_retry_says_nothing_about_the_first_attempt() {
