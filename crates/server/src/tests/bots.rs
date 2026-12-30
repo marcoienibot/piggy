@@ -875,12 +875,17 @@ async fn nobody_knows_how_much_of_an_album_is_out() {
 
     // What goes wrong before that is certain, and so is what never reached Telegram.
     let before = setup.sent().len();
-    setup.fake.next(ALBUM, Reaction::Raw(413, String::new()));
-    let post = setup.publish_files("An album", &files, json!({})).await;
-    assert_eq!(
-        setup.error(&post, "failed").await,
-        "Telegram refused this: 413 Payload Too Large."
-    );
+    for reaction in [
+        Reaction::Raw(413, String::new()),
+        refusal(413, "Request Entity Too Large"),
+    ] {
+        setup.fake.next(ALBUM, reaction);
+        let post = setup.publish_files("An album", &files, json!({})).await;
+        assert_eq!(
+            setup.error(&post, "failed").await,
+            "Telegram refused this, because the files are too large."
+        );
+    }
     // The first one of a thread is not out either.
     let thread: [(&str, &[&str]); 2] = [("One", &[]), ("Two", &files)];
     for question in CHECK {

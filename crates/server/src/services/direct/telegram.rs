@@ -780,15 +780,15 @@ fn check(answer: &http::Answer, is_album: bool) -> Result<Reply, Failure> {
     if status.is_success() && body["ok"] == true {
         return Ok(Reply::Result(body["result"].take()));
     }
+    if status == StatusCode::PAYLOAD_TOO_LARGE {
+        // Whoever says that has not even read the request, whatever else is in the answer.
+        return Err(Failure::refused(
+            "Telegram refused this, because the files are too large.",
+        ));
+    }
     let refusal = Refusal::deserialize(body).ok();
     let is_real = |refusal: &Refusal| !refusal.ok && refusal.error_code == status.as_u16();
     let Some(refusal) = refusal.filter(is_real) else {
-        if status == StatusCode::PAYLOAD_TOO_LARGE {
-            // Whoever says that has not even read the request.
-            return Err(Failure::refused(format!(
-                "Telegram refused this: {status}."
-            )));
-        }
         return Err(answer.trouble(NAME).unwrap_or_else(nonsense));
     };
     if let Some(id) = refusal.parameters.migrate_to_chat_id {
