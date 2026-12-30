@@ -10,7 +10,7 @@ warranty or takes any liability for it.
 
 ## Mastodon
 
-- **Each server has its own rules**, and there are none for all of them. Yours are at `https://<your server>/about`. Piggy
+- **Each server has its own rules**, and no rules apply to all of them. Yours are at `https://<your server>/about`. Piggy
   uses the official API, with an application that you create in your own account.
 - **Say so if an AI wrote it.** The rules of [mastodon.social](https://mastodon.social/about) want that "use of generative AI
   must be disclosed", and that accounts do not "solely post AI-generated content". Other servers can be stricter. Piggy

@@ -169,6 +169,10 @@ go in between.
 
 ### Restore
 
+As soon as it starts, Piggy goes on with the posts that the backup has scheduled for your own accounts, also if you have
+taken one back since. It only learns that from a browser, and what you scheduled later too. So have your browsers at hand
+before you begin. If a post in the backup must not go out, do this well before its time.
+
 ```sh
 sudo systemctl stop piggy
 sudo mv /var/lib/piggy/data /var/lib/piggy/data.$(date +%F-%H%M)
@@ -179,10 +183,7 @@ sudo systemctl start piggy
 ```
 
 The line with `sqlite3` signs out the [agents](MCP.md). Otherwise one of them could write before your browsers are back,
-and tokens that you revoked after the backup would work again.
-
-Piggy goes on at once with the posts that the backup has scheduled for your own accounts, also if you have taken one back
-since. It only learns that from a browser, and what you scheduled later too. So begin soon, in this order:
+and tokens that you revoked after the backup would work again. Now, in this order:
 
 1. **Open Piggy in every browser that you use**, before you write or publish anything. Browsers have a copy of the texts,
    and of what became of each post. They bring back what the backup does not know, also what you deleted since. Begin

@@ -57,8 +57,7 @@ pub struct Delivery {
     pub submitted_at: Option<i64>,
     /// The post at the service. Browsers only keep it for [`restore`].
     pub remote_id: Option<String>,
-    /// The posts of a thread that a network has published so far, by the ids that it gave them. Browsers only keep
-    /// them for [`restore`].
+    /// The posts of a thread that a network has published so far, by the ids that it gave them.
     #[serde(default)]
     pub parts: Vec<String>,
     /// When to ask the service about it, or to look for it. `None`: when the user wants to know. If it is
