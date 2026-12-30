@@ -200,8 +200,9 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   the posts of the account. If it is there, with the same content warning and as many files, it is `published`. If another
   application has written that one, the user has to look, because they can have connected the account with a new one since.
   While another post is going out on the account, the two can be mixed up, so Piggy looks again a minute later.
-- On Discord, Piggy looks among the messages that the bot wrote in the channel at that time. If too many others are there,
-  it stops after 1,000 messages, and the user has to look.
+- On Discord, Piggy looks among the messages that the bot wrote in the channel at that time. It never takes one for
+  this post whose files have other names. If too many others are there, it stops after 1,000 messages, and the user has to
+  look.
 - Telegram does not let Piggy look for posts. There, an `unknown` post has no `check_at`: only the user can find out, and
   answers with `resolve_delivery`. If they say that it is not there, a retry sends it at once. They are asked once: their
   answer clears the `doubt` about the attempt, and a check does not change the question. In all cases below in which Piggy
