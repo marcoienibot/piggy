@@ -699,6 +699,9 @@ pub fn publish(
             key: Some(key),
             draft,
         };
+        if state == State::Unknown {
+            delivery.may_have_been_sent();
+        }
         if may_be_sent && state == State::Pending {
             let content = delivery.content.clone();
             let attempt = Attempt {
@@ -827,6 +830,13 @@ impl Delivery {
         outlet.takes_ids() && self.doubt.is_some()
     }
 
+    /// The attempt in doubt was going to publish the same draft, which can only go out once.
+    pub fn shares_draft(&self) -> bool {
+        let of_doubt = self.doubt.as_ref().and_then(|doubt| doubt.draft.as_ref());
+        let ids = (self.draft.as_ref(), of_doubt);
+        matches!(ids, (Some(own), Some(other)) if own.id == other.id)
+    }
+
     /// For comparing two deliveries of a post on the same channel: the greater one is what is known later.
     fn progress(&self) -> impl PartialOrd {
         let step = match self.state {
@@ -857,7 +867,11 @@ impl Delivery {
     /// What can be at the service now.
     pub fn attempt(&self) -> Attempt {
         let mut draft = self.draft.clone();
-        let content = draft.as_mut().and_then(|draft| draft.content.take());
+        let mut content = draft.as_mut().and_then(|draft| draft.content.take());
+        // Piggy looks for an attempt that never had this draft. Only a retry uses it again.
+        if self.state == State::Unknown && content.is_some() {
+            (draft, content) = (None, None);
+        }
         Attempt {
             content: content.unwrap_or_else(|| self.content.clone()),
             reminder: self.reminder,
@@ -865,6 +879,16 @@ impl Delivery {
             submitted_at: self.sent_at(),
             key: Some(self.key()),
             draft,
+        }
+    }
+
+    /// Nobody knows whether the network got this. If not, its draft still has what an earlier attempt wrote into it, and
+    /// the user can have published that.
+    fn may_have_been_sent(&mut self) {
+        let content = self.draft.as_mut().and_then(|draft| draft.content.take());
+        if let Some(content) = content {
+            let own = self.attempt();
+            self.doubt.get_or_insert(Attempt { content, ..own });
         }
     }
 
@@ -1111,15 +1135,18 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
             );
             lost
         }
-        _ => Delivery {
-            state: State::Unknown,
-            error: Some(
-                "A backup was restored, so Piggy has to look what became of this post.".into(),
-            ),
-            retry_at: None,
-            check_at: Some(now),
-            ..lost
-        },
+        _ => {
+            lost.may_have_been_sent();
+            Delivery {
+                state: State::Unknown,
+                error: Some(
+                    "A backup was restored, so Piggy has to look what became of this post.".into(),
+                ),
+                retry_at: None,
+                check_at: Some(now),
+                ..lost
+            }
+        }
     };
     write(conn, id, &delivery)?;
     touch(conn, Entity::Delivery, id)?;

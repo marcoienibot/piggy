@@ -251,6 +251,8 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
     those of the retry, the delivery is about that one. If it has other ones, for example because the user changed the
     draft there, or because a backup does not know the last try, the delivery is `unknown`, and `url` is where to look.
     From there it goes on as with another version on Bluesky, only that the network would take both.
+  - If a browser brings back a retry, nobody knows whether that still got into the draft. So what was in the draft before
+    goes into `doubt`, and the version that is online decides.
   - The draft has a mark with the `key` until it is published. If Piggy does not know the id, it looks for the mark. If
     there is no draft with it, it looks for an article with the same title, text and number of files, as on other
     networks.

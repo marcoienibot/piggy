@@ -40,8 +40,8 @@ impl Delivery {
         }
         self.parts.push(part.id.clone());
         if self.parts.len() >= self.content.segments.len() {
-            // The network does not take the other one any more.
-            if self.has_rival(network) {
+            // The network does not take the other one any more, or it was about the same draft.
+            if self.has_rival(network) || self.shares_draft() {
                 self.doubt = None;
             }
             self.state = State::Published;

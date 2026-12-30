@@ -250,8 +250,7 @@ async fn find(
                                 delivery.doubt = None;
                             }
                             // An older attempt was not looked for.
-                            let attempt = delivery.attempt();
-                            delivery.doubt.get_or_insert(attempt);
+                            delivery.doubt.get_or_insert_with(|| attempt.clone());
                         }
                         Verdict::Unsure(reason) => {
                             // Another look would find the same again.

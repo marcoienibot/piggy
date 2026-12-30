@@ -7,6 +7,7 @@ use image::{ImageFormat, RgbImage};
 use tokio::sync::oneshot;
 
 use super::{
+    backups::sent,
     bluesky_posts::{IMAGE_END, IMAGE_START, NOTE, TURNED},
     connections::capture_log,
     devto::Article,
@@ -1216,6 +1217,96 @@ async fn piggy_knows_which_version_of_an_article_is_online() {
                 assert_eq!(setup.error(&post, "published").await, Value::Null);
                 assert_eq!(network.count(&setup.fake), 1);
             }
+        }
+    }
+}
+
+/// Only a browser knows that there was a retry with another text. Nobody knows whether that is in the draft.
+#[tokio::test]
+async fn a_browser_that_brings_back_a_retry_shows_the_version_that_is_online() {
+    let texts = ["Fresh bread", "Fresh cake"];
+    for network in NETWORKS {
+        for (is_changed, has_answer) in [(false, true), (true, true), (false, false)] {
+            let setup = network.setup().await;
+            setup.fake.next(network.publish(), network.error(422, "No"));
+            let post = setup.article(network, texts[0], None).await;
+            setup.wait(&post, "failed").await;
+            let backup = setup.server.back_up().await;
+            let at = has_answer.then(|| unix_now() + 2);
+            let mut request = publish(&post, texts[1], at, &[&setup.channel]);
+            let change = save(
+                &post,
+                &[segment(&post, texts[0])],
+                &[segment(&post, texts[1])],
+            );
+            setup.browser().push(change).await;
+            if !is_changed && !has_answer {
+                network.publish_by_hand(&setup.fake);
+            }
+            setup
+                .article_with(request.clone(), network.settings())
+                .await;
+            let known = setup
+                .browser()
+                .delivery(&post, &setup.channel)
+                .await
+                .unwrap();
+            let (id, _) = setup.browser().rows("delivery").await.pop().unwrap();
+            if !is_changed && has_answer {
+                network.publish_by_hand(&setup.fake);
+            }
+            let sent = setup.wait(&post, "published").await;
+
+            let setup = setup.crash().await.restore(backup);
+            setup.fake.take();
+            let browser = setup.browser();
+            if has_answer {
+                browser.restore(&id, known, 0).await;
+            } else {
+                // The browser sends the request again, and that is too late to publish anything.
+                request["resent"] = true.into();
+                let requested_at = request["requested_at"].as_i64().unwrap();
+                request["requested_at"] = (requested_at - 20 * 60 * 1000).into();
+                setup.article_with(request, network.settings()).await;
+            }
+            let delivery = browser.outcome(&post, &setup.channel).await;
+            assert_eq!(delivery["state"], "published", "{delivery}");
+            let text = texts[usize::from(is_changed)];
+            assert_eq!(delivery["content"]["segments"][0]["text"], text);
+            assert_eq!(delivery["error"], sent["error"]);
+            assert_eq!(delivery["doubt"], Value::Null);
+            assert_eq!(setup.fake.count("P"), 0);
+        }
+    }
+}
+
+/// Piggy looks for an attempt that a browser remembers. The draft at the network belongs to another one.
+#[tokio::test]
+async fn the_draft_of_another_attempt_says_nothing_about_this_one() {
+    for network in NETWORKS {
+        let setup = network.setup().await;
+        setup.fake.next(network.publish(), network.error(422, "No"));
+        let post = setup.article(network, "Fresh bread", None).await;
+        setup.wait(&post, "failed").await;
+        setup
+            .article_again(network, &post, "Fresh bread", later())
+            .await;
+        // This could be the one that Piggy looks for.
+        network.add(&setup.fake, "Our bread", "Fresh rolls!");
+        let mut request = publish(&post, "Fresh rolls", None, &[&setup.channel]);
+        request["deliveries"][0]["settings"] = network.settings();
+        let browser = setup.browser();
+        browser.restore(&id(), sent(&request, -60), 0).await;
+        let error = "a post with this text or at this time";
+        for _ in 0..2 {
+            let delivery = browser.outcome(&post, &setup.channel).await;
+            assert_eq!(delivery["state"], "unknown", "{delivery}");
+            let text = &delivery["content"]["segments"][0]["text"];
+            assert_eq!(text, "Fresh rolls");
+            let reason = delivery["error"].as_str().unwrap();
+            assert!(reason.contains(error), "{reason}");
+            network.publish_by_hand(&setup.fake);
+            browser.check().await;
         }
     }
 }
