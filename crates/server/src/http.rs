@@ -137,6 +137,7 @@ pub fn router(app: Arc<App>) -> Router {
         )
         .route("/connections/{service}/refresh", post(connection::refresh))
         .route("/accounts", get(account::list).post(account::connect))
+        .route("/accounts/telegram/chats", post(account::find_chats))
         .route(
             "/accounts/{id}",
             put(account::replace).delete(account::disconnect),

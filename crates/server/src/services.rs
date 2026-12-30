@@ -329,6 +329,7 @@ pub enum Look {
 pub struct Options {
     pub buffer_api: Url,
     pub buffer_uploads: Url,
+    pub telegram_api: Url,
     /// How long a service can take to answer, once it is reached.
     pub answer_timeout: Duration,
     /// How much of a file goes to Buffer in one request, in bytes.
@@ -340,6 +341,8 @@ pub struct Options {
     pub lookup_delay: i64,
     /// How long to wait before trying again to publish a post by itself, in seconds.
     pub retry_delay: i64,
+    /// How long a thread waits between two posts on a network that wants that.
+    pub message_pause: Duration,
 }
 
 /// What Piggy knows about the services until it stops.

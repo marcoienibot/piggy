@@ -2,6 +2,7 @@
 //! they get it, so Piggy keeps the time.
 
 pub mod mastodon;
+pub mod telegram;
 
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -9,12 +10,14 @@ use url::Url;
 use super::{Failure, File, Look, RemoteFile, Services, Submission};
 use crate::{channel::Stored, delivery::Attempt};
 use mastodon::Mastodon;
+use telegram::Telegram;
 
 /// What the user enters to add an account.
 #[derive(Deserialize)]
 #[serde(tag = "network", rename_all = "lowercase")]
 pub enum Form {
     Mastodon(mastodon::Form),
+    Telegram(telegram::Form),
 }
 
 /// What it takes to use an account. The database has it as JSON, and nobody else gets to see it.
@@ -22,6 +25,15 @@ pub enum Form {
 #[serde(tag = "network", rename_all = "lowercase")]
 pub enum Login {
     Mastodon(mastodon::Login),
+    Telegram(telegram::Login),
+}
+
+/// What the user entered besides the secret, and whose login it is if that is not the account itself.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum Place {
+    Server { server: Url },
+    Chat { bot: String, chat: String },
 }
 
 /// A post of a thread that is online.
@@ -63,11 +75,15 @@ pub async fn connect(services: &Services, form: Form) -> Result<(Login, Stored),
             let (login, stored) = mastodon::connect(services, form).await?;
             Ok((Login::Mastodon(login), stored))
         }
+        Form::Telegram(form) => {
+            let (login, stored) = telegram::connect(services, form).await?;
+            Ok((Login::Telegram(login), stored))
+        }
     }
 }
 
 /// The names of the networks that do not show Piggy what it has published there.
-const WITHOUT_LOOK: &[&str] = &[];
+const WITHOUT_LOOK: &[&str] = &[telegram::NAME];
 
 pub fn can_look(network: &str) -> bool {
     !WITHOUT_LOOK.contains(&network)
@@ -77,6 +93,7 @@ impl Login {
     pub fn client(self, services: &Services) -> Direct<'_> {
         match self {
             Self::Mastodon(login) => Direct::Mastodon(Mastodon { services, login }),
+            Self::Telegram(login) => Direct::Telegram(Telegram { services, login }),
         }
     }
 
@@ -84,12 +101,19 @@ impl Login {
     pub fn network(&self) -> &'static str {
         match self {
             Self::Mastodon(_) => mastodon::PLATFORM,
+            Self::Telegram(_) => telegram::PLATFORM,
         }
     }
 
-    pub fn server(&self) -> &Url {
+    pub fn place(&self) -> Place {
         match self {
-            Self::Mastodon(login) => &login.server,
+            Self::Mastodon(login) => Place::Server {
+                server: login.server.clone(),
+            },
+            Self::Telegram(login) => Place::Chat {
+                bot: login.bot.clone(),
+                chat: login.chat.to_string(),
+            },
         }
     }
 }
@@ -97,6 +121,7 @@ impl Login {
 /// An account with its login.
 pub enum Direct<'a> {
     Mastodon(Mastodon<'a>),
+    Telegram(Telegram<'a>),
 }
 
 impl Direct<'_> {
@@ -104,12 +129,18 @@ impl Direct<'_> {
     pub async fn channel(&self) -> Result<Stored, Failure> {
         match self {
             Self::Mastodon(mastodon) => mastodon.channel().await,
+            Self::Telegram(telegram) => telegram.channel().await,
         }
     }
 
     pub async fn upload(&self, file: &File) -> Result<RemoteFile, Failure> {
         match self {
             Self::Mastodon(mastodon) => mastodon.upload(file).await,
+            // It gets the file together with the post.
+            Self::Telegram(_) => Ok(RemoteFile {
+                id: file.name.clone(),
+                path: None,
+            }),
         }
     }
 
@@ -117,6 +148,7 @@ impl Direct<'_> {
     pub async fn create(&self, submission: &Submission) -> Result<Part, Failure> {
         match self {
             Self::Mastodon(mastodon) => mastodon.create(submission).await,
+            Self::Telegram(telegram) => telegram.create(submission).await,
         }
     }
 
@@ -124,6 +156,7 @@ impl Direct<'_> {
     pub async fn look(&self, attempt: &Attempt) -> Result<Look, Failure> {
         match self {
             Self::Mastodon(mastodon) => mastodon.posts(attempt).await.map(Look::Out),
+            Self::Telegram(_) => Ok(Look::Never),
         }
     }
 }

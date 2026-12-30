@@ -36,12 +36,12 @@ impl Browser<'_> {
         self.send(Method::PUT, &path, body.to_string()).await
     }
 
-    async fn accounts(&self) -> Value {
+    pub async fn accounts(&self) -> Value {
         let path = "/api/accounts";
         json_body(&mut self.send(Method::GET, path, Body::empty()).await).await
     }
 
-    async fn refresh_account(&self, channel: &str) -> Response<Body> {
+    pub async fn refresh_account(&self, channel: &str) -> Response<Body> {
         let path = format!("/api/accounts/{channel}/refresh");
         self.send(Method::POST, &path, Body::empty()).await
     }

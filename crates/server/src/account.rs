@@ -12,7 +12,6 @@ use axum::{
 };
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde::Serialize;
-use url::Url;
 
 use crate::{
     channel::{self, Channel},
@@ -20,8 +19,8 @@ use crate::{
     http::{ApiError, App},
     id::Id,
     services::{
-        Cause,
-        direct::{self, Form, Login},
+        Cause, Failure,
+        direct::{self, Form, Login, Place, telegram},
     },
     time::unix_now,
 };
@@ -31,7 +30,8 @@ use crate::{
 pub struct Account {
     channel: Id,
     network: &'static str,
-    server: Url,
+    #[serde(flatten)]
+    place: Place,
     checked_at: i64,
     /// Why the last check failed.
     error: Option<String>,
@@ -42,7 +42,7 @@ fn from_row(row: &Row) -> rusqlite::Result<Account> {
     Ok(Account {
         channel: row.get("channel_id")?,
         network: login.network(),
-        server: login.server().clone(),
+        place: login.place(),
         checked_at: row.get("checked_at")?,
         error: row.get("error")?,
     })
@@ -138,6 +138,18 @@ async fn log_in(app: &App, form: Form, expected: Option<Id>) -> Result<Json<Acco
     }
     app.publisher.wake();
     answer(app, id).await
+}
+
+/// `POST /api/accounts/telegram/chats`: the chats that the user can choose for a bot.
+pub async fn find_chats(
+    State(app): State<Arc<App>>,
+    search: Result<Json<telegram::Search>, JsonRejection>,
+) -> Result<Json<Vec<telegram::Found>>, ApiError> {
+    let Json(search) = search?;
+    let found = telegram::find_chats(&app.services, &search).await;
+    let refused =
+        |failure: Failure| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, failure.message);
+    found.map(Json).map_err(refused)
 }
 
 /// `POST /api/accounts/{channel id}/refresh`: loads the name and the limits again.

@@ -1,4 +1,4 @@
-//! A server that behaves like Buffer, Postiz and Mastodon, as their docs and answers describe it. Tests can make
+//! A server that behaves like Buffer, Postiz, Mastodon and Telegram, as their docs and answers describe it. Tests can make
 //! it fail in every way that matters.
 
 use std::{
@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use tokio::{net::TcpListener, sync::oneshot, time::timeout};
 use url::Url;
 
-use super::mastodon::Mastodon;
+use super::{mastodon::Mastodon, telegram::Telegram};
 use crate::{
     auth::lock,
     services,
@@ -115,6 +115,7 @@ pub struct Service {
     /// What was uploaded, by the id that it got.
     pub files: HashMap<String, Vec<u8>>,
     pub mastodon: Mastodon,
+    pub telegram: Telegram,
 }
 
 impl Fake {
@@ -141,6 +142,7 @@ impl Fake {
         services::Options {
             buffer_api: self.url.clone(),
             buffer_uploads: self.url.clone(),
+            telegram_api: self.url.clone(),
             ..super::services()
         }
     }
@@ -230,12 +232,19 @@ async fn answer(
 ) -> Response<Body> {
     let json: Value = serde_json::from_slice(&body).unwrap_or_default();
     let path = uri.path().trim_start_matches("/api/public/v1");
+    // The token is a part of the path.
+    let bot = path
+        .strip_prefix("/bot")
+        .and_then(|bot| bot.split_once('/'));
     // Such as `mutation CreatePost($input …`.
     let operation = json["query"].as_str().and_then(|query| {
         let name = query.split_whitespace().nth(1)?;
         name.split('(').next()
     });
-    let name = operation.map_or_else(|| format!("{method} {path}"), Into::into);
+    let name = match bot {
+        Some((_, action)) => format!("{method} {action}"),
+        None => operation.map_or_else(|| format!("{method} {path}"), Into::into),
+    };
     let mut reaction = {
         let mut service = lock(&service);
         service.requests.push(Received {
@@ -265,7 +274,12 @@ async fn answer(
         .iter()
         .any(|api| path.starts_with(api));
     let is_postiz = uri.path().starts_with("/api/public/v1/");
-    if !is_postiz && !is_mastodon && operation.is_none() && !path.starts_with("/uploads") {
+    if bot.is_none()
+        && !is_postiz
+        && !is_mastodon
+        && operation.is_none()
+        && !path.starts_with("/uploads")
+    {
         // The web app of Postiz.
         return Redirect::temporary("/auth").into_response();
     }
@@ -273,12 +287,14 @@ async fn answer(
         Some(key) if is_postiz => Some(key),
         other => other.and_then(|header| header.strip_prefix("Bearer ")),
     };
-    if !is_mastodon && !matches!(key, Some(KEY | NEW_KEY)) {
+    if bot.is_none() && !is_mastodon && !matches!(key, Some(KEY | NEW_KEY)) {
         return json_answer(401, &json!({ "errors": [{ "message": "Unauthorized" }] }));
     }
     let answer = {
         let mut service = lock(&service);
-        if is_postiz {
+        if let Some((token, action)) = bot {
+            service.telegram.answer(token, action, &headers, &body)
+        } else if is_postiz {
             service.postiz(&method, path, &query, &json)
         } else if is_mastodon {
             service.mastodon.answer(key, &method, path, &headers, &body)
