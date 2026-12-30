@@ -8,8 +8,6 @@
 //!
 //! The token is a part of every address. So no address may get into an error or a log.
 
-use std::time::{Duration, Instant};
-
 use piggy_rules::Service;
 use reqwest::{
     Method, RequestBuilder, StatusCode,
@@ -30,8 +28,6 @@ use crate::{
 pub const PLATFORM: &str = "telegram";
 const NAME: &str = "Telegram";
 const SECRET: &str = "bot token";
-/// A thread does not wait longer than this until Telegram takes its next post.
-const PATIENCE: Duration = Duration::from_secs(60);
 /// The ids of channels and large groups start here, and go down. Links have them without this.
 /// <https://core.telegram.org/api/bots/ids>
 const FIRST_CHANNEL: i64 = -1_000_000_000_000;
@@ -355,10 +351,6 @@ impl Telegram<'_> {
         let before = submission.parts.last();
         let segment = submission.segments.get(submission.parts.len());
         let segment = segment.ok_or_else(nonsense)?;
-        if before.is_some() {
-            // A chat takes about one message per second. https://core.telegram.org/bots/faq#broadcasting-to-users
-            tokio::time::sleep(self.services.options.message_pause).await;
-        }
         let (method, mut body) = message(segment, &submission.settings);
         if let Some(before) = before {
             let before = before.parse().ok().filter(|id: &i64| *id > 0);
@@ -370,7 +362,6 @@ impl Telegram<'_> {
         if is_album {
             chat = self.check_chat().await?;
         }
-        let start = Instant::now();
         let mut has_moved = false;
         loop {
             body.insert("chat_id".into(), chat.into());
@@ -386,14 +377,7 @@ impl Telegram<'_> {
                     chat = id;
                 }
                 Ok(Reply::Moved(_)) => return Err(nonsense()),
-                // Nobody would send the rest of a thread later.
-                Err(failure) => match failure.retry_at() {
-                    Some(at) if before.is_some() && is_soon(at, start) => {
-                        let wait = (at - unix_now()).max(0) as u64;
-                        tokio::time::sleep(Duration::from_secs(wait)).await;
-                    }
-                    _ => return Err(failure),
-                },
+                Err(failure) => return Err(failure),
             }
         }
     }
@@ -476,12 +460,6 @@ impl Telegram<'_> {
         let secret = ApiKey(secret.unwrap_or_default().to_owned());
         http::exchange(NAME, &secret, request).await
     }
-}
-
-/// Whether a thread can wait until then.
-fn is_soon(at: i64, start: Instant) -> bool {
-    let wait = Duration::from_secs((at - unix_now()).max(0) as u64);
-    start.elapsed() + wait <= PATIENCE
 }
 
 fn fields(body: Value) -> Map<String, Value> {

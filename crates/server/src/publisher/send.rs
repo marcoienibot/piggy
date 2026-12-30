@@ -1,6 +1,9 @@
 //! Sends pending deliveries.
 
+use std::time::{Duration, Instant};
+
 use rusqlite::{Connection, OptionalExtension};
+use tokio::time::sleep;
 
 use super::{interference, note_failure, search::Verdict, store};
 use crate::{
@@ -24,6 +27,9 @@ const REUSE_FILES: i64 = 6 * 24 * 60 * 60;
 /// How much later than without an upload a post of a direct account can go out, in seconds. Nobody wants it after
 /// that, for example because the computer slept in the meantime.
 const LONGEST_UPLOAD: i64 = OVERDUE - MAX_AGE;
+
+/// A thread does not wait longer than this until a network takes its next post.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Sends a post to the channels of a service that are waiting for it, one after the other.
 pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
@@ -70,14 +76,33 @@ pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
         if !claim(app, id, &delivery, service, login.clone()).await? {
             continue;
         }
+        // Since when the next post of a thread waits.
+        let mut start = Instant::now();
+        // A network gets the posts of a thread one by one.
         loop {
-            let result = client.create(&submission).await;
-            // A network gets the posts of a thread one by one.
-            let part = match &result {
-                Ok(Created::Out(part)) => Some(part.id.clone()),
-                _ => None,
+            if !submission.parts.is_empty() {
+                sleep(client.pause()).await;
+            }
+            // The user can have removed the account in the meantime.
+            let (channel, used) = (delivery.channel, login.clone());
+            let look = move |conn: &Connection| obstacle(conn, channel, service, &used);
+            let result = match store(app, look).await {
+                Some(reason) => Err(Failure::refused(reason)),
+                None => client.create(&submission).await,
             };
-            submission.parts.extend(part);
+            let limit = result.as_ref().err().and_then(Failure::retry_at);
+            if let Some(until) = limit.filter(|_| !submission.parts.is_empty()) {
+                // Nobody would send the rest of a thread later.
+                let wait = Duration::from_secs((until - unix_now()).max(0) as u64);
+                if start.elapsed() + wait <= PATIENCE {
+                    sleep(wait).await;
+                    continue;
+                }
+            }
+            if let Ok(Created::Out(part)) = &result {
+                submission.parts.push(part.id.clone());
+                start = Instant::now();
+            }
             if !settle(app, id, &delivery, service, login.clone(), result).await {
                 break;
             }
@@ -374,19 +399,13 @@ async fn settle(
     } = *delivery;
     store(app, move |conn| {
         let now = unix_now();
-        let obstacle = obstacle(conn, channel, service, &login)?;
         let mut goes_on = false;
         let mut sent = None;
         change(conn, id, request, State::Submitting, |delivery| {
             match &result {
                 Ok(Created::Out(part)) => {
                     delivery.is_out(part, service);
-                    if delivery.state == State::Submitting {
-                        match &obstacle {
-                            Some(reason) => delivery.has_stopped(reason, false, None),
-                            None => goes_on = true,
-                        }
-                    }
+                    goes_on = delivery.state == State::Submitting;
                 }
                 Ok(Created::Held(remote_id)) => {
                     delivery.arrived(remote_id);

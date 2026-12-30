@@ -827,6 +827,25 @@ async fn nobody_knows_how_much_of_an_album_is_out() {
 }
 
 #[tokio::test]
+async fn nothing_goes_out_for_an_account_that_was_removed() {
+    // While the next post of a thread waits.
+    let setup = Setup::telegram(NEWS).await;
+    setup.fake.next(TEXT, works());
+    setup.fake.next(TEXT, limit(2));
+    let post = setup.publish_thread(&["One", "Two"]).await;
+    while setup.fake.count(TEXT) < 2 {
+        tokio::task::yield_now().await;
+    }
+    setup.browser().remove_account(&setup.channel).await;
+    let gone = "This channel is not connected any more.";
+    assert_eq!(
+        setup.error(&post, "published").await,
+        format!("The thread stopped after 1 of its 2 posts, and the rest is missing. {gone}")
+    );
+    assert_eq!(setup.sent_texts(), ["One"]);
+}
+
+#[tokio::test]
 async fn a_bot_that_loses_its_place_has_to_get_it_back() {
     let setup = Setup::telegram(NEWS).await;
     let (browser, telegram) = (setup.browser(), || setup.fake.service());

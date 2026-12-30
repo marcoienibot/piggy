@@ -352,7 +352,8 @@ pub struct Options {
     pub lookup_delay: i64,
     /// How long to wait before trying again to publish a post by itself, in seconds.
     pub retry_delay: i64,
-    /// How long a thread waits between two posts on a network that wants that.
+    /// How long a thread waits between two posts on a network that wants that. A chat on Telegram takes about one message
+    /// per second: <https://core.telegram.org/bots/faq#broadcasting-to-users>.
     pub message_pause: Duration,
 }
 
@@ -476,6 +477,14 @@ impl Client<'_> {
             Self::Buffer(buffer) => buffer.create(submission).await.map(Created::Held),
             Self::Postiz(postiz) => postiz.create(submission).await.map(Created::Held),
             Self::Direct(direct) => direct.create(submission).await.map(Created::Out),
+        }
+    }
+
+    /// How long a thread waits between two posts.
+    pub fn pause(&self) -> Duration {
+        match self {
+            Self::Buffer(_) | Self::Postiz(_) => Duration::ZERO,
+            Self::Direct(direct) => direct.pause(),
         }
     }
 

@@ -4,6 +4,8 @@
 pub mod mastodon;
 pub mod telegram;
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -142,6 +144,14 @@ impl Direct<'_> {
         match self {
             Self::Mastodon(mastodon) => mastodon.create(submission).await,
             Self::Telegram(telegram) => telegram.create(submission).await,
+        }
+    }
+
+    /// How long a thread waits between two posts.
+    pub fn pause(&self) -> Duration {
+        match self {
+            Self::Mastodon(_) => Duration::ZERO,
+            Self::Telegram(telegram) => telegram.services.options.message_pause,
         }
     }
 
