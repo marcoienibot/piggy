@@ -30,6 +30,12 @@ impl Browser<'_> {
         account["channel"].as_str().unwrap().to_owned()
     }
 
+    async fn replace_login(&self, channel: &str, server: &str, token: &str) -> Response<Body> {
+        let path = format!("/api/accounts/{channel}");
+        let body = json!({ "network": "mastodon", "server": server, "token": token });
+        self.send(Method::PUT, &path, body.to_string()).await
+    }
+
     async fn accounts(&self) -> Value {
         let path = "/api/accounts";
         json_body(&mut self.send(Method::GET, path, Body::empty()).await).await
@@ -219,6 +225,55 @@ async fn an_account_stays_the_same_channel() {
     browser.retry(&post, "Fresh cake", &bakery).await;
     browser.wait(&post, &bakery, "published").await;
     assert_eq!(browser.accounts().await.as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_login_is_not_replaced_by_that_of_another_account() {
+    let fake = Fake::start().await;
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let bakery = browser.connect_mastodon(&fake, KEY).await;
+    let cafe = browser.connect_mastodon(&fake, OTHER_KEY).await;
+    // Posts can still wait for it, and must not go out.
+    browser.remove_account(&cafe).await;
+    let before = (browser.accounts().await, browser.rows("channel").await);
+
+    let url = fake.url.as_str();
+    let response = browser.replace_login(&bakery, url, OTHER_KEY).await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        error(response).await,
+        "This belongs to another account, @cafe@example.social. Nothing was changed."
+    );
+    let after = (browser.accounts().await, browser.rows("channel").await);
+    assert_eq!(after, before);
+
+    let mut response = browser.replace_login(&bakery, url, NEW_KEY).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json_body(&mut response).await["channel"], *bakery);
+}
+
+#[tokio::test]
+async fn a_new_login_does_not_bring_back_an_account_that_was_removed() {
+    let fake = Fake::start().await;
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let channel = browser.connect_mastodon(&fake, KEY).await;
+    let (go_on, ready) = oneshot::channel();
+    fake.next("GET /api/v2/instance", Reaction::Wait(ready));
+    let remove = async {
+        fake.until("GET /api/v2/instance").await;
+        browser.remove_account(&channel).await;
+        go_on.send(None).unwrap();
+    };
+    let replace = browser.replace_login(&channel, fake.url.as_str(), NEW_KEY);
+    let (response, ()) = tokio::join!(replace, remove);
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(error(response).await, "This account is not connected.");
+    assert_eq!(browser.accounts().await, json!([]));
+    assert_eq!(browser.channel_data(&channel).await["state"], "gone");
+    // Adding it does.
+    assert_eq!(browser.connect_mastodon(&fake, NEW_KEY).await, channel);
 }
 
 #[tokio::test]

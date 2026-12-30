@@ -1,4 +1,4 @@
-import type { Asked, Content, Delivery, Post, Publish, Waiting } from "../sync/db";
+import type { Asked, Channel, Content, Delivery, Post, Publish, Waiting } from "../sync/db";
 
 /** How far a post got on one channel, including what only this browser knows. */
 export interface Progress extends Asked {
@@ -18,6 +18,8 @@ export interface Progress extends Asked {
   retry_at: number | null;
   check_at: number | null;
   url: string | null;
+  /** The posts of a thread that are out, if Piggy publishes them itself. */
+  parts?: string[];
   content: Content;
 }
 
@@ -93,9 +95,29 @@ export function canTakeBack(progress: Progress, now: number) {
   return !canceling && (isHere || isEarly || isOverdue(progress, now));
 }
 
+/** A thread of which Piggy could only publish the beginning. */
+export function isCutOff({ state, parts = [], content }: Progress) {
+  return state === "published" && parts.length > 0 && parts.length < content.segments.length;
+}
+
 /** The service has it, and should have published it an hour ago. */
 export function isOverdue({ state, due_at, requested_at }: Progress, now: number) {
   return state === "scheduled" && now >= (due_at ?? requested_at) + 3600;
+}
+
+/**
+ * Piggy publishes this itself, and starts at most 15 minutes late. So it was not running, or it is still uploading, which
+ * can take until an hour after the time, or this browser has not heard of it yet.
+ */
+export function isMissed(progress: Progress, { service }: Pick<Channel, "service">, now: number) {
+  const { state, due_at, requested_at } = progress;
+  const isHere = state === "pending" || state === "submitting";
+  return service === "direct" && isHere && now > (due_at ?? requested_at) + 15 * 60;
+}
+
+/** Piggy publishes this itself, but the account was removed or does not accept the login. */
+export function isBlocked({ state }: Pick<Progress, "state">, channel: Channel) {
+  return state === "pending" && channel.service === "direct" && channel.state !== "ready";
 }
 
 /** Piggy finds out in a moment whether the service has it. */

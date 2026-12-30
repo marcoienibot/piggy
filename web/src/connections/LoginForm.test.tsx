@@ -1,0 +1,89 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { type Login, LoginForm, type Values } from "./LoginForm";
+
+/** What `Steps` got last. */
+let shown: Values;
+
+const login: Login = {
+  fields: [
+    { name: "handle", label: "Handle", kind: "text" },
+    { name: "server", label: "Server", kind: "address", isOptional: true },
+    { name: "id", label: "Key ID", kind: "secret" },
+    { name: "key", label: "Key", kind: "secret" },
+  ],
+  Steps: ({ values }) => {
+    shown = values;
+    return <p>How to get them</p>;
+  },
+};
+
+const submitted = vi.fn(async (_: Values) => {});
+const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
+
+function open(known?: object) {
+  render(<LoginForm login={login} known={known} onSubmit={submitted} onCancel={() => {}} />);
+}
+
+beforeEach(() => {
+  submitted.mockReset();
+});
+afterEach(cleanup);
+
+test("sends what was entered, without the optional fields that are empty", async () => {
+  open();
+  await userEvent.type(field("Handle"), " acme ");
+  await userEvent.type(field("Key ID"), "1");
+  await userEvent.type(field("Key"), "secret");
+  await userEvent.click(screen.getByRole("button", { name: "Connect" }));
+  expect(submitted).toHaveBeenLastCalledWith({ handle: "acme", id: "1", key: "secret" });
+  expect([field("Handle"), field("Server (optional)")].map(({ required }) => required)).toEqual([
+    true,
+    false,
+  ]);
+  await userEvent.type(field("Server (optional)"), "example.social{Enter}");
+  const server = "example.social";
+  expect(submitted).toHaveBeenLastCalledWith({ handle: "acme", server, id: "1", key: "secret" });
+});
+
+test("explains the secrets once, and keeps them out of the page", async () => {
+  open();
+  await userEvent.type(field("Handle"), "acme");
+  await userEvent.type(field("Key ID"), "1");
+  await userEvent.type(field("Key"), "secret");
+  const steps = screen.getByText("How to get them");
+  expect(steps.previousElementSibling?.contains(field("Server (optional)"))).toBe(true);
+  expect(steps.nextElementSibling?.contains(field("Key ID"))).toBe(true);
+  expect(shown).toEqual({ handle: "acme" });
+  for (const secret of ["Key ID", "Key"].map(field)) {
+    expect(secret.type).toBe("password");
+    expect(secret.getAttribute("value")).toBeNull();
+  }
+});
+
+test("only the secrets have to be entered again", async () => {
+  open({ channel: "7", handle: "acme", server: "https://example.social/", key: "never sent" });
+  expect(["Handle", "Server (optional)", "Key ID", "Key"].map((name) => field(name).value)).toEqual(
+    ["acme", "https://example.social/", "", ""],
+  );
+  expect(shown).toEqual({ handle: "acme", server: "https://example.social/" });
+});
+
+test("nothing can be changed while the server tries it, and the focus stays", async () => {
+  let refuse = (_: Error) => {};
+  submitted.mockImplementation(() => new Promise((_, reject) => (refuse = reject)));
+  open({ handle: "acme" });
+  await userEvent.type(field("Key ID"), "1");
+  await userEvent.type(field("Key"), "wrong{Enter}");
+  await screen.findByText("Trying it…");
+  await userEvent.type(field("Key"), "more");
+  await userEvent.type(field("Handle"), "more");
+  expect([field("Handle").value, field("Key").value]).toEqual(["acme", "wrong"]);
+  field("Key").focus();
+  refuse(new Error("It does not work."));
+  await screen.findByText("It does not work.");
+  expect(document.activeElement).toBe(field("Key"));
+  await userEvent.type(field("Key"), "!");
+  expect(field("Key").value).toBe("wrong!");
+});

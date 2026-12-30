@@ -2,19 +2,21 @@ import { createInterface } from "node:readline";
 import { startFakes } from "./seed.ts";
 import type { Trouble } from "./server.ts";
 
-/** Runs both fakes to try Piggy by hand. See "Develop" in the README. */
-const { buffer, postiz } = await startFakes({ buffer: 4801, postiz: 4802 });
+/** Runs the fakes to try Piggy by hand. See "Develop" in the README. */
+const fakes = await startFakes({ buffer: 4801, postiz: 4802, mastodon: 4803 });
+const { buffer, postiz, mastodon } = fakes;
 
 console.log(`Start Piggy with:
 
   PIGGY_BUFFER_API=${buffer.url} PIGGY_BUFFER_UPLOADS=${buffer.url} piggy
 
-Then connect in the settings:
+Then connect in the settings what you want to try:
 
-  Buffer: ${[...buffer.keys.keys()][0]}
-  Postiz: ${postiz.key} at ${postiz.url}
+  Mastodon: ${[...mastodon.tokens.keys()].join(" or ")} at ${mastodon.url}
+  Buffer:   ${[...buffer.keys.keys()][0]}
+  Postiz:   ${postiz.key} at ${postiz.url}
 
-Make the next post fail by typing the service and what goes wrong, for example "buffer hang":
+Make the next post fail by typing where and what goes wrong, for example "mastodon hang":
 
   hang        accepts the post and never answers
   drop-after  accepts the post and closes the connection
@@ -27,11 +29,11 @@ Make the next post fail by typing the service and what goes wrong, for example "
 const TROUBLES: string[] = ["hang", "drop-after", "drop", "refuse", "limit", "crash"];
 
 for await (const line of createInterface({ input: process.stdin })) {
-  const [service, trouble = ""] = line.trim().split(/\s+/);
-  const fake = { buffer, postiz }[service ?? ""];
+  const [place, trouble = ""] = line.trim().split(/\s+/);
+  const fake = Object.entries(fakes).find(([name]) => name === place)?.[1];
   if (fake && TROUBLES.includes(trouble)) {
     fake.trouble = trouble as Trouble;
-    console.log(`The next post through ${service} gets “${trouble}”.`);
+    console.log(`The next post to ${place} gets “${trouble}”.`);
   } else {
     console.log("Type for example “postiz refuse”.");
   }

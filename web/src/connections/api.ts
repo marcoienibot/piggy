@@ -16,7 +16,24 @@ export interface Connection {
 
 export type Connections = Record<Service, Connection | null>;
 
-/** The server asks Buffer or Postiz before it answers. */
+/**
+ * An account that Piggy publishes to by itself. The server never sends a secret. Everything else that the user entered is
+ * here, too, by the name of its field in the form.
+ */
+export interface Account {
+  /** Its name is there, too. */
+  channel: string;
+  /** Such as "mastodon". */
+  network: string;
+  /** An address, if the network has more than one server. */
+  server?: string;
+  /** Unix seconds. */
+  checked_at: number;
+  /** Why the last check failed. */
+  error: string | null;
+}
+
+/** The server asks the service or the network before it answers. */
 const TIMEOUT_MS = 90_000;
 
 export async function getConnections(): Promise<Connections> {
@@ -25,9 +42,9 @@ export async function getConnections(): Promise<Connections> {
 
 export async function connect(
   service: Service,
-  secrets: { api_key: string; url?: string },
+  login: Record<string, string>,
 ): Promise<Connection> {
-  return (await call("PUT", `/api/connections/${service}`, secrets)) as unknown as Connection;
+  return (await call("PUT", `/api/connections/${service}`, login)) as unknown as Connection;
 }
 
 export async function refresh(service: Service): Promise<Connection> {
@@ -38,12 +55,41 @@ export async function disconnect(service: Service) {
   await call("DELETE", `/api/connections/${service}`);
 }
 
+export async function getAccounts(): Promise<Account[]> {
+  return (await call("GET", "/api/accounts")) as unknown as Account[];
+}
+
+/** An account that is there already gets the new login. `login` has what the network needs. */
+export async function connectAccount(
+  network: string,
+  login: Record<string, string>,
+): Promise<Account> {
+  return (await call("POST", "/api/accounts", { network, ...login })) as unknown as Account;
+}
+
+/** Refused if the login is for another account. */
+export async function replaceLogin(
+  { channel, network }: Account,
+  login: Record<string, string>,
+): Promise<Account> {
+  const form = { network, ...login };
+  return (await call("PUT", `/api/accounts/${channel}`, form)) as unknown as Account;
+}
+
+export async function refreshAccount(channel: string): Promise<Account> {
+  return (await call("POST", `/api/accounts/${channel}/refresh`)) as unknown as Account;
+}
+
+export async function disconnectAccount(channel: string) {
+  await call("DELETE", `/api/accounts/${channel}`);
+}
+
 /** What Postiz offers for a setting, such as the boards of an account. */
 export async function lookUp(channel: string, tool: string, data: Record<string, string>) {
   return (await call("POST", `/api/channels/${channel}/lookup`, { tool, data }))?.output;
 }
 
-/** Asks the services what became of everything that is due. The answer arrives by sync. */
+/** Asks what became of everything that is due. The answer arrives by sync. */
 export async function checkDeliveries() {
   await call("POST", "/api/deliveries/check");
 }

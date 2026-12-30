@@ -25,7 +25,7 @@ const TOOT: &str = "GET /api/v1/statuses/";
 const NOWHERE: &str = "http://127.0.0.1:1/";
 const NOT_THERE: &str =
     "The post is not on Mastodon, so it was not published. You can publish it again.";
-const MISSED: &str = "The time that you chose has passed, and Piggy could not schedule the post before. Choose a new time.";
+const MISSED: &str = "The time that you chose has passed, and Piggy could not publish the post in time. Choose a new time.";
 
 fn toot(id: &str) -> String {
     format!("GET /api/v1/statuses/{id}")

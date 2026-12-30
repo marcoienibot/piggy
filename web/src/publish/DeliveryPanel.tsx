@@ -14,7 +14,7 @@ import { db, type Post } from "../sync/db";
 import { inOrder, publish, removeChannel, resolveDelivery, unschedule } from "../sync/mutations";
 import { useAction } from "../useAction";
 import { isChanged, type MediaById } from "./content";
-import { describe, toneOf } from "./describe";
+import { describe, obstacleTo, toneOf } from "./describe";
 import {
   canTakeBack,
   isBeingLookedFor,
@@ -75,11 +75,14 @@ interface ItemProps extends Omit<Props, "progress" | "channels"> {
 function DeliveryItem(props: ItemProps) {
   const { progress, channel, now } = props;
   const { state, error, url } = progress;
+  const obstacle = obstacleTo(progress, channel);
   return (
     <li>
       <ChannelName channel={channel} />
-      <p className={`status ${toneOf(progress)}`}>{describe(progress, channel, now)}</p>
-      {error && <p>{error}</p>}
+      <p className={`status ${toneOf(progress, channel, now)}`}>
+        {describe(progress, channel, now)}
+      </p>
+      {obstacle ? <p className="error">{obstacle}</p> : error && <p>{error}</p>}
       {url && (
         <a className="post-link" href={url} target="_blank" rel="noreferrer">
           Open it on {channel.platformName}

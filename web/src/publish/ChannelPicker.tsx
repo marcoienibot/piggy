@@ -24,7 +24,7 @@ export function ChannelPicker(props: {
   if (all.length === 0) {
     return (
       <p className="muted">
-        To publish this, connect Buffer or Postiz in the <Link to="/settings">settings</Link>.
+        To publish this, add an account in the <Link to="/settings">settings</Link>.
       </p>
     );
   }

@@ -3,7 +3,7 @@ import { type Channels, channelOf, listed } from "../channels/useChannels";
 import { previewOf } from "../drafts/preview";
 import { Thumbnail } from "../drafts/Thumbnail";
 import { mediaOf } from "../sync/segments";
-import { describe, toneOf } from "./describe";
+import { describe, obstacleTo, toneOf } from "./describe";
 import type { Progress } from "./progress";
 import { formatTime } from "./time";
 import type { PostWithProgress } from "./usePublishing";
@@ -29,14 +29,19 @@ export function PostCard(props: {
       <ul className="deliveries">
         {groupByFate(progress, channels, now).map((group) => {
           const [one] = group;
+          const channel = channelOf(channels, one.channel);
+          const obstacle = obstacleTo(one, channel);
           const named = group.map(({ channel }) => channelOf(channels, channel));
           return (
             <li key={one.channel}>
-              <span className={`status ${toneOf(one)}`}>
-                {listed(named.map(({ label }) => label))}:{" "}
-                {describe(one, channelOf(channels, one.channel), now)}
+              <span className={`status ${toneOf(one, channel, now)}`}>
+                {listed(named.map(({ label }) => label))}: {describe(one, channel, now)}
               </span>
-              {one.error && <span>{one.error}</span>}
+              {obstacle ? (
+                <span className="error">{obstacle}</span>
+              ) : (
+                one.error && <span>{one.error}</span>
+              )}
               {one.retry_at !== null && one.retry_at > now && (
                 <span className="muted">
                   It can be tried again after {formatTime(one.retry_at)}.
@@ -63,7 +68,8 @@ function groupByFate(
 ): [Progress, ...Progress[]][] {
   const groups = new Map<string, [Progress, ...Progress[]]>();
   for (const one of progress) {
-    const fate = describe(one, channelOf(channels, one.channel), now);
+    const channel = channelOf(channels, one.channel);
+    const fate = [describe(one, channel, now), toneOf(one, channel, now), obstacleTo(one, channel)];
     const key = JSON.stringify([fate, one.error, one.retry_at, one.url]);
     const group = groups.get(key);
     if (group) {

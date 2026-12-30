@@ -2,12 +2,15 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
+import { type NamedChannel, named, sameAccounts } from "../channels/useChannels";
 import {
   type Channel,
   db,
   NO_CHANNELS,
   type Post,
   type Publish,
+  type Row,
+  rowsOf,
   type Segment,
   type Variant,
 } from "../sync/db";
@@ -35,6 +38,8 @@ const REDDIT = channelLike({
   platform: "reddit",
   tools: ["subreddits", "restrictions"].map((name) => ({ name, description: "", params: [] })),
 });
+
+const MASTODON = channelLike({ service: "direct", platform: "mastodon", name: "Bakery" });
 
 const NO_POST: Post = { segments: [], copies: [], deleted_at: null, ...NO_CHANNELS };
 const segment = (text: string): Segment => ({ id: newId(), text, media_ids: [] });
@@ -98,6 +103,53 @@ test("two accounts with the same name can be told apart", async () => {
   await act(() => receive("channel", channelLike({ service: "postiz", platform: "x" })));
   await screen.findByRole("checkbox", { name: "X Acme, @acme_news, via Buffer" });
   await screen.findByRole("checkbox", { name: "X Acme, via Postiz" });
+});
+
+test("Mastodon accounts can only be the same if their servers can be", () => {
+  const mastodon = (service: Channel["service"], handle: string) =>
+    named(newId(), channelLike({ service, platform: "mastodon", handle }));
+  const one = mastodon("direct", "acme@one.example");
+  const two = mastodon("direct", "Acme@two.example");
+  const other = mastodon("direct", "acme.inc@one.example");
+  const twoInBuffer = mastodon("buffer", "@acme@two.example");
+  // Buffer does not say on which server it is.
+  const unclear = mastodon("buffer", "acme");
+  const pairs = (...channels: NamedChannel[]) =>
+    sameAccounts(channels).map((group) => group.map(({ id }) => id).sort());
+
+  expect(pairs(one, two, other)).toEqual([]);
+  expect(pairs(one, twoInBuffer)).toEqual([]);
+  expect(pairs(two, twoInBuffer)).toEqual([[two.id, twoInBuffer.id].sort()]);
+  expect(pairs(unclear, other)).toEqual([]);
+  const unclearToo = mastodon("postiz", "acme");
+  const all = [one, unclear, unclearToo].map(({ id }) => id).sort();
+  expect(pairs(unclear, unclearToo, one)).toEqual([all]);
+  const both = [one, two].map(({ id }) => [id, unclear.id].sort()).sort();
+  for (const order of [
+    [one, two, unclear],
+    [one, unclear, two],
+    [two, one, unclear],
+    [two, unclear, one],
+    [unclear, one, two],
+    [unclear, two, one],
+  ]) {
+    expect(pairs(...order, other).sort()).toEqual(both);
+  }
+});
+
+test("warns once if a Mastodon account can be one of two", async () => {
+  const mine = { ...MASTODON, handle: "acme@one.example" };
+  const other = { ...MASTODON, handle: "acme@two.example" };
+  await open("Hello", mine, channelLike({ platform: "mastodon", handle: "acme" }), other);
+  await screen.findByText(/^Mastodon in .* and Mastodon in .* seem to be the same account/);
+  expect(screen.getAllByText(/seem to be the same account/)).toHaveLength(1);
+});
+
+test("a draft without channels leads to the settings", async () => {
+  await open("Hello");
+  await screen.findByText(/^To publish this, add an account in the/);
+  await userEvent.click(within(screen.getByRole("main")).getByRole("link", { name: "settings" }));
+  await screen.findByRole("heading", { name: "Accounts" });
 });
 
 test("warns about an account that has the post through the other service already", async () => {
@@ -545,8 +597,7 @@ test("asks the user only what they can know", async () => {
 });
 
 test("a post that Piggy publishes itself is with Piggy or on the platform", async () => {
-  const mastodon = channelLike({ service: "direct", platform: "mastodon", name: "Bakery" });
-  const { id, channels } = await open("Hello", mastodon);
+  const { id, channels } = await open("Hello", MASTODON);
   const known = deliveryLike({ post: id, channel: channels[0], state: "pending" });
   const later = { due_at: now() + 7200, check_at: now() + 7200 };
   const row = await act(() => receive("delivery", { ...known, ...later }));
@@ -562,6 +613,166 @@ test("a post that Piggy publishes itself is with Piggy or on the platform", asyn
   );
   await button("It was published");
   await button("It is not there");
+});
+
+test("Piggy has to be running when it publishes a post itself", async () => {
+  await open("Hello", X, MASTODON);
+  expect(screen.queryByText(/has to be running/)).toBeNull();
+  await userEvent.click(await screen.findByRole("radio", { name: "Later" }));
+  await screen.findByText(
+    "Piggy publishes to Mastodon (Bakery) by itself, so it has to be running at that time.",
+  );
+  await userEvent.click(screen.getByRole("checkbox", { name: "Mastodon Bakery" }));
+  await vi.waitFor(() => expect(screen.queryByText(/has to be running/)).toBeNull());
+});
+
+test("says offline how late a post can still go out", async () => {
+  fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+  await open("Hello", X, MASTODON);
+  const hint = async () =>
+    (await screen.findByText(/^You are offline, so Piggy publishes/)).textContent;
+  expect(await hint()).toMatch(/If that is more than 15 minutes from now, it asks you again\.$/);
+  await userEvent.click(screen.getByRole("radio", { name: "Later" }));
+  expect(await hint()).toMatch(
+    /If that is after the time you chose, it asks you again\. Only on Mastodon \(Bakery\), it still goes out up to 15 minutes late\.$/,
+  );
+  await userEvent.click(screen.getByRole("checkbox", { name: "X Acme" }));
+  await expect
+    .poll(hint)
+    .toMatch(/If that is more than 15 minutes after the time you chose, it asks you again\.$/);
+  await userEvent.click(screen.getByRole("checkbox", { name: "X Acme" }));
+  await userEvent.click(screen.getByRole("checkbox", { name: "Mastodon Bakery" }));
+  await expect.poll(hint).toMatch(/If that is after the time you chose, it asks you again\.$/);
+});
+
+test("says which one of two Mastodon accounts can go out late", async () => {
+  fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+  await open("Hello", MASTODON, { ...MASTODON, service: "postiz", name: "Cafe" });
+  await userEvent.click(await screen.findByRole("radio", { name: "Later" }));
+  await screen.findByText(/^Piggy publishes to Mastodon \(Bakery\) by itself, so/);
+  await screen.findByText(
+    /Only on Mastodon \(Bakery\), it still goes out up to 15 minutes late\.$/,
+  );
+});
+
+test("says when Piggy tries again to publish, and still takes the post back", async () => {
+  const { id, channels } = await open("Hello", MASTODON);
+  const error = "Mastodon cannot be reached at the moment. Piggy tries again.";
+  const requested_at = now();
+  const pending = {
+    post: id,
+    channel: channels[0],
+    state: "pending",
+    requested_at,
+    error,
+  } as const;
+  const row = await act(() =>
+    receive("delivery", deliveryLike({ ...pending, check_at: now() + 60 })),
+  );
+  await screen.findByText(/^Not published yet, next try /);
+  screen.getByText(error);
+  await button("Unschedule to edit");
+  // Trying again does not help if the account was removed.
+  await act(() => receive("channel", { ...MASTODON, state: "gone" }, channels[0]));
+  await screen.findByText(/Otherwise this does not go out/);
+  expect(screen.queryByText(error)).toBeNull();
+  await act(() => receive("channel", MASTODON, channels[0]));
+  // Now it goes through.
+  await act(() => receive("delivery", deliveryLike({ ...pending, error: null }), row));
+  await screen.findByText("Going out now");
+});
+
+test("does not pretend that Piggy publishes a post that is long due", async () => {
+  const { id, channels } = await open("Hello", MASTODON);
+  const [channel = ""] = channels;
+  const missed = { post: id, channel, state: "pending", requested_at: now() - 7200 } as const;
+  const due_at = now() - 14 * 60;
+  const row = await act(() => receive("delivery", deliveryLike({ ...missed, due_at })));
+  await screen.findByText("Going out now", { selector: ".status.busy" });
+  for (const late of [
+    { due_at: now() - 16 * 60 },
+    { due_at: null },
+    { due_at: null, state: "submitting" } as const,
+  ]) {
+    await act(() => receive("delivery", deliveryLike({ ...missed, due_at }), row));
+    await screen.findByText("Going out now");
+    await act(() => receive("delivery", deliveryLike({ ...missed, ...late }), row));
+    await screen.findByText(/^Should have gone out /, { selector: ".status.bad" });
+  }
+  // The others publish on their own.
+  await act(() => receive("channel", { ...MASTODON, service: "buffer" }, channel));
+  await screen.findByText("Going out now", { selector: ".status.busy" });
+});
+
+test("says that a post does not go out if its account does not work", async () => {
+  const { id, channels } = await open("Hello", MASTODON);
+  const [channel = ""] = channels;
+  const due_at = now() + 7200;
+  const waiting = { post: id, channel, state: "pending", due_at, check_at: due_at } as const;
+  await act(() => receive("delivery", deliveryLike(waiting)));
+  await screen.findByText(/^Scheduled for/);
+  expect(screen.queryByText(/does not go out/)).toBeNull();
+
+  const note = "Mastodon does not accept the access token any more. Replace it in the settings.";
+  await act(() => receive("channel", { ...MASTODON, state: "reconnect", note }, channel));
+  await screen.findByText(`${note} Otherwise this does not go out.`);
+  await act(() => receive("channel", { ...MASTODON, state: "gone" }, channel));
+  const gone =
+    "This account is not connected any more. Add it again in the settings. Otherwise this does not go out.";
+  await screen.findByText(gone);
+  await userEvent.click(await screen.findByRole("link", { name: /^Scheduled.*1/ }));
+  const list = await screen.findByRole("region", { name: "Needs attention" });
+  within(list).getByText(gone);
+  // The user takes it back.
+  await act(async () => {
+    const [row] = (await rowsOf(db, "delivery").toArray()) as Row<"delivery">[];
+    await receive("delivery", deliveryLike({ ...waiting, canceling: true }), row?.id);
+  });
+  await screen.findByRole("region", { name: "Scheduled" });
+  screen.getByRole("link", { name: "Scheduled" });
+});
+
+test("only the account that does not work keeps a post back", async () => {
+  const cafe = { ...MASTODON, name: "Cafe", state: "gone" } as const;
+  const { id, channels } = await open("Hello", MASTODON, cafe);
+  const due_at = now() + 7200;
+  for (const channel of channels) {
+    const waiting = { post: id, channel, state: "pending", due_at, check_at: due_at } as const;
+    await act(() => receive("delivery", deliveryLike(waiting)));
+  }
+  await userEvent.click(await screen.findByRole("link", { name: /^Scheduled.*1/ }));
+  const list = await screen.findByRole("region", { name: "Needs attention" });
+  const [bakery, other] = within(list)
+    .getAllByText(/: Scheduled for/)
+    .map((status) => status.closest("li")?.textContent)
+    .sort();
+  expect(bakery).toMatch(/^Mastodon \(Bakery\)/);
+  expect(bakery).not.toContain("does not go out");
+  expect(other).toMatch(/^Mastodon \(Cafe\).*does not go out/);
+});
+
+test("what Piggy did not publish stays red next to what a service is late with", async () => {
+  const { id, channels } = await open("Hello", X, MASTODON);
+  const due_at = now() - 7200;
+  for (const [index, state] of (["scheduled", "pending"] as const).entries()) {
+    const late = deliveryLike({ post: id, channel: channels[index], state, due_at });
+    await act(() => receive("delivery", late));
+  }
+  await userEvent.click(await screen.findByRole("link", { name: "Scheduled" }));
+  await screen.findByText(/^X \(Acme\): Should have gone out/, { selector: ".status.busy" });
+  screen.getByText(/^Mastodon \(Bakery\): Should have gone out/, { selector: ".status.bad" });
+});
+
+test("a thread that stopped in the middle is only published in part", async () => {
+  const { id, channels } = await open("Hello", MASTODON);
+  const segments = [...content("One").segments, ...content("Two").segments];
+  const out = { state: "published", content: { segments, settings: {} } } as const;
+  const thread = deliveryLike({ post: id, channel: channels[0], ...out, parts: ["1", "2"] });
+  const row = await act(() => receive("delivery", thread));
+  await screen.findByText("Published", { selector: ".status.good" });
+  await act(() => receive("delivery", { ...thread, parts: ["1"], error: "It stopped." }, row));
+  await screen.findByText("Published in part", { selector: ".status.bad" });
+  screen.getByText("It stopped.");
 });
 
 test("only offers another look while Piggy finds out whether a post was taken back", async () => {
