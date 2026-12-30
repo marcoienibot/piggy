@@ -169,12 +169,11 @@ struct Missing {
     videos: bool,
 }
 
-/// The login that the user entered, if it works, and the channel for the chat. `known` are the channels that Piggy has
-/// or had.
+/// The login that the user entered, if it works, and the channel for the chat. See [`super::connect`] for `known`.
 pub async fn connect(
     services: &Services,
     form: Form,
-    known: &[Stored],
+    known: &[(Option<super::Login>, Stored)],
 ) -> Result<(Login, Stored), Failure> {
     let token = token(&form.token)?;
     let chat = chat_of(&form.chat).map_err(Failure::refused)?;
@@ -305,9 +304,9 @@ fn new_login(failure: Failure) -> Failure {
 }
 
 impl Telegram<'_> {
-    pub async fn channel(&self) -> Result<Stored, Failure> {
+    pub async fn channel(&self, known: &Stored) -> Result<Stored, Failure> {
         let me = self.me().await?;
-        let (chat, missing) = self.look_at(&self.login.chat.to_string(), &me).await?;
+        let (chat, missing) = self.look_at(&self.current(known).to_string(), &me).await?;
         Ok(self.store(chat, missing.note(&me)))
     }
 
@@ -346,25 +345,37 @@ impl Telegram<'_> {
 
     /// The id that Piggy knows a chat by, which is an older one if it was a small group before. Otherwise the same group
     /// would be two channels, and a post could go out twice.
-    async fn first_id(&self, chat: &Chat, known: &[Stored]) -> Result<i64, Failure> {
+    async fn first_id(
+        &self,
+        chat: &Chat,
+        known: &[(Option<super::Login>, Stored)],
+    ) -> Result<i64, Failure> {
         let id = chat.id.to_string();
         if known
             .iter()
-            .any(|stored| stored.remote_id == remote_id(chat.id))
+            .any(|(_, stored)| stored.remote_id == remote_id(chat.id))
         {
             return Ok(chat.id);
         }
-        for stored in known {
+        for (login, stored) in known {
             let first = stored.remote_id.strip_prefix(PLATFORM);
             let Some(first) = first.and_then(|first| first.trim_start().parse().ok()) else {
                 continue;
             };
-            let has_moved = match &stored.organization {
-                Some(now) => *now == id,
+            let is_it = match (&stored.organization, login) {
+                (Some(now), _) => *now == id,
+                (None, _) if !chat.is_large_group() => false,
                 // It can have happened since Piggy wrote to it for the last time.
-                None => chat.is_large_group() && self.moved_to(first).await? == Some(chat.id),
+                _ if self.moved_to(first).await? == Some(chat.id) => true,
+                // Another bot does not have to know the group from before.
+                (None, Some(super::Login::Telegram(login))) => {
+                    let (services, login) = (self.services, login.clone());
+                    let before = Telegram { services, login };
+                    before.moved_to(first).await? == Some(chat.id)
+                }
+                _ => false,
             };
-            if has_moved {
+            if is_it {
                 return Ok(first);
             }
         }

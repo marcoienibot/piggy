@@ -79,11 +79,11 @@ pub struct Posts {
 }
 
 /// The login that the form is for, if it works, and the channel of the account. `known` are the channels of all accounts
-/// that there are or were.
+/// that there are or were, with the logins of those that are there.
 pub async fn connect(
     services: &Services,
     form: Form,
-    known: &[Stored],
+    known: &[(Option<Login>, Stored)],
 ) -> Result<(Login, Stored), Failure> {
     match form {
         Form::Mastodon(form) => {
@@ -113,14 +113,15 @@ impl Login {
         }
     }
 
-    pub fn place(&self) -> Place {
+    /// `organization` is that of the channel.
+    pub fn place(&self, organization: Option<String>) -> Place {
         match self {
             Self::Mastodon(login) => Place::Server {
                 server: login.server.clone(),
             },
             Self::Telegram(login) => Place::Chat {
                 bot: login.bot.clone(),
-                chat: login.chat.to_string(),
+                chat: organization.unwrap_or_else(|| login.chat.to_string()),
             },
         }
     }
@@ -133,11 +134,11 @@ pub enum Direct<'a> {
 }
 
 impl Direct<'_> {
-    /// The account as a channel. Shows whether the login works.
-    pub async fn channel(&self) -> Result<Stored, Failure> {
+    /// The account as a channel, which is `known` already. Shows whether the login works.
+    pub async fn channel(&self, known: &Stored) -> Result<Stored, Failure> {
         match self {
             Self::Mastodon(mastodon) => mastodon.channel().await,
-            Self::Telegram(telegram) => telegram.channel().await,
+            Self::Telegram(telegram) => telegram.channel(known).await,
         }
     }
 

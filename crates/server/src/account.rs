@@ -38,12 +38,15 @@ pub struct Account {
     error: Option<String>,
 }
 
+const SELECT: &str =
+    "SELECT account.*, organization FROM account JOIN channel ON channel.id = channel_id";
+
 fn from_row(row: &Row) -> rusqlite::Result<Account> {
     let login: Login = row.get::<_, db::Json<_>>("login")?.0;
     Ok(Account {
         channel: row.get("channel_id")?,
         network: login.network(),
-        place: login.place(),
+        place: login.place(row.get("organization")?),
         checked_at: row.get("checked_at")?,
         error: row.get("error")?,
     })
@@ -70,17 +73,16 @@ pub fn has_no_access(conn: &Connection, id: Id, reason: &str) -> rusqlite::Resul
 /// `GET /api/accounts`
 pub async fn list(State(app): State<Arc<App>>) -> Result<Json<Vec<Account>>, ApiError> {
     let read = |conn: &mut Connection| {
-        let sql = "SELECT account.* FROM account JOIN channel ON channel.id = channel_id
-            ORDER BY channel.rowid";
-        conn.prepare(sql)?.query_map((), from_row)?.collect()
+        let sql = format!("{SELECT} ORDER BY channel.rowid");
+        conn.prepare(&sql)?.query_map((), from_row)?.collect()
     };
     Ok(Json(app.db.call(read).await?))
 }
 
 async fn answer(app: &App, id: Id) -> Result<Json<Account>, ApiError> {
     let read = move |conn: &mut Connection| {
-        let sql = "SELECT * FROM account WHERE channel_id = ?1";
-        conn.query_row(sql, [id], from_row).optional()
+        let sql = format!("{SELECT} WHERE channel_id = ?1");
+        conn.query_row(&sql, [id], from_row).optional()
     };
     app.db.call(read).await?.map(Json).ok_or_else(not_connected)
 }
@@ -113,7 +115,11 @@ pub async fn replace(
 /// `expected` is the only account that it can be for.
 async fn log_in(app: &App, form: Form, expected: Option<Id>) -> Result<Json<Account>, ApiError> {
     let refused = |message| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message);
-    let read = |conn: &mut Connection| channel::of_service(conn, Service::Direct);
+    let read = |conn: &mut Connection| {
+        let known = channel::of_service(conn, Service::Direct)?.into_iter();
+        let known = known.map(|stored| Ok((login(conn, stored.id())?, stored)));
+        known.collect::<rusqlite::Result<Vec<_>>>()
+    };
     let known = app.db.call(read).await?;
     let connected = direct::connect(&app.services, form, &known).await;
     let (login, stored) = connected.map_err(|failure| refused(failure.message))?;
@@ -161,9 +167,9 @@ pub async fn refresh(
     id: Result<Path<Id>, PathRejection>,
 ) -> Result<Json<Account>, ApiError> {
     let Path(id) = id?;
-    let login = app.db.call(move |conn| login(conn, id)).await?;
-    let login = login.ok_or_else(not_connected)?;
-    let channel = login.clone().client(&app.services).channel().await;
+    let read = move |conn: &mut Connection| Ok(login(conn, id)?.zip(channel::read(conn, id)?));
+    let (login, stored) = app.db.call(read).await?.ok_or_else(not_connected)?;
+    let channel = login.clone().client(&app.services).channel(&stored).await;
     app.write(move |conn| {
         // The user can connect it again in the meantime.
         if self::login(conn, id)? != Some(login) {

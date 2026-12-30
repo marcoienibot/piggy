@@ -15,6 +15,8 @@ use crate::time::unix_now;
 pub const TOKEN: &str = "123456:key-that-nobody-may-see";
 /// Another token of the same bot.
 pub const NEW_TOKEN: &str = "123456:new-key-that-nobody-may-see";
+/// Another bot in the same chats. It came there after groups had moved, so it does not know their old ids.
+pub const OTHER_BOT: &str = "654321:key-that-nobody-may-see";
 /// The bot is an administrator of this public channel.
 pub const NEWS: i64 = -1_001_234_567_890;
 /// The bot is a member of this private group.
@@ -166,7 +168,7 @@ impl Telegram {
         headers: &HeaderMap,
         body: &[u8],
     ) -> Response<Body> {
-        if ![TOKEN, NEW_TOKEN].contains(&token) {
+        if ![TOKEN, NEW_TOKEN, OTHER_BOT].contains(&token) {
             return refused(401, "Unauthorized");
         }
         let (fields, files) = read(headers, body);
@@ -179,7 +181,11 @@ impl Telegram {
             "getUpdates" => return done(&json!(self.updates)),
             _ => {}
         }
-        let Some(chat) = self.find(&fields["chat_id"]) else {
+        let is_known = |chat: &Value| {
+            let id = chat["id"].as_i64().unwrap();
+            token != OTHER_BOT || !self.moved.contains_key(&id)
+        };
+        let Some(chat) = self.find(&fields["chat_id"]).filter(is_known) else {
             return refused(400, "Bad Request: chat not found");
         };
         let access = match method {

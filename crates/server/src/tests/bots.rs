@@ -14,7 +14,7 @@ use super::{
     media::{MP4, PNG, upload, upload_png},
     publishing::{later, publish},
     sync::{Browser, id, save, segment, with_id},
-    telegram::{BAKERS, Message, NEW_TOKEN, NEWS, TEAM, TOKEN, administrator, member},
+    telegram::{BAKERS, Message, NEW_TOKEN, NEWS, OTHER_BOT, TEAM, TOKEN, administrator, member},
     *,
 };
 use crate::{
@@ -1112,22 +1112,28 @@ async fn a_group_stays_the_same_channel_when_it_gets_another_id() {
     let mut refreshed = browser.refresh_account(&setup.channel).await;
     assert_eq!(json_body(&mut refreshed).await["error"], Value::Null);
     assert_eq!(browser.channel_data(&setup.channel).await["state"], "ready");
-    // The form has the id from before. People copy the link to a new post.
     let account = browser.accounts().await[0].take();
-    assert_eq!(account["chat"], TEAM.to_string());
-    let replace = async |chat: &Value| {
+    assert_eq!(account["chat"], BAKERS.to_string());
+    let replace = async |token: &str, chat: &Value| {
         let path = format!("/api/accounts/{}", setup.channel);
-        let form = json!({ "network": "telegram", "token": NEW_TOKEN, "chat": chat });
+        let form = json!({ "network": "telegram", "token": token, "chat": chat });
         let mut response = browser.send(Method::PUT, &path, form.to_string()).await;
         json_body(&mut response).await
     };
-    for chat in [&account["chat"], &json!("https://t.me/c/9876543210/2")] {
-        assert_eq!(replace(chat).await["channel"], setup.channel);
+    // People copy the link to a new post, or still have the id from before.
+    let link = json!("https://t.me/c/9876543210/2");
+    for chat in [&account["chat"], &link, &json!(TEAM.to_string())] {
+        assert_eq!(replace(NEW_TOKEN, chat).await["channel"], setup.channel);
     }
     assert_eq!(
-        replace(&json!("@acmenews")).await["error"],
+        replace(NEW_TOKEN, &json!("@acmenews")).await["error"],
         "This belongs to another account, @acmenews. Nothing was changed."
     );
+    // Another bot only knows the new id.
+    let replaced = replace(OTHER_BOT, &account["chat"]).await;
+    assert_eq!(replaced["channel"], setup.channel);
+    let mut refreshed = browser.refresh_account(&setup.channel).await;
+    assert_eq!(json_body(&mut refreshed).await["error"], Value::Null);
     // Also if the account is gone in the meantime.
     browser.remove_account(&setup.channel).await;
     let new = BAKERS.to_string();
@@ -1156,8 +1162,8 @@ async fn piggy_notices_that_a_group_has_another_id() {
     let requests = [&moved[..], &CHECK[..], &[ALBUM]].concat();
     assert_eq!(setup.fake.take(), requests);
 
-    for chat in [BAKERS, TEAM] {
-        // When the user tests the connection, or connects the group again by one of its ids.
+    for (token, chat) in [(NEW_TOKEN, BAKERS), (NEW_TOKEN, TEAM), (OTHER_BOT, BAKERS)] {
+        // When the user tests the connection, or connects the group again by one of its ids, also with another bot.
         let setup = Setup::telegram(TEAM).await;
         let browser = setup.browser();
         setup.fake.service().telegram.moved.insert(TEAM, BAKERS);
@@ -1167,7 +1173,7 @@ async fn piggy_notices_that_a_group_has_another_id() {
             assert_eq!(setup.fake.take(), moved);
         }
         let chat = chat.to_string();
-        let channel = browser.connect_chat(&setup.fake, NEW_TOKEN, &chat).await;
+        let channel = browser.connect_chat(&setup.fake, token, &chat).await;
         assert_eq!(channel, setup.channel);
         let post = setup.publish("Fresh bread", None).await;
         setup.wait(&post, "published").await;
