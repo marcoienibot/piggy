@@ -29,13 +29,13 @@ export function PostCard(props: {
       <ul className="deliveries">
         {groupByFate(progress, channels, now).map((group) => {
           const [one] = group;
-          const obstacle = obstacleTo(one, channelOf(channels, one.channel));
+          const channel = channelOf(channels, one.channel);
+          const obstacle = obstacleTo(one, channel);
           const named = group.map(({ channel }) => channelOf(channels, channel));
           return (
             <li key={one.channel}>
-              <span className={`status ${toneOf(one)}`}>
-                {listed(named.map(({ label }) => label))}:{" "}
-                {describe(one, channelOf(channels, one.channel), now)}
+              <span className={`status ${toneOf(one, channel, now)}`}>
+                {listed(named.map(({ label }) => label))}: {describe(one, channel, now)}
               </span>
               {obstacle ? (
                 <span className="error">{obstacle}</span>

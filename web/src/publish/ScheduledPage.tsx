@@ -1,30 +1,33 @@
-import { type Channels, useChannels } from "../channels/useChannels";
+import { type Channels, channelOf, type NamedChannel, useChannels } from "../channels/useChannels";
 import { EmptyPage } from "../EmptyPage";
 import { PageHeading } from "../PageHeading";
 import { PostCard } from "./PostCard";
-import { isOpen, needsAttention, type Progress } from "./progress";
+import { isBlocked, isOpen, needsAttention, type Progress } from "./progress";
 import { useNow } from "./time";
 import { type PostWithProgress, usePosts } from "./usePublishing";
 
 interface Section {
   title: string;
   hint?: string;
-  belongs: (progress: Progress, now: number) => boolean;
+  belongs: (progress: Progress, channel: NamedChannel, now: number) => boolean;
 }
 
 /** A post is in the first section that one of its channels belongs to. */
 const SECTIONS: Section[] = [
   {
     title: "Needs attention",
-    hint: "Piggy never publishes these again by itself. Open one to decide.",
-    belongs: ({ state }) => state === "failed" || state === "unknown",
+    hint: "Piggy does not publish these unless you do something. Open one to decide.",
+    belongs: (progress, channel) =>
+      progress.state === "failed" ||
+      progress.state === "unknown" ||
+      (isBlocked(progress, channel) && !progress.canceling),
   },
   {
     title: "Waiting to be sent",
     hint: "These are only in this browser. They are sent when Piggy can be reached.",
     belongs: ({ state }) => state === "waiting",
   },
-  { title: "Going out", belongs: ({ due_at }, now) => due_at === null || due_at <= now },
+  { title: "Going out", belongs: ({ due_at }, _, now) => due_at === null || due_at <= now },
   { title: "Scheduled", belongs: () => true },
 ];
 
@@ -55,7 +58,7 @@ export function ScheduledPage() {
           <SectionList
             key={section.title}
             section={section}
-            entries={entries.filter(({ progress }) => sectionOf(progress, now) === index)}
+            entries={entries.filter(({ progress }) => sectionOf(progress, channels, now) === index)}
             {...{ channels, now }}
           />
         ))}
@@ -91,8 +94,10 @@ function SectionList(props: {
   );
 }
 
-function sectionOf(progress: Progress[], now: number) {
-  return SECTIONS.findIndex(({ belongs }) => progress.some((one) => belongs(one, now)));
+function sectionOf(progress: Progress[], channels: Channels, now: number) {
+  return SECTIONS.findIndex(({ belongs }) =>
+    progress.some((one) => belongs(one, channelOf(channels, one.channel), now)),
+  );
 }
 
 /** What goes out at once comes before everything that has a time. */

@@ -39,10 +39,8 @@ function problemsWith({ state, service, platformName, note }: NamedChannel): Obs
     return note ? [{ severity: "warning", message: note }] : [];
   }
   const advice = {
-    reconnect:
-      service === "direct"
-        ? `${platformName} does not accept the login of this account any more. Replace it in the settings.`
-        : `${SERVICE_NAMES[service]} lost the access to this account. Reconnect it there, then refresh the channels in the settings of Piggy.`,
+    // A direct account always has a note.
+    reconnect: `${SERVICE_NAMES[service]} lost the access to this account. Reconnect it there, then refresh the channels in the settings of Piggy.`,
     gone: `${platformName} is not connected any more. Take the channel out of this post, or connect it again in the settings.`,
   };
   return [{ severity: "error", message: note ?? advice[state] }];

@@ -13,7 +13,7 @@ import {
 } from "../sync/db";
 import { mediaOf, segmentsOf } from "../sync/segments";
 import type { MediaById } from "./content";
-import { needsAttention, type Progress, progressOf } from "./progress";
+import { isBlocked, needsAttention, type Progress, progressOf } from "./progress";
 
 async function allDeliveries(db: Db) {
   const rows = (await rowsOf(db, "delivery").toArray()) as Row<"delivery">[];
@@ -65,8 +65,14 @@ export interface PostWithProgress {
 /** How many posts need the user before anything happens. */
 export function useAttentionCount(): number {
   const count = useLiveQuery(async () => {
-    const troubled = (await allDeliveries(db)).filter((delivery) =>
-      ["failed", "unknown"].includes(delivery.state),
+    const channels = (await rowsOf(db, "channel").toArray()) as Row<"channel">[];
+    const known = new Map(channels.map((row) => [row.id, view(row)]));
+    const cannotGoOut = (one: Progress | Delivery) => {
+      const channel = known.get(one.channel);
+      return Boolean(channel && isBlocked(one, channel) && !one.canceling);
+    };
+    const troubled = (await allDeliveries(db)).filter(
+      (delivery) => ["failed", "unknown"].includes(delivery.state) || cannotGoOut(delivery),
     );
     const posts = [...new Set(troubled.map(({ post }) => post))];
     const isTroubled = await Promise.all(
@@ -76,7 +82,11 @@ export function useAttentionCount(): number {
           troubled.filter((delivery) => delivery.post === id),
           await waitingFor(db, id),
         );
-        return post && !post.deleted_at && progress.some((one) => needsAttention(one, post));
+        return (
+          post &&
+          !post.deleted_at &&
+          progress.some((one) => needsAttention(one, post) || cannotGoOut(one))
+        );
       }),
     );
     return isTroubled.filter(Boolean).length;

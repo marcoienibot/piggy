@@ -1,4 +1,4 @@
-import type { Asked, Content, Delivery, Post, Publish, Waiting } from "../sync/db";
+import type { Asked, Channel, Content, Delivery, Post, Publish, Waiting } from "../sync/db";
 
 /** How far a post got on one channel, including what only this browser knows. */
 export interface Progress extends Asked {
@@ -103,6 +103,18 @@ export function isCutOff({ state, parts = [], content }: Progress) {
 /** The service has it, and should have published it an hour ago. */
 export function isOverdue({ state, due_at, requested_at }: Progress, now: number) {
   return state === "scheduled" && now >= (due_at ?? requested_at) + 3600;
+}
+
+/** Piggy publishes this itself, up to 15 minutes late. So it was not running, or this browser has not heard of it. */
+export function isMissed(progress: Progress, { service }: Pick<Channel, "service">, now: number) {
+  const { state, due_at, requested_at } = progress;
+  const isHere = state === "pending" || state === "submitting";
+  return service === "direct" && isHere && now > (due_at ?? requested_at) + 15 * 60;
+}
+
+/** Piggy publishes this itself, but the account was removed or does not accept the login. */
+export function isBlocked({ state }: Pick<Progress, "state">, channel: Channel) {
+  return state === "pending" && channel.service === "direct" && channel.state !== "ready";
 }
 
 /** Piggy finds out in a moment whether the service has it. */

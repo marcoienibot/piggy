@@ -51,10 +51,10 @@ export function PublishPanel(props: Props) {
   const isReminder = targets.every(({ outgoing }) => outgoing.reminder);
   // Piggy keeps these until their time, and still publishes them a bit later.
   const kept = channels.filter(({ service }) => service === "direct");
-  const deadline =
-    kept.length === channels.length
-      ? "more than 15 minutes after the time you chose"
-      : "after the time you chose";
+  const itself = listed([...new Set(kept.map((one) => one.platformName))]);
+  const isMixed = isLater && kept.length > 0 && kept.length < channels.length;
+  const limit = kept.length === channels.length ? "more than 15 minutes after" : "after";
+  const deadline = isLater ? `${limit} the time you chose` : "more than 15 minutes from now";
 
   function submit() {
     setHasTried(true);
@@ -125,17 +125,15 @@ export function PublishPanel(props: Props) {
           </div>
           <Slots channels={channels} />
           {kept.length > 0 && (
-            <p>
-              Piggy publishes to {listed([...new Set(kept.map((one) => one.platformName))])} by
-              itself, so it has to be running at that time.
-            </p>
+            <p>Piggy publishes to {itself} by itself, so it has to be running at that time.</p>
           )}
         </>
       )}
       {isOffline && (
         <p className="muted">
-          You are offline, so Piggy publishes this when it can be reached. If that is{" "}
-          {isLater ? deadline : "more than 15 minutes from now"}, it asks you again.
+          You are offline, so Piggy publishes this when it can be reached. If that is {deadline}, it
+          asks you again.
+          {isMixed && ` Only on ${itself}, it still goes out up to 15 minutes late.`}
         </p>
       )}
       <AltTextHint images={targets.flatMap(({ outgoing }) => mediaOf(outgoing.segments))} />
@@ -172,13 +170,14 @@ function labelFor(isLater: boolean, isReminder: boolean, channels: NamedChannel[
 
 function Duplicates(props: { channels: NamedChannel[]; published: NamedChannel[] }) {
   const { channels, published } = props;
-  return sameAccounts([...channels, ...published])
-    .filter((group) => group.some((channel) => channels.includes(channel)))
-    .map((group) => (
-      <p key={group[0]?.id} className="warning">
-        {describeSame(group)} The post would appear there twice.
-      </p>
-    ));
+  const groups = sameAccounts([...channels, ...published]).filter((group) =>
+    group.some((channel) => channels.includes(channel)),
+  );
+  return describeSame(groups).map((sentence) => (
+    <p key={sentence} className="warning">
+      {sentence} The post would appear there twice.
+    </p>
+  ));
 }
 
 /** Buffer keeps a limited number of scheduled posts for each channel. */

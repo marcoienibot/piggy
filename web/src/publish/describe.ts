@@ -1,6 +1,6 @@
 import type { NamedChannel } from "../channels/useChannels";
 import type { Settings } from "../sync/db";
-import { isCutOff, isOverdue, type Progress } from "./progress";
+import { isBlocked, isCutOff, isMissed, isOverdue, type Progress } from "./progress";
 import { formatTime } from "./time";
 
 /** What the user reads about a post on one channel. */
@@ -21,6 +21,9 @@ export function describe(progress: Progress, channel: NamedChannel, now: number)
         // Piggy keeps what it publishes itself until its time.
         const isKept = channel.service === "direct";
         return `${isKept ? "Scheduled" : "Being scheduled"} for ${formatTime(due_at)}`;
+      }
+      if (isMissed(progress, channel, now)) {
+        return `Should have gone out ${formatTime(due_at ?? requested_at)}`;
       }
       return check_at !== null && check_at > now
         ? `Not published yet, next try ${formatTime(check_at)}`
@@ -47,14 +50,14 @@ export function describe(progress: Progress, channel: NamedChannel, now: number)
 }
 
 /** Why a post that Piggy keeps does not go out at its time, unless the user does something before. */
-export function obstacleTo(progress: Progress, { service, state, note }: NamedChannel) {
-  if (progress.state !== "pending" || service !== "direct" || state === "ready") {
+export function obstacleTo(progress: Progress, channel: NamedChannel) {
+  if (!isBlocked(progress, channel)) {
     return null;
   }
   const advice =
-    state === "gone"
+    channel.state === "gone"
       ? "This account is not connected any more. Add it again in the settings."
-      : (note ?? "This account needs a new login. Replace it in the settings.");
+      : channel.note;
   return `${advice} Otherwise this does not go out.`;
 }
 
@@ -91,9 +94,14 @@ function isDraft(platform: string, settings: Settings) {
 }
 
 /** The color that goes with it. */
-export function toneOf(progress: Progress): "good" | "bad" | "busy" {
+export function toneOf(
+  progress: Progress,
+  channel: NamedChannel,
+  now: number,
+): "good" | "bad" | "busy" {
   const { state } = progress;
-  if (state === "failed" || state === "unknown" || isCutOff(progress)) {
+  const isLost = isCutOff(progress) || isMissed(progress, channel, now);
+  if (state === "failed" || state === "unknown" || isLost) {
     return "bad";
   }
   return state === "published" ? "good" : "busy";

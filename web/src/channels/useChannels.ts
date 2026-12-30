@@ -93,22 +93,16 @@ const SAME_PLATFORM: Record<string, string> = {
 
 /** The groups of channels that seem to publish to the same account in different ways. */
 export function sameAccounts(channels: NamedChannel[]): NamedChannel[][] {
-  const groups: NamedChannel[][] = [];
-  for (const channel of channels) {
-    const group = groups.find((group) => group.some((other) => isSameAccount(channel, other)));
-    if (group) {
-      group.push(channel);
-    } else {
-      groups.push([channel]);
-    }
-  }
-  return groups.filter((group) => new Set(group.map(({ service }) => service)).size > 1);
-}
-
-function isSameAccount(a: NamedChannel, b: NamedChannel) {
-  const [one, other] = [accountOf(a), accountOf(b)];
-  // Not every service says on which server of Mastodon an account is.
-  return one === other || one.startsWith(`${other}@`) || other.startsWith(`${one}@`);
+  const accounts = [...new Set(channels.map(accountOf))];
+  return (
+    accounts
+      // Not every service says on which server of Mastodon an account is. Then it can be any one with that name.
+      .filter((account) => !accounts.some((other) => other.startsWith(`${account}@`)))
+      .map((account) =>
+        channels.filter((channel) => `${account}@`.startsWith(`${accountOf(channel)}@`)),
+      )
+      .filter((group) => new Set(group.map(({ service }) => service)).size > 1)
+  );
 }
 
 function accountOf({ platform, handle, name }: NamedChannel) {
@@ -116,12 +110,15 @@ function accountOf({ platform, handle, name }: NamedChannel) {
   return `${SAME_PLATFORM[platform] ?? platform}/${account}`;
 }
 
-/** Such as "Bluesky in Buffer and Bluesky in Postiz seem to be the same account." */
-export function describeSame(group: NamedChannel[]) {
-  const names = group.map(
-    ({ platformName, service }) => `${platformName} in ${SERVICE_NAMES[service]}`,
-  );
-  return `${listed(names)} seem to be the same account.`;
+/** Such as "Bluesky in Buffer and Bluesky in Postiz seem to be the same account." Each sentence is there once. */
+export function describeSame(groups: NamedChannel[][]): string[] {
+  const sentences = groups.map((group) => {
+    const names = group.map(
+      ({ platformName, service }) => `${platformName} in ${SERVICE_NAMES[service]}`,
+    );
+    return `${listed(names.sort())} seem to be the same account.`;
+  });
+  return [...new Set(sentences)];
 }
 
 /** "X", "X and LinkedIn" or "X, LinkedIn and Threads". */

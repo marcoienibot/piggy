@@ -79,7 +79,9 @@ function DeliveryItem(props: ItemProps) {
   return (
     <li>
       <ChannelName channel={channel} />
-      <p className={`status ${toneOf(progress)}`}>{describe(progress, channel, now)}</p>
+      <p className={`status ${toneOf(progress, channel, now)}`}>
+        {describe(progress, channel, now)}
+      </p>
       {obstacle ? <p className="error">{obstacle}</p> : error && <p>{error}</p>}
       {url && (
         <a className="post-link" href={url} target="_blank" rel="noreferrer">

@@ -22,9 +22,9 @@ export function ChannelList() {
   return (
     <section className="panel" aria-label={`Channels in ${names}`}>
       <h2>Channels in {names}</h2>
-      {sameAccounts(channels).map((group) => (
-        <p key={group[0]?.id} className="warning">
-          {describeSame(group)} Choose only one of them for a post, or it appears twice.
+      {describeSame(sameAccounts(channels)).map((sentence) => (
+        <p key={sentence} className="warning">
+          {sentence} Choose only one of them for a post, or it appears twice.
         </p>
       ))}
       {services.map((service) => (
