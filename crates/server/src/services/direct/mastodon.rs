@@ -31,9 +31,9 @@ const PAGE: usize = 40;
 const LONGEST_PROCESSING: Duration = Duration::from_secs(10 * 60);
 const DAY: i64 = 24 * 60 * 60;
 /// How much earlier than Piggy sent it a post can be, in seconds, because no two clocks are the same.
-const EARLY: i64 = 5 * 60;
+pub const EARLY: i64 = 5 * 60;
 /// How long after its time a post can come, in seconds: Piggy sends it late if it could not do it before.
-const LATE: i64 = 20 * 60;
+pub const LATE: i64 = 20 * 60;
 
 /// What the access token has to allow, and the wider scopes that include it.
 /// <https://docs.joinmastodon.org/api/oauth-scopes/>

@@ -8,6 +8,8 @@ mod bots;
 mod channels;
 mod connections;
 mod direct;
+mod discord;
+mod discord_posts;
 mod fake;
 mod mastodon;
 mod media;
@@ -48,7 +50,8 @@ fn services() -> services::Options {
     services::Options {
         buffer_api: nowhere.clone(),
         buffer_uploads: nowhere.clone(),
-        telegram_api: nowhere,
+        telegram_api: nowhere.clone(),
+        discord_api: nowhere,
         answer_timeout: Duration::from_secs(10),
         upload_part: 48,
         upload_retry: Duration::ZERO,

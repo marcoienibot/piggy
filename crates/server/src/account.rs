@@ -21,7 +21,7 @@ use crate::{
     id::Id,
     services::{
         Cause, Failure,
-        direct::{self, Form, Login, Place, telegram},
+        direct::{self, Form, Login, Place, discord, telegram},
     },
     time::unix_now,
 };
@@ -159,6 +159,18 @@ pub async fn find_chats(
 ) -> Result<Json<telegram::Chats>, ApiError> {
     let Json(search) = search?;
     let found = telegram::find_chats(&app.services, &search).await;
+    let refused =
+        |failure: Failure| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, failure.message);
+    found.map(Json).map_err(refused)
+}
+
+/// `POST /api/accounts/discord/channels`: the channels that the user can choose for a bot.
+pub async fn find_channels(
+    State(app): State<Arc<App>>,
+    search: Result<Json<discord::Search>, JsonRejection>,
+) -> Result<Json<discord::Channels>, ApiError> {
+    let Json(search) = search?;
+    let found = discord::find_channels(&app.services, &search).await;
     let refused =
         |failure: Failure| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, failure.message);
     found.map(Json).map_err(refused)

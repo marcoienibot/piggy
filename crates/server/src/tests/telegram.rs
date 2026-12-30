@@ -108,9 +108,9 @@ enum Access {
 }
 
 /// What a request asks for, and its files by name.
-type Request = (Map<String, Value>, HashMap<String, (String, usize)>);
+pub type Request = (Map<String, Value>, HashMap<String, (String, usize)>);
 
-fn read(headers: &HeaderMap, body: &[u8]) -> Request {
+pub fn read(headers: &HeaderMap, body: &[u8]) -> Request {
     let kind = headers[header::CONTENT_TYPE].to_str().unwrap();
     let Some((_, boundary)) = kind.split_once("boundary=") else {
         let fields: Value = serde_json::from_slice(body).unwrap();

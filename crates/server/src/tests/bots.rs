@@ -79,12 +79,12 @@ impl Setup {
     }
 
     /// Publishes a post with files and settings now, and returns its id.
-    async fn publish_files(&self, text: &str, files: &[&str], settings: Value) -> String {
+    pub async fn publish_files(&self, text: &str, files: &[&str], settings: Value) -> String {
         self.publish_all(&[(text, files)], settings).await
     }
 
     /// Publishes a thread with files, and returns the id of the post.
-    async fn publish_all(&self, posts: &[(&str, &[&str])], settings: Value) -> String {
+    pub async fn publish_all(&self, posts: &[(&str, &[&str])], settings: Value) -> String {
         let browser = self.browser();
         let post = browser.draft(posts[0].0, &[&self.channel]).await;
         let ids = posts.iter().skip(1).map(|_| id());
@@ -112,7 +112,7 @@ impl Setup {
     }
 
     /// Uploads images and a video, and returns their ids.
-    async fn upload_files(&self) -> [String; 3] {
+    pub async fn upload_files(&self) -> [String; 3] {
         let browser = self.browser();
         let files = [id(), id(), id()];
         for image in &files[..2] {
@@ -124,7 +124,7 @@ impl Setup {
     }
 
     /// What the publisher hands over for a post with an image, and the login that it uses.
-    async fn submission(&self, image: &str) -> (services::Login, Submission) {
+    pub async fn submission(&self, image: &str) -> (services::Login, Submission) {
         let [channel, image] = [&self.channel, image].map(|id| Id::parse(id).unwrap());
         let read = move |conn: &mut Connection| {
             let stored = channel::read(conn, channel)?.unwrap();
