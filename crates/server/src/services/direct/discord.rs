@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use url::Url;
 
-use super::{EARLY, LATE, Part, Posted, Posts};
+use super::{EARLY, LATE, Part, Posted, Posts, make_sure};
 use crate::{
     channel::{Channel, Reminders, State, Stored},
     delivery::Attempt,
@@ -450,14 +450,9 @@ impl<'a> Discord<'a> {
         if message.channel_id != self.login.channel {
             return Err(nonsense());
         }
-        let is_last = index + 1 == submission.segments.len();
-        match self.is_deleted(&message.id).await {
-            Ok(true) => Err(Failure::refused(DELETED)),
-            // Whatever went wrong with the question says nothing about the post. If another one follows, it is an answer to
-            // this one, and Discord refuses it if this one is not there.
-            Err(failure) if is_last => Err(Failure::unclear(failure.message)),
-            _ => Ok(Created::Out(self.part(&message)?, None)),
-        }
+        let is_deleted = [self.is_deleted(&message.id), self.is_deleted(&message.id)];
+        make_sure(self.services, submission, DELETED, is_deleted).await?;
+        Ok(Created::Out(self.part(&message)?, None))
     }
 
     fn part(&self, message: &Message) -> Result<Part, Failure> {
@@ -470,30 +465,17 @@ impl<'a> Discord<'a> {
     }
 
     /// Whether Discord does not have a message, although it said before that it published it. It says so for a nonce that
-    /// it knows, too, even if somebody has deleted the message since. Only the same answer twice says that, because Discord
-    /// can need a moment.
+    /// it knows, too, even if somebody has deleted the message since.
     async fn is_deleted(&self, id: &str) -> Result<bool, Failure> {
-        let is_missing = async || {
-            let url = self.address(&["channels", &self.login.channel, "messages", id]);
-            let answer = self.fetch(url).await?;
-            let refusal = serde_json::from_str::<Refusal>(&answer.body);
-            let is_unknown =
-                matches!(refusal, Ok(refusal) if refusal.code == Some(UNKNOWN_MESSAGE));
-            if answer.status == StatusCode::NOT_FOUND && is_unknown {
-                return Ok(true);
-            }
-            let _: Message = read(check(&answer)?)?;
-            Ok(false)
-        };
-        let first = is_missing().await;
-        if let Ok(false) = first {
-            return Ok(false);
+        let url = self.address(&["channels", &self.login.channel, "messages", id]);
+        let answer = self.fetch(url).await?;
+        let refusal = serde_json::from_str::<Refusal>(&answer.body);
+        let is_unknown = matches!(refusal, Ok(refusal) if refusal.code == Some(UNKNOWN_MESSAGE));
+        if answer.status == StatusCode::NOT_FOUND && is_unknown {
+            return Ok(true);
         }
-        tokio::time::sleep(self.services.options.upload_retry).await;
-        match (first, is_missing().await) {
-            (Err(failure), Ok(true)) => Err(failure),
-            (_, second) => second,
-        }
+        let _: Message = read(check(&answer)?)?;
+        Ok(false)
     }
 
     /// Finds what is wrong with the login or the channel before anything is out. After that, the rest of a thread would be

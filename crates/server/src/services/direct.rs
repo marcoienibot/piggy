@@ -112,6 +112,34 @@ pub async fn connect(
     }
 }
 
+/// Fails if the next post of the submission is not there, although the network said that it published it. `gone` says why
+/// that can be. `is_missing` has the question twice, because a large server can need a moment. The second one is only asked
+/// if it has to be.
+async fn make_sure(
+    services: &Services,
+    submission: &Submission,
+    gone: &str,
+    is_missing: [impl Future<Output = Result<bool, Failure>>; 2],
+) -> Result<(), Failure> {
+    let [first, second] = is_missing;
+    let first = first.await;
+    if let Ok(false) = first {
+        return Ok(());
+    }
+    tokio::time::sleep(services.options.upload_retry).await;
+    let failure = match (first, second.await) {
+        (_, Ok(false)) => return Ok(()),
+        (Ok(_), Ok(true)) => return Err(Failure::refused(gone)),
+        (_, Err(failure)) | (Err(failure), _) => failure,
+    };
+    // If another post follows, it is an answer to this one, and the network refuses it if this one is not there.
+    if submission.parts.len() + 1 < submission.segments.len() {
+        return Ok(());
+    }
+    // Whatever went wrong with the question says nothing about the post.
+    Err(Failure::unclear(failure.message))
+}
+
 impl Login {
     pub fn client(self, services: &Services) -> Direct<'_> {
         match self {
