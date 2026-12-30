@@ -1,11 +1,11 @@
 import type { NamedChannel } from "../channels/useChannels";
 import type { Settings } from "../sync/db";
-import { isOverdue, type Progress } from "./progress";
+import { isCutOff, isOverdue, type Progress } from "./progress";
 import { formatTime } from "./time";
 
 /** What the user reads about a post on one channel. */
 export function describe(progress: Progress, channel: NamedChannel, now: number): string {
-  const { state, due_at, requested_at, published_at, reminder, canceling } = progress;
+  const { state, due_at, requested_at, published_at, check_at, reminder, canceling } = progress;
   const isLater = due_at !== null && due_at > now;
   if (canceling) {
     return "Being taken back";
@@ -17,11 +17,14 @@ export function describe(progress: Progress, channel: NamedChannel, now: number)
         : `Waiting to be sent, for ${formatTime(due_at)}`;
     case "pending":
     case "submitting":
-      if (!isLater) {
-        return "Going out now";
+      if (isLater) {
+        // Piggy keeps what it publishes itself until its time.
+        const isKept = channel.service === "direct";
+        return `${isKept ? "Scheduled" : "Being scheduled"} for ${formatTime(due_at)}`;
       }
-      // Piggy keeps what it publishes itself until its time.
-      return `${channel.service === "direct" ? "Scheduled" : "Being scheduled"} for ${formatTime(due_at)}`;
+      return check_at !== null && check_at > now
+        ? `Not published yet, next try ${formatTime(check_at)}`
+        : "Going out now";
     case "scheduled":
       if (isOverdue(progress, now)) {
         return `Should have gone out ${formatTime(due_at ?? requested_at)}`;
@@ -43,9 +46,25 @@ export function describe(progress: Progress, channel: NamedChannel, now: number)
   }
 }
 
-/** Not everything that went out is public already. */
-function resultOf({ reminder, content }: Progress, { platform, platformName }: NamedChannel) {
+/** Why a post that Piggy keeps does not go out at its time, unless the user does something before. */
+export function obstacleTo(progress: Progress, { service, state, note }: NamedChannel) {
+  if (progress.state !== "pending" || service !== "direct" || state === "ready") {
+    return null;
+  }
+  const advice =
+    state === "gone"
+      ? "This account is not connected any more. Add it again in the settings."
+      : (note ?? "This account needs a new login. Replace it in the settings.");
+  return `${advice} Otherwise this does not go out.`;
+}
+
+/** Not everything that went out is public already, or all of it. */
+function resultOf(progress: Progress, { platform, platformName }: NamedChannel) {
+  const { reminder, content } = progress;
   const { settings } = content;
+  if (isCutOff(progress)) {
+    return "Published in part";
+  }
   // Postiz only hands it to the TikTok app, where the user has to publish it.
   if (settings.content_posting_method === "UPLOAD") {
     return "Sent to your TikTok inbox";
@@ -72,9 +91,10 @@ function isDraft(platform: string, settings: Settings) {
 }
 
 /** The color that goes with it. */
-export function toneOf({ state }: Progress): "good" | "bad" | "busy" {
-  if (state === "published") {
-    return "good";
+export function toneOf(progress: Progress): "good" | "bad" | "busy" {
+  const { state } = progress;
+  if (state === "failed" || state === "unknown" || isCutOff(progress)) {
+    return "bad";
   }
-  return state === "failed" || state === "unknown" ? "bad" : "busy";
+  return state === "published" ? "good" : "busy";
 }

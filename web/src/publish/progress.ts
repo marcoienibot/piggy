@@ -18,6 +18,8 @@ export interface Progress extends Asked {
   retry_at: number | null;
   check_at: number | null;
   url: string | null;
+  /** The posts of a thread that are out, if Piggy publishes them itself. */
+  parts?: string[];
   content: Content;
 }
 
@@ -91,6 +93,11 @@ export function canTakeBack(progress: Progress, now: number) {
   const isEarly = state === "scheduled" && due_at !== null && due_at > now + 60;
   const isHere = state === "waiting" || state === "pending";
   return !canceling && (isHere || isEarly || isOverdue(progress, now));
+}
+
+/** A thread of which Piggy could only publish the beginning. */
+export function isCutOff({ state, parts = [], content }: Progress) {
+  return state === "published" && parts.length > 0 && parts.length < content.segments.length;
 }
 
 /** The service has it, and should have published it an hour ago. */

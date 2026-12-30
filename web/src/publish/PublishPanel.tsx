@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { AltTextHint } from "../ai/AltTextHint";
-import { describeSame, type NamedChannel, sameAccounts } from "../channels/useChannels";
+import { describeSame, listed, type NamedChannel, sameAccounts } from "../channels/useChannels";
 import { useOffline } from "../offline";
 import type { Rules } from "../rules/useRules";
 import { db, getRow, type Post, view } from "../sync/db";
@@ -49,6 +49,12 @@ export function PublishPanel(props: Props) {
   const channels = targets.map(({ channel }) => channel);
   const errors = findings.filter(({ problem }) => problem.severity === "error");
   const isReminder = targets.every(({ outgoing }) => outgoing.reminder);
+  // Piggy keeps these until their time, and still publishes them a bit later.
+  const kept = channels.filter(({ service }) => service === "direct");
+  const deadline =
+    kept.length === channels.length
+      ? "more than 15 minutes after the time you chose"
+      : "after the time you chose";
 
   function submit() {
     setHasTried(true);
@@ -118,13 +124,18 @@ export function PublishPanel(props: Props) {
             <p className="muted">In the time zone of this device: {timeZone()}.</p>
           </div>
           <Slots channels={channels} />
+          {kept.length > 0 && (
+            <p>
+              Piggy publishes to {listed([...new Set(kept.map((one) => one.platformName))])} by
+              itself, so it has to be running at that time.
+            </p>
+          )}
         </>
       )}
       {isOffline && (
         <p className="muted">
           You are offline, so Piggy publishes this when it can be reached. If that is{" "}
-          {isLater ? "after the time you chose" : "more than 15 minutes from now"}, it asks you
-          again.
+          {isLater ? deadline : "more than 15 minutes from now"}, it asks you again.
         </p>
       )}
       <AltTextHint images={targets.flatMap(({ outgoing }) => mediaOf(outgoing.segments))} />

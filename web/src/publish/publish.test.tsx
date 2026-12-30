@@ -36,6 +36,8 @@ const REDDIT = channelLike({
   tools: ["subreddits", "restrictions"].map((name) => ({ name, description: "", params: [] })),
 });
 
+const MASTODON = channelLike({ service: "direct", platform: "mastodon", name: "Bakery" });
+
 const NO_POST: Post = { segments: [], copies: [], deleted_at: null, ...NO_CHANNELS };
 const segment = (text: string): Segment => ({ id: newId(), text, media_ids: [] });
 const content = (text: string) => ({ segments: [{ id: newId(), text, media: [] }], settings: {} });
@@ -98,6 +100,21 @@ test("two accounts with the same name can be told apart", async () => {
   await act(() => receive("channel", channelLike({ service: "postiz", platform: "x" })));
   await screen.findByRole("checkbox", { name: "X Acme, @acme_news, via Buffer" });
   await screen.findByRole("checkbox", { name: "X Acme, via Postiz" });
+});
+
+test("Mastodon accounts are the same if a service does not know their server", async () => {
+  const mine = { ...MASTODON, handle: "acme@example.social" };
+  await open("Hello", mine, channelLike({ platform: "mastodon", handle: "acme" }));
+  await screen.findByText(/^Mastodon in (Piggy|Buffer) and .* seem to be the same account/);
+  await act(() => receive("channel", { ...mine, handle: "acme@other.example" }));
+  expect(screen.getAllByText(/seem to be the same account/)).toHaveLength(1);
+});
+
+test("a draft without channels leads to the settings", async () => {
+  await open("Hello");
+  await screen.findByText(/^To publish this, add an account in the/);
+  await userEvent.click(within(screen.getByRole("main")).getByRole("link", { name: "settings" }));
+  await screen.findByRole("heading", { name: "Accounts" });
 });
 
 test("warns about an account that has the post through the other service already", async () => {
@@ -545,8 +562,7 @@ test("asks the user only what they can know", async () => {
 });
 
 test("a post that Piggy publishes itself is with Piggy or on the platform", async () => {
-  const mastodon = channelLike({ service: "direct", platform: "mastodon", name: "Bakery" });
-  const { id, channels } = await open("Hello", mastodon);
+  const { id, channels } = await open("Hello", MASTODON);
   const known = deliveryLike({ post: id, channel: channels[0], state: "pending" });
   const later = { due_at: now() + 7200, check_at: now() + 7200 };
   const row = await act(() => receive("delivery", { ...known, ...later }));
@@ -562,6 +578,70 @@ test("a post that Piggy publishes itself is with Piggy or on the platform", asyn
   );
   await button("It was published");
   await button("It is not there");
+});
+
+test("Piggy has to be running when it publishes a post itself", async () => {
+  await open("Hello", X, MASTODON);
+  expect(screen.queryByText(/has to be running/)).toBeNull();
+  await userEvent.click(await screen.findByRole("radio", { name: "Later" }));
+  await screen.findByText(
+    "Piggy publishes to Mastodon by itself, so it has to be running at that time.",
+  );
+  await userEvent.click(screen.getByRole("checkbox", { name: "Mastodon Bakery" }));
+  await vi.waitFor(() => expect(screen.queryByText(/has to be running/)).toBeNull());
+});
+
+test("says when Piggy tries again to publish, and still takes the post back", async () => {
+  const { id, channels } = await open("Hello", MASTODON);
+  const error = "Mastodon cannot be reached at the moment. Piggy tries again.";
+  const pending = { post: id, channel: channels[0], state: "pending", error } as const;
+  const row = await act(() =>
+    receive("delivery", deliveryLike({ ...pending, check_at: now() + 60 })),
+  );
+  await screen.findByText(/^Not published yet, next try /);
+  screen.getByText(error);
+  await button("Unschedule to edit");
+  // Trying again does not help if the account was removed.
+  await act(() => receive("channel", { ...MASTODON, state: "gone" }, channels[0]));
+  await screen.findByText(/Otherwise this does not go out/);
+  expect(screen.queryByText(error)).toBeNull();
+  await act(() => receive("channel", MASTODON, channels[0]));
+  // Now it goes through.
+  await act(() => receive("delivery", deliveryLike({ ...pending, error: null }), row));
+  await screen.findByText("Going out now");
+});
+
+test("says that a post does not go out if its account does not work", async () => {
+  const { id, channels } = await open("Hello", MASTODON);
+  const [channel = ""] = channels;
+  const due_at = now() + 7200;
+  const waiting = { post: id, channel, state: "pending", due_at, check_at: due_at } as const;
+  await act(() => receive("delivery", deliveryLike(waiting)));
+  await screen.findByText(/^Scheduled for/);
+  expect(screen.queryByText(/does not go out/)).toBeNull();
+
+  const note = "Mastodon does not accept the access token any more. Replace it in the settings.";
+  await act(() => receive("channel", { ...MASTODON, state: "reconnect", note }, channel));
+  await screen.findByText(`${note} Otherwise this does not go out.`);
+  await act(() => receive("channel", { ...MASTODON, state: "gone" }, channel));
+  const gone =
+    "This account is not connected any more. Add it again in the settings. Otherwise this does not go out.";
+  await screen.findByText(gone);
+  await userEvent.click(screen.getByRole("link", { name: "Scheduled" }));
+  const list = await screen.findByRole("region", { name: "Scheduled" });
+  within(list).getByText(gone);
+});
+
+test("a thread that stopped in the middle is only published in part", async () => {
+  const { id, channels } = await open("Hello", MASTODON);
+  const segments = [...content("One").segments, ...content("Two").segments];
+  const out = { state: "published", content: { segments, settings: {} } } as const;
+  const thread = deliveryLike({ post: id, channel: channels[0], ...out, parts: ["1", "2"] });
+  const row = await act(() => receive("delivery", thread));
+  await screen.findByText("Published", { selector: ".status.good" });
+  await act(() => receive("delivery", { ...thread, parts: ["1"], error: "It stopped." }, row));
+  await screen.findByText("Published in part", { selector: ".status.bad" });
+  screen.getByText("It stopped.");
 });
 
 test("only offers another look while Piggy finds out whether a post was taken back", async () => {
