@@ -4,6 +4,7 @@ import { AiSettings } from "./ai/AiSettings";
 import { signOut, Unreachable } from "./api";
 import { changes } from "./changes";
 import { ChannelList } from "./channels/ChannelList";
+import { Accounts } from "./connections/Accounts";
 import { Connections } from "./connections/Connections";
 import { PageHeading } from "./PageHeading";
 import { db, unsavedChanges, wipe } from "./sync/db";
@@ -19,6 +20,7 @@ export function Settings(props: Props) {
   return (
     <>
       <PageHeading title="Settings" />
+      <Accounts />
       <Connections />
       <ChannelList />
       <AiSettings />

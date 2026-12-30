@@ -1,26 +1,28 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { SERVICE_NAMES } from "../channels/useChannels";
 import { isOpen } from "../publish/progress";
-import { formatTime } from "../publish/time";
 import { db, type Row, rowsOf, view } from "../sync/db";
 import { useAction } from "../useAction";
 import {
   type Connection,
+  connect,
   disconnect,
   getConnections,
   type Connections as Known,
   refresh,
   type Service,
 } from "./api";
-import { ConnectForm } from "./ConnectForm";
+import { Connected } from "./Connected";
+import { Loading } from "./Loading";
+import { LoginForm, type Values } from "./LoginForm";
+import { SERVICES } from "./services";
 
-const SERVICES: Service[] = ["buffer", "postiz"];
-
-/** The accounts at Buffer and Postiz that Piggy publishes with. */
+/** Buffer and Postiz, for the networks that Piggy cannot publish to by itself. */
 export function Connections() {
   const [known, setKnown] = useState<Known>();
   const { error, run } = useAction();
+  const titleId = useId();
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `run` only keeps a second one from starting
   const load = useCallback(() => run(async () => setKnown(await getConnections())), []);
@@ -28,36 +30,32 @@ export function Connections() {
     load();
   }, [load]);
 
-  if (!known) {
-    return (
-      <section className="panel">
-        <h2>Connections</h2>
-        {error ? (
-          <>
-            <p role="alert" className="error">
-              {error}
-            </p>
-            <button type="button" className="button secondary" onClick={load}>
-              Try again
-            </button>
-          </>
-        ) : (
-          <p className="muted">Loading…</p>
-        )}
-      </section>
-    );
-  }
-  return SERVICES.map((service) => (
-    <ServicePanel
-      key={service}
-      service={service}
-      connection={known[service]}
-      onChange={(connection) => setKnown((known) => known && { ...known, [service]: connection })}
-    />
-  ));
+  return (
+    <section className="services" aria-labelledby={titleId}>
+      <h2 id={titleId}>Other networks (optional)</h2>
+      <p className="muted">
+        Piggy cannot publish to X, LinkedIn, Instagram and some others by itself. Buffer and Postiz
+        can, and Piggy can hand your posts to them. For the accounts above, you need neither.
+      </p>
+      {known ? (
+        (["buffer", "postiz"] as const).map((service) => (
+          <ServicePanel
+            key={service}
+            service={service}
+            connection={known[service]}
+            onChange={(connection) =>
+              setKnown((known) => known && { ...known, [service]: connection })
+            }
+          />
+        ))
+      ) : (
+        <div className="panel">
+          <Loading error={error} onRetry={load} />
+        </div>
+      )}
+    </section>
+  );
 }
-
-type Mode = "show" | "replace" | "remove";
 
 function ServicePanel(props: {
   service: Service;
@@ -65,142 +63,78 @@ function ServicePanel(props: {
   onChange: (connection: Connection | null) => void;
 }) {
   const { service, connection, onChange } = props;
-  const [mode, setMode] = useState<Mode>("show");
-  const { busy, error, run } = useAction();
+  const [isAdding, setIsAdding] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const name = SERVICE_NAMES[service];
 
   /** The button that was used goes away, and the focus must not get lost with it. */
-  function show(mode: Mode) {
-    setMode(mode);
+  function show(isAdding: boolean) {
+    setIsAdding(isAdding);
     heading.current?.focus();
   }
 
-  function change(connection: Connection | null) {
-    onChange(connection);
-    show("show");
-  }
+  const form = (close: () => void) => (
+    <LoginForm
+      login={SERVICES[service]}
+      known={connection?.url ? { url: connection.url } : undefined}
+      onSubmit={async (values: Values) => {
+        onChange(await connect(service, values));
+        close();
+      }}
+      onCancel={close}
+    />
+  );
 
   return (
-    <section className="panel" aria-label={name} aria-busy={busy}>
-      <h2 ref={heading} tabIndex={-1}>
+    <section className="panel" aria-label={name}>
+      <h3 ref={heading} tabIndex={-1}>
         {name}
-      </h2>
-      {connection ? <Facts connection={connection} /> : <Introduction service={service} />}
-      <p role="alert" className="error">
-        {error}
-      </p>
-      {(!connection || mode === "replace") && (
-        <ConnectForm
-          service={service}
-          url={connection?.url ?? ""}
-          onConnected={change}
-          onCancel={connection ? () => show("show") : undefined}
+      </h3>
+      {connection ? (
+        <Connected
+          name={name}
+          secret="key"
+          where={[connection.account, connection.url].filter(Boolean).join(", ")}
+          checkedAt={connection.checked_at}
+          problem={connection.error}
+          heading={heading}
+          removal={<Removal service={service} />}
+          form={form}
+          onRefresh={async () => onChange(await refresh(service))}
+          onRemove={async () => {
+            await disconnect(service);
+            onChange(null);
+            show(false);
+          }}
         />
-      )}
-      {connection && mode === "remove" && (
-        <Removal
-          service={service}
-          busy={busy}
-          onRemove={() =>
-            run(async () => {
-              await disconnect(service);
-              change(null);
-            })
-          }
-          onKeep={() => show("show")}
-        />
-      )}
-      {connection && mode === "show" && (
-        <div className="actions">
-          <button
-            type="button"
-            className="button secondary"
-            onClick={() => run(async () => onChange(await refresh(service)))}
-          >
-            {busy ? "Asking…" : "Test and refresh"}
-          </button>
-          <button
-            type="button"
-            className="button secondary"
-            disabled={busy}
-            onClick={() => show("replace")}
-          >
-            Replace the key
-          </button>
-          <button
-            type="button"
-            className="button secondary"
-            disabled={busy}
-            onClick={() => show("remove")}
-          >
-            Remove
-          </button>
-        </div>
+      ) : (
+        <>
+          <p>{SERVICES[service].goodFor}</p>
+          {isAdding ? (
+            form(() => show(false))
+          ) : (
+            <button type="button" className="button secondary" onClick={() => show(true)}>
+              Connect {name}
+            </button>
+          )}
+        </>
       )}
     </section>
   );
 }
 
-function Introduction({ service }: { service: Service }) {
-  return service === "buffer" ? (
-    <p>
-      Publishes through your Buffer account. Create a key in the{" "}
-      <a href="https://publish.buffer.com/settings/api" target="_blank" rel="noreferrer">
-        API settings of Buffer
-      </a>{" "}
-      with these permissions: <code>account:read</code>, <code>posts:read</code>,{" "}
-      <code>posts:write</code> and <code>assets:write</code>.
-    </p>
-  ) : (
-    <p>
-      Publishes through a Postiz server, also one of your own. In Postiz, open Settings, then
-      Developers, and copy the key of the public API.
-    </p>
-  );
-}
-
-function Facts({ connection }: { connection: Connection }) {
-  const { account, url, checked_at, error } = connection;
-  const where = [account, url].filter(Boolean).join(", ");
+function Removal({ service }: { service: Service }) {
+  const open = useOpenPosts(service);
+  const name = SERVICE_NAMES[service];
   return (
     <>
-      <p>{where ? `Connected to ${where}.` : "Connected."}</p>
-      <p className={error ? "error" : "muted"}>
-        {error ?? "It works."} Last checked {formatTime(checked_at)}.
-      </p>
-    </>
-  );
-}
-
-function Removal(props: {
-  service: Service;
-  busy: boolean;
-  onRemove: () => void;
-  onKeep: () => void;
-}) {
-  const open = useOpenPosts(props.service);
-  const name = SERVICE_NAMES[props.service];
-  return (
-    <>
-      <p role="alert">
-        Piggy forgets the key, and you cannot publish through {name} until you connect it again.{" "}
-        {open > 0 && (
-          <strong>
-            {open === 1 ? "1 post is" : `${open} posts are`} still on the way there. {name}{" "}
-            publishes what it has, but Piggy can neither take it back nor tell you what became of
-            it.
-          </strong>
-        )}
-      </p>
-      <div className="actions">
-        <button type="button" className="button secondary" onClick={props.onRemove}>
-          Remove {name}
-        </button>
-        <button type="button" className="button" disabled={props.busy} onClick={props.onKeep}>
-          Keep it
-        </button>
-      </div>
+      Piggy forgets the key, and you cannot publish through {name} until you connect it again.{" "}
+      {open > 0 && (
+        <strong>
+          {open === 1 ? "1 post is" : `${open} posts are`} still on the way there. {name} publishes
+          what it has, but Piggy can neither take it back nor tell you what became of it.
+        </strong>
+      )}
     </>
   );
 }

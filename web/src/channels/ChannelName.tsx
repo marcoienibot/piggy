@@ -3,7 +3,11 @@ import { type NamedChannel, SERVICE_NAMES } from "./useChannels";
 /** The platform and the account, with a mark to find it at a glance. */
 export function ChannelName({ channel }: { channel: NamedChannel }) {
   const { platformName, name, handle, service, state } = channel;
-  const facts = [name, handle && handle !== name && `@${handle}`, `via ${SERVICE_NAMES[service]}`];
+  const facts = [
+    name,
+    handle && handle !== name && `@${handle}`,
+    service !== "direct" && `via ${SERVICE_NAMES[service]}`,
+  ];
   return (
     <span className="channel-name">
       <PlatformMark name={platformName} />

@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { App } from "../App";
 import { channelLike, deliveryLike, receive } from "../publish/testing";
 import { closeBrowser, fetchMock, openBrowser, rememberSignedIn, session } from "../testing";
@@ -39,9 +39,25 @@ beforeEach(() => {
 });
 afterEach(closeBrowser);
 
+test("nobody has to connect Buffer or Postiz", async () => {
+  openSettings({ buffer: null, postiz: null });
+  await screen.findByRole("heading", { name: "Other networks (optional)" });
+  for (const name of ["Buffer", "Postiz"]) {
+    const shown = await panel(name);
+    expect(shown.queryByLabelText("API key")).toBeNull();
+    await userEvent.click(shown.getByRole("button", { name: `Connect ${name}` }));
+    shown.getByLabelText("API key");
+    await userEvent.click(shown.getByRole("button", { name: "Cancel" }));
+    expect(shown.queryByLabelText("API key")).toBeNull();
+    // The button is gone, and the focus has to stay near.
+    expect(document.activeElement?.textContent).toBe(name);
+  }
+});
+
 test("connects Buffer, and explains why a key does not work", async () => {
   openSettings({ buffer: null, postiz: null });
   const buffer = await panel("Buffer");
+  await userEvent.click(buffer.getByRole("button", { name: "Connect Buffer" }));
   buffer.getByText("posts:write");
   answer = () => Response.json({ error: "Buffer does not know this key." }, { status: 422 });
   await userEvent.type(buffer.getByLabelText("API key"), " wrong ");
@@ -73,6 +89,7 @@ test("replaces the key of Postiz and keeps its address", async () => {
 test("an address of Postiz can be written without https://", async () => {
   openSettings({ buffer: null, postiz: null });
   const shown = await panel("Postiz");
+  await userEvent.click(shown.getByRole("button", { name: "Connect Postiz" }));
   await userEvent.type(shown.getByLabelText("Address of Postiz"), "postiz.example.com");
   await userEvent.type(shown.getByLabelText("API key"), "key");
   await userEvent.click(shown.getByRole("button", { name: "Connect" }));
@@ -104,7 +121,7 @@ test("warns about what is still on its way before a connection is removed", asyn
   await userEvent.click(buffer.getByRole("button", { name: "Remove" }));
   answer = () => new Response(null, { status: 204 });
   await userEvent.click(buffer.getByRole("button", { name: "Remove Buffer" }));
-  await vi.waitFor(() => buffer.getByLabelText("API key"));
+  await buffer.findByRole("button", { name: "Connect Buffer" });
 });
 
 test("nothing else can be done to a connection while the server works on it", async () => {
@@ -136,7 +153,7 @@ test("nothing else can be done to a connection while the server works on it", as
   await userEvent.click(buffer.getByRole("button", { name: "Remove Buffer" }));
   expect(isDisabled("Keep it")).toBe(true);
   finish();
-  await buffer.findByRole("button", { name: "Connect" });
+  await buffer.findByRole("button", { name: "Connect Buffer" });
 });
 
 test("lists the channels with what is wrong with them", async () => {
@@ -145,11 +162,14 @@ test("lists the channels with what is wrong with them", async () => {
   await receive("channel", channelLike({ platform: "linkedin", state: "gone" }));
   const locked = { platform: "threads", state: "reconnect", note: "It is locked." } as const;
   await receive("channel", channelLike(locked));
+  // The other panel has everything about it.
+  await receive("channel", channelLike({ service: "direct", platform: "mastodon" }));
   openSettings({ buffer: connection, postiz: null });
-  const channels = await panel("Channels");
+  const channels = await panel("Channels in Buffer");
   expect(channels.getAllByText(/^Buffer lost the access to this account/)).toHaveLength(1);
   channels.getByText("The queue is paused.");
   // With this one, connecting it again would not help.
   channels.getByText("It is locked.");
   expect(channels.queryByText("LinkedIn")).toBeNull();
+  expect(channels.queryByText("Mastodon")).toBeNull();
 });

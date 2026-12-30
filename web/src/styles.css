@@ -51,8 +51,10 @@
 body,
 h1,
 h2,
+h3,
 p,
 ul,
+ol,
 blockquote {
   margin: 0;
 }
@@ -68,13 +70,15 @@ h1 {
   letter-spacing: -0.01em;
 }
 
-h2 {
+h2,
+h3 {
   font-size: 1.0625rem;
 }
 
 /* Focused by script when a page or a panel changes. They are not controls. */
 h1:focus,
-h2:focus {
+h2:focus,
+h3:focus {
   outline: none;
 }
 
@@ -919,7 +923,8 @@ button.finding::after {
   max-width: 14rem;
 }
 
-.post-section {
+.post-section,
+.services {
   display: grid;
   gap: 0.75rem;
 }
@@ -943,6 +948,32 @@ button.finding::after {
 .post-card .deliveries {
   grid-column: 1 / -1;
   gap: 0.75rem;
+}
+
+/* Accounts and services */
+
+.connected,
+.account {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.accounts {
+  width: 100%;
+}
+
+.account {
+  padding: 1rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.steps {
+  display: grid;
+  gap: 0.5rem;
+  padding-left: 1.5rem;
 }
 
 /* Media */

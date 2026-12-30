@@ -93,16 +93,27 @@ const SAME_PLATFORM: Record<string, string> = {
 
 /** The groups of channels that seem to publish to the same account in different ways. */
 export function sameAccounts(channels: NamedChannel[]): NamedChannel[][] {
-  const accounts = new Map<string, NamedChannel[]>();
+  const groups: NamedChannel[][] = [];
   for (const channel of channels) {
-    const { platform, handle, name } = channel;
-    const account = (handle ?? name).replace(/^@/, "").toLowerCase();
-    const key = `${SAME_PLATFORM[platform] ?? platform}/${account}`;
-    accounts.set(key, [...(accounts.get(key) ?? []), channel]);
+    const group = groups.find((group) => group.some((other) => isSameAccount(channel, other)));
+    if (group) {
+      group.push(channel);
+    } else {
+      groups.push([channel]);
+    }
   }
-  return [...accounts.values()].filter(
-    (group) => new Set(group.map(({ service }) => service)).size > 1,
-  );
+  return groups.filter((group) => new Set(group.map(({ service }) => service)).size > 1);
+}
+
+function isSameAccount(a: NamedChannel, b: NamedChannel) {
+  const [one, other] = [accountOf(a), accountOf(b)];
+  // Not every service says on which server of Mastodon an account is.
+  return one === other || one.startsWith(`${other}@`) || other.startsWith(`${one}@`);
+}
+
+function accountOf({ platform, handle, name }: NamedChannel) {
+  const account = (handle ?? name).replace(/^@/, "").toLowerCase();
+  return `${SAME_PLATFORM[platform] ?? platform}/${account}`;
 }
 
 /** Such as "Bluesky in Buffer and Bluesky in Postiz seem to be the same account." */
