@@ -56,6 +56,15 @@ impl Http {
         prefix: &str,
         key: &ApiKey,
     ) -> Result<RequestBuilder, Failure> {
+        let mut key = HeaderValue::try_from(format!("{prefix}{}", key.0))
+            .map_err(|_| Failure::refused("This is not an API key or access token."))?;
+        key.set_sensitive(true);
+        let request = self.without_key(method, url).await?;
+        Ok(request.header(AUTHORIZATION, key))
+    }
+
+    /// For a service that takes the key somewhere else.
+    pub async fn without_key(&self, method: Method, url: Url) -> Result<RequestBuilder, Failure> {
         let client = self.0.get_or_try_init(async || client()).await;
         let client = client.map_err(|error| {
             tracing::error!("cannot create the HTTP client: {error}");
@@ -63,10 +72,7 @@ impl Http {
                 "Piggy cannot connect to other servers. The server log has the details.",
             )
         })?;
-        let mut key = HeaderValue::try_from(format!("{prefix}{}", key.0))
-            .map_err(|_| Failure::refused("This is not an API key or access token."))?;
-        key.set_sensitive(true);
-        Ok(client.request(method, url).header(AUTHORIZATION, key))
+        Ok(client.request(method, url))
     }
 }
 
@@ -111,7 +117,10 @@ pub async fn send(
         return Err(Failure::unauthorized(service, secret));
     }
     if status == StatusCode::TOO_MANY_REQUESTS {
-        return Err(Failure::limited(service, unix_now() + wait(&headers)));
+        return Err(Failure::limited(
+            service,
+            unix_now() + wait(&headers, &body),
+        ));
     }
     if status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT {
         return Err(Failure::unclear(format!(
@@ -200,12 +209,15 @@ pub fn upload_time(bytes: u64) -> Duration {
 }
 
 /// How long to wait, in seconds.
-fn wait(headers: &HeaderMap) -> i64 {
+fn wait(headers: &HeaderMap, body: &str) -> i64 {
     let text = |name| headers.get(name)?.to_str().ok();
     let wait = text(RETRY_AFTER).and_then(|wait| wait.trim().parse().ok());
     // Mastodon only says when it is over.
     let end = || text(LIMIT_RESET).and_then(from_iso);
     let wait = wait.or_else(|| end().map(|end| end - unix_now()));
+    // Telegram says it in the answer.
+    let answer = || serde_json::from_str::<Value>(body).ok();
+    let wait = wait.or_else(|| answer()?.pointer("/parameters/retry_after")?.as_i64());
     wait.unwrap_or(DEFAULT_WAIT).clamp(1, LONGEST_WAIT)
 }
 
@@ -219,7 +231,8 @@ impl Answer {
     /// What the service says about an error, if it does.
     pub fn reason(&self) -> Option<String> {
         let body: Value = serde_json::from_str(&self.body).ok()?;
-        let reason = ["message", "msg", "error"].iter().find_map(|key| {
+        let keys = ["message", "msg", "error", "description"];
+        let reason = keys.iter().find_map(|key| {
             let reason = body.get(key)?;
             match reason {
                 Value::String(text) => Some(text.clone()),

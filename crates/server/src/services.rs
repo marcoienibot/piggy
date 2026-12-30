@@ -104,6 +104,14 @@ impl Outlet {
     pub fn is_direct(self) -> bool {
         matches!(self, Self::Direct { .. })
     }
+
+    /// Whether Piggy can look there for a post that got no clear answer. Otherwise only the user can.
+    pub fn can_look(self) -> bool {
+        match self {
+            Self::Service(_) => true,
+            Self::Direct { network, .. } => direct::can_look(network),
+        }
+    }
 }
 
 impl From<Service> for Outlet {
@@ -188,6 +196,7 @@ pub struct Account {
 }
 
 /// A file to upload.
+#[cfg_attr(test, derive(Default))]
 pub struct File {
     pub path: PathBuf,
     /// With the extension of its type, because the services look at it.
@@ -227,6 +236,8 @@ pub struct Segment {
 
 pub struct Media {
     pub file: RemoteFile,
+    /// The one on this server, for networks that get it together with the post.
+    pub local: File,
     pub is_video: bool,
     pub alt_text: String,
 }
@@ -310,6 +321,8 @@ pub struct Found {
 pub enum Look {
     Held(Found),
     Out(Posts),
+    /// Nowhere. See [`Outlet::can_look`].
+    Never,
 }
 
 /// How to use the services.
@@ -474,7 +487,7 @@ impl Client<'_> {
         match self {
             Self::Buffer(buffer) => buffer.candidates(channel, attempt).await.map(Look::Held),
             Self::Postiz(postiz) => postiz.candidates(channel, attempt).await.map(Look::Held),
-            Self::Direct(direct) => direct.posts(attempt).await.map(Look::Out),
+            Self::Direct(direct) => direct.look(attempt).await,
         }
     }
 }

@@ -223,15 +223,23 @@ async fn upload(
                 )));
             };
             let is_video = media.is_video();
+            let local = File {
+                path: app.media.file(id),
+                name: format!("{id}.{}", media.extension()),
+                size: media.size as u64,
+                mime: media.mime,
+                alt_text: alt_text.clone(),
+            };
             let remote = match remote {
                 Some(remote) => remote,
-                None => match upload_file(app, client, owner.clone(), id, media, alt_text).await? {
+                None => match upload_file(app, client, owner.clone(), id, &local).await? {
                     Ok(remote) => remote,
                     Err(failure) => return Ok(Err(failure)),
                 },
             };
             files.push(Media {
                 file: remote,
+                local,
                 is_video,
                 alt_text: alt_text.clone(),
             });
@@ -249,18 +257,10 @@ async fn upload_file(
     client: &Client<'_>,
     owner: Option<String>,
     id: Id,
-    media: media::Media,
-    alt_text: &str,
+    file: &File,
 ) -> anyhow::Result<Result<RemoteFile, Failure>> {
-    let file = File {
-        path: app.media.file(id),
-        name: format!("{id}.{}", media.extension()),
-        size: media.size as u64,
-        mime: media.mime,
-        alt_text: alt_text.to_owned(),
-    };
     let remote = match client
-        .upload(owner.as_deref().unwrap_or_default(), &file)
+        .upload(owner.as_deref().unwrap_or_default(), file)
         .await
     {
         Ok(remote) => remote,
@@ -393,6 +393,9 @@ async fn settle(
                     if delivery.canceling && delivery.goes_out_now(now) {
                         delivery.is_too_late(service);
                     }
+                }
+                Err(failure) if failure.cause == Cause::Unclear && !service.can_look() => {
+                    delivery.may_have_arrived(&failure.message, service);
                 }
                 Err(failure) if !delivery.parts.is_empty() => {
                     let may_be_out = failure.cause == Cause::Unclear;

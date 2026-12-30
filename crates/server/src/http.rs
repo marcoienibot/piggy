@@ -32,11 +32,15 @@ use crate::{
     media::{self, MediaDir},
     publisher::{self, Publisher},
     services::{self, Services},
-    sync, token, web,
+    sync,
+    time::unix_now,
+    token, web,
 };
 
 pub struct App {
     pub db: Db,
+    /// In Unix seconds.
+    pub started_at: i64,
     pub public_url: PublicUrl,
     /// Needed to choose the password. Not stored: until then, every start makes a new one.
     pub setup_code: String,
@@ -70,6 +74,7 @@ impl App {
         let latest_seq = sync::latest_seq(&conn)?;
         Ok(Arc::new(Self {
             db: Db::new(conn),
+            started_at: unix_now(),
             public_url,
             setup_code: auth::new_setup_code()?,
             rate_limit: Mutex::default(),

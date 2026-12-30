@@ -117,8 +117,17 @@ pub fn recover(conn: &mut Connection, lookup_delay: i64) -> rusqlite::Result<()>
             delivery::doubt(&transaction, id, &delivery.attempt())?;
         }
     }
-    for (id, Delivery { request, .. }) in delivery::in_state(&transaction, State::Submitting)? {
+    for (id, delivery) in delivery::in_state(&transaction, State::Submitting)? {
+        let Delivery {
+            request, channel, ..
+        } = delivery;
+        let outlet = channel::read(&transaction, channel)?.map(|stored| stored.outlet());
         change(&transaction, id, request, State::Submitting, |delivery| {
+            if let Some(network) = outlet.filter(|outlet| !outlet.can_look()) {
+                let reason = "Piggy was stopped while it sent this.";
+                delivery.may_have_arrived(reason, network);
+                return;
+            }
             let look_at = Some(unix_now() + lookup_delay);
             if !delivery.parts.is_empty() {
                 delivery.has_stopped(
@@ -283,7 +292,8 @@ fn note_failure(
 /// Why a look for a delivery counts for nothing, if that is so. Another post that is going out on the account can be
 /// online already, and Piggy does not know its id yet.
 fn interference(conn: &Connection, id: Id, network: Outlet) -> rusqlite::Result<Option<Failure>> {
-    let is_so = network.is_direct() && delivery::is_sending_other(conn, id)?;
+    let is_looking = network.is_direct() && network.can_look();
+    let is_so = is_looking && delivery::is_sending_other(conn, id)?;
     let message = || format!("Another post is going out on {network} at the moment.");
     Ok(is_so.then(|| Failure::unclear(message())))
 }

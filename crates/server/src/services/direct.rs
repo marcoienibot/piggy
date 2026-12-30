@@ -6,7 +6,7 @@ pub mod mastodon;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use super::{Failure, File, RemoteFile, Services, Submission};
+use super::{Failure, File, Look, RemoteFile, Services, Submission};
 use crate::{channel::Stored, delivery::Attempt};
 use mastodon::Mastodon;
 
@@ -66,6 +66,13 @@ pub async fn connect(services: &Services, form: Form) -> Result<(Login, Stored),
     }
 }
 
+/// The names of the networks that do not show Piggy what it has published there.
+const WITHOUT_LOOK: &[&str] = &[];
+
+pub fn can_look(network: &str) -> bool {
+    !WITHOUT_LOOK.contains(&network)
+}
+
 impl Login {
     pub fn client(self, services: &Services) -> Direct<'_> {
         match self {
@@ -113,10 +120,10 @@ impl Direct<'_> {
         }
     }
 
-    /// The posts of the account since shortly before an attempt.
-    pub async fn posts(&self, attempt: &Attempt) -> Result<Posts, Failure> {
+    /// The posts of the account since shortly before an attempt, if the network shows them.
+    pub async fn look(&self, attempt: &Attempt) -> Result<Look, Failure> {
         match self {
-            Self::Mastodon(mastodon) => mastodon.posts(attempt).await,
+            Self::Mastodon(mastodon) => mastodon.posts(attempt).await.map(Look::Out),
         }
     }
 }

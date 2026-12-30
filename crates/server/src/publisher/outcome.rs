@@ -64,6 +64,16 @@ impl Delivery {
         self.error = Some(error.trim_end().to_owned());
     }
 
+    /// The post, or the next post of a thread, got no clear answer on a network where Piggy cannot look for it.
+    pub fn may_have_arrived(&mut self, reason: &str, network: Outlet) {
+        let reason = format!("{reason} The post may have arrived anyway.");
+        if self.parts.is_empty() {
+            self.is_unclear(&reason, network);
+        } else {
+            self.has_stopped(&reason, true, None);
+        }
+    }
+
     /// Takes over what a look showed about a thread: the posts that are out, and what became of the next one. Returns
     /// whether any post of it is out.
     pub fn was_found(&mut self, parts: &[Part], next: &Verdict, network: Outlet) -> bool {

@@ -608,8 +608,11 @@ pub fn publish(
             channel.not_ready().or_else(|| problems(&preview.report))
         };
         let is_kept = outlet.is_direct() && publish.at.is_some();
-        // The server may have lost with a backup that it sent this.
-        let may_be_sent = push.resent && !(is_kept && publish.at > Some(now));
+        // The server may have lost with a backup that it sent this. If only the user can look for it, they are not asked
+        // about a device that was offline.
+        let is_new = push.now >= Some(publish.requested_at) && now - age > push.started_at;
+        let may_be_sent =
+            push.resent && !(is_kept && publish.at > Some(now)) && (outlet.can_look() || !is_new);
         let state = match problem {
             None => State::Pending,
             // Piggy looks before it says no.

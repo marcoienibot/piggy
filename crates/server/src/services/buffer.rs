@@ -740,6 +740,7 @@ fn asset(media: &Media) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::File;
     use crate::{id::Id, services::RemoteFile};
 
     #[test]
@@ -755,6 +756,7 @@ mod tests {
                 id: id.into(),
                 path: None,
             },
+            local: File::default(),
             is_video,
             alt_text: alt_text.into(),
         };
