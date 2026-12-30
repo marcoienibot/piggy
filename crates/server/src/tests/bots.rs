@@ -70,19 +70,32 @@ impl Setup {
 
     /// Publishes a post with files and settings now, and returns its id.
     async fn publish_files(&self, text: &str, files: &[&str], settings: Value) -> String {
+        self.publish_all(&[(text, files)], settings).await
+    }
+
+    /// Publishes a thread with files, and returns the id of the post.
+    async fn publish_all(&self, posts: &[(&str, &[&str])], settings: Value) -> String {
         let browser = self.browser();
-        let post = browser.draft(text, &[&self.channel]).await;
-        let with_files = json!({ "id": post, "text": text, "media_ids": files });
+        let post = browser.draft(posts[0].0, &[&self.channel]).await;
+        let ids = posts.iter().skip(1).map(|_| id());
+        let ids: Vec<String> = [post.clone()].into_iter().chain(ids).collect();
+        let segments = ids.iter().zip(posts);
+        let segments = segments
+            .map(|(id, (text, files))| json!({ "id": id, "text": text, "media_ids": files }));
+        let segments: Vec<Value> = segments.collect();
         browser
-            .push(save(&post, &[segment(&post, text)], &[with_files]))
+            .push(save(&post, &[segment(&post, posts[0].0)], &segments))
             .await;
         let choice = json!({
             "type": "save_settings", "post": post, "channel": self.channel, "settings": settings,
         });
         browser.push(with_id(choice)).await;
-        let mut request = publish(&post, text, None, &[&self.channel]);
-        let media = files.iter().map(|id| json!({ "id": id, "alt_text": "" }));
-        request["deliveries"][0]["segments"][0]["media"] = media.collect();
+        let mut request = publish(&post, "", None, &[&self.channel]);
+        let segments = ids.iter().zip(posts).map(|(id, (text, files))| {
+            let media = files.iter().map(|id| json!({ "id": id, "alt_text": "" }));
+            json!({ "id": id, "text": text, "media": media.collect::<Vec<_>>() })
+        });
+        request["deliveries"][0]["segments"] = segments.collect();
         request["deliveries"][0]["settings"] = settings;
         assert_eq!(browser.push(request).await.0, Value::Null);
         post
@@ -117,6 +130,16 @@ fn limit(seconds: i64) -> Reaction {
         "parameters": { "retry_after": seconds },
     });
     Reaction::Answer(429, &[], error)
+}
+
+/// What a web server in front of Telegram says.
+fn page(status: u16) -> Reaction {
+    Reaction::Raw(status, "<html>Sorry</html>".into())
+}
+
+/// The answer to a request that worked.
+fn done(result: Value) -> Reaction {
+    Reaction::Answer(200, &[], json!({ "ok": true, "result": result }))
 }
 
 #[tokio::test]
@@ -454,15 +477,25 @@ async fn a_thread_is_a_chain_of_answers() {
     );
 
     // A large chat can get a video later, and there is nothing to answer until then.
+    let [_, _, video] = setup.upload_files().await;
     setup.fake.service().telegram.is_slow = true;
-    let post = setup.publish_thread(&["Four", "Five"]).await;
+    setup.fake.take();
+    let thread: [(&str, &[&str]); 2] = [("Four", &[&*video]), ("Five", &[])];
+    let post = setup.publish_all(&thread, json!({})).await;
     let delivery = setup.wait(&post, "published").await;
     assert_eq!(
-        (&delivery["error"], &delivery["url"]),
-        (&Value::Null, &Value::Null)
+        delivery["error"],
+        "The thread stopped after 1 of its 2 posts, and the rest is missing. Telegram still works on the video of the post before, so nothing can answer that one yet."
     );
-    assert_eq!(delivery["parts"], json!(["0", "0"]));
-    assert_eq!(setup.fake.last(TEXT)["reply_parameters"], Value::Null);
+    assert_eq!(
+        (&delivery["url"], &delivery["parts"]),
+        (&Value::Null, &json!(["0"]))
+    );
+    assert_eq!(setup.fake.take(), ["POST sendVideo"]);
+    // Nothing is missing if it is a single one.
+    let post = setup.publish_files("Six", &[&video], json!({})).await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["error"], Value::Null);
 }
 
 #[tokio::test]
@@ -481,11 +514,46 @@ async fn a_post_without_an_answer_is_left_to_the_user() {
     let gone = "The connection to Telegram was interrupted.";
     let broken = "Telegram has a problem at the moment (503 Service Unavailable).";
     let nonsense = "Telegram gave an answer that makes no sense.";
-    let page = || Reaction::Answer(200, &[], json!("<html>"));
+    let answer = |status, json| Reaction::Answer(status, &[], json);
+    let message = json!({ "message_id": 1, "date": 1, "chat": { "id": NEWS, "type": "channel" } });
     for (reaction, has_arrived, reason) in [
         (Reaction::Lost, true, gone),
         (problem(), false, broken),
-        (page(), false, nonsense),
+        (
+            page(502),
+            false,
+            "Telegram has a problem at the moment (502 Bad Gateway).",
+        ),
+        (page(200), false, nonsense),
+        (
+            answer(200, json!({ "ok": false, "result": message })),
+            false,
+            nonsense,
+        ),
+        (done(json!([message])), false, nonsense),
+        // Only Telegram itself knows that it did nothing, and then it says why.
+        (page(302), false, nonsense),
+        (page(400), false, nonsense),
+        (page(401), false, nonsense),
+        (page(429), false, nonsense),
+        (
+            answer(429, json!({ "parameters": { "retry_after": 1 } })),
+            false,
+            nonsense,
+        ),
+        (
+            answer(400, json!({ "ok": false, "description": "No" })),
+            false,
+            nonsense,
+        ),
+        (
+            answer(
+                403,
+                json!({ "ok": false, "error_code": 400, "description": "No" }),
+            ),
+            false,
+            nonsense,
+        ),
     ] {
         let setup = Setup::telegram(NEWS).await;
         let browser = setup.browser();
@@ -666,13 +734,26 @@ async fn a_limit_only_delays_a_post() {
     setup.wait(&post, "published").await;
     assert_eq!(setup.sent_texts(), ["Fresh bread"]);
 
+    // A server in between can say something else in the header.
+    let Reaction::Answer(status, _, error) = limit(40) else {
+        unreachable!()
+    };
+    let both = Reaction::Answer(status, &[("retry-after", "2")], error);
+    setup.fake.next(TEXT, both);
+    let post = setup.publish("Fresh cake", None).await;
+    let delivery = browser.wait_until(&post, &setup.channel, is_delayed).await;
+    assert!(delivery["check_at"].as_i64().unwrap() - unix_now() > 30);
+    setup.make_due().await;
+    setup.wait(&post, "published").await;
+
     // Nobody sends the rest of a thread later, so it waits a bit.
     setup.fake.next(TEXT, works());
     setup.fake.next(TEXT, limit(1));
     let post = setup.publish_thread(&["One", "Two"]).await;
     let delivery = setup.wait(&post, "published").await;
     assert_eq!(delivery["error"], Value::Null);
-    assert_eq!(setup.sent_texts(), ["Fresh bread", "One", "Two"]);
+    let sent = ["Fresh bread", "Fresh cake", "One", "Two"];
+    assert_eq!(setup.sent_texts(), sent);
 }
 
 #[tokio::test]
@@ -690,22 +771,41 @@ async fn nobody_knows_how_much_of_an_album_is_out() {
     );
     assert_eq!(setup.sent_texts(), ["An album"]);
     setup.fake.service().telegram.breaks_albums = false;
-    for reaction in [
-        refusal(403, "Forbidden: No"),
-        refusal(401, "Unauthorized"),
-        limit(1),
-        problem(),
-        Reaction::Lost,
+    let one = json!({ "message_id": 1, "date": 1, "chat": { "id": NEWS, "type": "channel" } });
+    let browser = setup.browser();
+    let state = async || {
+        let mut channel = browser.channel_data(&setup.channel).await;
+        channel["state"].take()
+    };
+    for (reaction, state_after) in [
+        (limit(1), "ready"),
+        (problem(), "ready"),
+        (Reaction::Lost, "ready"),
+        (page(429), "ready"),
+        // One message is missing.
+        (done(json!([one])), "ready"),
+        (done(one), "ready"),
+        // The next post would only show the same again.
+        (refusal(403, "Forbidden: No"), "reconnect"),
+        (refusal(401, "Unauthorized"), "reconnect"),
     ] {
         setup.fake.take();
         setup.fake.next(ALBUM, reaction);
         let post = setup.publish_files("An album", &files, json!({})).await;
         setup.wait(&post, "unknown").await;
         assert_eq!(setup.fake.take(), [&CHECK[..], &[ALBUM]].concat());
+        assert_eq!(state().await, state_after);
+        browser.refresh_account(&setup.channel).await;
     }
 
-    // What goes wrong before that is certain.
+    // What goes wrong before that is certain, and so is what never reached Telegram.
     let before = setup.sent().len();
+    setup.fake.next(ALBUM, Reaction::Raw(413, String::new()));
+    let post = setup.publish_files("An album", &files, json!({})).await;
+    assert_eq!(
+        setup.error(&post, "failed").await,
+        "Telegram refused this: 413 Payload Too Large."
+    );
     for question in CHECK {
         for reaction in [problem(), limit(1), Reaction::Lost] {
             setup.fake.next(question, reaction);
@@ -723,8 +823,7 @@ async fn nobody_knows_how_much_of_an_album_is_out() {
         .insert(NEWS, member("left"));
     let post = setup.publish_files("An album", &files, json!({})).await;
     setup.wait(&post, "failed").await;
-    let data = setup.browser().channel_data(&setup.channel).await;
-    assert_eq!(data["state"], "reconnect");
+    assert_eq!(state().await, "reconnect");
 }
 
 #[tokio::test]
@@ -779,12 +878,10 @@ async fn a_group_stays_the_same_channel_when_it_gets_another_id() {
     let delivery = setup.wait(&post, "published").await;
     assert_eq!(delivery["url"], "https://t.me/c/9876543210/1");
     assert_eq!(setup.fake.take(), [TEXT, TEXT]);
-    // Piggy knows it before it sends an album.
     let post = setup
         .publish_files("An album", &[&image, &other], json!({}))
         .await;
     setup.wait(&post, "published").await;
-    assert_eq!(setup.fake.count(ALBUM), 1);
     assert!(setup.sent().iter().all(|message| message.chat == BAKERS));
 
     let mut refreshed = browser.refresh_account(&setup.channel).await;

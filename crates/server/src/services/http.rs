@@ -7,7 +7,7 @@ use std::{
 };
 
 use reqwest::{
-    Body, Client, Method, RequestBuilder, StatusCode,
+    Body, Client, Method, RequestBuilder, Response, StatusCode,
     header::{
         AUTHORIZATION, CONTENT_LENGTH, HeaderMap, HeaderName, HeaderValue, LOCATION, RETRY_AFTER,
     },
@@ -30,7 +30,7 @@ const MAX_ANSWER: usize = 16 * 1024 * 1024;
 /// In seconds, if the service does not say when it takes requests again.
 const DEFAULT_WAIT: i64 = 15 * 60;
 /// In seconds. The limits of Buffer are for 30 days at most.
-const LONGEST_WAIT: i64 = 30 * 24 * 60 * 60;
+pub const LONGEST_WAIT: i64 = 30 * 24 * 60 * 60;
 const LIMIT_RESET: HeaderName = HeaderName::from_static("x-ratelimit-reset");
 /// In bytes per second. An upload that is slower than this is given up.
 const SLOWEST_UPLOAD: u64 = 50 * 1024;
@@ -40,7 +40,7 @@ const MAX_REASON: usize = 500;
 #[derive(Default)]
 pub struct Http(OnceCell<Client>);
 
-/// An answer that is neither a redirect nor an error of the server.
+/// What a server answered.
 pub struct Answer {
     pub status: StatusCode,
     pub headers: HeaderMap,
@@ -98,9 +98,47 @@ pub async fn send(
     key: &ApiKey,
     request: RequestBuilder,
 ) -> Result<Answer, Failure> {
-    let lost = |error: reqwest::Error| lost(service, &error);
-    let mut response = request.send().await.map_err(lost)?;
+    let response = start(service, request).await?;
+    let address = response.url().clone();
+    let answer = receive(service, key, response).await?;
+    let (status, headers) = (answer.status, &answer.headers);
+    if status == StatusCode::UNAUTHORIZED {
+        return Err(Failure::unauthorized(service, secret));
+    }
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        return Err(Failure::limited(service, unix_now() + wait(headers)));
+    }
+    if status.is_redirection() {
+        return Err(redirected(service, secret, &address, headers));
+    }
+    match answer.trouble(service) {
+        Some(failure) => Err(failure),
+        None => Ok(answer),
+    }
+}
+
+/// Sends a request to a service that says in the answer itself what became of it. So this takes every answer.
+pub async fn exchange(
+    service: impl Display + Copy,
+    key: &ApiKey,
+    request: RequestBuilder,
+) -> Result<Answer, Failure> {
+    let response = start(service, request).await?;
+    receive(service, key, response).await
+}
+
+async fn start(service: impl Display, request: RequestBuilder) -> Result<Response, Failure> {
+    let response = request.send().await;
+    response.map_err(|error| lost(service, &error))
+}
+
+async fn receive(
+    service: impl Display + Copy,
+    key: &ApiKey,
+    mut response: Response,
+) -> Result<Answer, Failure> {
     let mut body = Vec::new();
+    let lost = |error: reqwest::Error| lost(service, &error);
     while let Some(chunk) = response.chunk().await.map_err(lost)? {
         if body.len() + chunk.len() > MAX_ANSWER {
             return Err(Failure::unclear(format!(
@@ -109,30 +147,10 @@ pub async fn send(
         }
         body.extend_from_slice(&chunk);
     }
-    let body = without(key, &String::from_utf8_lossy(&body));
-    let status = response.status();
-    let headers = response.headers().clone();
-    if status == StatusCode::UNAUTHORIZED {
-        return Err(Failure::unauthorized(service, secret));
-    }
-    if status == StatusCode::TOO_MANY_REQUESTS {
-        return Err(Failure::limited(
-            service,
-            unix_now() + wait(&headers, &body),
-        ));
-    }
-    if status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT {
-        return Err(Failure::unclear(format!(
-            "{service} has a problem at the moment ({status})."
-        )));
-    }
-    if status.is_redirection() {
-        return Err(redirected(service, secret, response.url(), &headers));
-    }
     Ok(Answer {
-        status,
-        headers,
-        body,
+        status: response.status(),
+        headers: response.headers().clone(),
+        body: without(key, &String::from_utf8_lossy(&body)),
     })
 }
 
@@ -234,19 +252,24 @@ pub fn upload_time(bytes: u64) -> Duration {
 }
 
 /// How long to wait, in seconds.
-fn wait(headers: &HeaderMap, body: &str) -> i64 {
+pub fn wait(headers: &HeaderMap) -> i64 {
     let text = |name| headers.get(name)?.to_str().ok();
     let wait = text(RETRY_AFTER).and_then(|wait| wait.trim().parse().ok());
     // Mastodon only says when it is over.
     let end = || text(LIMIT_RESET).and_then(from_iso);
     let wait = wait.or_else(|| end().map(|end| end - unix_now()));
-    // Telegram says it in the answer.
-    let answer = || serde_json::from_str::<Value>(body).ok();
-    let wait = wait.or_else(|| answer()?.pointer("/parameters/retry_after")?.as_i64());
     wait.unwrap_or(DEFAULT_WAIT).clamp(1, LONGEST_WAIT)
 }
 
 impl Answer {
+    /// What to say if the server has a problem, so that nobody knows what became of the request.
+    pub fn trouble(&self, service: impl Display) -> Option<Failure> {
+        let status = self.status;
+        let is_so = status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT;
+        let message = || format!("{service} has a problem at the moment ({status}).");
+        is_so.then(|| Failure::unclear(message()))
+    }
+
     /// The answer as JSON. Nobody knows what happened if it is something else.
     pub fn json(&self, service: impl Display) -> Result<Value, Failure> {
         serde_json::from_str(&self.body)
@@ -256,8 +279,7 @@ impl Answer {
     /// What the service says about an error, if it does.
     pub fn reason(&self) -> Option<String> {
         let body: Value = serde_json::from_str(&self.body).ok()?;
-        let keys = ["message", "msg", "error", "description"];
-        let reason = keys.iter().find_map(|key| {
+        let reason = ["message", "msg", "error"].iter().find_map(|key| {
             let reason = body.get(key)?;
             match reason {
                 Value::String(text) => Some(text.clone()),
@@ -284,6 +306,24 @@ pub fn shorten(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_reason_of_an_error_is_read() {
+        let reason = |body: &str| {
+            let answer = Answer {
+                status: StatusCode::BAD_REQUEST,
+                headers: HeaderMap::new(),
+                body: body.into(),
+            };
+            answer.reason()
+        };
+        let text = |text: &str| Some(text.to_owned());
+        assert_eq!(reason(r#"{"error":"No"}"#), text("No"));
+        assert_eq!(reason(r#"{"message":["No","Never"]}"#), text("No Never"));
+        // Mastodon can describe other things with this.
+        assert_eq!(reason(r#"{"description":"No"}"#), None);
+        assert_eq!(reason("No"), None);
+    }
 
     #[test]
     fn a_key_is_removed_in_every_form() {

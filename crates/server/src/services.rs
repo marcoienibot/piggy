@@ -143,6 +143,8 @@ pub struct Failure {
     pub cause: Cause,
     /// For the user.
     pub message: String,
+    /// The login does not work any more, whatever became of the request.
+    pub is_locked_out: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -164,6 +166,7 @@ impl Failure {
         Self {
             cause,
             message: message.into(),
+            is_locked_out: cause == Cause::Unauthorized,
         }
     }
 

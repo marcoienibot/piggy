@@ -26,7 +26,7 @@ use crate::{
     delivery::{self, Delivery, State, change},
     http::App,
     id::Id,
-    services::{Cause, Failure, Login, Outlet},
+    services::{Failure, Login, Outlet},
     time::unix_now,
 };
 pub use check::check_now;
@@ -278,9 +278,7 @@ fn note_failure(
     login: &Login,
     failure: &Failure,
 ) -> rusqlite::Result<()> {
-    if failure.cause != Cause::Unauthorized
-        || connection::login(conn, service)?.as_ref() != Some(login)
-    {
+    if !failure.is_locked_out || connection::login(conn, service)?.as_ref() != Some(login) {
         return Ok(());
     }
     match service {

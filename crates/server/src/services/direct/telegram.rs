@@ -3,6 +3,9 @@
 //! Telegram has no key that keeps it from taking a message twice, and a bot cannot see what it has sent. So nothing is
 //! sent again unless Telegram certainly did not take it. Without a clear answer, the user has to look.
 //!
+//! The docs do not say when it is certain, but the source does: <https://github.com/tdlib/telegram-bot-api>. The server
+//! explains every error (`JsonQueryError`).
+//!
 //! The token is a part of every address. So no address may get into an error or a log.
 
 use std::time::{Duration, Instant};
@@ -34,6 +37,8 @@ const PATIENCE: Duration = Duration::from_secs(60);
 const FIRST_CHANNEL: i64 = -1_000_000_000_000;
 
 const NO_CHAT: &str = "Enter the name of the channel or group, such as @acmenews, or the link to one of its posts. If it is private and has no posts yet, let Piggy find it.";
+const NO_ID_YET: &str =
+    "Telegram still works on the video of the post before, so nothing can answer that one yet.";
 const INVITATION: &str = "A link with an invitation does not say which chat it is for. Let Piggy find the chat, or enter the link to one of its posts.";
 
 #[derive(Deserialize)]
@@ -119,6 +124,23 @@ struct Message {
     chat: Chat,
 }
 
+/// What Telegram says if it did not do something. <https://core.telegram.org/bots/api#making-requests>
+#[derive(Deserialize)]
+struct Refusal {
+    ok: bool,
+    error_code: u16,
+    description: String,
+    #[serde(default)]
+    parameters: Parameters,
+}
+
+#[derive(Default, Deserialize)]
+struct Parameters {
+    migrate_to_chat_id: Option<i64>,
+    /// In seconds.
+    retry_after: Option<i64>,
+}
+
 /// What Telegram answers to a request that is about a chat.
 enum Reply {
     Result(Value),
@@ -136,8 +158,7 @@ pub async fn connect(services: &Services, form: Form) -> Result<(Login, Stored),
         chat: 0,
     };
     let mut telegram = Telegram { services, login };
-    let loaded = telegram.load(&chat).await.map_err(new_login);
-    let (login, stored) = loaded?;
+    let (login, stored) = telegram.load(&chat).await.map_err(new_login)?;
     telegram.login = login;
     Ok((telegram.login, stored))
 }
@@ -154,13 +175,13 @@ pub async fn find_chats(services: &Services, search: &Search) -> Result<Vec<Foun
     // Without an offset, Telegram still has all of this for another program that asks. A list of the kinds of updates
     // would stay in use after this request.
     let request = telegram.request("getUpdates", Map::new(), &[]).await?;
-    let answer = telegram.send(request).await.map_err(new_login)?;
+    let answer = telegram.send(request).await?;
     if answer.status == StatusCode::CONFLICT {
         return Err(Failure::refused(
             "Another program gets the messages of this bot, so Piggy cannot look for its chats. Enter the name of the chat or the link to one of its posts, or make a bot that only Piggy uses.",
         ));
     }
-    let Reply::Result(updates) = check(&answer)? else {
+    let Reply::Result(updates) = check(&answer, false).map_err(new_login)? else {
         return Err(nonsense());
     };
     let updates: Vec<Map<String, Value>> = read(updates)?;
@@ -326,7 +347,7 @@ impl Telegram<'_> {
     async fn member(&self, chat: &Chat, me: &Me) -> Result<Reply, Failure> {
         let body = json!({ "chat_id": chat.id, "user_id": me.id });
         let request = self.request("getChatMember", fields(body), &[]).await?;
-        check(&self.send(request).await?)
+        check(&self.send(request).await?, false)
     }
 
     /// Publishes the next post. Its images and videos go along with it, because Telegram takes them only that way.
@@ -339,9 +360,9 @@ impl Telegram<'_> {
             tokio::time::sleep(self.services.options.message_pause).await;
         }
         let (method, mut body) = message(segment, &submission.settings);
-        // Without an id, it cannot be an answer to the one before.
-        let before: Option<i64> = before.and_then(|id| id.parse().ok());
-        if let Some(before) = before.filter(|id| *id > 0) {
+        if let Some(before) = before {
+            let before = before.parse().ok().filter(|id: &i64| *id > 0);
+            let before = before.ok_or_else(|| Failure::refused(NO_ID_YET))?;
             body.insert("reply_parameters".into(), json!({ "message_id": before }));
         }
         let mut chat = self.login.chat;
@@ -355,20 +376,16 @@ impl Telegram<'_> {
             body.insert("chat_id".into(), chat.into());
             let request = self.request(method, body.clone(), &segment.media).await?;
             let answer = match self.send(request).await {
-                Ok(answer) => check(&answer),
+                Ok(answer) => check(&answer, is_album),
                 Err(failure) => Err(failure),
             };
             match answer {
-                Ok(Reply::Result(result)) => return read_message(result),
+                Ok(Reply::Result(result)) => return read_message(result, segment.media.len()),
                 Ok(Reply::Moved(id)) if !has_moved => {
                     has_moved = true;
                     chat = id;
                 }
                 Ok(Reply::Moved(_)) => return Err(nonsense()),
-                // Telegram says the same if some of the messages of an album are out, and others are not.
-                Err(failure) if is_album && failure.cause != Cause::Unreachable => {
-                    return Err(Failure::unclear(failure.message));
-                }
                 // Nobody would send the rest of a thread later.
                 Err(failure) => match failure.retry_at() {
                     Some(at) if before.is_some() && is_soon(at, start) => {
@@ -404,7 +421,7 @@ impl Telegram<'_> {
         body: Map<String, Value>,
     ) -> Result<T, Failure> {
         let request = self.request(method, body, &[]).await?;
-        match check(&self.send(request).await?)? {
+        match check(&self.send(request).await?, false)? {
             Reply::Result(result) => read(result),
             Reply::Moved(_) => Err(nonsense()),
         }
@@ -454,7 +471,10 @@ impl Telegram<'_> {
     }
 
     async fn send(&self, request: RequestBuilder) -> Result<http::Answer, Failure> {
-        http::send(NAME, SECRET, &self.login.token, request).await
+        // The part before the colon is the id of the bot, which everybody can see.
+        let secret = self.login.token.0.split(':').next_back();
+        let secret = ApiKey(secret.unwrap_or_default().to_owned());
+        http::exchange(NAME, &secret, request).await
     }
 }
 
@@ -535,17 +555,20 @@ fn attachment(index: usize) -> String {
     format!("file{index}")
 }
 
-/// The answer to an album has several messages, and links lead to the first one.
-fn read_message(result: Value) -> Result<Part, Failure> {
-    let first = match result {
-        Value::Array(messages) => messages.into_iter().next().unwrap_or_default(),
-        message => message,
+/// The first message that Telegram has sent for this many files. Links lead to that one.
+fn read_message(result: Value, files: usize) -> Result<Part, Failure> {
+    let mut messages: Vec<Message> = match files {
+        0 | 1 => vec![read(result)?],
+        _ => read(result)?,
     };
-    let message: Message = read(first)?;
+    if messages.len() != files.max(1) {
+        return Err(nonsense());
+    }
+    let first = messages.swap_remove(0);
     Ok(Part {
-        id: message.message_id.to_string(),
-        url: message.url(),
-        at: message.date,
+        id: first.message_id.to_string(),
+        url: first.url(),
+        at: first.date,
     })
 }
 
@@ -621,27 +644,58 @@ impl Message {
     }
 }
 
-/// Telegram did nothing if it answers with an error to a request for a single message.
-fn check(answer: &http::Answer) -> Result<Reply, Failure> {
-    if answer.status.is_success() {
-        let mut body = answer.json(NAME)?;
-        return match body["ok"] {
-            Value::Bool(true) => Ok(Reply::Result(body["result"].take())),
-            _ => Err(nonsense()),
+/// What became of a request. Only an error that Telegram explains says that it did nothing, and it says the same if some
+/// of the messages of an album are out, and others are not.
+fn check(answer: &http::Answer, is_album: bool) -> Result<Reply, Failure> {
+    let status = answer.status;
+    let mut body: Value = serde_json::from_str(&answer.body).unwrap_or_default();
+    if status.is_success() && body["ok"] == true {
+        return Ok(Reply::Result(body["result"].take()));
+    }
+    let refusal = Refusal::deserialize(body).ok();
+    let is_real = |refusal: &Refusal| !refusal.ok && refusal.error_code == status.as_u16();
+    let Some(refusal) = refusal.filter(is_real) else {
+        if status == StatusCode::PAYLOAD_TOO_LARGE {
+            // Whoever says that has not even read the request.
+            return Err(Failure::refused(format!(
+                "Telegram refused this: {status}."
+            )));
+        }
+        return Err(answer.trouble(NAME).unwrap_or_else(nonsense));
+    };
+    if let Some(id) = refusal.parameters.migrate_to_chat_id {
+        return match id < FIRST_CHANNEL {
+            true => Ok(Reply::Moved(id)),
+            false => Err(nonsense()),
         };
     }
-    let body: Value = serde_json::from_str(&answer.body).unwrap_or_default();
-    if let Some(id) = body.pointer("/parameters/migrate_to_chat_id") {
-        return id.as_i64().map(Reply::Moved).ok_or_else(nonsense);
-    }
-    let reason = answer.reason().unwrap_or_else(|| answer.status.to_string());
-    let message = format!("Telegram refused this: {}.", reason.trim_end_matches('.'));
-    if answer.status == StatusCode::FORBIDDEN {
-        return Err(no_access(format!(
+    let description = http::shorten(&refusal.description);
+    let message = format!(
+        "Telegram refused this: {}.",
+        description.trim_end_matches('.')
+    );
+    let failure = match status {
+        StatusCode::UNAUTHORIZED => Failure::unauthorized(NAME, SECRET),
+        StatusCode::TOO_MANY_REQUESTS => {
+            let wait = refusal.parameters.retry_after;
+            let wait = wait.map(|seconds| seconds.clamp(1, http::LONGEST_WAIT));
+            let wait = wait.unwrap_or_else(|| http::wait(&answer.headers));
+            Failure::limited(NAME, unix_now() + wait)
+        }
+        StatusCode::FORBIDDEN => no_access(format!(
             "{message} Let the bot write in the chat again, and then test the connection in the settings of Piggy."
-        )));
-    }
-    Err(Failure::refused(message))
+        )),
+        _ => answer
+            .trouble(NAME)
+            .unwrap_or_else(|| Failure::refused(message)),
+    };
+    Err(match is_album {
+        true => Failure {
+            cause: Cause::Unclear,
+            ..failure
+        },
+        false => failure,
+    })
 }
 
 fn read<T: DeserializeOwned>(answer: Value) -> Result<T, Failure> {
