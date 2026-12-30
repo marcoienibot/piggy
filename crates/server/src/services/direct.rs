@@ -41,6 +41,10 @@ pub struct Posted {
     pub reply_to: Option<String>,
     /// It came at the time when Piggy sent the other one.
     pub same_time: bool,
+    /// How many files it has.
+    pub files: usize,
+    /// The content warning.
+    pub warning: String,
 }
 
 /// What an account has published.
@@ -108,9 +112,9 @@ impl Direct<'_> {
     }
 
     /// The posts of the account since shortly before an attempt.
-    pub async fn posts(&self, channel: &Stored, attempt: &Attempt) -> Result<Posts, Failure> {
+    pub async fn posts(&self, attempt: &Attempt) -> Result<Posts, Failure> {
         match self {
-            Self::Mastodon(mastodon) => mastodon.posts(channel, attempt).await,
+            Self::Mastodon(mastodon) => mastodon.posts(attempt).await,
         }
     }
 }

@@ -262,6 +262,7 @@ impl Postiz<'_> {
             same_time: from_iso(&post.publish_date).is_some_and(|date| (date - time).abs() <= same),
             text: html::to_text(&post.content),
             id: post.id,
+            fits: true,
         });
         Ok(Found {
             posts: candidates.collect(),
@@ -324,7 +325,7 @@ impl Postiz<'_> {
     }
 
     async fn send(&self, request: RequestBuilder) -> Result<http::Answer, Failure> {
-        http::send(Service::Postiz, &self.key, request).await
+        http::send(Service::Postiz, "API key", &self.key, request).await
     }
 
     async fn answer<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T, Failure> {

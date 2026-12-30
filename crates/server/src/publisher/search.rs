@@ -2,6 +2,8 @@
 
 use std::collections::HashSet;
 
+use serde_json::Value;
+
 use crate::{
     delivery::Attempt,
     services::{
@@ -46,6 +48,8 @@ fn follow(
     posts: &Posts,
     claimed: &HashSet<String>,
 ) -> (Vec<Part>, Verdict) {
+    let warning = attempt.content.settings.get("spoiler_text");
+    let warning = warning.and_then(Value::as_str).unwrap_or_default();
     let mut before = parts.last().cloned();
     let mut out = Vec::new();
     for segment in attempt.content.segments.iter().skip(parts.len()) {
@@ -54,6 +58,7 @@ fn follow(
             id: post.part.id.clone(),
             text: post.text.clone(),
             same_time: post.same_time,
+            fits: post.files == segment.media.len() && words(&post.warning).eq(words(warning)),
         });
         let found = Found {
             posts: candidates.collect(),
@@ -84,7 +89,8 @@ fn judge_text(text: &str, is_whole: bool, found: &Found, claimed: &HashSet<Strin
     // Only the first text of a thread is known, and images do not tell posts apart. Taking the post of
     // somebody else for this one could end with deleting it.
     let mut exact = posts.iter().filter(|post| {
-        post.same_time && !text.trim().is_empty() && words(&post.text).eq(words(text))
+        let is_same = words(&post.text).eq(words(text));
+        post.same_time && post.fits && !text.trim().is_empty() && is_same
     });
     if let (Some(post), None, true) = (exact.next(), exact.next(), is_whole) {
         return Verdict::Found(post.id.clone());
@@ -128,6 +134,7 @@ mod tests {
             id: id.into(),
             text: text.into(),
             same_time,
+            fits: true,
         }
     }
 
@@ -162,6 +169,10 @@ mod tests {
         let same = candidate("1", "Look: https://example.com/a/long/link now ", true);
         let shortened = candidate("2", "Look: https://buff.ly/abc now", true);
         let other = candidate("3", "Bye", false);
+        let other_files = Candidate {
+            fits: false,
+            ..same.clone()
+        };
         let found = || Verdict::Found("1".into());
         for (posts, verdict) in [
             (vec![], Verdict::NotThere),
@@ -172,6 +183,7 @@ mod tests {
             (vec![other], Verdict::NotThere),
             (vec![candidate("claimed", sent, true)], Verdict::NotThere),
             // Each of these could be the post.
+            (vec![other_files], Verdict::Unsure(SIMILAR)),
             (vec![shortened], Verdict::Unsure(SIMILAR)),
             (vec![candidate("3", "Bye", true)], Verdict::Unsure(SIMILAR)),
             (vec![candidate("3", sent, false)], Verdict::Unsure(SIMILAR)),

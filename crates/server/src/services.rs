@@ -159,9 +159,10 @@ impl Failure {
         Self::new(Cause::Unclear, message)
     }
 
-    fn unauthorized(service: impl Display) -> Self {
+    /// `secret` is what the service calls the key.
+    fn unauthorized(service: impl Display, secret: &str) -> Self {
         let message = format!(
-            "{service} does not accept the API key any more. Replace it in the settings of Piggy."
+            "{service} does not accept the {secret} any more. Replace it in the settings of Piggy."
         );
         Self::new(Cause::Unauthorized, message)
     }
@@ -285,6 +286,8 @@ pub struct Candidate {
     pub text: String,
     /// It goes out when Piggy asked for, as far as the service can tell.
     pub same_time: bool,
+    /// It has as many files, and whatever else Piggy can compare. `true` if the service does not say it.
+    pub fits: bool,
 }
 
 /// The answer to a submission.
@@ -410,7 +413,7 @@ pub enum Client<'a> {
     Direct(Direct<'a>),
 }
 
-/// The publisher has nothing to ask about a post that is online, and does not delete one.
+/// Nobody asks for these: an account is a single channel, see [`Direct::channel`], and its posts are online already.
 const NOT_HELD: &str = "Piggy publishes to this channel by itself, so no service has the post.";
 
 impl Client<'_> {
@@ -419,10 +422,7 @@ impl Client<'_> {
         match self {
             Self::Buffer(buffer) => buffer.account().await,
             Self::Postiz(postiz) => postiz.account().await,
-            Self::Direct(direct) => Ok(Account {
-                name: None,
-                channels: vec![direct.channel().await?],
-            }),
+            Self::Direct(_) => Err(Failure::refused(NOT_HELD)),
         }
     }
 
@@ -474,7 +474,7 @@ impl Client<'_> {
         match self {
             Self::Buffer(buffer) => buffer.candidates(channel, attempt).await.map(Look::Held),
             Self::Postiz(postiz) => postiz.candidates(channel, attempt).await.map(Look::Held),
-            Self::Direct(direct) => direct.posts(channel, attempt).await.map(Look::Out),
+            Self::Direct(direct) => direct.posts(attempt).await.map(Look::Out),
         }
     }
 }

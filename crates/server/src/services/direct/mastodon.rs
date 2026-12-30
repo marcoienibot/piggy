@@ -58,6 +58,8 @@ pub struct Form {
 pub struct Login {
     /// Without a path.
     pub server: Url,
+    /// The id of the account there.
+    account: String,
     #[serde(serialize_with = "ApiKey::store")]
     token: ApiKey,
 }
@@ -83,8 +85,10 @@ struct StatusLimits {
     max_characters: u32,
 }
 
+/// What the access token belongs to.
 #[derive(Deserialize)]
 struct Application {
+    name: String,
     /// Since version 4.3.
     scopes: Option<Vec<String>>,
 }
@@ -111,6 +115,12 @@ struct Status {
     /// HTML.
     #[serde(default)]
     content: String,
+    #[serde(default)]
+    spoiler_text: String,
+    #[serde(default)]
+    media_attachments: Vec<Value>,
+    /// What it was written with. Only the author sees it.
+    application: Option<Application>,
 }
 
 #[derive(Deserialize)]
@@ -130,22 +140,29 @@ pub async fn connect(services: &Services, form: Form) -> Result<(Login, Stored),
     let token = token.ok_or_else(|| Failure::refused("Enter the access token."))?;
     let login = Login {
         server: server.join("/").map_err(|_| nonsense())?,
+        account: String::new(),
         token,
     };
-    let mastodon = Mastodon { services, login };
-    let stored = mastodon.channel().await;
-    let stored = stored.map_err(|failure| match failure.cause {
+    let mut mastodon = Mastodon { services, login };
+    let loaded = mastodon.load().await;
+    let (account, stored) = loaded.map_err(|failure| match failure.cause {
         Cause::Unauthorized => Failure::new(
             failure.cause,
             "Mastodon does not accept this access token. Copy it again from the application in Mastodon.",
         ),
         _ => failure,
     })?;
+    mastodon.login.account = account;
     Ok((mastodon.login, stored))
 }
 
 impl Mastodon<'_> {
     pub async fn channel(&self) -> Result<Stored, Failure> {
+        self.load().await.map(|(_, stored)| stored)
+    }
+
+    /// The id of the account, and its channel.
+    async fn load(&self) -> Result<(String, Stored), Failure> {
         let instance = self.instance().await?;
         self.check_scopes().await?;
         let me: Me = self
@@ -153,8 +170,7 @@ impl Mastodon<'_> {
             .await?;
         let server = self.login.server.origin().ascii_serialization();
         let name = me.display_name.trim();
-        Ok(Stored {
-            // `posts` needs the last word.
+        let stored = Stored {
             remote_id: format!("{PLATFORM} {server} {}", me.id),
             organization: None,
             channel: Channel {
@@ -174,7 +190,8 @@ impl Mastodon<'_> {
                 tools: Vec::new(),
                 defaults: Map::new(),
             },
-        })
+        };
+        Ok((me.id, stored))
     }
 
     async fn instance(&self) -> Result<Instance, Failure> {
@@ -184,12 +201,14 @@ impl Mastodon<'_> {
             .map_err(|_| Failure::refused("There is no Mastodon at this address."))
     }
 
+    async fn application(&self) -> Result<Application, Failure> {
+        self.get(&["api", "v1", "apps", "verify_credentials"]).await
+    }
+
     /// Otherwise the first post would show what the access token does not allow, or worse, the first one that
     /// Piggy has to look for.
     async fn check_scopes(&self) -> Result<(), Failure> {
-        let path = ["api", "v1", "apps", "verify_credentials"];
-        let Application { scopes } = self.get(&path).await?;
-        let Some(scopes) = scopes else {
+        let Some(scopes) = self.application().await?.scopes else {
             return Ok(());
         };
         let is_missing = |fine: &&&[&str]| {
@@ -277,32 +296,39 @@ impl Mastodon<'_> {
             ));
         }
         let status: Status = read(check(&answer)?)?;
-        if self.is_dropped(&status.id).await {
-            return Err(Failure::refused(DROPPED));
+        match self.is_dropped(&status.id).await {
+            Ok(false) => Ok(status.into_part()),
+            Ok(true) => Err(Failure::refused(DROPPED)),
+            // Whatever went wrong with the question says nothing about the post.
+            Err(failure) => Err(Failure::unclear(failure.message)),
         }
-        Ok(status.into_part())
     }
 
-    /// Whether the server says that it does not have a post, although it said before that it is online. It asks
-    /// twice, because a large server can need a moment.
-    async fn is_dropped(&self, id: &str) -> bool {
+    /// Whether the server does not have a post, although it said before that it is online. One other answer is not
+    /// enough, because a large server can need a moment.
+    async fn is_dropped(&self, id: &str) -> Result<bool, Failure> {
         let is_missing = async || {
             let url = self.address(&["api", "v1", "statuses", id]);
             let answer = self.send(self.request(Method::GET, url).await?).await?;
-            Ok::<_, Failure>(answer.status == StatusCode::NOT_FOUND)
+            if answer.status == StatusCode::NOT_FOUND {
+                return Ok(true);
+            }
+            check(&answer).map(|_| false)
         };
-        if !is_missing().await.unwrap_or(false) {
-            return false;
+        if let Ok(false) = is_missing().await {
+            return Ok(false);
         }
         tokio::time::sleep(self.services.options.upload_retry).await;
-        is_missing().await.unwrap_or(false)
+        is_missing().await
     }
 
-    /// Costs one request, and one more for each post that came at the same time.
-    pub async fn posts(&self, channel: &Stored, attempt: &Attempt) -> Result<Posts, Failure> {
+    /// Costs two requests, and one more for each post that came at the same time.
+    pub async fn posts(&self, attempt: &Attempt) -> Result<Posts, Failure> {
         // Nothing is sent before it is due.
         let time = attempt.submitted_at.max(attempt.due_at.unwrap_or(0));
-        let account = channel.remote_id.rsplit(' ').next().unwrap_or_default();
+        // The user can give it another name.
+        let own = self.application().await?.name;
+        let account = &self.login.account;
         let mut url = self.address(&["api", "v1", "accounts", account, "statuses"]);
         url.query_pairs_mut()
             .append_pair("limit", &PAGE.to_string())
@@ -317,7 +343,11 @@ impl Mastodon<'_> {
         let mut posts = Vec::new();
         for status in statuses {
             let at = status.time();
-            if at < time - DAY {
+            let is_own = status
+                .application
+                .as_ref()
+                .is_none_or(|app| app.name == own);
+            if !is_own || at < time - DAY {
                 continue;
             }
             let same_time = (time - EARLY..=time + LATE).contains(&at);
@@ -332,6 +362,8 @@ impl Mastodon<'_> {
                 text,
                 reply_to: status.in_reply_to_id.clone(),
                 same_time,
+                files: status.media_attachments.len(),
+                warning: status.spoiler_text.clone(),
                 part: status.into_part(),
             });
         }
@@ -369,12 +401,7 @@ impl Mastodon<'_> {
     }
 
     async fn send(&self, request: RequestBuilder) -> Result<http::Answer, Failure> {
-        let answer = http::send(NAME, &self.login.token, request).await;
-        answer.map_err(|failure| Failure {
-            // That is what Mastodon calls it.
-            message: failure.message.replace("API key", "access token"),
-            ..failure
-        })
+        http::send(NAME, "access token", &self.login.token, request).await
     }
 }
 

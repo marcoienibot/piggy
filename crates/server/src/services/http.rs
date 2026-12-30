@@ -85,9 +85,10 @@ fn client() -> reqwest::Result<Client> {
         .build()
 }
 
-/// Sends a request and reads the answer. `service` is the name for the user.
+/// Sends a request and reads the answer. `service` and `secret` are the names of the service and its key for the user.
 pub async fn send(
     service: impl Display + Copy,
+    secret: &str,
     key: &ApiKey,
     request: RequestBuilder,
 ) -> Result<Answer, Failure> {
@@ -107,7 +108,7 @@ pub async fn send(
     let status = response.status();
     let headers = response.headers().clone();
     if status == StatusCode::UNAUTHORIZED {
-        return Err(Failure::unauthorized(service));
+        return Err(Failure::unauthorized(service, secret));
     }
     if status == StatusCode::TOO_MANY_REQUESTS {
         return Err(Failure::limited(service, unix_now() + wait(&headers)));
@@ -118,7 +119,7 @@ pub async fn send(
         )));
     }
     if status.is_redirection() {
-        return Err(redirected(service, response.url(), &headers));
+        return Err(redirected(service, secret, response.url(), &headers));
     }
     Ok(Answer {
         status,
@@ -127,7 +128,7 @@ pub async fn send(
     })
 }
 
-fn redirected(service: impl Display, from: &Url, headers: &HeaderMap) -> Failure {
+fn redirected(service: impl Display, secret: &str, from: &Url, headers: &HeaderMap) -> Failure {
     let to = headers.get(LOCATION).and_then(|to| to.to_str().ok());
     let to = to.and_then(|to| Some(from.join(to).ok()?.origin()));
     let Some(to) = to.filter(|to| *to != from.origin()) else {
@@ -135,7 +136,7 @@ fn redirected(service: impl Display, from: &Url, headers: &HeaderMap) -> Failure
     };
     let to = to.ascii_serialization();
     Failure::refused(format!(
-        "The address of {service} leads to {to}. Piggy does not send the API key there. If that is the right address, enter it instead."
+        "The address of {service} leads to {to}. Piggy does not send the {secret} there. If that is the right address, enter it instead."
     ))
 }
 

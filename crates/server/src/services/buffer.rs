@@ -459,6 +459,7 @@ impl Buffer<'_> {
             },
             id: post.id,
             text: post.text,
+            fits: true,
         });
         Ok(Found {
             posts: candidates.collect(),
@@ -492,7 +493,7 @@ impl Buffer<'_> {
             .timeout(options.answer_timeout)
             .header(CONTENT_TYPE, "application/json")
             .body(body);
-        let answer = http::send(Service::Buffer, &self.key, request).await;
+        let answer = http::send(Service::Buffer, "API key", &self.key, request).await;
         self.services.note_limit(Service::Buffer, &answer);
         let answer = answer?;
         // An answer that lacks a field is no answer. If it was an error, that is what is in `errors`.
@@ -544,7 +545,7 @@ fn failure(errors: &[GraphqlError]) -> Failure {
     };
     let reason = http::shorten(&error.message);
     match &*error.extensions.code {
-        "UNAUTHORIZED" => Failure::unauthorized(Service::Buffer),
+        "UNAUTHORIZED" => Failure::unauthorized(Service::Buffer, "API key"),
         "FORBIDDEN" | "INSUFFICIENT_SCOPE" => missing_permission(),
         "RATE_LIMIT_EXCEEDED" => Failure::limited(Service::Buffer, unix_now() + 60),
         "BAD_USER_INPUT" | "NOT_FOUND" => {

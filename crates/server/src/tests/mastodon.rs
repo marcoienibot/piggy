@@ -24,6 +24,10 @@ pub struct Toot {
     pub text: String,
     pub reply_to: Option<String>,
     pub created_at: i64,
+    pub files: usize,
+    pub warning: String,
+    /// The name of the application that it was written with.
+    pub application: &'static str,
 }
 
 pub struct Mastodon {
@@ -33,6 +37,8 @@ pub struct Mastodon {
     pub toots: Vec<Toot>,
     /// How often a file is still not ready.
     pub processing: usize,
+    /// The name of the application that the access tokens belong to.
+    pub application: &'static str,
     /// The posts by the account and the key that they came with.
     keys: HashMap<(&'static str, String), String>,
     files: HashSet<String>,
@@ -52,6 +58,7 @@ impl Default for Mastodon {
             limit: 500,
             toots: Vec::new(),
             processing: 0,
+            application: "Piggy",
             keys: HashMap::new(),
             files: HashSet::new(),
             uploads: 0,
@@ -60,7 +67,7 @@ impl Default for Mastodon {
 }
 
 impl Toot {
-    /// Written just now in the app of Mastodon.
+    /// Published just now with the access token of Piggy.
     pub fn new(id: &str, text: &str) -> Self {
         Self {
             id: id.into(),
@@ -68,6 +75,9 @@ impl Toot {
             text: text.into(),
             reply_to: None,
             created_at: unix_now(),
+            files: 0,
+            warning: String::new(),
+            application: "Piggy",
         }
     }
 
@@ -75,7 +85,9 @@ impl Toot {
         json!({
             "id": self.id, "url": format!("https://example.social/@bakery/{}", self.id),
             "created_at": to_iso(self.created_at), "in_reply_to_id": self.reply_to,
-            "content": format!("<p>{}</p>", self.text),
+            "content": format!("<p>{}</p>", self.text), "spoiler_text": self.warning,
+            "media_attachments": vec![json!({}); self.files],
+            "application": { "name": self.application, "website": null },
         })
     }
 }
@@ -111,8 +123,8 @@ impl Mastodon {
                 "configuration": { "statuses": { "max_characters": self.limit } },
             }),
             ("GET", ["v1", "apps", "verify_credentials"]) => match &self.scopes {
-                Some(scopes) => json!({ "name": "Piggy", "scopes": scopes }),
-                None => json!({ "name": "Piggy" }),
+                Some(scopes) => json!({ "name": self.application, "scopes": scopes }),
+                None => json!({ "name": self.application }),
             },
             ("GET", ["v1", "accounts", "verify_credentials"]) => match account {
                 "1" => json!({ "id": "1", "username": "bakery", "display_name": "The Bakery" }),
@@ -139,7 +151,7 @@ impl Mastodon {
                 };
                 match rest {
                     [] => toot.json(),
-                    _ => json!({ "id": id, "text": toot.text, "spoiler_text": "" }),
+                    _ => json!({ "id": id, "text": toot.text, "spoiler_text": toot.warning }),
                 }
             }
             ("GET", ["v1", "accounts", account, "statuses"]) => {
@@ -163,7 +175,8 @@ impl Mastodon {
         }
         let body: Value = serde_json::from_slice(body).unwrap();
         // A file works once.
-        for file in body["media_ids"].as_array().unwrap() {
+        let files = body["media_ids"].as_array().unwrap();
+        for file in files {
             if self.processing > 0 || !self.files.remove(file.as_str().unwrap()) {
                 return json_answer(422, &json!({ "error": "The media could not be found" }));
             }
@@ -181,6 +194,9 @@ impl Mastodon {
         let toot = Toot {
             account,
             reply_to,
+            files: files.len(),
+            warning: body["spoiler_text"].as_str().unwrap_or_default().into(),
+            application: self.application,
             ..Toot::new(&format!("toot-{}", self.toots.len() + 1), text)
         };
         let answer = toot.json();

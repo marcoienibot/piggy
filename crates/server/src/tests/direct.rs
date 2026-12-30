@@ -13,7 +13,11 @@ use super::{
 use crate::time::{to_iso, unix_now};
 
 const POST: &str = "POST /api/v1/statuses";
+/// A look for a post asks what Piggy is called at Mastodon, and then for the latest posts.
+const APP: &str = "GET /api/v1/apps/verify_credentials";
 const LIST: &str = "GET /api/v1/accounts/1/statuses";
+/// Whether a post is there, or what was written in it.
+const TOOT: &str = "GET /api/v1/statuses/";
 /// Nobody listens there.
 const NOWHERE: &str = "http://127.0.0.1:1/";
 const NOT_THERE: &str =
@@ -93,6 +97,10 @@ impl Setup {
 
     /// Publishes a thread, and returns the id of the post.
     async fn publish_thread(&self, texts: &[&str]) -> String {
+        self.publish_with(texts, json!({})).await
+    }
+
+    async fn publish_with(&self, texts: &[&str], settings: Value) -> String {
         let browser = self.browser();
         let post = browser.draft(texts[0], &[&self.channel]).await;
         let ids: Vec<String> = texts.iter().skip(1).map(|_| id()).collect();
@@ -102,12 +110,15 @@ impl Setup {
         browser
             .push(save(&post, &[segment(&post, texts[0])], &segments))
             .await;
+        let choice = json!({
+            "type": "save_settings", "post": post, "channel": self.channel, "settings": settings,
+        });
+        browser.push(with_id(choice)).await;
         let mut request = publish(&post, "", None, &[&self.channel]);
-        for segment in &mut request["deliveries"].as_array_mut().unwrap()[..] {
-            let texts = ids.iter().zip(texts);
-            let texts = texts.map(|(id, text)| json!({ "id": id, "text": text, "media": [] }));
-            segment["segments"] = texts.collect();
-        }
+        let texts = ids.iter().zip(texts);
+        let texts = texts.map(|(id, text)| json!({ "id": id, "text": text, "media": [] }));
+        request["deliveries"][0]["segments"] = texts.collect();
+        request["deliveries"][0]["settings"] = settings;
         assert_eq!(browser.push(request).await.0, Value::Null);
         post
     }
@@ -280,6 +291,25 @@ async fn a_thread_goes_out_post_by_post() {
 }
 
 #[tokio::test]
+async fn every_post_of_a_thread_has_the_settings() {
+    let setup = Setup::new().await;
+    let settings = json!({ "visibility": "unlisted", "spoiler_text": "Food", "sensitive": true });
+    let post = setup.publish_with(&["One", "Two"], settings).await;
+    setup.wait(&post, "published").await;
+    let service = setup.fake.service();
+    let requests = service.requests.iter().filter(|r| r.name == POST);
+    let requests: Vec<&Value> = requests.map(|request| &request.json).collect();
+    let first = json!({
+        "status": "One", "media_ids": [], "visibility": "unlisted", "spoiler_text": "Food",
+        "sensitive": true,
+    });
+    let mut second = first.clone();
+    second["status"] = "Two".into();
+    second["in_reply_to_id"] = "toot-1".into();
+    assert_eq!(requests, [&first, &second]);
+}
+
+#[tokio::test]
 async fn a_scheduled_post_goes_out_when_it_is_due() {
     let setup = Setup::new().await;
     let at = unix_now() + 2;
@@ -411,7 +441,7 @@ async fn a_look_that_fails_does_not_stop_a_post_either() {
     assert_eq!(delivery["state"], "pending");
     setup.server.move_account(url.as_str()).await;
     assert_eq!(setup.error(&post, "published").await, Value::Null);
-    assert_eq!(setup.fake.take(), [LIST, POST, &toot("toot-1")]);
+    assert_eq!(setup.fake.take(), [APP, LIST, POST, &toot("toot-1")]);
 }
 
 #[tokio::test]
@@ -424,7 +454,7 @@ async fn a_post_that_was_due_while_piggy_was_stopped_goes_out_if_it_is_not_too_l
         let setup = stopped.start();
         let error = setup.error(&post, state).await;
         // The database could be a backup, so Piggy looks first.
-        assert_eq!(setup.fake.take()[0], LIST);
+        assert_eq!(setup.fake.take()[..2], [APP, LIST]);
         if state == "failed" {
             assert_eq!(error, MISSED);
             assert_eq!(setup.texts(), [""; 0]);
@@ -467,7 +497,7 @@ async fn a_post_that_arrived_without_an_answer_is_found_by_its_text() {
     let texts = ["toot-3", "answer"].map(|id| format!("{}/source", toot(id)));
     let mut requests = setup.fake.take();
     requests.sort();
-    let mut expected = [vec![POST.to_owned(), LIST.to_owned()], texts.to_vec()].concat();
+    let mut expected = [[POST, APP, LIST].map(String::from).to_vec(), texts.to_vec()].concat();
     expected.sort();
     assert_eq!(requests, expected);
 }
@@ -479,10 +509,10 @@ async fn a_post_that_did_not_arrive_is_only_sent_again_if_the_user_says_so() {
     setup.fake.next(POST, problem());
     let post = setup.publish("Fresh bread", None).await;
     assert_eq!(setup.error(&post, "failed").await, NOT_THERE);
-    assert_eq!(setup.fake.take(), [POST, LIST]);
+    assert_eq!(setup.fake.take(), [POST, APP, LIST]);
     browser.retry(&post, "Fresh bread", &setup.channel).await;
     setup.wait(&post, "published").await;
-    assert_eq!(setup.fake.take(), [LIST, POST, &toot("toot-1")]);
+    assert_eq!(setup.fake.take(), [APP, LIST, POST, &toot("toot-1")]);
 
     // It arrives late, after Piggy looked for it.
     setup.fake.next(POST, problem());
@@ -523,6 +553,105 @@ async fn a_post_that_cannot_be_told_apart_is_left_to_the_user() {
     browser.retry(&post, "Fresh bread", &setup.channel).await;
     setup.wait(&post, "published").await;
     assert_eq!(setup.fake.take(), [POST, &toot("toot-2")]);
+}
+
+#[tokio::test]
+async fn a_post_with_the_same_text_can_be_another_one() {
+    let same = Toot {
+        files: 1,
+        warning: "Food".into(),
+        ..Toot::new("other", "Look")
+    };
+    for (toot, state) in [
+        (same.clone(), "published"),
+        (
+            Toot {
+                files: 0,
+                ..same.clone()
+            },
+            "unknown",
+        ),
+        (
+            Toot {
+                warning: String::new(),
+                ..same.clone()
+            },
+            "unknown",
+        ),
+        // Certainly not from Piggy.
+        (
+            Toot {
+                application: "Web",
+                ..same
+            },
+            "failed",
+        ),
+    ] {
+        let setup = Setup::new().await;
+        let (browser, image) = (setup.browser(), id());
+        upload_png(&browser, &image).await;
+        let (post, mut request) = browser.draft_with(&image, "", &[&setup.channel]).await;
+        let settings = json!({ "spoiler_text": "Food" });
+        let choice = json!({
+            "type": "save_settings", "post": post, "channel": setup.channel, "settings": settings,
+        });
+        browser.push(with_id(choice)).await;
+        request["deliveries"][0]["settings"] = settings;
+        setup.fake.service().mastodon.toots.push(toot.clone());
+        setup.fake.next(POST, problem());
+        browser.push(request).await;
+        let delivery = browser.outcome(&post, &setup.channel).await;
+        assert_eq!(delivery["state"], state, "{toot:?}");
+    }
+}
+
+/// No two clocks are the same, and Piggy may have sent the post late.
+#[tokio::test]
+async fn only_a_post_from_about_the_same_time_can_be_the_one() {
+    for (minutes, state) in [
+        (-6, "failed"),
+        (-4, "unknown"),
+        (19, "unknown"),
+        (21, "failed"),
+    ] {
+        let setup = Setup::new().await;
+        let other = Toot {
+            created_at: unix_now() + minutes * 60,
+            ..Toot::new("other", "Good morning")
+        };
+        setup.fake.service().mastodon.toots.push(other);
+        setup.fake.next(POST, problem());
+        let post = setup.publish("Fresh bread", None).await;
+        let delivery = setup.browser().outcome(&post, &setup.channel).await;
+        assert_eq!(delivery["state"], state, "{minutes}");
+    }
+}
+
+/// Mastodon does not list more than 40.
+#[tokio::test]
+async fn a_post_can_be_behind_many_others() {
+    for (oldest, state) in [(0, "unknown"), (-3600, "failed")] {
+        let setup = Setup::new().await;
+        let answers = (0..40).map(|index| Toot {
+            reply_to: Some("somebody".into()),
+            created_at: unix_now() + if index == 0 { oldest } else { 0 },
+            ..Toot::new(&format!("answer-{index}"), "Thank you")
+        });
+        setup.fake.service().mastodon.toots.extend(answers);
+        setup.fake.next(POST, problem());
+        let post = setup.publish("Fresh bread", None).await;
+        let delivery = setup.browser().outcome(&post, &setup.channel).await;
+        let error = match state {
+            "failed" => NOT_THERE,
+            _ => {
+                "Mastodon has so many posts that Piggy cannot tell whether this one is there. Look on Mastodon, and then say here what you found."
+            }
+        };
+        assert_eq!(
+            (&delivery["state"], &delivery["error"]),
+            (&json!(state), &json!(error))
+        );
+    }
 }
 
 #[tokio::test]
@@ -685,16 +814,43 @@ async fn a_rate_limit_only_delays_a_post() {
 
 #[tokio::test]
 async fn a_post_that_mastodon_drops_was_not_published() {
+    let dropped = "Mastodon did not publish this, because your server takes something in it for spam. Change it before you publish it again.";
     let setup = Setup::new().await;
-    let post = setup.publish(SPAM, None).await;
-    assert_eq!(
-        setup.error(&post, "failed").await,
-        "Mastodon did not publish this, because your server takes something in it for spam. Change it before you publish it again."
-    );
-    // A server that does not say it gets the benefit of the doubt.
-    setup.fake.next("GET /api/v1/statuses/", problem());
-    let post = setup.publish("Fresh bread", None).await;
-    assert_eq!(setup.error(&post, "published").await, Value::Null);
+    let missing = || Reaction::Answer(404, &[], json!({}));
+    for reaction in [works(), problem()] {
+        setup.fake.next(TOOT, reaction);
+        let post = setup.publish(SPAM, None).await;
+        assert_eq!(setup.error(&post, "failed").await, dropped);
+    }
+    // One wrong answer is not enough. The server can need a moment until it knows the post.
+    for reaction in [missing(), problem()] {
+        setup.fake.next(TOOT, reaction);
+        let post = setup.publish("Fresh bread", None).await;
+        assert_eq!(setup.error(&post, "published").await, Value::Null);
+    }
+}
+
+/// Whatever the reason is, it says nothing about the post.
+#[tokio::test]
+async fn piggy_looks_for_a_post_if_it_cannot_ask_whether_it_was_dropped() {
+    for status in [401, 429, 503] {
+        for (text, state, error) in [
+            ("Fresh bread", "published", Value::Null),
+            (SPAM, "failed", NOT_THERE.into()),
+        ] {
+            let setup = Setup::new().await;
+            setup.fake.next(TOOT, problem());
+            let no_answer = Reaction::Answer(status, &[], json!({}));
+            setup.fake.next(TOOT, no_answer);
+            let post = setup.publish(text, None).await;
+            let delivery = setup.browser().outcome(&post, &setup.channel).await;
+            assert_eq!(
+                (&delivery["state"], &delivery["error"]),
+                (&json!(state), &error)
+            );
+            assert_eq!(setup.fake.count(POST), 1);
+        }
+    }
 }
 
 #[tokio::test]
