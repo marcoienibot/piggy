@@ -76,6 +76,8 @@ pub struct Rules {
     pub reminders: bool,
     /// When a person has to publish the post, and how to tell them.
     pub manual: Cases<&'static str>,
+    /// Piggy can look there for a post that got no clear answer. Otherwise only the user can.
+    pub shows_posts: bool,
 }
 
 /// The first case that applies wins.

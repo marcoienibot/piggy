@@ -240,6 +240,7 @@ const fn buffer(platform: Platform, text_limit: Option<u32>, counting: Counting)
             Not(&Automatic),
             "Buffer will only remind you. Nobody sees this until you publish it yourself.",
         )],
+        shows_posts: true,
     }
 }
 
@@ -1221,6 +1222,8 @@ pub static CATALOG: &[Rules] = &[
             ),
             Setting::optional("has_spoiler", "hidden media choice", Check::Boolean),
         ],
+        // A bot does not even see what it has written itself.
+        shows_posts: false,
         ..direct(TELEGRAM, Some(4_096), Utf16, TELEGRAM_FILES)
     },
 ];

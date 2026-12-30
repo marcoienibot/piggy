@@ -633,10 +633,12 @@ test("the user looks for a post where Piggy cannot, and gets a link for that", a
   await button("It is not there");
   expect(screen.queryByRole("button", { name: "Ask again" })).toBeNull();
 
-  // Only a post leads to a private chat.
+  // Only a post leads to a private chat, and not one from the time when it was public.
+  const out = { channel, state: "published" } as const;
+  const old = { ...out, published_at: 3, url: "https://t.me/acmenews/1" };
+  await act(() => receive("delivery", deliveryLike(old)));
   await act(() => receive("channel", { ...TELEGRAM, handle: null }, channel));
   await vi.waitFor(() => expect(link()).toBeNull());
-  const out = { channel, state: "published" } as const;
   const [first, last] = ["https://t.me/c/1/1", "https://t.me/c/1/2"];
   await act(() => receive("delivery", deliveryLike({ ...out, published_at: 2, url: last })));
   await act(() => receive("delivery", deliveryLike({ ...out, published_at: 1, url: first })));

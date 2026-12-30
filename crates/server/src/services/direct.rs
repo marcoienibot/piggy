@@ -82,13 +82,6 @@ pub async fn connect(services: &Services, form: Form) -> Result<(Login, Stored),
     }
 }
 
-/// The names of the networks that do not show Piggy what it has published there.
-const WITHOUT_LOOK: &[&str] = &[telegram::NAME];
-
-pub fn can_look(network: &str) -> bool {
-    !WITHOUT_LOOK.contains(&network)
-}
-
 impl Login {
     pub fn client(self, services: &Services) -> Direct<'_> {
         match self {

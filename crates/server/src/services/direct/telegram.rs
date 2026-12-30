@@ -25,7 +25,7 @@ use crate::{
 
 /// In the catalog.
 pub const PLATFORM: &str = "telegram";
-pub const NAME: &str = "Telegram";
+const NAME: &str = "Telegram";
 const SECRET: &str = "bot token";
 /// A thread does not wait longer than this until Telegram takes its next post.
 const PATIENCE: Duration = Duration::from_secs(60);

@@ -15,7 +15,7 @@ import { inOrder, publish, removeChannel, resolveDelivery, unschedule } from "..
 import { useAction } from "../useAction";
 import { isChanged, type MediaById } from "./content";
 import { describe, obstacleTo, toneOf } from "./describe";
-import { canLook, useLinkTo } from "./lookup";
+import { useCanLook, useLinkTo } from "./lookup";
 import {
   canTakeBack,
   isBeingLookedFor,
@@ -148,6 +148,7 @@ function Retry({ id, progress, now }: { id: string; progress: Progress; now: num
  */
 function Uncertain({ id, progress, channel, now }: ItemProps) {
   const action = useAction();
+  const canLook = useCanLook(channel);
   const link = useLinkTo(channel);
   const isDirect = channel.service === "direct";
   const service = SERVICE_NAMES[channel.service];
@@ -190,7 +191,7 @@ function Uncertain({ id, progress, channel, now }: ItemProps) {
           Open {channel.name} on {channel.platformName}
         </a>
       )}
-      <AskAgain {...action} isUseful={canLook(channel)}>
+      <AskAgain {...action} isUseful={canLook}>
         {isDue && (
           <button type="button" className="button secondary" onClick={() => resolve(true)}>
             It was published

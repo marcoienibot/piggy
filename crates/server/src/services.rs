@@ -78,7 +78,12 @@ pub enum Outlet {
     /// Buffer or Postiz.
     Service(Service),
     /// A network, for one account of the user.
-    Direct { channel: Id, network: &'static str },
+    Direct {
+        channel: Id,
+        network: &'static str,
+        /// See [`piggy_rules::Rules`].
+        shows_posts: bool,
+    },
 }
 
 impl Outlet {
@@ -88,8 +93,11 @@ impl Outlet {
             return Self::Service(service);
         }
         let rules = piggy_rules::find(service, platform);
-        let network = rules.map_or("the network", |rules| rules.platform.name);
-        Self::Direct { channel, network }
+        Self::Direct {
+            channel,
+            network: rules.map_or("the network", |rules| rules.platform.name),
+            shows_posts: rules.is_none_or(|rules| rules.shows_posts),
+        }
     }
 
     /// Where a post is that arrived there.
@@ -109,7 +117,7 @@ impl Outlet {
     pub fn can_look(self) -> bool {
         match self {
             Self::Service(_) => true,
-            Self::Direct { network, .. } => direct::can_look(network),
+            Self::Direct { shows_posts, .. } => shows_posts,
         }
     }
 }
