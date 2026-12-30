@@ -118,7 +118,7 @@ impl Page {
     /// Takes over what is in the request. A file or a category that is not there is left out without a word.
     fn change(&mut self, change: &Value, files: &[u64], categories: &[(u64, &str)]) {
         for (name, value) in change.as_object().unwrap() {
-            let text = value.as_str().unwrap_or_default().to_owned();
+            let text = with_entities(value.as_str().unwrap_or_default());
             match name.as_str() {
                 "title" => self.title = without_tags(&text),
                 "content" => self.content = text,
@@ -298,6 +298,15 @@ impl WordPress {
         };
         json_answer(200, &answer)
     }
+}
+
+/// A database from before 2015 cannot store emoji.
+fn with_entities(text: &str) -> String {
+    let entity = |character: char| match u32::from(character) {
+        number @ 0x1_0000.. => format!("&#x{number:x};"),
+        _ => character.into(),
+    };
+    text.chars().map(entity).collect()
 }
 
 /// What WordPress leaves of a title, an excerpt or the name of a tag: it takes `<T>` for a tag of HTML.

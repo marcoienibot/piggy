@@ -123,12 +123,35 @@ pub fn to_text(html: &str) -> String {
         ("&lt;", "<"),
         ("&gt;", ">"),
         ("&quot;", "\""),
-        ("&#39;", "'"),
-        ("&#039;", "'"),
-        ("&#x27;", "'"),
-        ("&amp;", "&"),
     ] {
         text = text.replace(entity, character);
+    }
+    with_characters(&text).replace("&amp;", "&")
+}
+
+/// The text with the characters that numbers stand for. WordPress writes emoji like that if its database is old.
+fn with_characters(text: &str) -> String {
+    let character = |number: &str| {
+        let number = match number.strip_prefix(['x', 'X']) {
+            Some(number) => u32::from_str_radix(number, 16),
+            None => number.parse(),
+        };
+        char::from_u32(number.ok()?)
+    };
+    let mut parts = text.split("&#");
+    let mut text = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let known = part.split_once(';');
+        match known.and_then(|(number, rest)| Some((character(number)?, rest))) {
+            Some((character, rest)) => {
+                text.push(character);
+                text.push_str(rest);
+            }
+            None => {
+                text.push_str("&#");
+                text.push_str(part);
+            }
+        }
     }
     text
 }
@@ -159,6 +182,10 @@ mod tests {
         assert_eq!(
             to_text("<p>Tom&#39;s<br>caf\u{e9}</p").trim(),
             "Tom's caf\u{e9}"
+        );
+        assert_eq!(
+            to_text("&#x1F35E; &#127838; &#38;lt; &# &#x110000; &#no; &amp;#39;"),
+            "🍞 🍞 &lt; &# &#x110000; &#no; &#39;"
         );
     }
 

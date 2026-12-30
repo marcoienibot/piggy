@@ -109,11 +109,14 @@ impl Network {
         }
     }
 
-    /// The user publishes the first draft at the network.
+    /// The user publishes the first draft at the network. On Dev.to, they give it the title for that.
     fn publish_by_hand(self, fake: &Fake) {
         let mut service = fake.service();
         match self {
-            Devto => service.devto.articles[0].published_at = Some(unix_now()),
+            Devto => {
+                let article = &mut service.devto.articles[0];
+                (article.title, article.published_at) = ("Our bread".into(), Some(unix_now()));
+            }
             WordPress => {
                 let page = &mut service.wordpress.posts[0];
                 (page.status, page.at) = ("publish".into(), Some(unix_now()));
@@ -734,7 +737,7 @@ async fn an_article_that_arrived_without_an_answer_is_found_by_its_id() {
             WordPress => "POST /wp/v2/posts/502",
         };
         setup.fake.next(publish, Reaction::Lost);
-        let post = setup.article(network, "Fresh bread", None).await;
+        let post = setup.article(network, "Fresh bread 🍞", None).await;
         let delivery = setup.wait(&post, "published").await;
         assert_eq!(delivery["error"], Value::Null, "{network:?}");
         let id = publish.rsplit('/').next().unwrap();
@@ -743,6 +746,19 @@ async fn an_article_that_arrived_without_an_answer_is_found_by_its_id() {
         assert_eq!(setup.fake.count(publish), 1);
         assert_eq!(network.published(&setup.fake).len(), 2);
     }
+}
+
+#[tokio::test]
+async fn a_title_that_devto_changes_belongs_to_the_same_article() {
+    let setup = Devto.setup().await;
+    setup.fake.next(Devto.publish(), Reaction::Lost);
+    let post = setup.browser().draft("Bread", &[&setup.channel]).await;
+    let request = publish(&post, "Bread", None, &[&setup.channel]);
+    let settings = json!({ "title": "Flour → bread", "ai_disclosure_level": "no_ai" });
+    setup.article_with(request, settings).await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["error"], Value::Null);
+    assert_eq!(Devto.published(&setup.fake), ["Flour bread"]);
 }
 
 /// Nothing but an error of the API says that an article is not online, and nothing but the right answer that it is.
@@ -1023,17 +1039,24 @@ async fn a_retry_of_an_article_does_not_wait_for_another_one() {
 async fn a_draft_that_the_user_published_between_two_tries_shows_what_is_in_it() {
     let texts = ["Fresh bread", "Fresh cake"];
     for network in NETWORKS {
-        for (request, text) in [("GET /", texts[0]), (network.publish(), texts[1])] {
+        let limited = || Reaction::Answer(429, &[("retry-after", "60")], json!("Retry later"));
+        for (reactions, text) in [
+            (vec![("GET /", limited())], texts[0]),
+            // The first change works.
+            (
+                vec![(network.publish(), works()), (network.publish(), limited())],
+                texts[1],
+            ),
+            // Piggy does not know that it did.
+            (vec![(network.publish(), Reaction::Lost)], texts[1]),
+        ] {
             let setup = network.setup().await;
             setup.fake.next(network.publish(), network.error(422, "No"));
             let post = setup.article(network, texts[0], None).await;
             setup.wait(&post, "failed").await;
-            // The first change works.
-            if request == network.publish() {
-                setup.fake.next(request, works());
+            for (request, reaction) in reactions {
+                setup.fake.next(request, reaction);
             }
-            let limited = Reaction::Answer(429, &[("retry-after", "60")], json!("Retry later"));
-            setup.fake.next(request, limited);
             setup.article_changed(network, &post, texts, None).await;
             let waits =
                 |delivery: &Value| delivery["state"] == "pending" && !delivery["error"].is_null();
@@ -1047,6 +1070,71 @@ async fn a_draft_that_the_user_published_between_two_tries_shows_what_is_in_it()
                 "{network:?}"
             );
             assert_eq!(network.count(&setup.fake), 1);
+        }
+    }
+}
+
+/// A backup does not know that the draft became another version.
+#[tokio::test]
+async fn piggy_knows_which_version_of_an_article_is_online() {
+    let [old, middle, new] = ["Fresh bread", "Fresh cake", "Fresh rolls"];
+    for network in NETWORKS {
+        for (text, is_wanted) in [(middle, None), (new, Some(true)), (new, Some(false))] {
+            let setup = network.setup().await;
+            setup.fake.next(network.publish(), network.error(422, "No"));
+            let post = setup.article(network, old, None).await;
+            setup.wait(&post, "failed").await;
+            let backup = setup.server.back_up().await;
+            setup
+                .article_changed(network, &post, [old, middle], None)
+                .await;
+            setup.wait(&post, "published").await;
+
+            let setup = setup.crash().await.restore(backup);
+            setup.fake.take();
+            setup
+                .article_changed(network, &post, [old, text], None)
+                .await;
+            let (browser, channel) = (setup.browser(), &setup.channel);
+            let delivery = browser.outcome(&post, channel).await;
+            assert_eq!(setup.fake.count("P"), 0);
+            assert_eq!(setup.fake.count("GET"), 1);
+            let Some(is_wanted) = is_wanted else {
+                assert_eq!(delivery["state"], "published", "{delivery}");
+                assert_eq!(delivery["content"]["segments"][0]["text"], middle);
+                assert_eq!(delivery["doubt"], Value::Null);
+                continue;
+            };
+            assert_eq!(delivery["state"], "unknown", "{delivery}");
+            assert_eq!(
+                delivery["error"],
+                format!(
+                    "{} has another version of this article. Its title, its text or its files are not the ones that you see here. If you want this one instead, delete the other one there first. Then say here what you found.",
+                    network.name()
+                )
+            );
+            let url = match network {
+                Devto => "https://dev.to/bakery/article-101",
+                WordPress => "https://bakery.example/blog/our-bread/",
+            };
+            assert_eq!(delivery["url"], url);
+
+            if !is_wanted {
+                network.forget_all(&setup.fake);
+            }
+            browser.resolve(&post, channel, is_wanted).await;
+            if is_wanted {
+                assert_eq!(
+                    setup.error(&post, "published").await,
+                    "Another version of this post is online, and not the one that you see here."
+                );
+                assert_eq!(setup.wait(&post, "published").await["url"], url);
+            } else {
+                setup.wait(&post, "failed").await;
+                setup.article_again(network, &post, text, None).await;
+                assert_eq!(setup.error(&post, "published").await, Value::Null);
+                assert_eq!(network.count(&setup.fake), 1);
+            }
         }
     }
 }

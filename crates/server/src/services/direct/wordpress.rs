@@ -18,11 +18,11 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use url::Url;
 
-use super::{DAY, EARLY, LATE, Part, Posted, Posts, files};
+use super::{DAY, EARLY, LATE, Part, Posted, Posts, files, version};
 use crate::{
     channel::{Channel, Reminders, State, Stored, Tool},
     config,
-    delivery::{Attempt, Draft},
+    delivery::{Attempt, Content, Draft},
     id::Id,
     services::{
         ApiKey, Cause, Failure, File, Look, Media, RemoteFile, Segment, Services, Submission,
@@ -466,7 +466,10 @@ impl WordPress<'_> {
             Ok(post) => post,
             // A plugin can fail after the post is public.
             Err(failure) if is_clear && failure.cause == Cause::Refused => {
-                let look = self.state(id).await;
+                let look = self.find_post(id).await.map(|post| match post {
+                    Some(post) => post.state(),
+                    None => Look::Keyed(Vec::new()),
+                });
                 let Ok(Look::Keyed(parts)) = look else {
                     return Err(Failure::unclear(failure.message));
                 };
@@ -481,25 +484,35 @@ impl WordPress<'_> {
         Ok(post.part())
     }
 
-    /// What became of the post with this id.
-    async fn state(&self, id: &str) -> Result<Look, Failure> {
+    /// The post with this id, if it is there.
+    async fn find_post(&self, id: &str) -> Result<Option<Post>, Failure> {
         let mut url = self.address(&["posts", id]);
         url.query_pairs_mut().append_pair("context", "edit");
         let answer = self.send(self.request(Method::GET, url).await?).await?;
         if is_problem(&answer, "rest_post_invalid_id") {
-            return Ok(Look::Keyed(Vec::new()));
+            return Ok(None);
         }
         let post: Post = self.read(answer)?;
         if post.id.to_string() != id {
             return Err(nonsense());
         }
-        Ok(post.state())
+        Ok(Some(post))
     }
 
     /// Costs one request if Piggy knows the draft.
-    pub async fn look(&self, attempt: &Attempt) -> Result<Look, Failure> {
+    pub async fn look(&self, attempt: &Attempt, rival: Option<&Content>) -> Result<Look, Failure> {
+        let time = attempt.submitted_at.max(attempt.due_at.unwrap_or(0));
+        let state = |post: Post| match post.state() {
+            Look::Keyed(parts) if !parts.is_empty() => version(
+                |content| post.posted(content, time),
+                &attempt.content,
+                rival,
+            ),
+            look => look,
+        };
         if let Some(draft) = &attempt.draft {
-            return self.state(&draft.id).await;
+            let post = self.find_post(&draft.id).await?;
+            return Ok(post.map_or(Look::Keyed(Vec::new()), state));
         }
         if let Some(key) = attempt.key {
             let marked = self.marked(key).await?.into_iter();
@@ -510,11 +523,10 @@ impl WordPress<'_> {
                 _ => 2,
             });
             if let Some(post) = post {
-                return Ok(post.state());
+                return Ok(state(post));
             }
         }
         // Piggy does not know the id, for example because a backup was restored.
-        let time = attempt.submitted_at.max(attempt.due_at.unwrap_or(0));
         let mut url = self.address(&["posts"]);
         url.query_pairs_mut()
             .append_pair("context", "edit")
@@ -531,7 +543,9 @@ impl WordPress<'_> {
         let is_new = |post: &&Post| post.part().at >= time - DAY;
         let posts = posts.iter().filter(is_new);
         Ok(Look::Out(Posts {
-            posts: posts.map(|post| post.posted(attempt, time)).collect(),
+            posts: posts
+                .map(|post| post.posted(&attempt.content, time))
+                .collect(),
             is_all,
         }))
     }
@@ -667,6 +681,7 @@ impl Post {
         Some(&self.link).filter(is_web).cloned()
     }
 
+    /// What became of it, whatever is in it.
     fn state(&self) -> Look {
         match &*self.status {
             "publish" => Look::Keyed(vec![self.part()]),
@@ -713,15 +728,15 @@ impl Post {
         )
     }
 
-    /// The post for comparing it with an attempt that went out at this time.
-    fn posted(&self, attempt: &Attempt, time: i64) -> Posted {
+    /// The post for comparing it with this one, which went out at this time.
+    fn posted(&self, content: &Content, time: i64) -> Posted {
         let part = self.part();
         let raw = |raw: &Option<Raw>| raw.as_ref().map_or("", |raw| &raw.raw).to_owned();
         let words = |html: &str| -> String { html::to_text(html).split_whitespace().collect() };
         let files = |html: &str| html.matches("<img").count() + html.matches("<video").count();
+        let sent = content.segments.first();
         let content = raw(&self.content);
         // The Markdown is gone, so what it became is compared.
-        let sent = attempt.content.segments.first();
         let sent = sent.map(|sent| (&sent.text, html::from_markdown(&sent.text)));
         let same = sent.filter(|(_, html)| words(html) == words(&content));
         let of_text = same.as_ref().map_or(0, |(_, html)| files(html));

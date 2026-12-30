@@ -63,7 +63,11 @@ impl Article {
         for (name, value) in change.as_object().unwrap() {
             let text = value.as_str().unwrap_or_default().to_owned();
             match name.as_str() {
-                "title" => self.title = text,
+                // The arrow stands for all symbols that Dev.to does not know.
+                "title" => {
+                    let text = text.replace('→', " ");
+                    self.title = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                }
                 "body_markdown" => self.body = text,
                 "published" if value == true => {
                     self.published_at.get_or_insert_with(unix_now);

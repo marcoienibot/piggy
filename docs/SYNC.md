@@ -236,12 +236,17 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
 - On Dev.to and WordPress, the post is a draft at the network first. Piggy makes it after the uploads, while the delivery
   is still `pending`, and stores it as `draft`, also if the user has taken the post back in the meantime. The one request
   after `submitting` publishes the draft with this id.
-  - If that gets no clear answer, Piggy asks for this id and compares nothing. If the article is public, the delivery is
-    `published`. If it is still a draft, or is not there any more, it is `failed`. In every other case the user has to
-    look, for example if somebody planned it for later there. If they say that it is not there, Piggy forgets the draft.
+  - If that gets no clear answer, Piggy asks for this id, so it does not wait for another post that is going out. If the
+    article is public, the delivery is `published`. If it is still a draft, or is not there any more, it is `failed`. In
+    every other case the user has to look, for example if somebody planned it for later there. If they say that it is not
+    there, Piggy forgets the draft.
   - A retry keeps the `draft`, also with other content. It looks first whether the article is public already. Then the
     delivery gets the content of the draft, because that is what is online. If not, Piggy changes the draft and publishes
     it.
+  - A public article only counts if it has the title, the text and the number of files that Piggy expects there. If it has
+    those of the retry, the delivery is about that one. If it has other ones, for example because the user changed the
+    draft there, or because a backup does not know the last try, the delivery is `unknown`, and `url` is where to look.
+    From there it goes on as with another version on Bluesky, only that the network would take both.
   - The draft has a mark with the `key` until it is published. If Piggy does not know the id, it looks for the mark. If
     there is no draft with it, it looks for an article with the same title, text and number of files, as on other
     networks.

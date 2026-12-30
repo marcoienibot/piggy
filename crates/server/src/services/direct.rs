@@ -18,7 +18,7 @@ use url::Url;
 use super::{Created, Failure, File, Look, RemoteFile, Segment, Services, Submission, Written};
 use crate::{
     channel::Stored,
-    delivery::{Attempt, Content},
+    delivery::{self, Attempt, Content},
     id::Id,
 };
 use bluesky::Bluesky;
@@ -33,6 +33,8 @@ const DAY: i64 = 24 * 60 * 60;
 const EARLY: i64 = 5 * 60;
 /// How long after its time a post can come, in seconds: Piggy sends it late if it could not do it before.
 const LATE: i64 = 20 * 60;
+
+const CHANGED: &str = "has this article, but with another title, text or number of files.";
 
 /// What the user enters to add an account.
 #[derive(Deserialize)]
@@ -117,6 +119,52 @@ pub struct Posted {
     pub warning: String,
     /// That of an article.
     pub title: String,
+}
+
+impl Posted {
+    /// Whether it has the title, the content warning and as many files as this part of a post.
+    pub fn fits(&self, content: &Content, segment: &delivery::Segment) -> bool {
+        let is_setting = |name: &str, text: &str| {
+            let setting = content.settings.get(name).and_then(Value::as_str);
+            words(text).eq(words(setting.unwrap_or_default()))
+        };
+        self.files == segment.media.len()
+            && is_setting("spoiler_text", &self.warning)
+            && is_setting("title", &self.title)
+    }
+
+    pub fn has_text(&self, text: &str) -> bool {
+        words(&self.text).eq(words(text))
+    }
+
+    fn is(&self, content: &Content) -> bool {
+        let segment = content.segments.first();
+        segment.is_some_and(|segment| self.has_text(&segment.text) && self.fits(content, segment))
+    }
+}
+
+/// Which version of an article the draft of an attempt became: this one, its `rival`, or another one. The draft can have
+/// got something else since, from the user or from an attempt that Piggy does not know any more. `posted` is the article
+/// for comparing it with a version.
+fn version(
+    posted: impl Fn(&Content) -> Posted,
+    content: &Content,
+    rival: Option<&Content>,
+) -> Look {
+    let article = posted(content);
+    if article.is(content) {
+        return Look::Keyed(vec![article.part]);
+    }
+    if rival.is_some_and(|rival| posted(rival).is(rival)) {
+        return Look::Rival(vec![article.part]);
+    }
+    let url = article.part.url;
+    url.map_or(Look::Unsure(CHANGED), Look::Other)
+}
+
+/// The characters without white space, which the services move.
+pub fn words(text: &str) -> impl Iterator<Item = char> {
+    text.chars().filter(|character| !character.is_whitespace())
 }
 
 /// What an account has published.
@@ -372,8 +420,8 @@ impl Direct<'_> {
             Self::Bluesky(bluesky) => bluesky.look(post, &attempt.content, rival).await,
             Self::Telegram(_) => Ok(Look::Never),
             Self::Discord(discord) => discord.posts(attempt).await.map(Look::Out),
-            Self::Devto(devto) => devto.look(attempt).await,
-            Self::WordPress(wordpress) => wordpress.look(attempt).await,
+            Self::Devto(devto) => devto.look(attempt, rival).await,
+            Self::WordPress(wordpress) => wordpress.look(attempt, rival).await,
         }
     }
 

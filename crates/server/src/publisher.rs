@@ -296,7 +296,11 @@ fn interference(
     network: Outlet,
     look: Option<&Look>,
 ) -> rusqlite::Result<Option<Failure>> {
-    let by_id = network.takes_ids() || matches!(look, Some(Look::Keyed(_) | Look::Unsure(_)));
+    let is_known = matches!(
+        look,
+        Some(Look::Keyed(_) | Look::Rival(_) | Look::Other(_) | Look::Unsure(_))
+    );
+    let by_id = network.takes_ids() || is_known;
     let compares = network.is_direct() && network.can_look() && !by_id;
     let is_so = compares && delivery::is_sending_other(conn, id)?;
     let message = || format!("Another post is going out on {network} at the moment.");

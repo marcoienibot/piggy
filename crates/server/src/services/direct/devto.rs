@@ -14,10 +14,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use url::Url;
 
-use super::{DAY, EARLY, LATE, Part, Posted, Posts, files};
+use super::{DAY, EARLY, LATE, Part, Posted, Posts, files, version};
 use crate::{
     channel::{Channel, Reminders, State, Stored},
-    delivery::{Attempt, Draft},
+    delivery::{Attempt, Content, Draft},
     id::Id,
     services::{
         ApiKey, Cause, Failure, File, Look, RemoteFile, Segment, Services, Submission, Written,
@@ -242,12 +242,14 @@ impl Devto<'_> {
         })
     }
 
-    pub async fn look(&self, attempt: &Attempt) -> Result<Look, Failure> {
+    pub async fn look(&self, attempt: &Attempt, rival: Option<&Content>) -> Result<Look, Failure> {
         let title = attempt.key.map(mark);
         let is_it = |article: &Article| match &attempt.draft {
             Some(draft) => article.id.to_string() == draft.id,
             None => Some(&article.title) == title.as_ref(),
         };
+        // Nothing is sent before it is due.
+        let time = attempt.submitted_at.max(attempt.due_at.unwrap_or(0));
         let articles = self.list().await?;
         if let Some(article) = articles.iter().find(|article| is_it(article)) {
             return Ok(if !article.published {
@@ -255,11 +257,10 @@ impl Devto<'_> {
             } else if article.at() > Some(unix_now() + EARLY) {
                 Look::Unsure(NOT_YET)
             } else {
-                Look::Keyed(vec![article.part(attempt)])
+                let posted = |content: &Content| article.posted(content, time);
+                version(posted, &attempt.content, rival)
             });
         }
-        // Nothing is sent before it is due.
-        let time = attempt.submitted_at.max(attempt.due_at.unwrap_or(0));
         let oldest = articles.last().and_then(Article::at);
         let is_all = articles.len() < PAGE || oldest.is_some_and(|oldest| oldest < time - DAY);
         if attempt.draft.is_some() {
@@ -271,7 +272,7 @@ impl Devto<'_> {
         }
         // Piggy does not know the id, for example because a backup was restored.
         let published = articles.iter().filter(|article| article.published);
-        let posts = published.map(|article| article.posted(attempt, time));
+        let posts = published.map(|article| article.posted(&attempt.content, time));
         Ok(Look::Out(Posts {
             posts: posts.collect(),
             is_all,
@@ -336,18 +337,22 @@ impl Article {
     }
 
     /// The answers leave out nothing of this for an article that is published.
-    fn part(&self, attempt: &Attempt) -> Part {
+    fn part(&self, time: i64) -> Part {
         Part {
             id: self.id.to_string(),
             url: self.url.clone(),
-            at: self.at().unwrap_or(attempt.submitted_at),
+            at: self.at().unwrap_or(time),
         }
     }
 
-    /// The article for comparing it with an attempt that went out at this time.
-    fn posted(&self, attempt: &Attempt, time: i64) -> Posted {
-        let part = self.part(attempt);
-        let sent = attempt.content.segments.first();
+    /// The article for comparing it with this one, which went out at this time.
+    fn posted(&self, content: &Content, time: i64) -> Posted {
+        let part = self.part(time);
+        let sent = content.segments.first();
+        let title = content.settings.get("title").and_then(Value::as_str);
+        // Dev.to leaves out the symbols that it does not know.
+        let letters = |text: &str| text.replace(|character: char| !character.is_alphanumeric(), "");
+        let title = title.filter(|title| letters(title) == letters(&self.title));
         // The first image is the cover, and the others are below the text.
         let below = sent.map_or(0, |sent| sent.media.len().saturating_sub(1));
         let mut text = self.body_markdown.trim_end();
@@ -363,7 +368,7 @@ impl Article {
             files += 1;
         }
         Posted {
-            title: self.title.clone(),
+            title: title.unwrap_or(&self.title).to_owned(),
             text: text.to_owned(),
             files,
             reply_to: None,

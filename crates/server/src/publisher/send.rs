@@ -308,7 +308,9 @@ async fn is_done(
                 delivery.doubt = Some(attempt);
             }
             if is_out {
-                if !matches!(look, Look::Rival(_)) {
+                if matches!(look, Look::Rival(_)) {
+                    delivery.doubt = None;
+                } else {
                     delivery.is_earlier_attempt();
                 }
                 delivery.was_found(&parts, &verdict, service);
