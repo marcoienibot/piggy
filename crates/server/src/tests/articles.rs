@@ -1122,7 +1122,6 @@ async fn a_draft_that_the_user_published_is_not_published_again() {
     }
 }
 
-/// Piggy cannot mix up the two, because it looks for an id.
 /// Dev.to lists only the newest ones, and the time of an article says nothing about the time of the retry.
 #[tokio::test]
 async fn an_article_behind_many_newer_ones_is_not_published_again() {
@@ -1149,6 +1148,7 @@ async fn an_article_behind_many_newer_ones_is_not_published_again() {
     assert_eq!(setup.fake.count("P"), 0);
 }
 
+/// Piggy cannot mix up the two, because it looks for an id.
 #[tokio::test]
 async fn a_retry_of_an_article_does_not_wait_for_another_one() {
     for network in NETWORKS {
