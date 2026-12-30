@@ -39,7 +39,7 @@ function withAccount(channel: Omit<NamedChannel, "account" | "label">, account: 
   return { ...channel, account, label: `${channel.platformName} (${account})` };
 }
 
-/** Two accounts can have the same name, and the same account can be in Buffer and in Postiz. */
+/** Two accounts can have the same name, and the same account can be in Buffer, in Postiz and in Piggy. */
 function distinct(channels: NamedChannel[]): NamedChannel[] {
   return channels
     .map((channel) => {
@@ -81,9 +81,9 @@ const UNKNOWN: Omit<NamedChannel, "id"> = {
   defaults: {},
 };
 
-export const SERVICE_NAMES = { buffer: "Buffer", postiz: "Postiz" };
+export const SERVICE_NAMES = { buffer: "Buffer", postiz: "Postiz", direct: "Piggy" };
 
-/** Names that Buffer and Postiz have for the same account. */
+/** Names that the services have for the same platform. */
 const SAME_PLATFORM: Record<string, string> = {
   twitter: "x",
   googlebusiness: "gmb",
@@ -91,7 +91,7 @@ const SAME_PLATFORM: Record<string, string> = {
   "instagram-standalone": "instagram",
 };
 
-/** The groups of channels that seem to publish to the same account through both services. */
+/** The groups of channels that seem to publish to the same account in different ways. */
 export function sameAccounts(channels: NamedChannel[]): NamedChannel[][] {
   const accounts = new Map<string, NamedChannel[]>();
   for (const channel of channels) {

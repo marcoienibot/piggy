@@ -52,6 +52,7 @@ impl Config {
             upload_part: 48 * 1024 * 1024,
             upload_retry: Duration::from_secs(3),
             lookup_delay: 30,
+            retry_delay: 60,
         }
     }
 
@@ -84,18 +85,23 @@ impl PublicUrl {
     }
 }
 
+/// Whether nobody on the way can read what goes to this address: it uses https, or it is on this computer.
+pub fn is_secure(url: &Url) -> bool {
+    let is_loopback = match url.host() {
+        Some(Host::Domain(domain)) => domain == "localhost" || domain.ends_with(".localhost"),
+        Some(Host::Ipv4(address)) => address.is_loopback(),
+        Some(Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    };
+    url.scheme() == "https" || (url.scheme() == "http" && is_loopback)
+}
+
 impl FromStr for PublicUrl {
     type Err = String;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let url = Url::parse(value).map_err(|error| error.to_string())?;
-        let is_loopback = match url.host() {
-            Some(Host::Domain(domain)) => domain == "localhost" || domain.ends_with(".localhost"),
-            Some(Host::Ipv4(address)) => address.is_loopback(),
-            Some(Host::Ipv6(address)) => address.is_loopback(),
-            None => false,
-        };
-        if url.scheme() != "https" && !(url.scheme() == "http" && is_loopback) {
+        if !is_secure(&url) {
             return Err("it must start with https://, or with http:// on localhost".into());
         }
         let origin = url.origin().ascii_serialization();

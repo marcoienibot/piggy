@@ -17,11 +17,11 @@ use serde_json::{Map, Value};
 use url::Url;
 
 use crate::{
-    channel,
+    account, channel,
     db::Name,
     http::{ApiError, App},
     id::Id,
-    services::{Account, ApiKey, Cause, Failure, Login, postiz},
+    services::{Account, ApiKey, Cause, Failure, Login, Outlet, postiz},
     time::unix_now,
 };
 
@@ -39,6 +39,23 @@ pub struct Connection {
 pub struct Connections {
     buffer: Option<Connection>,
     postiz: Option<Connection>,
+}
+
+/// The services with a key. Accounts at a network have their own routes, see `account.rs`.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Remote {
+    Buffer,
+    Postiz,
+}
+
+impl From<Remote> for Service {
+    fn from(remote: Remote) -> Self {
+        match remote {
+            Remote::Buffer => Self::Buffer,
+            Remote::Postiz => Self::Postiz,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -60,7 +77,13 @@ pub struct Found {
     output: Value,
 }
 
-pub fn login(conn: &Database, service: Service) -> rusqlite::Result<Option<Login>> {
+pub fn login(conn: &Database, outlet: Outlet) -> rusqlite::Result<Option<Login>> {
+    let service = match outlet {
+        Outlet::Service(service) => service,
+        Outlet::Direct { channel, .. } => {
+            return Ok(account::login(conn, channel)?.map(Login::Direct));
+        }
+    };
     let sql = "SELECT api_key, url FROM connection WHERE service = ?1";
     let login = conn.query_row(sql, [Name(service)], |row| {
         let key = row.get(0)?;
@@ -69,6 +92,7 @@ pub fn login(conn: &Database, service: Service) -> rusqlite::Result<Option<Login
         Ok(match (service, url) {
             (Service::Buffer, _) => Some(Login::Buffer { key }),
             (Service::Postiz, url) => url.map(|url| Login::Postiz { key, url }),
+            (Service::Direct, _) => None,
         })
     });
     Ok(login.optional()?.flatten())
@@ -117,34 +141,34 @@ pub async fn list(State(app): State<Arc<App>>) -> Result<Json<Connections>, ApiE
 /// `PUT /api/connections/{service}`: stores the login if it works, and keeps the old one if not.
 pub async fn connect(
     State(app): State<Arc<App>>,
-    service: Result<Path<Service>, PathRejection>,
+    remote: Result<Path<Remote>, PathRejection>,
     body: Result<Json<Connect>, JsonRejection>,
 ) -> Result<Json<Connection>, ApiError> {
-    let Path(service) = service?;
+    let Path(remote) = remote?;
+    let service = remote.into();
     let Json(Connect { api_key, url }) = body?;
     let key = api_key.trimmed().ok_or_else(no_key)?;
     // The limit of the old account says nothing about the new one.
     app.services.forget(service);
-    let login = match service {
-        Service::Buffer => Login::Buffer { key },
-        Service::Postiz => {
+    let mut address = None;
+    let login = match remote {
+        Remote::Buffer => Login::Buffer { key: key.clone() },
+        Remote::Postiz => {
             let url = postiz::find(&app.services, &key, &url).await;
             let url = url.map_err(|failure| does_not_work(service, failure))?;
+            address = Some(url.to_string());
+            let key = key.clone();
             Login::Postiz { key, url }
         }
     };
-    let account = app.services.client(login.clone()).account().await;
+    let account = app.services.client(login).account().await;
     let account = account.map_err(|failure| does_not_work(service, failure))?;
     let Account { name, channels } = account;
     app.write(move |conn| {
-        let (key, url) = match login {
-            Login::Buffer { key } => (key, None),
-            Login::Postiz { key, url } => (key, Some(url.to_string())),
-        };
         conn.execute(
             "INSERT OR REPLACE INTO connection (service, api_key, url, account, checked_at)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            (Name(service), key, url, name, unix_now()),
+            (Name(service), key, address, name, unix_now()),
         )?;
         channel::replace(conn, service, channels)
     })
@@ -159,7 +183,7 @@ fn no_key() -> ApiError {
 
 fn does_not_work(service: Service, failure: Failure) -> ApiError {
     let message = match failure.cause {
-        Cause::Unauthorized => format!("{service:?} does not accept this API key."),
+        Cause::Unauthorized => format!("{service} does not accept this API key."),
         _ => failure.message,
     };
     ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
@@ -173,22 +197,23 @@ async fn answer(app: &App, service: Service) -> Result<Json<Connection>, ApiErro
 fn not_connected(service: Service) -> ApiError {
     ApiError::new(
         StatusCode::NOT_FOUND,
-        format!("{service:?} is not connected."),
+        format!("{service} is not connected."),
     )
 }
 
 /// `POST /api/connections/{service}/refresh`: loads the channels again.
 pub async fn refresh(
     State(app): State<Arc<App>>,
-    service: Result<Path<Service>, PathRejection>,
+    service: Result<Path<Remote>, PathRejection>,
 ) -> Result<Json<Connection>, ApiError> {
-    let Path(service) = service?;
-    let login = app.db.call(move |conn| login(conn, service)).await?;
+    let service = Service::from(service?.0);
+    let login = app.db.call(move |conn| login(conn, service.into()));
+    let login = login.await?;
     let login = login.ok_or_else(|| not_connected(service))?;
     let account = app.services.client(login.clone()).account().await;
     app.write(move |conn| {
         // The user can connect another account in the meantime.
-        if self::login(conn, service)? != Some(login) {
+        if self::login(conn, service.into())? != Some(login) {
             return Ok(());
         }
         let (name, error) = match account {
@@ -212,9 +237,9 @@ pub async fn refresh(
 /// `DELETE /api/connections/{service}`: forgets the key. What the service has already still goes out.
 pub async fn disconnect(
     State(app): State<Arc<App>>,
-    service: Result<Path<Service>, PathRejection>,
+    service: Result<Path<Remote>, PathRejection>,
 ) -> Result<StatusCode, ApiError> {
-    let Path(service) = service?;
+    let service = Service::from(service?.0);
     app.write(move |conn| {
         conn.execute("DELETE FROM connection WHERE service = ?1", [Name(service)])?;
         channel::replace(conn, service, Vec::new())
@@ -235,7 +260,12 @@ pub async fn look_up(
     let Json(Lookup { tool, data }) = body?;
     let (channel, login) = app
         .db
-        .call(move |conn| Ok((channel::read(conn, id)?, login(conn, Service::Postiz)?)))
+        .call(move |conn| {
+            Ok((
+                channel::read(conn, id)?,
+                login(conn, Service::Postiz.into())?,
+            ))
+        })
         .await?;
     let channel = channel.filter(|stored| stored.channel.tools.iter().any(|t| t.name == tool));
     let (Some(channel), Some(Login::Postiz { key, url })) = (channel, login) else {

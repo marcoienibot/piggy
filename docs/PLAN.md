@@ -1,6 +1,6 @@
 # Piggy: plan
 
-Piggy is a self-hosted, local-first web app for writing a post once and publishing it to many social networks. It never talks to a social network itself: it publishes through **Buffer** (GraphQL API) and a **self-hosted Postiz** (REST API) on the same machine.
+Piggy is a self-hosted, local-first web app for writing a post once and publishing it to many social networks. It publishes through **Buffer** (GraphQL API) and a **self-hosted Postiz** (REST API), and to some networks **by itself**, with an account of the user there. So far that is Mastodon, and only the server can do it: the web app has no form to connect such an account yet, see [the pull requests](#pull-requests).
 
 ## Decisions
 
@@ -11,11 +11,12 @@ Piggy is a self-hosted, local-first web app for writing a post once and publishi
 | Web | TypeScript, React, Vite, Dexie (IndexedDB), installable PWA | Mature offline tooling. |
 | Post rules | One Rust crate, used natively by the server and as WASM in the browser | Counters must work offline and agree with the server. |
 | Sync | Server-ordered change log and a client outbox (the Linear model), not a CRDT | One user, few concurrent edits. Text conflicts are merged or kept as a copy, never dropped. |
-| Scheduling | Buffer and Postiz own the timers | Piggy hands over the post as soon as it is scheduled, so Piggy can be down at publish time. |
+| Scheduling | Buffer and Postiz own the timers of what they publish. Piggy owns those of its direct accounts | Piggy hands over a post as soon as it is scheduled, so Piggy can be down at publish time. Most networks do not take a post for later. So for a direct account Piggy has to run when the post is due. |
+| Direct accounts | Only networks where the user can create a credential and paste it: no OAuth flow, no app review, no public callback address | One owner cannot get an app reviewed by each network, and a server at home has no public address. |
 | AI | Runs the official `claude` and `codex` CLIs, already signed in on the server | Uses the subscription. Piggy never reads or stores their credentials. |
 | Provider detection | Our own small module per provider, no library | It is one or two commands per CLI. The crates that exist only scan `PATH`, which does not show whether the user is signed in. |
 
-Targets: under 30 MB RSS when idle, and no background work when nothing is due. AI runs start a CLI process (120 to 150 MB while it runs, up to 460 MB for a 40-megapixel image, 2 to 5 s), so at most one runs at a time and the rest queue.
+Targets: under 30 MB RSS when idle, and no background work when nothing is due, except one look at the clock each minute while a direct account has a scheduled post. AI runs start a CLI process (120 to 150 MB while it runs, up to 460 MB for a 40-megapixel image, 2 to 5 s), so at most one runs at a time and the rest queue.
 
 Measured with a release build:
 
@@ -45,14 +46,15 @@ Root `Cargo.toml` is a workspace with `members = ["crates/*"]`.
 
 ## Data model
 
-All ids are UUIDv7 made by whoever creates the row, so the browser can create rows offline. Only the id of a channel is a hash of its service and remote id, so a channel stays the same after it was connected again or a backup was restored. [SYNC.md](SYNC.md) has the fields that browsers see.
+All ids are UUIDv7 made by whoever creates the row, so the browser can create rows offline. Only the id of a channel is a hash of its service and remote id, so a channel stays the same after it was connected again or a backup was restored. For a direct account, the remote id is made of the network, the server and the id of the account there. [SYNC.md](SYNC.md) has the fields that browsers see.
 
 - `post`: shared content as an ordered list of segments (`id`, `text`, `media_ids`; more than one segment is a thread), selected channel ids, variants, `origin` (the name of the token of the first agent that worked on it, or `null`), `deleted_at`. Whether it is a draft, scheduled or published follows from its deliveries.
 - Variant, inside the post, by channel: content override (`null` means "follow the shared text") and the platform settings, such as a subreddit or a YouTube title.
 - `connection`: `service` (`buffer` | `postiz`), API key, address. The key is stored on the server only and is never sent back to a client.
-- `channel`: `service`, remote id, platform, name, the limits the service reported, settings schema, state.
+- `account`: the login of a direct account as JSON, by its channel, and why the last check failed. The login goes to the network and nowhere else.
+- `channel`: `service` (`buffer` | `postiz` | `direct`), remote id, platform, name, the limits the service reported, settings schema, state.
 - `media`: mime, size, dimensions, sha256, `alt_text`, `alt_source` (`none` | `pending` | `ai` | `user`), why the AI wrote none. Bytes live on disk, not in SQLite.
-- `delivery` (`post_id`, `channel_id`): state, time, exactly what was handed over, remote id, public URL, error.
+- `delivery` (`post_id`, `channel_id`): state, time, exactly what was handed over, remote id, the posts of a thread that are out, what a network recognizes the post by, an earlier attempt that may have arrived, public URL, error.
 - `ai_action`: what the user changed about an AI button (label, prompt, model, position, removed). The defaults are in the web app, so they can still get better.
 - `ai_settings`: default model, whether images get alt texts.
 - `token`: name, hash, when it was created and last used, to five minutes.
@@ -65,17 +67,17 @@ All ids are UUIDv7 made by whoever creates the row, so the browser can create ro
 - `POST /api/sync/push` sends mutations. Each has a client-made id, so a resend is a no-op.
 - `GET /api/sync/pull?since=<seq>` returns changes after a sequence number. `GET /api/sync/events` (SSE) only says "there is something new".
 - Scalars: last write wins, per field. Text: a three-way merge against the version the client started from. If both sides changed the same words, the server's text stays and the other text is saved on the post as a conflict copy that the user can restore.
-- Scheduling and publishing need the server. Offline they wait in the outbox, and the UI says so and lets the user cancel. If a scheduled time has passed by the time the request arrives, or a "publish now" is more than 15 minutes old, nothing is published: the post is marked as needing attention.
+- Scheduling and publishing need the server. Offline they wait in the outbox, and the UI says so and lets the user cancel. If a scheduled time has passed by the time the request arrives, or a "publish now" is more than 15 minutes old, nothing is published: the post is marked as needing attention. Only on a direct account does a scheduled post have the 15 minutes too.
 
 ## Publishing
 
-Per channel: `pending → submitting → scheduled → published`, or `failed`, `unknown`, `canceled`.
+Per channel: `pending → submitting → scheduled → published`, or `failed`, `unknown`, `canceled`. A direct account has no `scheduled`, because nobody else holds the post.
 
-- **Never publish twice.** Neither API has an idempotency key for posts. If a request may have reached the service but no answer arrived (timeout, crash), the delivery becomes `unknown`. Piggy looks the post up remotely before it offers a retry, looks once more before it sends the retry, and never retries by itself. If it cannot tell whether a post is the one, it asks the user.
+- **Never publish twice.** Buffer and Postiz have no idempotency key for posts. If a request may have reached the service but no answer arrived (timeout, crash), the delivery becomes `unknown`. Piggy looks the post up remotely before it offers a retry, looks once more before it sends the retry, and never retries by itself what could have arrived. If it cannot tell whether a post is the one, it asks the user.
 - **Publish exactly what the user saw.** The request to publish has the whole content. If the server has something else by then, it publishes nothing and asks.
 - One failed channel does not affect the others, and can be retried alone.
-- To edit a scheduled post, Piggy first deletes it remotely, which turns it back into a draft.
-- If the same account is connected in both services, warn before posting to both.
+- To edit a scheduled post, Piggy first takes it back, which turns it into a draft again. If Buffer or Postiz has it, Piggy deletes it there.
+- If the same account is connected in more than one way, warn before posting to both.
 
 **Buffer** (`https://api.buffer.com`, docs at <https://developers.buffer.com/llms.txt>)
 - `createPost` takes one channel per call. `mode` is `customScheduled` or `shareNow`. Threads go in `metadata.<network>.thread`, with the first item repeated in `text`. Media is uploaded first with tus to `uploads.buffer.com`; the key needs the `account:read`, `posts:read`, `posts:write` and `assets:write` scopes. Some channels accept only `notification` scheduling: read it from the channel and tell the user they will get a reminder instead of an automatic post.
@@ -86,6 +88,22 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - Send the `identifier` from `GET /integrations` as `__type`. The docs disagree with themselves on some names (`warpcast` and `wrapcast`).
 - `GET /integration-settings/{id}` returns the maximum length, a JSON schema for the settings, and lookup tools (boards, flairs). Build the settings form from that schema, so that every Postiz platform works without a hand-written form.
 - Creating posts is limited to 90 requests an hour. One request can carry many channels, but then one timeout makes all of them `unknown`. So Piggy sends one for each channel.
+
+**Direct accounts** (`services/direct.rs`, and one file for each network in `services/direct/`)
+- An account is a channel, and there can be several of one network. Piggy tries the login before it stores it. If the network does not take it any more, the channel says so, and connecting it again keeps the channel.
+- A post for later stays in Piggy until it is due. So taking it back is certain, and possible until the last second.
+- While a post is waiting, Piggy looks at the clock once a minute, because its timers stand still while the computer sleeps. Otherwise it has no timer.
+- If Piggy was down, or the network cannot be reached, says that it is too much, or has a problem before the request that publishes, Piggy tries again until 15 minutes after the chosen time. Nobody watches a scheduled post, and nothing was published. After that, it asks the user. An upload that has started in time can take until an hour after it.
+- What names a post at the network comes from the id of the `publish` and the place in the thread, never from chance or from the text. A retry with the same content keeps the id of the first `publish`: if that attempt was only slow, the network answers with it instead of publishing the same twice. Browsers know the id too, so a restored backup uses the same names.
+- The posts of a thread go out one by one, and Piggy stores each one. If one fails, or the account is removed or connected again in between, the rest is not sent later: the thread is `published`, and `error` says what is missing.
+- Files are uploaded for each post, because a network does not always let two posts share them.
+
+**Mastodon** (docs at <https://docs.joinmastodon.org/client/intro/>)
+- The access token comes from an application that the user creates on their server, under Preferences → Development. It needs `profile`, `read:statuses`, `write:statuses` and `write:media`, or the wider `read` and `write`. Piggy checks that when it connects.
+- The server says how long a post can be. A content warning counts too, in every post of a thread.
+- `Idempotency-Key` keeps a server from publishing the same post again within an hour. Piggy does not rely on it: it looks for a post among the last 40 of the account, by its original text, its content warning and the number of its files. If another application has written a post like that, the user has to look: the account can have been connected again with another one. If the user has deleted the post, a server refuses it for the rest of the hour, and Piggy says so.
+- A server can answer as if it had published a post that it takes for spam. So Piggy asks for each post once more after it published it. If it gets no answer twice, the post may or may not be there, and Piggy looks for it.
+- With a content warning, every post needs text, because Mastodon would show the warning as the text. An alt text can have 1,500 characters, because servers before version 4.4 do not take more.
 
 **What it costs.** Measured with a fake Buffer:
 
@@ -103,10 +121,23 @@ The HTTP client is `reqwest` with `rustls`, `aws-lc-rs` and the certificates of 
 
 ## Platforms
 
-Everything Buffer or Postiz can publish to. A limit belongs to a (service, platform) pair, because the two services differ: Facebook is 5,000 through Buffer and 63,206 through Postiz. A limit reported by the service at run time wins over the built-in one.
+Everything Buffer, Postiz or Piggy itself can publish to. A limit belongs to a (service, platform) pair, because the services differ: Facebook is 5,000 through Buffer and 63,206 through Postiz. A limit reported by the service at run time wins over the built-in one.
 
 - **Buffer**: Instagram, Threads, LinkedIn, X, Facebook, Google Business Profile, Mastodon, YouTube, Pinterest, Bluesky, TikTok, Substack.
 - **Postiz**: X, LinkedIn, LinkedIn Page, Reddit, Instagram, Instagram Standalone, Facebook Page, Threads, YouTube, Google My Business, TikTok, TikTok Business, Pinterest, Dribbble, Discord, Slack, Kick, Twitch, Mastodon, Bluesky, Lemmy, Farcaster, Telegram, Nostr, VK, Medium, Dev.to, Hashnode, WordPress, Listmonk, Moltbook, Whop, Skool, MeWe, Tumblr.
+- **Direct accounts**: Mastodon. Bluesky, Telegram, Discord, Dev.to and WordPress (a site of the user) are next.
+
+Left out as direct accounts. Buffer or Postiz can still publish to most of them:
+
+| Network | Why |
+|---|---|
+| X, LinkedIn, Facebook, Instagram, Threads, TikTok, YouTube, Pinterest, Reddit and others | They need an OAuth app, and most of them a review of it. |
+| Slack | Its docs do not say whether others can see an uploaded image that stays private. |
+| Nostr | It takes many crates, a file host of somebody else, and a key that cannot be revoked. |
+| Lemmy | There is no way to be sure that a post did not arrive. |
+| Hashnode | Its API needs a paid plan since May 2026. |
+| Medium | It gives out no new tokens. |
+| Listmonk | It sends newsletters. |
 
 A platform that is not in the catalog still works, with the limits the service reports.
 
@@ -165,5 +196,16 @@ Streamable HTTP at `/mcp`, with the official `rmcp` crate and revocable bearer t
 | 4 | Channels and publishing: Buffer, Postiz, per-channel tabs, counters, settings, scheduling | 2, 3 |
 | 5 | AI: providers, buttons, per-edit review, alt text | 3 |
 | 6 | MCP server, deployment guide, terms, measured resource use | 2, 3 |
+
+Second round: Piggy publishes to some networks by itself, so that Buffer and Postiz are optional.
+
+| # | Scope |
+|---|---|
+| 1 | Server: direct accounts, the timer, Mastodon |
+| 2 | Web app: connect, refresh and remove direct accounts, texts that do not take Buffer or Postiz for granted, a fake Mastodon for the end-to-end tests, guides |
+| 3 | Bluesky |
+| 4 | Telegram |
+| 5 | Discord |
+| 6 | Dev.to and WordPress, which take articles |
 
 Out of scope for now: analytics, a content calendar, multiple users, Docker (the CLIs need the owner's sign-in), and AI providers other than Claude and Codex.

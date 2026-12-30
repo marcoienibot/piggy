@@ -2,7 +2,7 @@ use piggy_rules::{CATALOG, Code, Counting, Service, check, find};
 use serde_json::{Value, json};
 
 #[test]
-fn every_platform_of_both_services() {
+fn every_platform_of_every_service() {
     let limits = |service| -> Vec<_> {
         CATALOG
             .iter()
@@ -73,6 +73,7 @@ fn every_platform_of_both_services() {
             ("youtube", 5_000),
         ]
     );
+    assert_eq!(limits(Service::Direct), [("mastodon", 500)]);
 }
 
 #[test]
@@ -89,6 +90,7 @@ fn services_have_their_own_names_for_platforms() {
     }
     assert!(find(Service::Buffer, "reddit").is_none());
     assert!(find(Service::Postiz, "substack").is_none());
+    assert!(find(Service::Direct, "x").is_none());
 }
 
 #[test]
@@ -172,6 +174,7 @@ fn smallest_posts() -> Vec<(&'static str, &'static str, Value)> {
         ("postiz wordpress", "", json!({ "title": "Ti", "type": "post" })),
         ("postiz x", "", json!({ "who_can_reply_post": "everyone" })),
         ("postiz youtube", "v", json!({ "title": "Ti", "type": "public" })),
+        ("direct mastodon", "", json!({})),
     ]
 }
 
@@ -370,6 +373,7 @@ fn every_value_that_a_setting_accepts() {
         ("postiz twitch", "messageType", "message announcement"),
         ("postiz wordpress", "status", "publish draft pending private"),
         ("postiz mewe", "postType", "timeline"),
+        ("direct mastodon", "visibility", "public unlisted followers_only"),
     ];
     for (channel, path, values) in rows {
         for value in values.split(' ') {
@@ -564,6 +568,9 @@ fn settings() {
         ("postiz tumblr", none(), "sourceUrl", json!("https://a.com"), json!("a.com"), SettingInvalid),
         ("postiz tumblr", none(), "tags", letters(4_096), letters(4_097), SettingTooLong),
         ("postiz tumblr", none(), "tags", json!("a, b"), json!(["a", "b"]), SettingInvalid),
+        ("direct mastodon", none(), "visibility", json!("public"), json!("direct"), SettingInvalid),
+        ("direct mastodon", none(), "spoiler_text", json!("Food"), json!(true), SettingInvalid),
+        ("direct mastodon", none(), "sensitive", json!(true), json!("yes"), SettingInvalid),
     ];
     for (channel, others, path, good, bad, code) in rows {
         let mut post = post(channel);
@@ -681,6 +688,9 @@ fn media() {
         ("postiz tiktok-business", privacy("PUBLIC_TO_EVERYONE"), "v", "", vec![]),
         ("postiz tumblr", none(), "iv", "vv", vec![MediaTooMany]),
         ("postiz tumblr", none(), images(30), images(31), vec![MediaTooMany]),
+        ("direct mastodon", none(), "iiii", "iiiii", vec![MediaTooMany]),
+        ("direct mastodon", none(), "v", "iv", vec![MediaMixed]),
+        ("direct mastodon", none(), "", "d", vec![MediaUnsupported]),
     ];
     for (channel, settings, good, bad, expected) in rows {
         let mut post = post(channel);
@@ -896,10 +906,15 @@ fn files_of_each_service() {
         ("video/mp4", 1024),
     ];
     let dribbble = [("image/jpeg image/png image/gif", 8)];
+    let mastodon = [
+        ("image/jpeg image/png image/gif image/webp", 16),
+        ("video/mp4 video/quicktime video/webm", 99),
+    ];
     let channels = [
         ("buffer linkedin", &buffer[..], "image/bmp"),
         ("postiz slack", &postiz[..], "video/quicktime"),
         ("postiz dribbble", &dribbble[..], "image/webp"),
+        ("direct mastodon", &mastodon[..], "image/heic"),
     ];
     for (channel, types, refused) in channels {
         let mut post = post(channel);
@@ -935,6 +950,12 @@ fn files_of_each_service() {
         post["segments"][0]["media"][0]["alt_text"] = letters(1_001);
         assert_eq!(codes(&post), [Code::AltTextTooLong]);
     }
+    let mut toot = post("direct mastodon");
+    toot["segments"][0]["media"] = files("i");
+    toot["segments"][0]["media"][0]["alt_text"] = letters(1_500);
+    assert_eq!(codes(&toot), []);
+    toot["segments"][0]["media"][0]["alt_text"] = letters(1_501);
+    assert_eq!(codes(&toot), [Code::AltTextTooLong]);
 }
 
 /// <https://developers.buffer.com/guides/posts-and-scheduling.md#automatic-and-notification-publishing>

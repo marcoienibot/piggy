@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { deliveryLike } from "../publish/testing";
+import { channelLike, deliveryLike } from "../publish/testing";
 import { storedImage } from "../testing";
 import {
   Db,
@@ -413,7 +413,8 @@ test("a post of a thread comes back in the channel that it was removed from", as
 });
 
 test("a server that lost everything gets channels, texts, settings and what is published", async () => {
-  const delivery = deliveryLike({ post: POST, channel: X, remote_id: "post-1" });
+  const known = { remote_id: "post-1", key: newId(), doubt: { submitted_at: 1 } };
+  const delivery = deliveryLike({ post: POST, channel: X, ...known });
   const variants = {
     [X]: { segments: ownText("own"), settings: { type: "post" }, reminder: true },
     [LINKEDIN]: { segments: null, settings: {}, reminder: null },
@@ -443,6 +444,24 @@ test("a server that lost everything gets channels, texts, settings and what is p
   expect(await getRow(db, "delivery", failed)).toBeUndefined();
 });
 
+test("a server hears that a post that Piggy publishes itself must not go out any more", async () => {
+  const [canceled, failed] = [newId(), newId()];
+  const delivery = deliveryLike({ post: POST, channel: X });
+  const rows: WireRow[] = [
+    { entity: "channel", id: X, seq: 1, data: channelLike({ service: "direct" }) },
+    { entity: "delivery", id: canceled, seq: 2, data: { ...delivery, state: "canceled" } },
+    { entity: "delivery", id: failed, seq: 3, data: { ...delivery, state: "failed" } },
+  ];
+  await finishPull(db, { since: 0 }, { rows, seq: 3 });
+  // It could be waiting for its time in the backup.
+  await finishPull(db, { since: 3 }, { rows: [], seq: 1 });
+  const states = (await sendAll()).map((change) =>
+    change.type === "restore_delivery" ? change.delivery.state : change.type,
+  );
+  expect(states.sort()).toEqual(["canceled", "failed"]);
+  expect(await getRow(db, "channel", X)).toBeUndefined();
+});
+
 test("a server that lost a publish without an answer does not get it again", async () => {
   await savePost(db, POST, [], text("a"));
   await publishNow([X], text("a"));
@@ -450,7 +469,9 @@ test("a server that lost a publish without an answer does not get it again", asy
   const { id: request, requested_at } = (await changes())[1] as { id: string } & Publish;
   await finishPull(db, { since: 0, seen: 5 }, { rows: [], seq: 2 });
   // It may have been published. The server looks, instead of publishing it twice.
-  expect((await changes()).at(-1)).toMatchObject({
+  const last = (await changes()).at(-1);
+  expect(last).not.toHaveProperty("delivery.key");
+  expect(last).toMatchObject({
     type: "restore_delivery",
     delivery: {
       post: POST,

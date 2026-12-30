@@ -138,10 +138,15 @@ function Retry({ id, progress, now }: { id: string; progress: Progress; now: num
   );
 }
 
-/** Only the user can find out, by looking at the platform. Before the post is due, only the service has it. */
+/**
+ * Only the user can find out, by looking at the platform. Before the post is due, only the service has it. What Piggy
+ * publishes itself can only be on the platform.
+ */
 function Uncertain({ id, progress, channel, now }: ItemProps) {
   const action = useAction();
+  const isDirect = channel.service === "direct";
   const service = SERVICE_NAMES[channel.service];
+  const place = isDirect ? `on ${channel.platformName}` : `in ${service}`;
   if (progress.resolving) {
     return <p className="muted">Your answer is on its way to the server.</p>;
   }
@@ -149,7 +154,8 @@ function Uncertain({ id, progress, channel, now }: ItemProps) {
     return (
       <>
         <p className="muted">
-          Piggy looks in {service} again by itself, and takes the post back if it is still there.
+          Piggy looks {place} again by itself
+          {!isDirect && ", and takes the post back if it is still there"}.
         </p>
         <AskAgain {...action} />
       </>
@@ -158,20 +164,21 @@ function Uncertain({ id, progress, channel, now }: ItemProps) {
   if (isBeingLookedFor(progress, now)) {
     return (
       <p className="muted">
-        Piggy looks in {service} within a minute. Until then, there is nothing to do here.
+        Piggy looks {place} within a minute. Until then, there is nothing to do here.
       </p>
     );
   }
   const isDue = progress.due_at === null || progress.due_at <= now;
   const resolve = (published: boolean) =>
     action.run(() => inOrder(() => resolveDelivery(db, id, progress, published)));
+  const question = isDue
+    ? `Is it on ${channel.label}? If it still waits in ${service}, do nothing here yet, and come back later.`
+    : `Is it in ${service}? If it is there, it goes out from there.`;
   return (
     <>
       <p>
-        {isDue
-          ? `Is it on ${channel.label}? If it still waits in ${service}, do nothing here yet, and come back later.`
-          : `Is it in ${service}? If it is there, it goes out from there.`}{" "}
-        Piggy does not publish it again before it knows.
+        {isDirect ? `Is it on ${channel.label}?` : question} Piggy does not publish it again before
+        it knows.
       </p>
       <AskAgain {...action}>
         {isDue && (
@@ -180,7 +187,7 @@ function Uncertain({ id, progress, channel, now }: ItemProps) {
           </button>
         )}
         <button type="button" className="button secondary" onClick={() => resolve(false)}>
-          {isDue ? "It is in neither place" : "It is not there"}
+          {isDue && !isDirect ? "It is in neither place" : "It is not there"}
         </button>
       </AskAgain>
     </>

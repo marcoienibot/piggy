@@ -1,5 +1,8 @@
 import * as api from "../api";
-import type { Service } from "../sync/db";
+import type { Service as Publisher } from "../sync/db";
+
+/** What the user connects with a key. */
+export type Service = Exclude<Publisher, "direct">;
 
 /** What the server tells about Buffer or Postiz. It never sends the key. */
 export interface Connection {

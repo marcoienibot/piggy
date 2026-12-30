@@ -2,7 +2,6 @@
 
 use std::slice::from_ref;
 
-use piggy_rules::Service;
 use rusqlite::Connection;
 
 use super::{note_failure, store};
@@ -10,7 +9,7 @@ use crate::{
     channel, connection,
     delivery::{self, Delivery, State, change},
     http::App,
-    services::{Cause, Client, Failure, Known, Status},
+    services::{Cause, Client, Failure, Known, Outlet, Status},
     time::unix_now,
 };
 
@@ -28,14 +27,14 @@ enum Outcome {
     Unclear(Failure),
 }
 
-pub async fn unschedule(app: &App, service: Service) -> anyhow::Result<()> {
+pub async fn unschedule(app: &App, service: Outlet) -> anyhow::Result<()> {
     let read = move |conn: &mut Connection| {
-        let mut deliveries = delivery::of_service(conn, State::Scheduled, service)?;
+        let mut deliveries = delivery::of_outlet(conn, State::Scheduled, service)?;
         deliveries.retain(|(_, delivery, _)| delivery.canceling);
         Ok((deliveries, connection::login(conn, service)?))
     };
     let (deliveries, login) = app.db.call(read).await?;
-    let client = login.map(|login| app.services.client(login));
+    let client = login.clone().map(|login| app.services.client(login));
     for (id, before, channel) in deliveries {
         // Another account does not have the posts of a channel that is gone.
         let client = client.as_ref();
@@ -43,11 +42,12 @@ pub async fn unschedule(app: &App, service: Service) -> anyhow::Result<()> {
         let outcome = match client {
             Some(client) => take_back(app, service, client, &before).await,
             None => Outcome::Failed(Failure::refused(format!(
-                "Connect the channel again, or delete the post in {service:?}."
+                "Connect the channel again, or delete the post in {service}."
             ))),
         };
         let is_clear = !matches!(outcome, Outcome::Unclear(_));
         let pause = app.publisher.pause(service, is_clear);
+        let login = login.clone();
         store(app, move |conn| {
             change(
                 conn,
@@ -74,9 +74,9 @@ pub async fn unschedule(app: &App, service: Service) -> anyhow::Result<()> {
                     Outcome::Unclear(failure) => delivery.may_be_gone(service, failure, pause),
                 },
             )?;
-            match &outcome {
-                Outcome::Failed(failure) | Outcome::Unclear(failure) => {
-                    note_failure(conn, service, failure)
+            match (&outcome, &login) {
+                (Outcome::Failed(failure) | Outcome::Unclear(failure), Some(login)) => {
+                    note_failure(conn, service, login, failure)
                 }
                 _ => Ok(()),
             }
@@ -90,7 +90,7 @@ pub async fn unschedule(app: &App, service: Service) -> anyhow::Result<()> {
 /// already would only hide that it is.
 async fn take_back(
     app: &App,
-    service: Service,
+    service: Outlet,
     client: &Client<'_>,
     delivery: &Delivery,
 ) -> Outcome {

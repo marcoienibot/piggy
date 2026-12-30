@@ -578,3 +578,24 @@ async fn a_post_is_not_sent_with_a_connection_that_changed_during_its_upload() {
         assert_eq!(fake.count("CreatePost"), 0);
     }
 }
+
+#[tokio::test]
+async fn a_late_answer_says_nothing_about_a_new_key() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    server.publisher();
+    let x = browser.channel("twitter").await;
+    let post = browser.draft("Fresh bread", &[&x]).await;
+    let (go_on, ready) = oneshot::channel();
+    fake.next("CreatePost", Reaction::Wait(ready));
+    browser.retry(&post, "Fresh bread", &x).await;
+    fake.until("CreatePost").await;
+    let new_key = json!({ "api_key": NEW_KEY });
+    let response = browser.connect("buffer", new_key).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let revoked = Reaction::Answer(401, &[], json!({}));
+    go_on.send(Some(revoked)).unwrap();
+    browser.wait(&post, &x, "failed").await;
+    assert_eq!(browser.connections().await["buffer"]["error"], Value::Null);
+}

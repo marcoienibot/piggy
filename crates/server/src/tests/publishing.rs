@@ -684,7 +684,7 @@ async fn a_deletion_without_an_answer_is_looked_at_again() {
     };
 
     // It did not answer a week ago, and nobody asked since.
-    let silence = (Service::Buffer, unix_now() - 7 * 24 * 60 * 60);
+    let silence = (Service::Buffer.into(), unix_now() - 7 * 24 * 60 * 60);
     lock(&server.app.publisher.silent_since).extend([silence]);
     for (deletion, requests) in [
         (Reaction::Lost, vec!["Statuses"]),
@@ -1117,4 +1117,37 @@ async fn slots_are_right_after_the_channels_were_asked_for_again() {
     browser.unschedule(&posts[1], &x).await;
     browser.wait(&posts[1], &x, "canceled").await;
     assert_eq!(used().await, 0);
+}
+
+/// They refuse a post whose time has passed.
+#[tokio::test]
+async fn a_service_does_not_get_a_post_whose_upload_took_too_long() {
+    for (platform, upload) in [("twitter", "POST /uploads"), ("bluesky", "POST /upload")] {
+        let fake = Fake::start().await;
+        let server = Server::with_services(fake.options());
+        let browser = connect(&server, &fake).await;
+        if platform == "bluesky" {
+            browser.connect_postiz(&fake).await;
+        } else {
+            server.publisher();
+        }
+        let (channel, image) = (browser.channel(platform).await, id());
+        upload_png(&browser, &image).await;
+        let (post, mut request) = browser.draft_with(&image, "", &[&channel]).await;
+        request["at"] = json!(later());
+        let (go_on, ready) = oneshot::channel();
+        fake.next(upload, Reaction::Wait(ready));
+        browser.push(request).await;
+        fake.until(upload).await;
+        server
+            .sql("UPDATE delivery SET due_at = unixepoch() - 1 RETURNING 1")
+            .await;
+        go_on.send(None).unwrap();
+        let delivery = browser.wait(&post, &channel, "failed").await;
+        assert_eq!(
+            delivery["error"],
+            "The time that you chose has passed, and Piggy could not schedule the post before. Choose a new time."
+        );
+        assert_eq!(fake.take(), [upload]);
+    }
 }

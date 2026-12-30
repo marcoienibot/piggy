@@ -2,7 +2,7 @@
 //!
 //! Two rules keep it from publishing anything twice. It stores that it is going to send a post before it
 //! sends it, and it never sends one again if the service may have it. It has no timer that keeps running:
-//! it sleeps until something changes, or until it is time to ask for the outcome of a post.
+//! it sleeps until something changes, or until it is time to send a post to a network or to ask for the outcome of one.
 
 mod check;
 mod outcome;
@@ -12,7 +12,6 @@ mod unschedule;
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use piggy_rules::Service;
 use rusqlite::Connection;
 use tokio::{
     sync::{Mutex, Notify, watch},
@@ -21,18 +20,22 @@ use tokio::{
 use tracing::error;
 
 use crate::{
+    account,
     auth::lock,
-    connection,
+    channel, connection,
     delivery::{self, Delivery, State, change},
     http::App,
     id::Id,
-    services::{Cause, Failure},
+    services::{Cause, Failure, Login, Outlet},
     time::unix_now,
 };
 pub use check::check_now;
 
 /// How many posts are sent at the same time. A long upload should not hold up the others.
 const MAX_SENDING: usize = 4;
+/// The longest sleep while a post is waiting for its time, in seconds. The clock of a sleep stands still while the
+/// computer is suspended, and the one on the wall can be corrected.
+const NAP: i64 = 60;
 /// How long to wait when the database does not work.
 const PAUSE: Duration = Duration::from_secs(60);
 
@@ -42,7 +45,7 @@ pub struct Publisher {
     /// Held while asking a service, so that a click does not ask the same thing again.
     asking: Mutex<()>,
     /// Since when a service does not answer questions about its posts.
-    pub silent_since: std::sync::Mutex<HashMap<Service, i64>>,
+    pub silent_since: std::sync::Mutex<HashMap<Outlet, i64>>,
 }
 
 impl Default for Publisher {
@@ -69,7 +72,7 @@ impl Publisher {
 
     /// Notes whether a service answered a question about its posts. Returns how long to wait before asking it
     /// again if it did not, in seconds.
-    fn pause(&self, service: Service, has_answered: bool) -> i64 {
+    fn pause(&self, service: Outlet, has_answered: bool) -> i64 {
         let now = unix_now();
         let mut silent_since = lock(&self.silent_since);
         if has_answered {
@@ -94,11 +97,11 @@ impl Publisher {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Job {
     /// Sends a post to the channels of a service that are waiting for it.
-    Send { post: Id, service: Service },
+    Send { post: Id, service: Outlet },
     /// Takes posts back that the service has already.
-    Unschedule(Service),
+    Unschedule(Outlet),
     /// Asks what became of posts.
-    Check(Service),
+    Check(Outlet),
 }
 
 /// Call this once at the start, before anybody can publish something new. Whatever was on its way when Piggy
@@ -109,12 +112,24 @@ pub fn recover(conn: &mut Connection, lookup_delay: i64) -> rusqlite::Result<()>
     delivery::ask_about_scheduled(&transaction, unix_now())?;
     // It may have been sent already.
     for (id, delivery) in delivery::in_state(&transaction, State::Pending)? {
-        delivery::doubt(&transaction, id, &delivery.attempt())?;
+        let channel = channel::read(&transaction, delivery.channel)?;
+        if !channel.is_some_and(|stored| delivery.is_kept(stored.outlet(), unix_now())) {
+            delivery::doubt(&transaction, id, &delivery.attempt())?;
+        }
     }
     for (id, Delivery { request, .. }) in delivery::in_state(&transaction, State::Submitting)? {
         change(&transaction, id, request, State::Submitting, |delivery| {
+            let look_at = Some(unix_now() + lookup_delay);
+            if !delivery.parts.is_empty() {
+                delivery.has_stopped(
+                    "Piggy was stopped while it sent the thread, so it looks whether the next post arrived.",
+                    true,
+                    look_at,
+                );
+                return;
+            }
             delivery.state = State::Unknown;
-            delivery.check_at = Some(unix_now() + lookup_delay);
+            delivery.check_at = look_at;
             delivery.error = Some(
                 "Piggy was stopped while it sent this post, so it looks whether the post arrived."
                     .into(),
@@ -184,20 +199,25 @@ fn plan(open: &[delivery::Open], now: i64, is_watched: bool) -> Plan {
         next: None,
     };
     for delivery in open {
-        let service = delivery.service;
+        let service = delivery.outlet;
+        let mut wait = |at: i64| plan.next = Some(plan.next.map_or(at, |next: i64| next.min(at)));
         let job = match delivery.state {
+            State::Pending if delivery.check_at > Some(now) => {
+                wait(delivery.check_at.unwrap_or(now).min(now + NAP));
+                continue;
+            }
             State::Pending => Job::Send {
                 post: delivery.post,
                 service,
             },
             State::Scheduled if delivery.canceling => Job::Unschedule(service),
             // Nobody waits for the outcome while no browser is there. But a post that may be lost is
-            // always looked for.
-            State::Scheduled | State::Published if !is_watched => continue,
+            // always looked for, and so is the next post of a thread that Piggy publishes by itself.
+            State::Scheduled | State::Published if !is_watched && !service.is_direct() => continue,
             State::Scheduled | State::Published | State::Unknown => match delivery.check_at {
                 Some(at) if at <= now => Job::Check(service),
                 Some(at) => {
-                    plan.next = Some(plan.next.map_or(at, |next: i64| next.min(at)));
+                    wait(at);
                     continue;
                 }
                 None => continue,
@@ -229,49 +249,75 @@ async fn work(app: Arc<App>, job: Job) {
 }
 
 /// Stores something that must not get lost, however long that takes.
-async fn store(
+async fn store<T: Send + 'static>(
     app: &App,
-    work: impl Fn(&Connection) -> rusqlite::Result<()> + Clone + Send + 'static,
-) {
-    while let Err(error) = app.write(work.clone()).await {
-        error!("cannot store the state of a post, trying again: {error:#}");
+    work: impl Fn(&Connection) -> rusqlite::Result<T> + Clone + Send + 'static,
+) -> T {
+    loop {
+        match app.write(work.clone()).await {
+            Ok(result) => return result,
+            Err(error) => error!("cannot store the state of a post, trying again: {error:#}"),
+        }
         tokio::time::sleep(PAUSE).await;
     }
 }
 
-/// Shows on the connection that its key does not work any more.
-fn note_failure(conn: &Connection, service: Service, failure: &Failure) -> rusqlite::Result<()> {
-    if failure.cause == Cause::Unauthorized {
-        connection::set_error(conn, service, &failure.message)?;
+/// Shows on the connection or the account that its login does not work any more, unless it has another one by now.
+fn note_failure(
+    conn: &Connection,
+    service: Outlet,
+    login: &Login,
+    failure: &Failure,
+) -> rusqlite::Result<()> {
+    if failure.cause != Cause::Unauthorized
+        || connection::login(conn, service)?.as_ref() != Some(login)
+    {
+        return Ok(());
     }
-    Ok(())
+    match service {
+        Outlet::Service(service) => connection::set_error(conn, service, &failure.message),
+        Outlet::Direct { channel, .. } => account::has_no_access(conn, channel, &failure.message),
+    }
+}
+
+/// Why a look for a delivery counts for nothing, if that is so. Another post that is going out on the account can be
+/// online already, and Piggy does not know its id yet.
+fn interference(conn: &Connection, id: Id, network: Outlet) -> rusqlite::Result<Option<Failure>> {
+    let is_so = network.is_direct() && delivery::is_sending_other(conn, id)?;
+    let message = || format!("Another post is going out on {network} at the moment.");
+    Ok(is_so.then(|| Failure::unclear(message())))
 }
 
 #[cfg(test)]
 mod tests {
+    use piggy_rules::Service;
+
     use super::*;
 
     #[test]
     fn a_service_that_does_not_answer_is_asked_less_and_less() {
         let publisher = Publisher::default();
+        let buffer = Service::Buffer.into();
         let mut pauses = Vec::new();
         for silence in [0, 60, 600, 100_000] {
-            publisher.pause(Service::Buffer, false);
-            lock(&publisher.silent_since).insert(Service::Buffer, unix_now() - silence);
-            pauses.push(publisher.pause(Service::Buffer, false));
+            publisher.pause(buffer, false);
+            lock(&publisher.silent_since).insert(buffer, unix_now() - silence);
+            pauses.push(publisher.pause(buffer, false));
         }
         assert_eq!(pauses, [60, 60, 300, 21_600]);
-        assert_eq!(publisher.pause(Service::Postiz, false), 60);
-        publisher.pause(Service::Buffer, true);
-        assert_eq!(publisher.pause(Service::Buffer, false), 60);
+        assert_eq!(publisher.pause(Service::Postiz.into(), false), 60);
+        publisher.pause(buffer, true);
+        assert_eq!(publisher.pause(buffer, false), 60);
     }
 
     #[test]
     fn there_is_only_a_timer_if_something_is_waiting() {
         let (post, other) = (Id::new(), Id::new());
+        let buffer = Service::Buffer.into();
+        let mastodon = Outlet::new(Service::Direct, Id::new(), "mastodon");
         let open = |post, state, canceling, check_at| delivery::Open {
             post,
-            service: Service::Buffer,
+            outlet: buffer,
             state,
             canceling,
             check_at,
@@ -279,10 +325,10 @@ mod tests {
         let now = 1_000;
         let send = Job::Send {
             post,
-            service: Service::Buffer,
+            service: buffer,
         };
-        let check = Job::Check(Service::Buffer);
-        let unschedule = Job::Unschedule(Service::Buffer);
+        let check = Job::Check(buffer);
+        let unschedule = Job::Unschedule(buffer);
         for (deliveries, is_watched, jobs, next) in [
             (vec![], true, vec![], None),
             (
@@ -326,6 +372,32 @@ mod tests {
                 false,
                 vec![unschedule],
                 Some(1_100),
+            ),
+            // Piggy keeps these itself, and does not sleep for long.
+            (
+                vec![
+                    open(post, State::Pending, false, Some(1_000)),
+                    open(other, State::Pending, false, Some(1_030)),
+                ],
+                false,
+                vec![send],
+                Some(1_030),
+            ),
+            (
+                vec![open(other, State::Pending, false, Some(100_000))],
+                false,
+                vec![],
+                Some(1_000 + NAP),
+            ),
+            // The next post of a thread may be lost, and no service watches it.
+            (
+                vec![delivery::Open {
+                    outlet: mastodon,
+                    ..open(post, State::Published, false, Some(1_000))
+                }],
+                false,
+                vec![Job::Check(mastodon)],
+                None,
             ),
         ] {
             let plan = plan(&deliveries, now, is_watched);

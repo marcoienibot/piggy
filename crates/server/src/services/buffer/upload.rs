@@ -121,7 +121,7 @@ impl Buffer<'_> {
     async fn send_part(&self, request: RequestBuilder, bytes: u64) -> Result<Answer, Failure> {
         let options = &self.services.options;
         let request = request.timeout(options.answer_timeout + http::upload_time(bytes));
-        let answer = http::send(Service::Buffer, &self.key, request).await?;
+        let answer = http::send(Service::Buffer, "API key", &self.key, request).await?;
         if answer.status.is_success() {
             return Ok(answer);
         }

@@ -1,7 +1,6 @@
 import { type SubmitEvent, useId } from "react";
-import type { Service } from "../sync/db";
 import { useAction } from "../useAction";
-import { type Connection, connect } from "./api";
+import { type Connection, connect, type Service } from "./api";
 
 /** The server tries the key first. If it does not work, whatever was there before stays. */
 export function ConnectForm(props: {

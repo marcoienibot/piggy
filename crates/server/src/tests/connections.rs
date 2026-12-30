@@ -15,12 +15,12 @@ use super::{
 use crate::{auth::lock, time::unix_now};
 
 impl Browser<'_> {
-    async fn connect(&self, service: &str, body: Value) -> Response<Body> {
+    pub async fn connect(&self, service: &str, body: Value) -> Response<Body> {
         let path = format!("/api/connections/{service}");
         self.send(Method::PUT, &path, body.to_string()).await
     }
 
-    async fn connections(&self) -> Value {
+    pub async fn connections(&self) -> Value {
         let path = "/api/connections";
         json_body(&mut self.send(Method::GET, path, Body::empty()).await).await
     }
@@ -235,7 +235,7 @@ async fn a_redirect_does_not_take_the_key_to_another_server() {
 }
 
 /// Everything that Piggy logs on this thread, no matter how detailed.
-fn capture_log() -> (Arc<Mutex<Vec<u8>>>, tracing::subscriber::DefaultGuard) {
+pub fn capture_log() -> (Arc<Mutex<Vec<u8>>>, tracing::subscriber::DefaultGuard) {
     struct Log(Arc<Mutex<Vec<u8>>>);
     impl Write for Log {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {

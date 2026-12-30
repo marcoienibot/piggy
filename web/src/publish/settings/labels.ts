@@ -15,6 +15,7 @@ const LABELS: Record<string, string> = {
   made_with_ai: "Made with AI",
   post_as_images_carousel: "Show the images as a carousel",
   selfDeclaredMadeForKids: "Made for kids",
+  sensitive: "Sensitive media",
   shouldShareToFeed: "Also show it in the feed",
   stitch: "Allow stitches",
   video_made_with_ai: "Made with AI",

@@ -22,6 +22,7 @@ use tokio::sync::watch;
 use tracing::error;
 
 use crate::{
+    account,
     ai::{self, Ai},
     auth::{self, RateLimit},
     config::PublicUrl,
@@ -130,6 +131,9 @@ pub fn router(app: Arc<App>) -> Router {
             put(connection::connect).delete(connection::disconnect),
         )
         .route("/connections/{service}/refresh", post(connection::refresh))
+        .route("/accounts", get(account::list).post(account::connect))
+        .route("/accounts/{id}", delete(account::disconnect))
+        .route("/accounts/{id}/refresh", post(account::refresh))
         .route("/channels/{id}/lookup", post(connection::look_up))
         .route("/deliveries/check", post(publisher::check_now))
         .route("/ai", get(ai::status))

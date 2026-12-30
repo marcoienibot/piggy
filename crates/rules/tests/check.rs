@@ -176,6 +176,30 @@ fn replies_to_an_article_have_their_own_limits() {
     assert_eq!(codes(post), [Code::MediaUnsupported]);
 }
 
+#[test]
+fn a_content_warning_counts_in_every_post_of_a_thread() {
+    let count = |warning: Value| {
+        let mut post = thread("direct", "mastodon", json!({ "spoiler_text": warning }));
+        post["segments"][1]["text"] = "👨‍👩‍👧 https://example.com/ab".into();
+        post["reported_limit"] = json!(30);
+        let counts = report(post).counts.into_iter();
+        let counts = counts.map(|count| (count.used, count.limit, count.overflow_at));
+        counts.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        count(json!(null)),
+        [(3, Some(30), None), (25, Some(30), None)]
+    );
+    assert_eq!(count(json!(" ")), count(json!(null)));
+    assert_eq!(
+        count(json!("🚀 News")),
+        [(9, Some(30), None), (31, Some(30), Some(9))]
+    );
+    // There is no text that fits.
+    let long = count(json!("a".repeat(31)));
+    assert_eq!(long[0], (34, Some(30), Some(0)));
+}
+
 /// An unset field of a form is `undefined` in JavaScript, or `null` once it is JSON.
 #[test]
 fn optional_fields_can_be_null() {
@@ -244,6 +268,20 @@ fn text() {
         codes(post("buffer", "pinterest", "", &[image()], board)),
         [Code::TextMissing]
     );
+
+    // Mastodon would show the content warning as the text.
+    for (warning, expected) in [
+        (json!("Food"), vec![Code::TextMissing; 2]),
+        (json!(" "), vec![]),
+        (json!(null), vec![]),
+    ] {
+        let mut toot = thread("direct", "mastodon", json!({ "spoiler_text": warning }));
+        for segment in toot["segments"].as_array_mut().unwrap() {
+            segment["text"] = "".into();
+            segment["media"] = json!([image()]);
+        }
+        assert_eq!(codes(toot), expected, "{warning}");
+    }
 }
 
 /// The settings of a post with several destinations, where one is right and one is wrong.
@@ -300,6 +338,8 @@ fn messages() {
     reminder["reminder"] = json!(true);
     let mut youtube = post("buffer", "youtube", "Hi", &[video()], json!({}));
     youtube["reminder"] = json!(true);
+    let mut toot = post("direct", "mastodon", "Hi", &[], json!({}));
+    toot["reminder"] = json!(true);
     let file = |mime: &str, bytes: u64| json!({ "mime": mime, "bytes": bytes });
     let shot = json!({ "mime": "image/png", "bytes": 1, "width": 640, "height": 480 });
     let described = json!({ "mime": "image/png", "bytes": 1, "alt_text": "a".repeat(1_001) });
@@ -336,6 +376,17 @@ fn messages() {
             ),
             TextMissing,
             "Pinterest needs text. Write a description.",
+        ),
+        (
+            post(
+                "direct",
+                "mastodon",
+                "",
+                &[image()],
+                json!({ "spoiler_text": "Food" }),
+            ),
+            TextMissing,
+            "With a content warning, Mastodon needs text. Write a description.",
         ),
         (
             post("buffer", "bluesky", &"a".repeat(301), &[], json!({})),
@@ -579,6 +630,11 @@ fn messages() {
             reminder,
             ReminderUnsupported,
             "Buffer cannot remind you to publish on LinkedIn. Let it publish the post by itself.",
+        ),
+        (
+            toot,
+            ReminderUnsupported,
+            "Piggy cannot remind you to publish on Mastodon. Let it publish the post by itself.",
         ),
         (
             youtube,

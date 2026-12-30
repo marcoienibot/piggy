@@ -2,9 +2,14 @@
 
 use std::collections::HashSet;
 
+use serde_json::Value;
+
 use crate::{
     delivery::Attempt,
-    services::{Candidate, Found},
+    services::{
+        Candidate, Found, Look,
+        direct::{Part, Posts},
+    },
 };
 
 #[derive(Debug, PartialEq)]
@@ -20,18 +25,80 @@ const SIMILAR: &str =
     "has a post with this text or at this time, but Piggy cannot tell whether it is this one.";
 const TOO_MANY: &str = "has so many posts that Piggy cannot tell whether this one is there.";
 
+impl Look {
+    /// What became of an attempt of which `parts` are certainly out. Returns the posts of the thread after them that
+    /// are out too, and whether the next one is there.
+    pub fn judge(
+        &self,
+        attempt: &Attempt,
+        parts: &[String],
+        claimed: &HashSet<String>,
+    ) -> (Vec<Part>, Verdict) {
+        match self {
+            Self::Held(found) => (Vec::new(), judge(attempt, found, claimed)),
+            Self::Out(posts) => follow(attempt, parts, posts, claimed),
+        }
+    }
+}
+
+/// A network knows every post of a thread. So each one is judged on its own, among the answers to the one before.
+fn follow(
+    attempt: &Attempt,
+    parts: &[String],
+    posts: &Posts,
+    claimed: &HashSet<String>,
+) -> (Vec<Part>, Verdict) {
+    let warning = attempt.content.settings.get("spoiler_text");
+    let warning = warning.and_then(Value::as_str).unwrap_or_default();
+    let mut before = parts.last().cloned();
+    let mut out = Vec::new();
+    for segment in attempt.content.segments.iter().skip(parts.len()) {
+        let answers = posts.posts.iter().filter(|post| post.reply_to == before);
+        let candidates = answers.filter_map(|post| {
+            let fits = post.files == segment.media.len() && words(&post.warning).eq(words(warning));
+            let is_same = words(&post.text).eq(words(&segment.text));
+            // The user can have connected the account with another application in the meantime.
+            let may_be_own = post.is_own || (fits && is_same && post.same_time);
+            may_be_own.then(|| Candidate {
+                id: post.part.id.clone(),
+                text: post.text.clone(),
+                same_time: post.same_time,
+                fits: fits && post.is_own,
+            })
+        });
+        let found = Found {
+            posts: candidates.collect(),
+            is_all: posts.is_all,
+        };
+        let verdict = judge_text(&segment.text, true, &found, claimed);
+        let Verdict::Found(id) = &verdict else {
+            return (out, verdict);
+        };
+        let post = posts.posts.iter().find(|post| post.part.id == *id);
+        out.extend(post.map(|post| post.part.clone()));
+        before = Some(id.clone());
+    }
+    (out, Verdict::NotThere)
+}
+
 /// Whether one of the posts is this one. `claimed` are the posts that belong to other deliveries.
-pub fn judge(attempt: &Attempt, found: &Found, claimed: &HashSet<String>) -> Verdict {
+fn judge(attempt: &Attempt, found: &Found, claimed: &HashSet<String>) -> Verdict {
     let segments = &attempt.content.segments;
     let text = segments.first().map_or("", |segment| &segment.text);
+    judge_text(text, segments.len() == 1, found, claimed)
+}
+
+/// `is_whole` if there is nothing more to the post than this text.
+fn judge_text(text: &str, is_whole: bool, found: &Found, claimed: &HashSet<String>) -> Verdict {
     let posts = found.posts.iter();
     let posts: Vec<&Candidate> = posts.filter(|post| !claimed.contains(&post.id)).collect();
     // Only the first text of a thread is known, and images do not tell posts apart. Taking the post of
     // somebody else for this one could end with deleting it.
     let mut exact = posts.iter().filter(|post| {
-        post.same_time && !text.trim().is_empty() && words(&post.text).eq(words(text))
+        let is_same = words(&post.text).eq(words(text));
+        post.same_time && post.fits && !text.trim().is_empty() && is_same
     });
-    if let (Some(post), None, 1) = (exact.next(), exact.next(), segments.len()) {
+    if let (Some(post), None, true) = (exact.next(), exact.next(), is_whole) {
         return Verdict::Found(post.id.clone());
     }
     // The services can shorten links, and the user can move a post to another time.
@@ -73,6 +140,7 @@ mod tests {
             id: id.into(),
             text: text.into(),
             same_time,
+            fits: true,
         }
     }
 
@@ -95,6 +163,7 @@ mod tests {
             reminder: false,
             due_at: None,
             submitted_at: 0,
+            key: None,
         };
         let posts = posts.to_vec();
         let claimed = HashSet::from(["claimed".to_owned()]);
@@ -107,6 +176,10 @@ mod tests {
         let same = candidate("1", "Look: https://example.com/a/long/link now ", true);
         let shortened = candidate("2", "Look: https://buff.ly/abc now", true);
         let other = candidate("3", "Bye", false);
+        let other_files = Candidate {
+            fits: false,
+            ..same.clone()
+        };
         let found = || Verdict::Found("1".into());
         for (posts, verdict) in [
             (vec![], Verdict::NotThere),
@@ -117,6 +190,7 @@ mod tests {
             (vec![other], Verdict::NotThere),
             (vec![candidate("claimed", sent, true)], Verdict::NotThere),
             // Each of these could be the post.
+            (vec![other_files], Verdict::Unsure(SIMILAR)),
             (vec![shortened], Verdict::Unsure(SIMILAR)),
             (vec![candidate("3", "Bye", true)], Verdict::Unsure(SIMILAR)),
             (vec![candidate("3", sent, false)], Verdict::Unsure(SIMILAR)),

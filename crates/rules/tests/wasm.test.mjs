@@ -51,13 +51,14 @@ test("wrong input throws, and the module still works after it", () => {
 });
 
 test("the catalog has every platform", () => {
-  assert.equal(catalog().length, 12 + 35);
+  assert.equal(catalog().length, 12 + 35 + 1);
   assert.equal(catalog().find(({ platform }) => platform.aliases.includes("wrapcast")).platform.name, "Farcaster");
 });
 
 test("a platform has more than one name", () => {
   assert.equal(find("buffer", "twitter").platform.name, "X");
   assert.equal(find("postiz", "warpcast").platform.name, "Farcaster");
+  assert.equal(find("direct", "mastodon").platform.name, "Mastodon");
   assert.equal(find("buffer", "reddit"), undefined);
   assert.throws(() => find("myspace", "x"), /myspace/);
 });

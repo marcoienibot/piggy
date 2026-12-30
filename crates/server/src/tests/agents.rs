@@ -10,7 +10,7 @@ use tokio::sync::oneshot;
 
 use super::{
     ai::{SUBSCRIPTION, says},
-    fake::Fake,
+    fake::{Fake, KEY},
     media::{MP4, PNG, upload_png},
     publishing::{connect, later, publish},
     sync::{Browser, delete, id, save, segment, with_id},
@@ -1531,4 +1531,46 @@ async fn an_agent_hears_that_a_channel_is_paused() {
     assert_eq!(draft["channels"][0]["problems"], json!([problem]));
     let channels = agent.call("list_channels", json!({})).await.unwrap();
     assert_eq!(channels["channels"][0]["problem"], "Paused.");
+}
+
+#[tokio::test]
+async fn an_agent_writes_for_an_account_that_piggy_publishes_to_by_itself() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = Browser::first(&server).await;
+    let agent = browser.agent("Writer").await;
+    let none = agent.call("list_channels", json!({})).await.unwrap();
+    assert!(none["note"].as_str().unwrap().contains("connects accounts"));
+
+    let id = browser.connect_mastodon(&fake, KEY).await;
+    let channels = agent.call("list_channels", json!({})).await.unwrap();
+    assert_eq!(
+        channels["channels"],
+        json!([{
+            "id": id, "name": "The Bakery", "platform": "Mastodon", "service": "direct",
+            "handle": "bakery@example.social",
+        }])
+    );
+    let rules = json!({ "channel": id });
+    let rules = agent.call("get_channel_rules", rules).await.unwrap();
+    assert_eq!(rules["reported_text_limit"], 500);
+    assert_eq!(rules["rules"]["counted_setting"], "spoiler_text");
+
+    let settings = json!({ "visibility": "followers_only", "spoiler_text": "Food" });
+    let channel = json!({ "id": id, "settings": settings });
+    let draft = json!({ "posts": [{ "text": "Fresh bread" }], "channels": [channel] });
+    let draft = agent.call("create_draft", draft).await.unwrap();
+    let channel = &draft["channels"][0];
+    assert_eq!(channel["problems"], json!([]));
+    assert_eq!(channel["characters"], json!([{ "used": 15, "limit": 500 }]));
+    let change = json!({ "channels": [{ "id": id, "settings": { "visibility": "direct" } }] });
+    let draft = agent.update(&draft, change).await.unwrap();
+    let problem = &draft["channels"][0]["problems"][0];
+    assert_eq!(
+        (&problem["setting"], &problem["severity"]),
+        (&json!("visibility"), &json!("error"))
+    );
+    // No access token, and nothing went out.
+    assert!(!channels.to_string().contains(KEY) && !rules.to_string().contains(KEY));
+    assert_eq!(fake.take(), [""; 0]);
 }

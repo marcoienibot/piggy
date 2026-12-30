@@ -2,9 +2,10 @@
 
 use piggy_rules::Service;
 
+use super::search::Verdict;
 use crate::{
     delivery::{Delivery, OVERDUE, State},
-    services::{Failure, Status},
+    services::{Cause, Failure, Outlet, Status, direct::Part},
     time::unix_now,
 };
 
@@ -28,6 +29,81 @@ impl Delivery {
         self.error = None;
         self.retry_at = None;
         self.check_at = self.next_check(unix_now());
+    }
+
+    /// A network has published the post, or the next post of a thread.
+    pub fn is_out(&mut self, part: &Part, network: Outlet) {
+        if self.parts.is_empty() {
+            self.remote_id = Some(part.id.clone());
+            self.url.clone_from(&part.url);
+            self.published_at = Some(part.at);
+        }
+        self.parts.push(part.id.clone());
+        if self.parts.len() >= self.content.segments.len() {
+            self.state = State::Published;
+            self.error = None;
+            self.retry_at = None;
+            self.check_at = None;
+            if self.canceling {
+                self.is_too_late(network);
+            }
+        }
+    }
+
+    /// The beginning of a thread is out, and the rest is not going to follow. Piggy looks at `check_at` whether the
+    /// next post is there after all, and `may_be_out` if nobody knows it yet.
+    pub fn has_stopped(&mut self, reason: &str, may_be_out: bool, check_at: Option<i64>) {
+        self.state = State::Published;
+        self.canceling = false;
+        self.check_at = check_at;
+        let (out, all) = (self.parts.len(), self.content.segments.len());
+        let is_missing = if may_be_out { "may be" } else { "is" };
+        let error = format!(
+            "The thread stopped after {out} of its {all} posts, and the rest {is_missing} missing. {reason}"
+        );
+        self.error = Some(error.trim_end().to_owned());
+    }
+
+    /// Takes over what a look showed about a thread: the posts that are out, and what became of the next one. Returns
+    /// whether any post of it is out.
+    pub fn was_found(&mut self, parts: &[Part], next: &Verdict, network: Outlet) -> bool {
+        for part in parts {
+            self.is_out(part, network);
+        }
+        let amount = self.parts.len();
+        if (1..self.content.segments.len()).contains(&amount) {
+            let reason = match next {
+                Verdict::Unsure(reason) => format!("{network} {reason}"),
+                _ => String::new(),
+            };
+            self.has_stopped(&reason, !reason.is_empty(), None);
+        }
+        amount > 0
+    }
+
+    /// Nothing was published, and the reason for that passes. Nobody watches a post that Piggy keeps until its time,
+    /// so it tries again until it is too late. Returns whether it does.
+    pub fn tries_again(&mut self, network: Outlet, failure: &Failure, pause: i64) -> bool {
+        let passes = matches!(
+            failure.cause,
+            Cause::Unreachable | Cause::Limited { .. } | Cause::Unclear
+        );
+        let now = unix_now();
+        let mut at = Some(now + pause).max(failure.retry_at());
+        if let Some(attempt) = self.doubt.as_ref().filter(|_| self.is_kept(network, now)) {
+            // Piggy only wanted to look for an earlier attempt, and has time for that until the post is due.
+            let pause = pause_after(now - attempt.submitted_at);
+            at = at.max(Some(now + pause)).min(self.due_at);
+        }
+        let is_in_time = at.is_some_and(|at| self.is_late(network, at).is_none());
+        if !network.is_direct() || !passes || !is_in_time || self.canceling {
+            return false;
+        }
+        self.state = State::Pending;
+        self.submitted_at = None;
+        self.check_at = at;
+        self.error = Some(format!("{} Piggy tries again.", failure.message));
+        true
     }
 
     /// The service does not have the post, or will not publish it.
@@ -55,47 +131,52 @@ impl Delivery {
         self.reminder = attempt.reminder;
         self.due_at = attempt.due_at;
         self.submitted_at = Some(attempt.submitted_at);
+        self.key = attempt.key;
         self.check_at = Some(unix_now());
         true
     }
 
     /// Piggy tries again later to find out whether the post is at the service.
-    pub fn could_not_look(&mut self, service: Service, failure: &Failure) {
+    pub fn could_not_look(&mut self, service: Outlet, failure: &Failure) {
         let now = unix_now();
         let pause = pause_after(now - self.attempt().submitted_at);
         self.check_at = Some(now + pause).max(failure.retry_at());
         self.error = Some(format!(
-            "Piggy does not know whether the post arrived at {service:?}, and could not look for it. {}",
+            "Piggy does not know whether the post arrived at {service}, and could not look for it. {}",
             failure.message
         ));
     }
 
     /// The user wanted to take the post back, and nobody knows whether the service deleted it. Piggy asks
     /// again after a pause in seconds.
-    pub fn may_be_gone(&mut self, service: Service, failure: &Failure, pause: i64) {
+    pub fn may_be_gone(&mut self, service: Outlet, failure: &Failure, pause: i64) {
         self.state = State::Unknown;
         self.check_at = Some(unix_now() + pause).max(failure.retry_at());
         self.error = Some(format!(
-            "Piggy could not find out whether the post is still in {service:?}. {}",
+            "Piggy could not find out whether the post is still in {service}. {}",
             failure.message
         ));
     }
 
     /// Only the user can find out what became of the post.
-    pub fn is_unclear(&mut self, reason: &str, service: Service) {
+    pub fn is_unclear(&mut self, reason: &str, service: Outlet) {
         self.state = State::Unknown;
         // The user can have moved it, so it can be in either place at any time.
+        let places = match service {
+            Outlet::Service(service) => format!("in the schedule of {service} and on the channel"),
+            Outlet::Direct { network, .. } => format!("on {network}"),
+        };
         self.error = Some(format!(
-            "{reason} Look in the schedule of {service:?} and on the channel, and then say here what you found."
+            "{reason} Look {places}, and then say here what you found."
         ));
         self.check_at = None;
     }
 
     /// The user wanted to take the post back, and that came too late.
-    pub fn is_too_late(&mut self, service: Service) {
+    pub fn is_too_late(&mut self, service: Outlet) {
         self.canceling = false;
         self.error = Some(format!(
-            "{service:?} was publishing this already, so it could not be stopped."
+            "{service} was publishing this already, so it could not be stopped."
         ));
     }
 
@@ -107,8 +188,16 @@ impl Delivery {
         ));
     }
 
+    /// The service did not answer whether the rest of a thread is out. Piggy asks a few more times.
+    pub fn may_be_unfinished(&mut self, failure: &Failure, now: i64) {
+        match self.next_check(now) {
+            Some(at) => self.check_at = Some(at).max(failure.retry_at()),
+            None => self.is_unfinished(&failure.message),
+        }
+    }
+
     /// The service answered what became of the post.
-    pub fn update(&mut self, status: &Status, service: Service, now: i64) {
+    pub fn update(&mut self, status: &Status, service: Outlet, now: i64) {
         match status {
             // The first post of a thread is online, whatever happens to the others.
             Status::Waiting { .. } | Status::Publishing | Status::Missing
@@ -133,8 +222,7 @@ impl Delivery {
                 self.state = State::Scheduled;
                 self.check_at = self.next_check(now);
                 let is_overdue = now >= self.time() + OVERDUE;
-                self.error =
-                    is_overdue.then(|| format!("{service:?} still has not published this."));
+                self.error = is_overdue.then(|| format!("{service} still has not published this."));
             }
             Status::Published { at, url, problem } => {
                 self.state = State::Published;
@@ -142,7 +230,8 @@ impl Delivery {
                 self.url = url.clone();
                 self.error = problem.clone();
                 // Postiz says this as soon as the first post of a thread is online.
-                let is_thread = service == Service::Postiz && self.content.segments.len() > 1;
+                let is_postiz = service == Service::Postiz.into();
+                let is_thread = is_postiz && self.content.segments.len() > 1;
                 self.check_at = self
                     .next_check(now)
                     .filter(|_| is_thread && problem.is_none());
@@ -154,13 +243,13 @@ impl Delivery {
             Status::Unclear(reason) => self.is_unclear(reason, service),
             Status::Missing if self.time() > now => {
                 let reason =
-                    format!("The post was deleted in {service:?}, so it will not be published.");
+                    format!("The post was deleted in {service}, so it will not be published.");
                 self.is_gone(&reason, None);
             }
             // Somebody could delete it after it was published.
             Status::Missing => {
                 let reason = format!(
-                    "The post is not in {service:?} any more, so Piggy cannot find out whether it was published."
+                    "The post is not in {service} any more, so Piggy cannot find out whether it was published."
                 );
                 self.is_unclear(&reason, service);
             }
@@ -190,11 +279,12 @@ mod tests {
         }))
         .unwrap();
         let mut now = due_at;
-        delivery.update(&Status::Publishing, Service::Buffer, now);
+        let buffer = Service::Buffer.into();
+        delivery.update(&Status::Publishing, buffer, now);
         while let Some(next) = delivery.check_at {
             assert_eq!(delivery.error, None);
             now = next;
-            delivery.update(&Status::Publishing, Service::Buffer, now);
+            delivery.update(&Status::Publishing, buffer, now);
         }
         assert_eq!(now, due_at + OVERDUE);
         let error = "Buffer still has not published this.";

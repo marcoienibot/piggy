@@ -161,8 +161,16 @@ fn mastodon_does_not_count_the_server_of_a_mention() {
         ("me@user@server.com", 18),
         ("https://server.com/@user@other.com", 23),
     ] {
-        assert_eq!(count(text, Counting::Mastodon, None).used, used, "{text}");
+        for counting in [Counting::Mastodon, Counting::MastodonGraphemes] {
+            assert_eq!(count(text, counting, None).used, used, "{text}");
+        }
     }
+}
+
+#[test]
+fn buffer_counts_an_emoji_in_another_way_than_mastodon() {
+    assert_eq!(count("👨‍👩‍👧", Counting::Mastodon, None).used, 8);
+    assert_eq!(count("👨‍👩‍👧", Counting::MastodonGraphemes, None).used, 1);
 }
 
 #[test]
