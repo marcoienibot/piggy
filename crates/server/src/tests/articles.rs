@@ -1585,16 +1585,60 @@ async fn a_crash_while_the_draft_is_written_leaves_no_second_one() {
 #[tokio::test]
 async fn an_account_that_is_removed_before_the_article_is_public_publishes_nothing() {
     for network in NETWORKS {
-        let setup = network.setup().await;
-        let (go_on, ready) = oneshot::channel();
-        setup.fake.next(network.draft(), Reaction::Wait(ready));
-        let post = setup.article(network, "Fresh bread", None).await;
-        setup.fake.until(network.draft()).await;
-        setup.browser().remove_account(&setup.channel).await;
-        go_on.send(None).unwrap();
-        setup.wait(&post, "failed").await;
-        assert_eq!(network.published(&setup.fake), [""; 0]);
-        assert_eq!(setup.fake.count(network.publish()), 0);
+        for (waits_at, drafts) in [("GET /", 0), (network.draft(), 1)] {
+            let setup = network.setup().await;
+            let (go_on, ready) = oneshot::channel();
+            setup.fake.next(waits_at, Reaction::Wait(ready));
+            let post = setup.article(network, "Fresh bread", None).await;
+            setup.fake.until(waits_at).await;
+            setup.browser().remove_account(&setup.channel).await;
+            go_on.send(None).unwrap();
+            assert_eq!(
+                setup.error(&post, "failed").await,
+                "This channel is not connected any more."
+            );
+            assert_eq!(network.count(&setup.fake), drafts);
+            assert_eq!(network.published(&setup.fake), [""; 0]);
+            assert_eq!(setup.fake.count(network.publish()), 0);
+        }
+    }
+}
+
+/// Piggy starts again with the new login, and uploads nothing twice.
+#[tokio::test]
+async fn an_account_that_is_connected_again_before_the_article_is_public_publishes_it_once() {
+    for (network, image) in [
+        (Devto, "POST /api/images"),
+        (WordPress, "POST /wp/v2/media"),
+    ] {
+        for has_images in [true, false] {
+            let setup = network.setup().await;
+            let browser = setup.browser();
+            let (post, request) = if has_images {
+                with_images(&setup).await
+            } else {
+                let post = browser.draft("Look", &[&setup.channel]).await;
+                let request = publish(&post, "Look", None, &[&setup.channel]);
+                (post, request)
+            };
+            let waits_at = if has_images { image } else { "GET /" };
+            let (go_on, ready) = oneshot::channel();
+            setup.fake.next(waits_at, Reaction::Wait(ready));
+            setup.article_with(request, network.settings()).await;
+            setup.fake.until(waits_at).await;
+            // This also forgets the requests until now.
+            let channel = match network {
+                Devto => browser.connect_devto(&setup.fake, NEW_KEY).await,
+                WordPress => browser.connect_wordpress(&setup.fake, NEW_PASSWORD).await,
+            };
+            assert_eq!(channel, setup.channel);
+            go_on.send(None).unwrap();
+            assert_eq!(setup.error(&post, "published").await, Value::Null);
+            assert_eq!(network.published(&setup.fake), ["Our bread"]);
+            assert_eq!(network.count(&setup.fake), 1);
+            let others = if has_images { 2 } else { 0 };
+            assert_eq!(setup.fake.count(image), others);
+        }
     }
 }
 

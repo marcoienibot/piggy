@@ -175,6 +175,8 @@ pub enum Cause {
     Refused,
     /// The service does not accept the login.
     Unauthorized,
+    /// Piggy did not send it, because the post was taken back or the login changed. See [`MayGo`].
+    Unwanted,
     /// Too many requests. The service takes the next one at this time.
     Limited { until: i64 },
     /// The service may have done it.
@@ -193,6 +195,10 @@ impl Failure {
 
     pub fn refused(message: impl Into<String>) -> Self {
         Self::new(Cause::Refused, message)
+    }
+
+    pub fn unwanted(message: impl Into<String>) -> Self {
+        Self::new(Cause::Unwanted, message)
     }
 
     pub fn unclear(message: impl Into<String>) -> Self {

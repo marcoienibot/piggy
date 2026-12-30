@@ -152,6 +152,10 @@ async fn fail(
     failure: Failure,
     has_looked: bool,
 ) -> anyhow::Result<()> {
+    if failure.cause == Cause::Unwanted {
+        // The next round finds out whether it can still go out, for example with the new login.
+        return Ok(());
+    }
     let pause = app.services.retry_delay();
     let login = login.cloned();
     app.write(move |conn| {
@@ -274,7 +278,7 @@ async fn may_change(
         obstacle(conn, channel, service, &login)
     });
     let reason: Option<String> = reason.await;
-    reason.map_or(Ok(()), |reason| Err(Failure::refused(reason)))
+    reason.map_or(Ok(()), |reason| Err(Failure::unwanted(reason)))
 }
 
 /// Looks for an earlier attempt that had no clear answer. If it is or could be at the service, the delivery
