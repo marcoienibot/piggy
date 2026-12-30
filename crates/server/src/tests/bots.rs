@@ -1,5 +1,9 @@
 //! Channels and groups that Piggy publishes to through a bot. Telegram is a fake one here.
 
+use std::fs;
+
+use rusqlite::Connection;
+use serde_json::Map;
 use tokio::sync::oneshot;
 
 use super::{
@@ -13,7 +17,13 @@ use super::{
     telegram::{BAKERS, Message, NEW_TOKEN, NEWS, TEAM, TOKEN, administrator, member},
     *,
 };
-use crate::{auth::lock, time::unix_now};
+use crate::{
+    auth::lock,
+    channel, connection,
+    id::Id,
+    services::{Failure, File, Media, RemoteFile, Segment, Submission},
+    time::unix_now,
+};
 
 const TEXT: &str = "POST sendMessage";
 const ALBUM: &str = "POST sendMediaGroup";
@@ -111,6 +121,46 @@ impl Setup {
         let response = upload(&browser, &files[2], MP4).await;
         assert_eq!(response.status(), StatusCode::OK);
         files
+    }
+
+    /// What the publisher hands over for a post with an image, and the login that it uses.
+    async fn submission(&self, image: &str) -> (services::Login, Submission) {
+        let [channel, image] = [&self.channel, image].map(|id| Id::parse(id).unwrap());
+        let read = move |conn: &mut Connection| {
+            let stored = channel::read(conn, channel)?.unwrap();
+            let login = connection::login(conn, stored.outlet())?.unwrap();
+            Ok((login, stored))
+        };
+        let (login, channel) = self.server.app.db.call(read).await.unwrap();
+        let media = Media {
+            file: RemoteFile {
+                id: String::new(),
+                path: None,
+            },
+            local: File {
+                path: self.server.app.media.file(image),
+                name: "bread.png".into(),
+                mime: "image/png".into(),
+                size: PNG.len() as u64,
+                alt_text: String::new(),
+            },
+            is_video: false,
+            alt_text: String::new(),
+        };
+        let submission = Submission {
+            key: image,
+            channel,
+            segments: vec![Segment {
+                text: "Look".into(),
+                media: vec![media],
+            }],
+            settings: Map::new(),
+            reminder: false,
+            due_at: None,
+            until: unix_now() + 60,
+            parts: Vec::new(),
+        };
+        (login, submission)
     }
 }
 
@@ -964,6 +1014,25 @@ async fn nothing_goes_out_for_an_account_that_was_removed() {
         format!("The thread stopped after 1 of its 2 posts, and the rest is missing. {gone}")
     );
     assert_eq!(setup.sent_texts(), ["One"]);
+}
+
+#[tokio::test]
+async fn the_last_look_at_the_account_comes_after_everything_else() {
+    let setup = Setup::telegram(NEWS).await;
+    let [image, ..] = setup.upload_files().await;
+    let (login, submission) = setup.submission(&image).await;
+    let client = setup.server.app.services.client(login);
+    let gone = async { Err(Failure::refused("No")) };
+    let failure = client.create(&submission, gone).await.err().unwrap();
+    assert_eq!((&*failure.message, setup.fake.take()), ("No", vec![]));
+    // The files are open by then, so it does not matter any more what happens to them.
+    let file = submission.segments[0].media[0].local.path.clone();
+    let delete = async {
+        fs::remove_file(file).unwrap();
+        Ok(())
+    };
+    assert!(client.create(&submission, delete).await.is_ok());
+    assert_eq!(setup.sent()[0].files, [("image/png".to_owned(), PNG.len())]);
 }
 
 #[tokio::test]

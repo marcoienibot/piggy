@@ -85,12 +85,13 @@ pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
                 sleep(client.pause()).await;
             }
             // The user can have removed the account in the meantime.
-            let (channel, used) = (delivery.channel, login.clone());
-            let look = move |conn: &Connection| obstacle(conn, channel, service, &used);
-            let result = match store(app, look).await {
-                Some(reason) => Err(Failure::refused(reason)),
-                None => client.create(&submission).await,
+            let may_go = async {
+                let (channel, used) = (delivery.channel, login.clone());
+                let look = move |conn: &Connection| obstacle(conn, channel, service, &used);
+                let reason = store(app, look).await;
+                reason.map_or(Ok(()), |reason| Err(Failure::refused(reason)))
             };
+            let result = client.create(&submission, may_go).await;
             let limit = result.as_ref().err().and_then(Failure::retry_at);
             if let Some(until) = limit.filter(|_| !submission.parts.is_empty()) {
                 // Nobody would send the rest of a thread later.

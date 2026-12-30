@@ -476,11 +476,17 @@ impl Client<'_> {
         }
     }
 
-    pub async fn create(&self, submission: &Submission) -> Result<Created, Failure> {
+    /// `may_go` has the last word right before a network gets the next post of a thread. The services get all of it at
+    /// once.
+    pub async fn create(
+        &self,
+        submission: &Submission,
+        may_go: impl Future<Output = Result<(), Failure>>,
+    ) -> Result<Created, Failure> {
         match self {
             Self::Buffer(buffer) => buffer.create(submission).await.map(Created::Held),
             Self::Postiz(postiz) => postiz.create(submission).await.map(Created::Held),
-            Self::Direct(direct) => direct.create(submission).await,
+            Self::Direct(direct) => direct.create(submission, may_go).await,
         }
     }
 

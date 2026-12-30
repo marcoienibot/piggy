@@ -427,7 +427,11 @@ impl Telegram<'_> {
     }
 
     /// Publishes the next post. Its images and videos go along with it, because Telegram takes them only that way.
-    pub async fn create(&self, submission: &Submission) -> Result<Created, Failure> {
+    pub async fn create(
+        &self,
+        submission: &Submission,
+        may_go: impl Future<Output = Result<(), Failure>>,
+    ) -> Result<Created, Failure> {
         let segment = submission.segments.get(submission.parts.len());
         let segment = segment.ok_or_else(nonsense)?;
         let files = &segment.media[..];
@@ -446,6 +450,8 @@ impl Telegram<'_> {
             self.form(method, body, files, submission.until, &is_sent)
                 .await?
         };
+        // It can take a while to open the files.
+        may_go.await?;
         let answer = self.send(request).await;
         match answer.and_then(|answer| check(&answer, files.len() > 1)) {
             Ok(Reply::Result(result)) => {

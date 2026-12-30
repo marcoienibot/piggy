@@ -153,13 +153,18 @@ impl Direct<'_> {
     }
 
     /// Publishes the first post of the submission that is not out yet.
-    pub async fn create(&self, submission: &Submission) -> Result<Created, Failure> {
+    pub async fn create(
+        &self,
+        submission: &Submission,
+        may_go: impl Future<Output = Result<(), Failure>>,
+    ) -> Result<Created, Failure> {
         match self {
             Self::Mastodon(mastodon) => {
+                may_go.await?;
                 let part = mastodon.create(submission).await?;
                 Ok(Created::Out(part, None))
             }
-            Self::Telegram(telegram) => telegram.create(submission).await,
+            Self::Telegram(telegram) => telegram.create(submission, may_go).await,
         }
     }
 
