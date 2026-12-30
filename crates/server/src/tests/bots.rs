@@ -865,10 +865,18 @@ async fn a_bot_token_never_leaves_the_server_again() {
     let browser = setup.browser();
     let fake = &setup.fake;
     let mut answers = Vec::new();
-    // A server that repeats the token in its answers.
-    let talkative = |status| {
+    // A server that repeats the token in its answers. JSON can have every character in two forms.
+    let talkative = |status: u16| {
         let reason = format!("The token {TOKEN} is wrong");
-        Reaction::Answer(status, &[], json!({ "ok": false, "description": reason }))
+        let error = json!({ "ok": false, "error_code": status, "description": reason });
+        Reaction::Answer(status, &[], error)
+    };
+    let escaped = |status: u16| {
+        let token = TOKEN.replace(':', r"\u003a");
+        let error = format!(
+            r#"{{"ok":false,"error_code":{status},"description":"The token {token} is wrong"}}"#
+        );
+        Reaction::Raw(status, error)
     };
     let elsewhere: &'static [_] = Vec::leak(vec![(
         "location",
@@ -882,7 +890,7 @@ async fn a_bot_token_never_leaves_the_server_again() {
             };
             fake.next(name, reaction);
             answers.push(browser.add_chat(TOKEN, "@acmenews").await);
-            fake.next(name, talkative(status));
+            fake.next(name, escaped(status));
             answers.push(browser.refresh_account(&setup.channel).await);
         }
         fake.next("POST getUpdates", talkative(status));
@@ -896,6 +904,8 @@ async fn a_bot_token_never_leaves_the_server_again() {
         talkative(400),
         talkative(401),
         talkative(403),
+        escaped(403),
+        escaped(400),
         talkative(500),
         Reaction::Lost,
     ] {

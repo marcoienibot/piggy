@@ -44,6 +44,8 @@ pub struct Fake {
 pub enum Reaction {
     /// Only this answer.
     Answer(u16, &'static [(&'static str, &'static str)], Value),
+    /// Only this, which does not have to be JSON.
+    Raw(u16, String),
     /// It works, but its answer gets lost on the way.
     Lost,
     /// It works, but Piggy never gets an answer.
@@ -266,6 +268,10 @@ async fn answer(
             answer.headers_mut().insert(*name, value.parse().unwrap());
         }
         return answer;
+    }
+    if let Some(Reaction::Raw(status, body)) = reaction {
+        let answer = Response::builder().status(status);
+        return answer.body(Body::from(body)).unwrap();
     }
     let authorization = headers
         .get("authorization")

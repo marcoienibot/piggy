@@ -109,8 +109,7 @@ pub async fn send(
         }
         body.extend_from_slice(&chunk);
     }
-    // Nothing that a service says about the key can end up in an error or a log.
-    let body = String::from_utf8_lossy(&body).replace(&key.0, "…");
+    let body = without(key, &String::from_utf8_lossy(&body));
     let status = response.status();
     let headers = response.headers().clone();
     if status == StatusCode::UNAUTHORIZED {
@@ -135,6 +134,32 @@ pub async fn send(
         headers,
         body,
     })
+}
+
+/// Nothing that a service says about the key can end up in an error or a log. JSON can have it in another form, such as
+/// with `\u003a` for a colon.
+fn without(key: &ApiKey, body: &str) -> String {
+    let hide = |text: &str| text.replace(&key.0, "…");
+    let json = Some(body).filter(|body| body.contains('\\'));
+    match json.and_then(|body| serde_json::from_str(body).ok()) {
+        Some(json) => map_texts(json, &hide).to_string(),
+        None => hide(body),
+    }
+}
+
+fn map_texts(json: Value, change: &impl Fn(&str) -> String) -> Value {
+    match json {
+        Value::String(text) => change(&text).into(),
+        Value::Array(items) => items
+            .into_iter()
+            .map(|one| map_texts(one, change))
+            .collect(),
+        Value::Object(fields) => fields
+            .into_iter()
+            .map(|(name, value)| (change(&name), map_texts(value, change)))
+            .collect(),
+        other => other,
+    }
 }
 
 fn redirected(service: impl Display, secret: &str, from: &Url, headers: &HeaderMap) -> Failure {
@@ -253,5 +278,27 @@ pub fn shorten(text: &str) -> String {
     match text.char_indices().nth(MAX_REASON) {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_is_removed_in_every_form() {
+        let key = ApiKey("1:a/b".into());
+        for (body, expected) in [
+            (r#"The key 1:a/b is wrong"#, "The key … is wrong"),
+            (r#"{"error":"1:a/b"}"#, r#"{"error":"…"}"#),
+            (
+                r#"{"\u0031:a/b":[{"error":"No \"1\u003aa\/b\"","code":4}]}"#,
+                r#"{"…":[{"code":4,"error":"No \"…\""}]}"#,
+            ),
+            // This is no JSON.
+            (r#"\ 1:a/b"#, r#"\ …"#),
+        ] {
+            assert_eq!(without(&key, body), expected);
+        }
     }
 }
