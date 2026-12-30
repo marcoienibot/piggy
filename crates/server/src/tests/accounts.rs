@@ -243,7 +243,7 @@ async fn a_login_is_not_replaced_by_that_of_another_account() {
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
         error(response).await,
-        "This belongs to another account, @cafe@example.social. Nothing was changed."
+        "This belongs to another account, cafe (@cafe@example.social). Nothing was changed."
     );
     let after = (browser.accounts().await, browser.rows("channel").await);
     assert_eq!(after, before);

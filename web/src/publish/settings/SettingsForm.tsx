@@ -17,6 +17,12 @@ interface Props {
   place: Place;
 }
 
+/** What nobody expects who only sees the text. */
+const NOTES: Record<string, string> = {
+  discord:
+    "Discord reads the text as Markdown, so characters such as * and _ can change how it looks. Mentions such as @everyone are shown in the message, but they notify nobody.",
+};
+
 /** What only this platform wants to know about the post. */
 export function SettingsForm({ rules, channel, outgoing, media, place }: Props) {
   const all = fieldsFor(rules, channel, outgoing, media);
@@ -30,6 +36,9 @@ export function SettingsForm({ rules, channel, outgoing, media, place }: Props) 
   return (
     <section className="panel settings" aria-label={`Settings for ${channel.label}`}>
       <h2>Settings for {channel.platformName}</h2>
+      {channel.service === "direct" && NOTES[channel.platform] && (
+        <p className="muted">{NOTES[channel.platform]}</p>
+      )}
       <ReminderChoice channel={channel} isReminder={outgoing.reminder} postId={place.postId} />
       {fields.map((field) =>
         field.kind === "communities" ? (

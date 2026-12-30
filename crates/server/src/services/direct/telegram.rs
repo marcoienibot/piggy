@@ -8,28 +8,20 @@
 //!
 //! The token is a part of every address. So no address may get into an error or a log.
 
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
-    time::Duration,
-};
+use std::time::Duration;
 
-use futures_util::TryStreamExt;
 use piggy_rules::Service;
-use reqwest::{
-    Body, Method, RequestBuilder, StatusCode,
-    header::CONTENT_TYPE,
-    multipart::{self, Part as FormPart},
-};
+use reqwest::{Method, RequestBuilder, StatusCode, header::CONTENT_TYPE, multipart};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
 use super::{Names, Part};
 use crate::{
     channel::{Channel, Reminders, State, Stored},
-    services::{ApiKey, Cause, Created, Failure, Media, Segment, Services, Submission, http},
+    services::{
+        ApiKey, Cause, Created, Failure, Media, Segment, Services, Submission,
+        http::{self, Unread},
+    },
     time::unix_now,
 };
 
@@ -443,10 +435,7 @@ impl Telegram<'_> {
         submission: &Submission,
         may_go: impl Future<Output = Result<(), Failure>>,
     ) -> Result<Created, Failure> {
-        let left = Duration::from_secs((submission.until - unix_now()).max(0) as u64);
-        if left.is_zero() {
-            return Err(Failure::refused("It is too late for this now."));
-        }
+        let left = submission.time_left()?;
         let segment = submission.segments.get(submission.parts.len());
         let segment = segment.ok_or_else(nonsense)?;
         let files = &segment.media[..];
@@ -458,11 +447,11 @@ impl Telegram<'_> {
             let before = before.ok_or_else(|| Failure::refused(NO_ID_YET))?;
             body.insert("reply_parameters".into(), json!({ "message_id": before }));
         }
-        let is_sent = Arc::new(AtomicBool::new(files.is_empty()));
+        let unread = Unread::default();
         let request = if files.is_empty() {
             self.question(method, body).await?
         } else {
-            self.form(method, body, files, left, &is_sent).await?
+            self.form(method, body, files, left, &unread).await?
         };
         // It can take a while to open the files.
         may_go.await?;
@@ -479,10 +468,7 @@ impl Telegram<'_> {
             }
             Ok(Reply::Moved(id)) if chat > FIRST_CHANNEL => Ok(Created::Moved(id.to_string())),
             Ok(Reply::Moved(_)) => Err(nonsense()),
-            Err(failure) if failure.cause == Cause::Unclear && !is_sent.load(Ordering::Relaxed) => {
-                Err(Failure::new(Cause::Unreachable, failure.message))
-            }
-            Err(failure) => Err(failure),
+            Err(failure) => Err(unread.explain(failure)),
         }
     }
 
@@ -546,15 +532,14 @@ impl Telegram<'_> {
         Ok(request.timeout(self.services.options.answer_timeout))
     }
 
-    /// A request with files. It does not take longer than what is `left`, and `is_sent` tells whether Telegram can have
-    /// all of it.
+    /// A request with files. It does not take longer than what is `left`.
     async fn form(
         &self,
         method: &str,
         body: Map<String, Value>,
         files: &[Media],
         left: Duration,
-        is_sent: &Arc<AtomicBool>,
+        unread: &Unread,
     ) -> Result<RequestBuilder, Failure> {
         let mut form = multipart::Form::new();
         for (name, value) in body {
@@ -564,29 +549,15 @@ impl Telegram<'_> {
             };
             form = form.text(name, text);
         }
-        let size: u64 = files.iter().map(|media| media.local.size).sum();
-        let unread = Arc::new(AtomicU64::new(size));
-        is_sent.store(size == 0, Ordering::Relaxed);
         for (index, media) in files.iter().enumerate() {
-            let file = &media.local;
-            let (unread, is_sent) = (unread.clone(), is_sent.clone());
-            let bytes = http::stream(file, 0, file.size).await?;
-            let bytes = bytes.inspect_ok(move |bytes| {
-                let read = bytes.len() as u64;
-                if unread.fetch_sub(read, Ordering::Relaxed) == read {
-                    is_sent.store(true, Ordering::Relaxed);
-                }
-            });
-            let part = FormPart::stream_with_length(Body::wrap_stream(bytes), file.size);
-            let part = part.file_name(file.name.clone());
-            let part = part.mime_str(&file.mime).map_err(|_| nonsense())?;
             let name = match files {
                 [_] => kind(media).to_owned(),
                 _ => attachment(index),
             };
-            form = form.part(name, part);
+            form = form.part(name, unread.part(&media.local).await?);
         }
-        let timeout = time_for(size, left, self.services.options.answer_timeout);
+        let size = files.iter().map(|media| media.local.size).sum();
+        let timeout = http::time_for(size, left, self.services.options.answer_timeout);
         let request = self.request(method).await?;
         Ok(request.timeout(timeout).multipart(form))
     }
@@ -597,11 +568,6 @@ impl Telegram<'_> {
         let secret = ApiKey(secret.unwrap_or_default().to_owned());
         http::exchange(NAME, &secret, request).await
     }
-}
-
-/// How long an upload of this size and its answer may take, if nobody wants the post any more when no time is `left`.
-fn time_for(size: u64, left: Duration, answer: Duration) -> Duration {
-    left.min(answer + http::upload_time(size))
 }
 
 /// How the database names a chat, by the first id that Piggy knew it by.
@@ -882,19 +848,6 @@ mod tests {
         ] {
             assert_eq!(chat_of(text), chat.map(str::to_owned), "{text}");
         }
-    }
-
-    #[test]
-    fn an_upload_ends_when_nobody_wants_the_post_any_more() {
-        let [answer, short, hour] = [60, 100, 3_600].map(Duration::from_secs);
-        assert_eq!(time_for(0, hour, answer), answer);
-        assert_eq!(time_for(50 * 1024 * 40, hour, answer), short);
-        // Ten large videos.
-        assert_eq!(time_for(500 * 1024 * 1024, hour, answer), hour);
-        assert_eq!(time_for(500 * 1024 * 1024, short, answer), short);
-        // Not even the answer gets more time.
-        let second = Duration::from_secs(1);
-        assert_eq!(time_for(1, second, answer), second);
     }
 
     #[test]

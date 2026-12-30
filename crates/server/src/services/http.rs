@@ -3,16 +3,21 @@
 use std::{
     fmt::Display,
     io::{self, SeekFrom},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
 use axum::body::Bytes;
-use futures_util::Stream;
+use futures_util::{Stream, TryStreamExt};
 use reqwest::{
     Body, Client, Method, RequestBuilder, Response, StatusCode,
     header::{
         AUTHORIZATION, CONTENT_LENGTH, HeaderMap, HeaderName, HeaderValue, LOCATION, RETRY_AFTER,
     },
+    multipart::Part as FormPart,
     redirect, retry,
 };
 use serde_json::Value;
@@ -239,7 +244,7 @@ pub async fn read(file: &File, offset: u64, length: u64) -> Result<Body, Failure
     stream(file, offset, length).await.map(Body::wrap_stream)
 }
 
-pub async fn stream(
+async fn stream(
     file: &File,
     offset: u64,
     length: u64,
@@ -259,6 +264,40 @@ pub async fn stream(
 /// How long it may take to send this many bytes.
 pub fn upload_time(bytes: u64) -> Duration {
     Duration::from_secs(bytes / SLOWEST_UPLOAD)
+}
+
+/// How long an upload of this size and its answer may take, if nobody wants the post any more when no time is `left`.
+pub fn time_for(size: u64, left: Duration, answer: Duration) -> Duration {
+    left.min(answer + upload_time(size))
+}
+
+/// How many bytes of the files that go along with a post were not read yet. As long as there are some, the network cannot
+/// have the whole request, and it does nothing before that.
+#[derive(Default)]
+pub struct Unread(Arc<AtomicU64>);
+
+impl Unread {
+    /// The file as a part of a form.
+    pub async fn part(&self, file: &File) -> Result<FormPart, Failure> {
+        self.0.fetch_add(file.size, Ordering::Relaxed);
+        let unread = self.0.clone();
+        let bytes = stream(file, 0, file.size).await?.inspect_ok(move |bytes| {
+            unread.fetch_sub(bytes.len() as u64, Ordering::Relaxed);
+        });
+        let part = FormPart::stream_with_length(Body::wrap_stream(bytes), file.size);
+        part.file_name(file.name.clone())
+            .mime_str(&file.mime)
+            .map_err(|_| Failure::refused("An image or video of this post has no valid type."))
+    }
+
+    /// What it means for the post that the request failed.
+    pub fn explain(&self, failure: Failure) -> Failure {
+        if failure.cause == Cause::Unclear && self.0.load(Ordering::Relaxed) > 0 {
+            Failure::new(Cause::Unreachable, failure.message)
+        } else {
+            failure
+        }
+    }
 }
 
 /// How long to wait, in seconds.
@@ -333,6 +372,19 @@ mod tests {
         // Mastodon can describe other things with this.
         assert_eq!(reason(r#"{"description":"No"}"#), None);
         assert_eq!(reason("No"), None);
+    }
+
+    #[test]
+    fn an_upload_ends_when_nobody_wants_the_post_any_more() {
+        let [answer, short, hour] = [60, 100, 3_600].map(Duration::from_secs);
+        assert_eq!(time_for(0, hour, answer), answer);
+        assert_eq!(time_for(50 * 1024 * 40, hour, answer), short);
+        // Ten large videos.
+        assert_eq!(time_for(500 * 1024 * 1024, hour, answer), hour);
+        assert_eq!(time_for(500 * 1024 * 1024, short, answer), short);
+        // Not even the answer gets more time.
+        let second = Duration::from_secs(1);
+        assert_eq!(time_for(1, second, answer), second);
     }
 
     #[test]

@@ -84,7 +84,7 @@ struct PostEdit {
     /// The id of the post to change. Leave it out for a new post.
     #[serde(default)]
     id: Option<Id>,
-    /// Plain text. No platform here shows Markdown.
+    /// Plain text. Most platforms show the characters of Markdown as they are, but Discord formats the text.
     text: String,
     /// The files that the post shows, in order. Leave it out to keep them. `attach_file` adds new ones.
     #[serde(default)]

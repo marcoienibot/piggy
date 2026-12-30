@@ -48,6 +48,7 @@ const LINKEDIN: Platform = platform("linkedin", "LinkedIn");
 const MASTODON: Platform = platform("mastodon", "Mastodon");
 const PINTEREST: Platform = platform("pinterest", "Pinterest");
 const TELEGRAM: Platform = platform("telegram", "Telegram");
+const DISCORD: Platform = platform("discord", "Discord");
 const THREADS: Platform = platform("threads", "Threads");
 const TIKTOK: Platform = platform("tiktok", "TikTok");
 const X: Platform = Platform {
@@ -286,6 +287,26 @@ const TELEGRAM_FILES: &[FileType] = &[
         max_bytes: TELEGRAM_BYTES,
     },
 ];
+
+/// Discord takes 25 MB for the whole request, and there is more in it than the files:
+/// <https://docs.discord.com/developers/resources/message#create-message-limitations>
+const DISCORD_BYTES: u64 = 24 * MB;
+
+/// Discord takes every file, and shows these as images and videos. A server with boosts takes larger ones, but not in
+/// one request: <https://docs.discord.com/developers/reference#uploading-files>
+const DISCORD_FILES: &[FileType] = &[FileType {
+    mimes: &[
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "image/avif",
+        "video/mp4",
+        "video/quicktime",
+        "video/webm",
+    ],
+    max_bytes: 20 * MB,
+}];
 
 /// Piggy publishes to the network by itself.
 const fn direct(
@@ -967,7 +988,7 @@ pub static CATALOG: &[Rules] = &[
     },
     Rules {
         settings: &[CHANNEL],
-        ..postiz(platform("discord", "Discord"), Some(1_980))
+        ..postiz(DISCORD, Some(1_980))
     },
     Rules {
         settings: &[CHANNEL],
@@ -1232,6 +1253,32 @@ pub static CATALOG: &[Rules] = &[
         // A bot does not even see what it has written itself.
         shows_posts: false,
         ..direct(TELEGRAM, Some(4_096), Utf16, TELEGRAM_FILES)
+    },
+    Rules {
+        // https://docs.discord.com/developers/resources/message#create-message
+        media: &[(
+            Always,
+            MediaRule {
+                // The error 30015: https://docs.discord.com/developers/topics/opcodes-and-status-codes#json
+                max: Some(10),
+                max_documents: Some(0),
+                max_bytes: Some(DISCORD_BYTES),
+                ..ANY_MEDIA
+            },
+        )],
+        alt_text_limit: Some(1_024),
+        // The same names as on Telegram. Discord has flags for the first two.
+        settings: &[
+            Setting::optional("disable_notification", "silent choice", Check::Boolean),
+            Setting::optional(
+                "disable_link_preview",
+                "link preview choice",
+                Check::Boolean,
+            ),
+            Setting::optional("has_spoiler", "hidden media choice", Check::Boolean),
+        ],
+        // It counts code points: https://github.com/discord/discord-api-docs/issues/1315
+        ..direct(DISCORD, Some(2_000), CodePoints, DISCORD_FILES)
     },
 ];
 

@@ -1,5 +1,5 @@
-//! A server that behaves like Buffer, Postiz, Mastodon and Telegram, as their docs and answers describe it. Tests can make
-//! it fail in every way that matters.
+//! A server that behaves like Buffer, Postiz, Mastodon, Telegram and Discord, as their docs and answers describe it. Tests
+//! can make it fail in every way that matters.
 
 use std::{
     collections::HashMap,
@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use tokio::{net::TcpListener, sync::oneshot, time::timeout};
 use url::Url;
 
-use super::{mastodon::Mastodon, telegram::Telegram};
+use super::{discord::Discord, mastodon::Mastodon, telegram::Telegram};
 use crate::{
     auth::lock,
     services,
@@ -51,7 +51,8 @@ pub enum Reaction {
     Lost,
     /// It works, but Piggy never gets an answer.
     Silent,
-    /// The connection ends in the middle of the request. Only for Telegram, which does nothing before it has all of it.
+    /// The connection ends in the middle of the request. Only for Telegram and Discord, which do nothing before they have
+    /// all of it.
     Cut,
     /// Something happens once the test says so: `None` if it just works then.
     Wait(oneshot::Receiver<Option<Reaction>>),
@@ -121,6 +122,7 @@ pub struct Service {
     pub files: HashMap<String, Vec<u8>>,
     pub mastodon: Mastodon,
     pub telegram: Telegram,
+    pub discord: Discord,
 }
 
 impl Fake {
@@ -148,6 +150,7 @@ impl Fake {
             buffer_api: self.url.clone(),
             buffer_uploads: self.url.clone(),
             telegram_api: self.url.clone(),
+            discord_api: self.url.join("/api/v10").unwrap(),
             ..super::services()
         }
     }
@@ -235,13 +238,18 @@ async fn answer(
     headers: HeaderMap,
     body: Body,
 ) -> Response<Body> {
+    let discord = uri.path().strip_prefix("/api/v10");
     let path = uri.path().trim_start_matches("/api/public/v1");
+    let path = discord.unwrap_or(path);
     // The token is a part of the path.
     let bot = path
         .strip_prefix("/bot")
         .and_then(|bot| bot.split_once('/'));
-    if let Some((_, action)) = bot {
-        let name = format!("{method} {action}");
+    let known_name = match bot {
+        Some((_, action)) => Some(format!("{method} {action}")),
+        None => discord.map(|path| format!("{method} {path}")),
+    };
+    if let Some(name) = known_name.clone() {
         let mut service = lock(&service);
         let mut reactions = service.reactions.iter();
         let is_cut = |(expected, reaction): &(&str, Reaction)| {
@@ -267,10 +275,9 @@ async fn answer(
         let name = query.split_whitespace().nth(1)?;
         name.split('(').next()
     });
-    let name = match bot {
-        Some((_, action)) => format!("{method} {action}"),
-        None => operation.map_or_else(|| format!("{method} {path}"), Into::into),
-    };
+    let name = known_name
+        .or(operation.map(Into::into))
+        .unwrap_or_else(|| format!("{method} {path}"));
     let mut reaction = {
         let mut service = lock(&service);
         service.requests.push(Received {
@@ -305,6 +312,7 @@ async fn answer(
         .any(|api| path.starts_with(api));
     let is_postiz = uri.path().starts_with("/api/public/v1/");
     if bot.is_none()
+        && discord.is_none()
         && !is_postiz
         && !is_mastodon
         && operation.is_none()
@@ -317,13 +325,18 @@ async fn answer(
         Some(key) if is_postiz => Some(key),
         other => other.and_then(|header| header.strip_prefix("Bearer ")),
     };
-    if bot.is_none() && !is_mastodon && !matches!(key, Some(KEY | NEW_KEY)) {
+    let has_other_key = bot.is_some() || discord.is_some() || is_mastodon;
+    if !has_other_key && !matches!(key, Some(KEY | NEW_KEY)) {
         return json_answer(401, &json!({ "errors": [{ "message": "Unauthorized" }] }));
     }
     let answer = {
         let mut service = lock(&service);
         if let Some((token, action)) = bot {
             service.telegram.answer(token, action, &headers, &body)
+        } else if discord.is_some() {
+            service
+                .discord
+                .answer(&method, path, &query, &headers, &body)
         } else if is_postiz {
             service.postiz(&method, path, &query, &json)
         } else if is_mastodon {

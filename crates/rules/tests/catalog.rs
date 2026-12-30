@@ -75,7 +75,7 @@ fn every_platform_of_every_service() {
     );
     assert_eq!(
         limits(Service::Direct),
-        [("mastodon", 500), ("telegram", 4_096)]
+        [("mastodon", 500), ("telegram", 4_096), ("discord", 2_000)]
     );
 }
 
@@ -179,6 +179,7 @@ fn smallest_posts() -> Vec<(&'static str, &'static str, Value)> {
         ("postiz youtube", "v", json!({ "title": "Ti", "type": "public" })),
         ("direct mastodon", "", json!({})),
         ("direct telegram", "", json!({})),
+        ("direct discord", "", json!({})),
     ]
 }
 
@@ -578,6 +579,9 @@ fn settings() {
         ("direct telegram", none(), "disable_notification", json!(true), json!("yes"), SettingInvalid),
         ("direct telegram", none(), "disable_link_preview", json!(true), json!("yes"), SettingInvalid),
         ("direct telegram", none(), "has_spoiler", json!(true), json!("yes"), SettingInvalid),
+        ("direct discord", none(), "disable_notification", json!(true), json!("yes"), SettingInvalid),
+        ("direct discord", none(), "disable_link_preview", json!(true), json!("yes"), SettingInvalid),
+        ("direct discord", none(), "has_spoiler", json!(true), json!("yes"), SettingInvalid),
     ];
     for (channel, others, path, good, bad, code) in rows {
         let mut post = post(channel);
@@ -700,6 +704,8 @@ fn media() {
         ("direct mastodon", none(), "", "d", vec![MediaUnsupported]),
         ("direct telegram", none(), "iiiiivvvvv", "iiiiiivvvvv", vec![MediaTooMany]),
         ("direct telegram", none(), "", "d", vec![MediaUnsupported]),
+        ("direct discord", none(), "iiiiivvvvv", "iiiiiivvvvv", vec![MediaTooMany]),
+        ("direct discord", none(), "", "d", vec![MediaUnsupported]),
     ];
     for (channel, settings, good, bad, expected) in rows {
         let mut post = post(channel);
@@ -920,12 +926,17 @@ fn files_of_each_service() {
         ("video/mp4 video/quicktime video/webm", 99),
     ];
     let telegram = [("image/jpeg image/png", 10), ("video/mp4", 49)];
+    let discord = [(
+        "image/jpeg image/png image/gif image/webp image/avif video/mp4 video/quicktime video/webm",
+        20,
+    )];
     let channels = [
         ("buffer linkedin", &buffer[..], "image/bmp"),
         ("postiz slack", &postiz[..], "video/quicktime"),
         ("postiz dribbble", &dribbble[..], "image/webp"),
         ("direct mastodon", &mastodon[..], "image/heic"),
         ("direct telegram", &telegram[..], "image/gif"),
+        ("direct discord", &discord[..], "image/heic"),
     ];
     for (channel, types, refused) in channels {
         let mut post = post(channel);
@@ -997,6 +1008,12 @@ fn files_of_each_service() {
     assert_eq!(codes(&toot), []);
     toot["segments"][0]["media"][0]["alt_text"] = letters(1_501);
     assert_eq!(codes(&toot), [Code::AltTextTooLong]);
+    let mut message = post("direct discord");
+    message["segments"][0]["media"] = files("i");
+    message["segments"][0]["media"][0]["alt_text"] = letters(1_024);
+    assert_eq!(codes(&message), []);
+    message["segments"][0]["media"][0]["alt_text"] = letters(1_025);
+    assert_eq!(codes(&message), [Code::AltTextTooLong]);
     // Telegram has none at all. That is not worth more than one warning.
     let mut message = post("direct telegram");
     add_reply(&mut message);

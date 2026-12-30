@@ -46,6 +46,12 @@ const TELEGRAM = channelLike({
   name: "Acme News",
   handle: "acmenews",
 });
+const DISCORD = channelLike({
+  service: "direct",
+  platform: "discord",
+  name: "Acme #news",
+  handle: "Piggy",
+});
 
 const NO_POST: Post = { segments: [], copies: [], deleted_at: null, ...NO_CHANNELS };
 const segment = (text: string): Segment => ({ id: newId(), text, media_ids: [] });
@@ -1100,6 +1106,14 @@ test("the form shows every setting that goes out", async () => {
   await show(buffer);
   expect(input("detailsEvent.startDate")?.value).toBe("In spring");
   expect(input("detailsEvent.endDate")?.type).toBe("datetime-local");
+});
+
+test("says before a post goes out what Discord does with the text", async () => {
+  await open("Hello @everyone", DISCORD);
+  await userEvent.click(await tab(/^Discord/));
+  const settings = within(await screen.findByRole("region", { name: /^Settings for Discord/ }));
+  settings.getByText(/^Discord reads the text as Markdown.* @everyone .* notify nobody\.$/);
+  settings.getByRole("checkbox", { name: "Send it without a sound" });
 });
 
 test("the same problem at two places is two problems", async () => {

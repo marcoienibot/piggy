@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use url::Url;
 
-use super::{Part, Posted, Posts};
+use super::{EARLY, LATE, Part, Posted, Posts, make_sure};
 use crate::{
     channel::{Channel, Reminders, State, Stored},
     config,
@@ -30,10 +30,6 @@ const PAGE: usize = 40;
 /// A video can take minutes.
 const LONGEST_PROCESSING: Duration = Duration::from_secs(10 * 60);
 const DAY: i64 = 24 * 60 * 60;
-/// How much earlier than Piggy sent it a post can be, in seconds, because no two clocks are the same.
-const EARLY: i64 = 5 * 60;
-/// How long after its time a post can come, in seconds: Piggy sends it late if it could not do it before.
-const LATE: i64 = 20 * 60;
 
 /// What the access token has to allow, and the wider scopes that include it.
 /// <https://docs.joinmastodon.org/api/oauth-scopes/>
@@ -301,30 +297,19 @@ impl Mastodon<'_> {
             }));
         }
         let status: Status = read(check(&answer)?)?;
-        match self.is_dropped(&status.id).await {
-            Ok(false) => Ok(status.into_part()),
-            Ok(true) => Err(Failure::refused(DROPPED)),
-            // Whatever went wrong with the question says nothing about the post.
-            Err(failure) => Err(Failure::unclear(failure.message)),
-        }
+        let is_dropped = [self.is_dropped(&status.id), self.is_dropped(&status.id)];
+        make_sure(self.services, submission, DROPPED, is_dropped).await?;
+        Ok(status.into_part())
     }
 
-    /// Whether the server does not have a post, although it said before that it is online. One other answer is not
-    /// enough, because a large server can need a moment.
+    /// Whether the server does not have a post, although it said before that it is online.
     async fn is_dropped(&self, id: &str) -> Result<bool, Failure> {
-        let is_missing = async || {
-            let url = self.address(&["api", "v1", "statuses", id]);
-            let answer = self.send(self.request(Method::GET, url).await?).await?;
-            if answer.status == StatusCode::NOT_FOUND {
-                return Ok(true);
-            }
-            check(&answer).map(|_| false)
-        };
-        if let Ok(false) = is_missing().await {
-            return Ok(false);
+        let url = self.address(&["api", "v1", "statuses", id]);
+        let answer = self.send(self.request(Method::GET, url).await?).await?;
+        if answer.status == StatusCode::NOT_FOUND {
+            return Ok(true);
         }
-        tokio::time::sleep(self.services.options.upload_retry).await;
-        is_missing().await
+        check(&answer).map(|_| false)
     }
 
     /// Costs two requests, and one more for each post that came at the same time.

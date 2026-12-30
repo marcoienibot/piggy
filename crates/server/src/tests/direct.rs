@@ -1190,11 +1190,8 @@ async fn a_post_that_mastodon_drops_was_not_published() {
     let dropped = "Mastodon did not publish this, because your server takes something in it for spam. Change it before you publish it again.";
     let setup = Setup::new().await;
     let missing = || Reaction::Answer(404, &[], json!({}));
-    for reaction in [works(), problem()] {
-        setup.fake.next(TOOT, reaction);
-        let post = setup.publish(SPAM, None).await;
-        assert_eq!(setup.error(&post, "failed").await, dropped);
-    }
+    let post = setup.publish(SPAM, None).await;
+    assert_eq!(setup.error(&post, "failed").await, dropped);
     // One wrong answer is not enough. The server can need a moment until it knows the post.
     for reaction in [missing(), problem()] {
         setup.fake.next(TOOT, reaction);
@@ -1206,15 +1203,17 @@ async fn a_post_that_mastodon_drops_was_not_published() {
 /// Whatever the reason is, it says nothing about the post.
 #[tokio::test]
 async fn piggy_looks_for_a_post_if_it_cannot_ask_whether_it_was_dropped() {
-    for status in [401, 429, 503] {
+    // If only one answer says that it was dropped, that is not enough either.
+    for answers in [[503, 401], [503, 429], [503, 503], [503, 404], [404, 503]] {
         for (text, state, error) in [
             ("Fresh bread", "published", Value::Null),
             (SPAM, "failed", NOT_THERE.into()),
         ] {
             let setup = Setup::new().await;
-            setup.fake.next(TOOT, problem());
-            let no_answer = Reaction::Answer(status, &[], json!({}));
-            setup.fake.next(TOOT, no_answer);
+            for status in answers {
+                let answer = Reaction::Answer(status, &[], json!({}));
+                setup.fake.next(TOOT, answer);
+            }
             let post = setup.publish(text, None).await;
             let delivery = setup.browser().outcome(&post, &setup.channel).await;
             assert_eq!(
@@ -1223,6 +1222,25 @@ async fn piggy_looks_for_a_post_if_it_cannot_ask_whether_it_was_dropped() {
             );
             assert_eq!(setup.fake.count(POST), 1);
         }
+    }
+}
+
+#[tokio::test]
+async fn a_thread_goes_on_if_piggy_cannot_ask_whether_a_post_was_dropped() {
+    let stopped = "The thread stopped after 2 of its 3 posts, and the rest is missing. The post before it is not on Mastodon any more.";
+    for (second, error, texts) in [
+        ("Two", Value::Null, vec!["One", "Two", "Three"]),
+        (SPAM, json!(stopped), vec!["One"]),
+    ] {
+        let setup = Setup::new().await;
+        for reaction in [works(), problem(), problem()] {
+            setup.fake.next(TOOT, reaction);
+        }
+        let post = setup.publish_thread(&["One", second, "Three"]).await;
+        assert_eq!(setup.error(&post, "published").await, error);
+        assert_eq!(setup.texts(), texts);
+        // Piggy did not have to look for one of them.
+        assert_eq!(setup.fake.count(LIST), 0);
     }
 }
 

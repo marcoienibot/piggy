@@ -1,6 +1,7 @@
 //! Networks that Piggy publishes to by itself, with a login that the user pasted. They publish a post as soon as
 //! they get it, so Piggy keeps the time.
 
+pub mod discord;
 pub mod mastodon;
 pub mod telegram;
 
@@ -11,8 +12,14 @@ use url::Url;
 
 use super::{Created, Failure, File, Look, RemoteFile, Segment, Services, Submission};
 use crate::{channel::Stored, delivery::Attempt};
+use discord::Discord;
 use mastodon::Mastodon;
 use telegram::Telegram;
+
+/// How much earlier than Piggy sent it a post can be, in seconds, because no two clocks are the same.
+const EARLY: i64 = 5 * 60;
+/// How long after its time a post can come, in seconds: Piggy sends it late if it could not do it before.
+const LATE: i64 = 20 * 60;
 
 /// What the user enters to add an account.
 #[derive(Deserialize)]
@@ -20,6 +27,7 @@ use telegram::Telegram;
 pub enum Form {
     Mastodon(mastodon::Form),
     Telegram(telegram::Form),
+    Discord(discord::Form),
 }
 
 /// What it takes to use an account. The database has it as JSON, and nobody else gets to see it.
@@ -28,6 +36,7 @@ pub enum Form {
 pub enum Login {
     Mastodon(mastodon::Login),
     Telegram(telegram::Login),
+    Discord(discord::Login),
 }
 
 /// What the user entered besides the secret, and whose login it is if that is not the account itself.
@@ -36,6 +45,7 @@ pub enum Login {
 pub enum Place {
     Server { server: Url },
     Chat { bot: String, chat: String },
+    Link { link: String },
 }
 
 /// A post of a thread that is online.
@@ -63,7 +73,8 @@ pub struct Posted {
     pub reply_to: Option<String>,
     /// It came at the time when Piggy sent the other one.
     pub same_time: bool,
-    /// It was written with the application that the access token belongs to, as far as the network says.
+    /// It was written with the application that the access token belongs to, as far as the network says, and the names of
+    /// its files do not say that it is another one.
     pub is_own: bool,
     /// How many files it has.
     pub files: usize,
@@ -94,7 +105,39 @@ pub async fn connect(
             let (login, stored) = telegram::connect(services, form, known).await?;
             Ok((Login::Telegram(login), stored))
         }
+        Form::Discord(form) => {
+            let (login, stored) = discord::connect(services, form).await?;
+            Ok((Login::Discord(login), stored))
+        }
     }
+}
+
+/// Fails if the next post of the submission is not there, although the network said that it published it. `gone` says why
+/// that can be. `is_missing` has the question twice, because a large server can need a moment. The second one is only asked
+/// if it has to be.
+async fn make_sure(
+    services: &Services,
+    submission: &Submission,
+    gone: &str,
+    is_missing: [impl Future<Output = Result<bool, Failure>>; 2],
+) -> Result<(), Failure> {
+    let [first, second] = is_missing;
+    let first = first.await;
+    if let Ok(false) = first {
+        return Ok(());
+    }
+    tokio::time::sleep(services.options.upload_retry).await;
+    let failure = match (first, second.await) {
+        (_, Ok(false)) => return Ok(()),
+        (Ok(_), Ok(true)) => return Err(Failure::refused(gone)),
+        (_, Err(failure)) | (Err(failure), _) => failure,
+    };
+    // If another post follows, it is an answer to this one, and the network refuses it if this one is not there.
+    if submission.parts.len() + 1 < submission.segments.len() {
+        return Ok(());
+    }
+    // Whatever went wrong with the question says nothing about the post.
+    Err(Failure::unclear(failure.message))
 }
 
 impl Login {
@@ -102,6 +145,7 @@ impl Login {
         match self {
             Self::Mastodon(login) => Direct::Mastodon(Mastodon { services, login }),
             Self::Telegram(login) => Direct::Telegram(Telegram { services, login }),
+            Self::Discord(login) => Direct::Discord(Discord { services, login }),
         }
     }
 
@@ -110,6 +154,7 @@ impl Login {
         match self {
             Self::Mastodon(_) => mastodon::PLATFORM,
             Self::Telegram(_) => telegram::PLATFORM,
+            Self::Discord(_) => discord::PLATFORM,
         }
     }
 
@@ -123,6 +168,7 @@ impl Login {
                 bot: login.bot.clone(),
                 chat: organization.unwrap_or_else(|| login.chat.to_string()),
             },
+            Self::Discord(login) => Place::Link { link: login.link() },
         }
     }
 }
@@ -131,6 +177,7 @@ impl Login {
 pub enum Direct<'a> {
     Mastodon(Mastodon<'a>),
     Telegram(Telegram<'a>),
+    Discord(Discord<'a>),
 }
 
 impl Direct<'_> {
@@ -139,14 +186,15 @@ impl Direct<'_> {
         match self {
             Self::Mastodon(mastodon) => mastodon.channel().await,
             Self::Telegram(telegram) => telegram.channel(known).await,
+            Self::Discord(discord) => discord.channel().await,
         }
     }
 
     pub async fn upload(&self, file: &File) -> Result<RemoteFile, Failure> {
         match self {
             Self::Mastodon(mastodon) => mastodon.upload(file).await,
-            // It gets the file together with the post.
-            Self::Telegram(_) => Ok(RemoteFile {
+            // They get the file together with the post.
+            Self::Telegram(_) | Self::Discord(_) => Ok(RemoteFile {
                 id: file.name.clone(),
                 path: None,
             }),
@@ -166,6 +214,7 @@ impl Direct<'_> {
                 Ok(Created::Out(part, None))
             }
             Self::Telegram(telegram) => telegram.create(submission, may_go).await,
+            Self::Discord(discord) => discord.create(submission, may_go).await,
         }
     }
 
@@ -178,6 +227,7 @@ impl Direct<'_> {
         match self {
             Self::Mastodon(_) => Ok(None),
             Self::Telegram(telegram) => telegram.check(channel, segments).await,
+            Self::Discord(discord) => discord.check(segments).await.map(|()| None),
         }
     }
 
@@ -186,6 +236,7 @@ impl Direct<'_> {
         match self {
             Self::Mastodon(_) => Duration::ZERO,
             Self::Telegram(telegram) => telegram.services.options.message_pause,
+            Self::Discord(discord) => discord.services.options.message_pause,
         }
     }
 
@@ -194,6 +245,7 @@ impl Direct<'_> {
         match self {
             Self::Mastodon(mastodon) => mastodon.posts(attempt).await.map(Look::Out),
             Self::Telegram(_) => Ok(Look::Never),
+            Self::Discord(discord) => discord.posts(attempt).await.map(Look::Out),
         }
     }
 }

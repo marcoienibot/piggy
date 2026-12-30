@@ -187,10 +187,12 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
 - While one is waiting, Piggy sleeps for at most a minute, because its timers stand still while the computer sleeps.
 - If it is late, it still goes out up to 15 minutes after its time, or after `requested_at` if it is for now. Later than
   that it is `failed`. Only the start has to be in time: after a long upload, it still goes out up to an hour late. On
-  Telegram, the upload is a part of the request that publishes. So it ends by then, and no post of a thread starts later.
+  Telegram and Discord, the upload is a part of the request that publishes. So it ends by then, and no post of a thread
+  starts later.
 - If a part of a post could be out before the network refuses the rest, Piggy asks it first whether the login works and may
-  send everything. That is so for an album and for a thread with files on Telegram. The post is still `pending` then. Before
-  each request that publishes, Piggy looks whether the account still has the same login.
+  send everything. That is so for an album and for a thread with files on Telegram, and for every post on Discord, where
+  Piggy could not look for it without the right to read the channel. The post is still `pending` then. Before each request
+  that publishes, Piggy looks whether the account still has the same login.
 - If the network certainly did not publish it, and the reason passes, it is `pending` again. `error` says why, and
   `check_at` is a minute later, or when the limit of the network ends. If that is too late, it is `failed`. A retry
   uploads the files again.
@@ -198,13 +200,16 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   the posts of the account. If it is there, with the same content warning and as many files, it is `published`. If another
   application has written that one, the user has to look, because they can have connected the account with a new one since.
   While another post is going out on the account, the two can be mixed up, so Piggy looks again a minute later.
+- On Discord, Piggy looks among the messages that the bot wrote in the channel at that time. It never takes one for
+  this post whose files have other names. If too many others are there, it stops after 1,000 messages, and the user has to
+  look.
 - Telegram does not let Piggy look for posts. There, an `unknown` post has no `check_at`: only the user can find out, and
   answers with `resolve_delivery`. If they say that it is not there, a retry sends it at once. They are asked once: their
   answer clears the `doubt` about the attempt, and a check does not change the question. In all cases below in which Piggy
   would look for a post, it is `unknown` in this way, too.
-- Only two things say that Telegram certainly published nothing: an error that it explains itself, and a connection that ended
-  before Piggy had read the last byte of the files. Its server begins when it has the whole request. For an album, its errors
-  do not say that, because they are the same if some of the messages are out.
+- Only two things say that Telegram or Discord certainly published nothing: an error that they explain themselves, and a
+  connection that ended before Piggy had read the last byte of the files. Their servers begin when they have the whole
+  request. For an album on Telegram, the errors do not say that, because they are the same if some of the messages are out.
 - A group on Telegram gets another id when it becomes a supergroup. Its channel keeps the first one in `remote_id`, and the
   database has the other one next to it, so the channel stays the same with both.
 - The posts of a thread go out one by one, and `parts` has those that are out. If one fails, or if the account

@@ -59,6 +59,26 @@ test.concurrent(
   LOOK_UP_MS + 20_000,
 );
 
+test.concurrent(
+  "a post that Discord published without an answer is found and not sent again",
+  async ({ world, expect }) => {
+    const { discord } = world;
+    const phone = await world.device();
+    const news = await world.room(phone);
+    discord.trouble = "drop-after";
+    const id = await draft(phone, "Did it arrive?", [[news]]);
+    await publishAll(phone, id, null, [news]);
+    await expectStates(phone, id, "unknown");
+    await expect
+      .poll(async () => (await phone.deliveries(id))[0]?.state, { timeout: LOOK_UP_MS })
+      .toBe("published");
+    const url = `https://discord.com/channels/100/200/${discord.messages[0]?.id}`;
+    expect((await phone.deliveries(id))[0]?.url).toBe(url);
+    expect(discord.count("POST /api/v10/channels/200/messages")).toBe(1);
+  },
+  LOOK_UP_MS + 20_000,
+);
+
 test.concurrent("a post that Telegram published without an answer is left to the user", async ({
   world,
   expect,

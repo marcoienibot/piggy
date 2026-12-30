@@ -48,6 +48,15 @@ pub struct Config {
     )]
     telegram_api: Url,
 
+    /// For tests with a fake Discord
+    #[arg(
+        long,
+        env = "PIGGY_DISCORD_API",
+        default_value = "https://discord.com/api/v10",
+        hide = true
+    )]
+    discord_api: Url,
+
     #[command(flatten)]
     pub ai: ai::Options,
 }
@@ -58,6 +67,7 @@ impl Config {
             buffer_api: self.buffer_api.clone(),
             buffer_uploads: self.buffer_uploads.clone(),
             telegram_api: self.telegram_api.clone(),
+            discord_api: self.discord_api.clone(),
             answer_timeout: Duration::from_secs(90),
             upload_part: 48 * 1024 * 1024,
             upload_retry: Duration::from_secs(3),

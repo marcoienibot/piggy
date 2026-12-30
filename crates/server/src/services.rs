@@ -242,6 +242,17 @@ pub struct Submission {
     pub parts: Vec<String>,
 }
 
+impl Submission {
+    /// How long a network that gets the files together with the post may take.
+    fn time_left(&self) -> Result<Duration, Failure> {
+        let left = Duration::from_secs((self.until - unix_now()).max(0) as u64);
+        if left.is_zero() {
+            return Err(Failure::refused("It is too late for this now."));
+        }
+        Ok(left)
+    }
+}
+
 pub struct Segment {
     pub text: String,
     pub media: Vec<Media>,
@@ -345,6 +356,7 @@ pub struct Options {
     pub buffer_api: Url,
     pub buffer_uploads: Url,
     pub telegram_api: Url,
+    pub discord_api: Url,
     /// How long a service can take to answer, once it is reached.
     pub answer_timeout: Duration,
     /// How much of a file goes to Buffer in one request, in bytes.
@@ -357,7 +369,8 @@ pub struct Options {
     /// How long to wait before trying again to publish a post by itself, in seconds.
     pub retry_delay: i64,
     /// How long a thread waits between two posts on a network that wants that. A chat on Telegram takes about one message
-    /// per second: <https://core.telegram.org/bots/faq#broadcasting-to-users>.
+    /// per second: <https://core.telegram.org/bots/faq#broadcasting-to-users>. Discord does not say how many it takes, but
+    /// asks for a pause after a few.
     pub message_pause: Duration,
 }
 
