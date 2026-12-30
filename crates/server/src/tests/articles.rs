@@ -1739,6 +1739,55 @@ async fn an_upload_that_fails_says_why() {
     assert_eq!(setup.fake.count("POST /wp/v2/media"), 3);
 }
 
+/// The delivery is about the first version again if that turns out to be online.
+#[tokio::test]
+async fn a_file_stays_while_a_draft_or_an_earlier_attempt_has_it() {
+    for column in ["draft", "doubt"] {
+        let setup = WordPress.setup().await;
+        // Nobody knows what became of the first try, and then Piggy only finds the draft.
+        setup
+            .fake
+            .next(WordPress.publish(), Reaction::Answer(502, &[], json!({})));
+        let (post, request) = with_images(&setup).await;
+        let media = request["deliveries"][0]["segments"][0]["media"].clone();
+        let of_file = |name| {
+            let files = media.as_array().unwrap().iter();
+            files.map(move |file| file[name].clone())
+        };
+        setup.article_with(request, WordPress.settings()).await;
+        setup.wait(&post, "failed").await;
+
+        let ids: Vec<Value> = of_file("id").collect();
+        let before = json!({ "id": post, "text": "**Look**\nhere", "media_ids": ids });
+        let mut change = save(&post, &[before], &[segment(&post, "Fresh cake")]);
+        let texts = ids.iter().zip(of_file("alt_text"));
+        change["alt_texts"] = texts
+            .map(|(id, text)| (id.as_str().unwrap(), text))
+            .collect();
+        let browser = setup.browser();
+        assert_eq!(browser.push(change).await.0, Value::Null);
+        // While Piggy cannot look, the doubt stays.
+        for _ in 0..2 {
+            setup
+                .fake
+                .next("GET /", Reaction::Answer(503, &[], json!({})));
+        }
+        setup
+            .article_again(WordPress, &post, "Fresh cake", later())
+            .await;
+        let waits = |delivery: &Value| !delivery["error"].is_null();
+        browser.wait_until(&post, &setup.channel, waits).await;
+        let other = if column == "draft" { "doubt" } else { "draft" };
+        let sql = format!("UPDATE delivery SET {other} = NULL RETURNING {column} IS NOT NULL");
+        assert_eq!(setup.server.sql(&sql).await, 1);
+        for _ in 0..2 {
+            browser.catch_up().await;
+            setup.server.clean_up().await;
+        }
+        assert_eq!(browser.rows("media").await.len(), 3, "{column}");
+    }
+}
+
 /// Dev.to takes only a few images in an hour.
 #[tokio::test]
 async fn a_retry_does_not_upload_the_images_again() {

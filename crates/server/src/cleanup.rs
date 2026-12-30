@@ -61,7 +61,8 @@ fn run(conn: &Connection, dir: &MediaDir) -> rusqlite::Result<()> {
         touch(conn, Entity::Post, post)?;
     }
 
-    // `media::mark_used` takes this back when a post uses the file again.
+    // `media::mark_used` takes this back when a post uses the file again. A delivery can become about its draft or an
+    // earlier attempt again.
     conn.execute(
         "UPDATE media SET unused_seq = ?1 WHERE unused_seq IS NULL AND id NOT IN
             (SELECT media_id.value FROM post, json_each(post.segments) AS segment,
@@ -71,7 +72,11 @@ fn run(conn: &Connection, dir: &MediaDir) -> rusqlite::Result<()> {
                 json_each(variant.value, '$.segments') AS segment,
                 json_each(segment.value, '$.media_ids') AS media_id
              UNION ALL
-             SELECT media.value ->> '$.id' FROM delivery, json_each(delivery.content, '$.segments') AS segment,
+             SELECT media.value ->> '$.id' FROM
+                (SELECT content FROM delivery
+                 UNION ALL SELECT draft -> '$.content' FROM delivery
+                 UNION ALL SELECT doubt -> '$.content' FROM delivery) AS sent,
+                json_each(sent.content, '$.segments') AS segment,
                 json_each(segment.value, '$.media') AS media)",
         [latest_seq(conn)?],
     )?;

@@ -348,7 +348,7 @@ The server then notes `since` for that session.
 The lowest number of all sessions is the **horizon**: every signed-in browser has seen all changes up to
 there, and none has unsent changes from before. Older than the horizon, the server deletes:
 
-- files that no post, text of a channel, or delivery uses,
+- files that no post, text of a channel, or delivery uses, nor the draft or the attempt in doubt of a delivery,
 - posts that were deleted more than 30 days ago, with their deliveries.
 
 This happens at most once a day, after a pull of a browser that had everything already. The deletions are changes
