@@ -1,5 +1,5 @@
 import { test as base } from "vitest";
-import type { Delivery } from "../src/sync/db";
+import type { Delivery, WireRow } from "../src/sync/db";
 import { resolveDelivery } from "../src/sync/mutations";
 import type { BufferPost } from "./fakes/buffer";
 import { expectSoon } from "./harness";
@@ -74,11 +74,13 @@ test.concurrent("a post that Telegram published without an answer is left to the
   await server.kill("SIGKILL");
   await server.run();
   phone.goOnline();
-  const [unknown] = await phone.deliveries(id);
-  expect(unknown).toMatchObject({ state: "unknown", check_at: null });
-  expect(unknown?.error).toContain("Look on Telegram, and then say here what you found.");
+  // The phone still shows what it knew before.
+  const { rows } = await phone.call("GET", "/api/sync/pull?since=0");
+  const unknown = rows.find(({ entity }: WireRow) => entity === "delivery").data as Delivery;
+  expect(unknown).toMatchObject({ post: id, state: "unknown", check_at: null });
+  expect(unknown.error).toContain("Look on Telegram, and then say here what you found.");
 
-  await resolveDelivery(phone.db, id, unknown as Delivery, true);
+  await resolveDelivery(phone.db, id, unknown, true);
   await expectStates(phone, id, "published");
   expect(telegram.count("/sendMessage")).toBe(1);
 });
