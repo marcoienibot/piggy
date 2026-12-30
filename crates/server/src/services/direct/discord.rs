@@ -469,8 +469,6 @@ impl<'a> Discord<'a> {
 
     /// What the bot has written in the channel since shortly before an attempt.
     pub async fn posts(&self, attempt: &Attempt) -> Result<Posts, Failure> {
-        // Without the right to read the history, Discord just says that there is nothing.
-        self.rights().await?;
         // Nothing is sent before it is due.
         let time = attempt.submitted_at.max(attempt.due_at.unwrap_or(0));
         let mut posts = Vec::new();
@@ -486,6 +484,9 @@ impl<'a> Discord<'a> {
             // The newest one comes first.
             let messages: Vec<Message> = self.ask(url).await?;
             let Some(oldest) = messages.last() else {
+                // Without the right to read the history, Discord just says that there is nothing. Somebody can have taken
+                // it away a moment ago, so it is too early to ask before the list is there.
+                self.rights().await?;
                 return Ok(Posts {
                     posts,
                     is_all: true,

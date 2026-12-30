@@ -456,7 +456,7 @@ async fn a_post_that_arrived_without_an_answer_is_found() {
     let id = &setup.messages()[3].id;
     assert_eq!(delivery["remote_id"], *id);
     assert_eq!(delivery["url"], format!("{}/{id}", link(NEWS)));
-    assert_eq!(setup.fake.take(), [RIGHTS, POST, RIGHTS, LIST]);
+    assert_eq!(setup.fake.take(), [RIGHTS, POST, LIST]);
 
     // The rest of a thread is not published after that, but everything that is there is known.
     setup.fake.next(POST, works());
@@ -679,7 +679,6 @@ async fn without_the_history_piggy_does_not_say_that_nothing_is_there() {
         .wait_until(&post, &setup.channel, could_not_look)
         .await;
     assert_eq!(delivery["state"], "unknown");
-    assert_eq!(setup.fake.count(LIST), 0);
     let channel = browser.channel_data(&setup.channel).await;
     assert_eq!(
         (&channel["state"], &channel["note"]),
@@ -695,6 +694,36 @@ async fn without_the_history_piggy_does_not_say_that_nothing_is_there() {
     browser.check().await;
     assert_eq!(setup.wait(&post, "published").await["error"], Value::Null);
     assert_eq!(setup.message_texts(), ["Fresh bread"]);
+}
+
+/// Somebody takes the right away when Piggy has read the newest messages, and the post is behind them.
+#[tokio::test]
+async fn a_right_that_goes_away_during_a_look_is_noticed() {
+    let setup = Setup::discord().await;
+    setup.fake.service().discord.add("900", "Fresh bread", 0);
+    for _ in 0..100 {
+        setup.fake.service().discord.add("77", "Thank you", 0);
+    }
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next(POST, problem());
+    setup.fake.next(LIST, works());
+    setup.fake.next(LIST, Reaction::Wait(ready));
+    let post = setup.publish("Fresh bread", None).await;
+    while setup.fake.count(LIST) < 2 {
+        tokio::task::yield_now().await;
+    }
+    setup.allow(ALL & !HISTORY);
+    go_on.send(None).unwrap();
+    let missing = needs("Read Message History");
+    let could_not_look = |delivery: &Value| {
+        let error = delivery["error"].as_str().unwrap_or_default();
+        error.contains(&missing)
+    };
+    let browser = setup.browser();
+    let delivery = browser
+        .wait_until(&post, &setup.channel, could_not_look)
+        .await;
+    assert_eq!(delivery["state"], "unknown");
 }
 
 #[tokio::test]
@@ -754,7 +783,7 @@ async fn a_look_for_an_old_attempt_skips_what_came_long_after() {
     setup.fake.take();
     browser.retry(&post, "Fresh bread", &setup.channel).await;
     let delivery = browser.outcome(&post, &setup.channel).await;
-    assert_eq!(setup.fake.take(), [RIGHTS, LIST, LIST]);
+    assert_eq!(setup.fake.take(), [LIST, LIST]);
     assert_eq!(delivery["state"], "unknown");
     assert_eq!(delivery["error"], SIMILAR);
 }
