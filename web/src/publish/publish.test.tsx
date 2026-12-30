@@ -942,6 +942,14 @@ test("says that a draft of an article is still at the network", async () => {
   screen.getByText(/^There is a draft of it on Dev.to/);
   await act(() => receive("delivery", failed, row));
   await vi.waitFor(() => expect(screen.queryByText(/^There is a draft of it/)).toBeNull());
+
+  const canceled = { ...failed, state: "canceled" as const };
+  await act(() => receive("delivery", { ...canceled, draft: { id: "1", url } }, row));
+  await screen.findByText(/^There is a draft of it on Dev.to/);
+  within(screen.getByRole("region", { name: "Where it is" })).getByText("Taken back");
+  screen.getByRole("link", { name: "Open the draft" });
+  await act(() => receive("delivery", canceled, row));
+  await vi.waitFor(() => expect(screen.queryByText("Taken back")).toBeNull());
 });
 
 test("shows a change that arrived after the post was published", async () => {

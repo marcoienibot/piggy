@@ -145,7 +145,7 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - Until it is published, the draft has a mark with the `key` of the delivery. So Piggy finds it again if the answer to the request that made it got lost.
 - Everybody can load the files of an article. So Piggy takes out of images and videos what it takes out of them for Bluesky, and draws a photo again if it lies on its side. That is why an image can have 50 MB (25 MB on Dev.to) and 64 megapixels here too. GIF and WebM files go out as they are, because cameras do not make them.
 - The first image is the cover, and the others come below the text. Piggy does not take over how much of an article AI wrote from the one before, because the user has to say that each time.
-- If publishing fails for good, the draft stays at the network. Piggy says so with a link, and the user can delete it there.
+- If publishing fails for good, or if the user takes the post back after a first try, the draft stays at the network. Piggy says so with a link, and the user can delete it there.
 
 **Dev.to** (docs at <https://developers.forem.com/api/v1>, and <https://github.com/forem/forem> for what they leave out)
 - It takes one change in a second, so Piggy waits a second before each one. It takes 10 images in an hour, so an article can have 10 at most. It refuses an image with a side of more than 4,096 pixels, so Piggy makes that smaller.

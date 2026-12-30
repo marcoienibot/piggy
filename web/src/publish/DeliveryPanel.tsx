@@ -22,6 +22,7 @@ import {
   isLive,
   isOpen,
   isOverdue,
+  leavesDraft,
   needsAttention,
   type Progress,
 } from "./progress";
@@ -39,7 +40,9 @@ interface Props {
 /** What became of the post on every channel, and what the user can do about it. */
 export function DeliveryPanel({ id, post, progress, channels, media, rules }: Props) {
   const now = useNow();
-  const shown = progress.filter((one) => isLive(one) || needsAttention(one, post));
+  const shown = progress.filter(
+    (one) => isLive(one) || needsAttention(one, post) || leavesDraft(one),
+  );
   if (shown.length === 0) {
     return null;
   }
@@ -90,30 +93,36 @@ function DeliveryItem(props: ItemProps) {
         </a>
       )}
       {state === "unknown" && <Uncertain {...props} />}
+      {(state === "failed" || leavesDraft(progress)) && <LeftDraft {...props} />}
       {state === "failed" && <Failed {...props} />}
     </li>
   );
 }
 
+function LeftDraft({ progress: { draft }, channel }: ItemProps) {
+  return (
+    draft && (
+      <p className="muted">
+        There is a draft of it on {channel.platformName}, which becomes the post if you publish it
+        again here.{" "}
+        {draft.url && (
+          <a href={draft.url} target="_blank" rel="noreferrer">
+            Open the draft
+          </a>
+        )}
+      </p>
+    )
+  );
+}
+
 function Failed(props: ItemProps) {
   const { id, post, progress, channel, media, rules, now, isLocked } = props;
-  const { retry_at, draft } = progress;
+  const { retry_at } = progress;
   const canRetry = retry_at === null || retry_at <= now;
   // The server refuses a text that is not the one of the post any more.
   const isOld = rules && isChanged(rules, channel, post, media, progress);
   return (
     <>
-      {draft && (
-        <p className="muted">
-          There is a draft of it on {channel.platformName}, which becomes the post if you publish it
-          again here.{" "}
-          {draft.url && (
-            <a href={draft.url} target="_blank" rel="noreferrer">
-              Open the draft
-            </a>
-          )}
-        </p>
-      )}
       {!canRetry && <p className="muted">It can be tried again after {formatTime(retry_at)}.</p>}
       {isLocked && isOld && (
         <p className="muted">

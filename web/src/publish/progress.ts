@@ -84,6 +84,11 @@ export function isLive({ state }: Pick<Progress, "state">) {
   return state !== "failed" && state !== "canceled";
 }
 
+/** It was taken back, and the network still has the draft of it. */
+export function leavesDraft({ state, draft }: Progress) {
+  return state === "canceled" && Boolean(draft);
+}
+
 /** It is on its way, so the post must not change. */
 export function isOpen({ state }: Pick<Progress, "state">) {
   return isLive({ state }) && state !== "published";
