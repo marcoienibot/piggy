@@ -473,7 +473,7 @@ impl<'a> Discord<'a> {
     async fn is_deleted(&self, id: &str) -> Result<bool, Failure> {
         let is_missing = async || {
             let url = self.address(&["channels", &self.login.channel, "messages", id]);
-            let answer = self.send(self.request(Method::GET, url).await?).await?;
+            let answer = self.fetch(url).await?;
             let refusal = serde_json::from_str::<Refusal>(&answer.body);
             let is_unknown =
                 matches!(refusal, Ok(refusal) if refusal.code == Some(UNKNOWN_MESSAGE));
@@ -577,17 +577,23 @@ impl<'a> Discord<'a> {
     }
 
     async fn ask<T: DeserializeOwned>(&self, url: Url) -> Result<T, Failure> {
+        read(check(&self.fetch(url).await?)?)
+    }
+
+    /// Waits for a short limit. A look can take many questions, and the next one would start with the first page again.
+    async fn fetch(&self, url: Url) -> Result<http::Answer, Failure> {
         let request = self.request(Method::GET, url.clone()).await?;
-        let mut answer = check(&self.send(request).await?);
-        // A look can take many questions, and the next one would start with the first page again.
-        let limit = answer.as_ref().err().and_then(Failure::retry_at);
-        let pause = limit.map(|until| (until - unix_now()).max(1));
-        if let Some(pause) = pause.filter(|pause| *pause <= SHORT_PAUSE) {
-            tokio::time::sleep(Duration::from_secs(pause as u64)).await;
-            let request = self.request(Method::GET, url).await?;
-            answer = check(&self.send(request).await?);
+        let answer = self.send(request).await?;
+        if answer.status != StatusCode::TOO_MANY_REQUESTS {
+            return Ok(answer);
         }
-        read(answer?)
+        let limit = check(&answer).err().and_then(|failure| failure.retry_at());
+        let pause = limit.map(|until| (until - unix_now()).max(1));
+        let Some(pause) = pause.filter(|pause| *pause <= SHORT_PAUSE) else {
+            return Ok(answer);
+        };
+        tokio::time::sleep(Duration::from_secs(pause as u64)).await;
+        self.send(self.request(Method::GET, url).await?).await
     }
 
     fn messages(&self) -> Url {

@@ -871,6 +871,20 @@ async fn a_short_limit_does_not_end_a_look() {
 }
 
 #[tokio::test]
+async fn a_short_limit_does_not_make_a_post_unclear() {
+    let setup = Setup::discord().await;
+    for _ in 0..2 {
+        setup.fake.next(LOOK, limit(0.3));
+    }
+    let post = setup.publish("Fresh bread", None).await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["error"], Value::Null);
+    // Piggy did not have to look for it.
+    let look = setup.look_at(0);
+    assert_eq!(setup.fake.take(), [RIGHTS, POST, &look, &look, &look]);
+}
+
+#[tokio::test]
 async fn piggy_does_not_mix_up_a_post_with_news_about_its_bot() {
     let setup = Setup::discord().await;
     {
