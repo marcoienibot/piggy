@@ -51,6 +51,8 @@ pub struct Message {
 }
 
 pub struct Discord {
+    /// The names of the two bots.
+    pub names: [&'static str; 2],
     pub servers: Vec<Value>,
     pub channels: Vec<Value>,
     /// What the bots may do in each channel.
@@ -69,6 +71,7 @@ impl Default for Discord {
             })
         };
         Self {
+            names: ["Piggy", "Otter"],
             servers: vec![json!({ "id": ACME, "name": "Acme" })],
             channels: vec![
                 channel(ANNOUNCEMENTS, 5, "announcements", 2),
@@ -143,8 +146,8 @@ impl Discord {
             return refused(403, 40333, "internal network error");
         }
         let bot = match header("authorization").strip_prefix("Bot ") {
-            Some(TOKEN | NEW_TOKEN) => ("900", "Piggy"),
-            Some(OTHER_BOT) => ("901", "Otter"),
+            Some(TOKEN | NEW_TOKEN) => ("900", self.names[0]),
+            Some(OTHER_BOT) => ("901", self.names[1]),
             _ => return refused(401, 0, "401: Unauthorized"),
         };
         let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();

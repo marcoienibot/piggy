@@ -31,7 +31,7 @@ export interface Account {
   chat?: string;
   /** To a channel on Discord. */
   link?: string;
-  /** The user name of the bot that writes there. */
+  /** The user name of the bot on Telegram. */
   bot?: string;
   /** Unix seconds. */
   checked_at: number;

@@ -45,7 +45,7 @@ fn link(channel: &str) -> String {
 
 fn needs(rights: &str) -> String {
     format!(
-        "The bot Piggy needs more permissions in this channel on Discord: {rights}. Allow them in the settings of the channel, and then test the connection in the settings of Piggy."
+        "The bot needs more permissions in this channel on Discord: {rights}. Allow them in the settings of the channel, and then test the connection in the settings of Piggy."
     )
 }
 
@@ -173,7 +173,7 @@ async fn a_channel_of_a_server_is_connected() {
     assert_eq!(
         account,
         json!({
-            "channel": channel, "network": "discord", "bot": "Piggy", "link": link(NEWS),
+            "channel": channel, "network": "discord", "link": link(NEWS),
             "checked_at": account["checked_at"], "error": null,
         })
     );
@@ -199,9 +199,13 @@ async fn a_channel_of_a_server_is_connected() {
     // Names can change, but not ids.
     fake.service().discord.servers[0]["name"] = json!("Acme Inc");
     fake.service().discord.channels[1]["name"] = json!("latest");
+    fake.service().discord.names[0] = "Pig";
     assert_eq!(browser.error_after_refresh(channel).await, Value::Null);
     let data = browser.channel_data(channel).await;
-    assert_eq!(data["name"], "Acme Inc #latest");
+    assert_eq!(
+        (&data["name"], &data["handle"]),
+        (&json!("Acme Inc #latest"), &json!("Pig"))
+    );
     assert_eq!(
         browser.connect_channel(&fake, NEW_TOKEN, NEWS).await,
         channel
@@ -214,7 +218,7 @@ async fn a_channel_of_a_server_is_connected() {
     assert!(second != channel && other_bot != channel && second != other_bot);
     let path = format!("/api/accounts/{channel}");
     for (token, id, whose) in [
-        (TOKEN, ANNOUNCEMENTS, "Acme Inc #announcements (@Piggy)"),
+        (TOKEN, ANNOUNCEMENTS, "Acme Inc #announcements (@Pig)"),
         (OTHER_BOT, NEWS, "Acme Inc #latest (@Otter)"),
     ] {
         let form = json!({ "network": "discord", "token": token, "link": link(id) });

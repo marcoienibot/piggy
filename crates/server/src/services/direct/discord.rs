@@ -118,8 +118,6 @@ pub struct Search {
 pub struct Login {
     #[serde(serialize_with = "ApiKey::store")]
     token: ApiKey,
-    /// Its user name.
-    pub bot: String,
     /// The user id of the bot.
     bot_id: String,
     /// The id of the server.
@@ -249,8 +247,7 @@ pub async fn connect(services: &Services, form: Form) -> Result<(Login, Stored),
     let me = discord.me().await.map_err(new_login)?;
     discord.login.channel = channel;
     discord.login.bot_id = me.id;
-    discord.login.bot = me.username;
-    let (server, stored) = discord.load().await?;
+    let (server, stored) = discord.load(me.username).await?;
     discord.login.server = server;
     Ok((discord.login, stored))
 }
@@ -335,7 +332,6 @@ impl<'a> Discord<'a> {
         let token = token.trimmed();
         let login = Login {
             token: token.ok_or_else(|| Failure::refused("Enter the token of the bot."))?,
-            bot: String::new(),
             bot_id: String::new(),
             server: String::new(),
             channel: String::new(),
@@ -345,21 +341,19 @@ impl<'a> Discord<'a> {
 
     pub async fn channel(&self) -> Result<Stored, Failure> {
         // Only this says that the token does not work any more, and not that the bot lost the channel.
-        self.me().await?;
-        self.load().await.map(|(_, stored)| stored)
+        let me = self.me().await?;
+        self.load(me.username).await.map(|(_, stored)| stored)
     }
 
     async fn me(&self) -> Result<Me, Failure> {
         self.get(&["users", "@me"]).await
     }
 
-    /// The id of the server, and the channel. Fails if the bot may not do there what Piggy needs.
-    async fn load(&self) -> Result<(String, Stored), Failure> {
+    /// The id of the server, and the channel. `bot` is the user name of the bot. Fails if the bot may not do there what
+    /// Piggy needs.
+    async fn load(&self, bot: String) -> Result<(String, Stored), Failure> {
         let Login {
-            bot,
-            bot_id,
-            channel,
-            ..
+            bot_id, channel, ..
         } = &self.login;
         let room: Room = self.get(&["channels", channel]).await?;
         let guild = room.guild_id.clone().filter(|_| room.can_be_used());
@@ -375,7 +369,7 @@ impl<'a> Discord<'a> {
                 service: Service::Direct,
                 platform: PLATFORM.into(),
                 name: format!("{} {}", server.name, room.name_among(&rooms)),
-                handle: Some(bot.clone()),
+                handle: Some(bot),
                 kind: None,
                 state: State::Ready,
                 note: (!rights.has(ATTACH_FILES)).then(|| NO_FILES.into()),
@@ -400,10 +394,7 @@ impl<'a> Discord<'a> {
     /// What the bot may do in the channel. Fails if it is not enough.
     async fn rights(&self) -> Result<Rights, Failure> {
         let Login {
-            bot,
-            bot_id,
-            channel,
-            ..
+            bot_id, channel, ..
         } = &self.login;
         let path = ["channels", channel, "permissions", "member", bot_id];
         let Permissions { permissions } = self.get(&path).await?;
@@ -414,7 +405,7 @@ impl<'a> Discord<'a> {
             return Ok(rights);
         }
         Err(no_access(format!(
-            "The bot {bot} needs more permissions in this channel on Discord: {}. Allow them in the settings of the channel, and then test the connection in the settings of Piggy.",
+            "The bot needs more permissions in this channel on Discord: {}. Allow them in the settings of the channel, and then test the connection in the settings of Piggy.",
             missing.join(", ")
         )))
     }

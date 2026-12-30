@@ -216,7 +216,6 @@ const TOWN = channelLike({
 const room: Account = {
   channel: newId(),
   network: "discord",
-  bot: "Piggy",
   link: "https://discord.com/channels/100/200",
   checked_at: 1_700_000_000,
   error: null,
@@ -253,7 +252,7 @@ test("adds the bot to a server on Discord, and finds its channels", async () => 
   answer = () => Response.json(room);
   stored = [room];
   await userEvent.click(accounts.getByRole("button", { name: "Connect" }));
-  await accounts.findByText("Connected to the bot @Piggy.");
+  await accounts.findByText("Connected.");
   const search = "POST /api/accounts/discord/channels";
   expect(requests).toEqual([
     [search, { token: "secret" }],

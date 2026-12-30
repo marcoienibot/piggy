@@ -45,7 +45,7 @@ pub enum Login {
 pub enum Place {
     Server { server: Url },
     Chat { bot: String, chat: String },
-    Link { bot: String, link: String },
+    Link { link: String },
 }
 
 /// A post of a thread that is online.
@@ -140,10 +140,7 @@ impl Login {
                 bot: login.bot.clone(),
                 chat: organization.unwrap_or_else(|| login.chat.to_string()),
             },
-            Self::Discord(login) => Place::Link {
-                bot: login.bot.clone(),
-                link: login.link(),
-            },
+            Self::Discord(login) => Place::Link { link: login.link() },
         }
     }
 }
