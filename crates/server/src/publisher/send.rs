@@ -1,6 +1,6 @@
 //! Sends pending deliveries.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension};
 use tokio::time::sleep;
@@ -77,8 +77,8 @@ pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
         if !claim(app, id, &delivery, service, login.clone()).await? {
             continue;
         }
-        // Since when the next post of a thread waits.
-        let mut start = Instant::now();
+        // How long the next post of a thread has waited because the network asked for it.
+        let mut waited = Duration::ZERO;
         // A network gets the posts of a thread one by one.
         loop {
             if !submission.parts.is_empty() {
@@ -91,20 +91,27 @@ pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
                 let reason = store(app, look).await;
                 reason.map_or(Ok(()), |reason| Err(Failure::refused(reason)))
             };
-            let result = client.create(&submission, may_go).await;
+            let mut result = client.create(&submission, may_go).await;
             let limit = result.as_ref().err().and_then(Failure::retry_at);
             if let Some(until) = limit.filter(|_| !submission.parts.is_empty()) {
                 // Nobody would send the rest of a thread later.
-                let wait = Duration::from_secs((until - unix_now()).max(0) as u64);
-                if start.elapsed() + wait <= PATIENCE {
-                    sleep(wait).await;
-                    continue;
+                let wait = Duration::from_secs((until - unix_now()).max(1) as u64);
+                waited += wait;
+                if waited <= PATIENCE {
+                    tokio::select! {
+                        () = sleep(wait) => continue,
+                        // Nothing is on its way, so nobody has to look for this post later.
+                        () = app.publisher.stopped() => {
+                            let reason = format!("Piggy was stopped while {service} let it wait.");
+                            result = Err(Failure::refused(reason));
+                        }
+                    }
                 }
             }
             match &result {
                 Ok(Created::Out(part, _)) => {
                     submission.parts.push(part.id.clone());
-                    start = Instant::now();
+                    waited = Duration::ZERO;
                 }
                 Ok(Created::Moved(to)) => submission.channel.organization = Some(to.clone()),
                 _ => {}

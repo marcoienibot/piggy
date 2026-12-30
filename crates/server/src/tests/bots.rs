@@ -879,6 +879,35 @@ async fn a_limit_only_delays_a_post() {
     assert_eq!(delivery["error"], Value::Null);
     let sent = ["Fresh bread", "Fresh cake", "One", "Two"];
     assert_eq!(setup.sent_texts(), sent);
+
+    // But not longer than a minute in all.
+    setup.fake.next(TEXT, works());
+    setup.fake.next(TEXT, limit(1));
+    setup.fake.next(TEXT, limit(60));
+    let post = setup.publish_thread(&["One", "Two"]).await;
+    assert_eq!(
+        setup.error(&post, "published").await,
+        "The thread stopped after 1 of its 2 posts, and the rest is missing. Telegram takes no more requests for now, because there were too many."
+    );
+}
+
+#[tokio::test]
+async fn a_stop_ends_the_wait_of_a_thread() {
+    let setup = Setup::telegram(NEWS).await;
+    setup.fake.next(TEXT, works());
+    // It waits for a whole minute, because the time of the requests does not count.
+    setup.fake.next(TEXT, limit(60));
+    let post = setup.publish_thread(&["One", "Two"]).await;
+    while setup.fake.count(TEXT) < 2 {
+        tokio::task::yield_now().await;
+    }
+    setup.server.app.publisher.stop();
+    // That is no question for the user, because nothing was on its way.
+    assert_eq!(
+        setup.error(&post, "published").await,
+        "The thread stopped after 1 of its 2 posts, and the rest is missing. Piggy was stopped while Telegram let it wait."
+    );
+    assert_eq!(setup.sent_texts(), ["One"]);
 }
 
 #[tokio::test]

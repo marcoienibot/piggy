@@ -209,8 +209,9 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   database has the other one next to it, so the channel stays the same with both.
 - The posts of a thread go out one by one, and `parts` has those that are out. If one fails, or if the account
   was removed or connected again in the meantime, the thread is `published`, and `error` says how much of it is missing. If
-  the network only wants Piggy to wait, the thread waits up to a minute. If nobody knows whether the next one arrived,
-  Piggy looks for that one, also while no browser is open. It never sends the rest by itself.
+  the network only wants Piggy to wait, the thread waits up to a minute, or until Piggy is stopped. If nobody knows
+  whether the next one arrived, Piggy looks for that one, also while no browser is open. It never sends the rest by
+  itself.
 - The network knows a post by the `key` and its place in the thread. The key is the id of the `publish`. A retry with the
   same content keeps it, so if the first attempt was only slow, the network answers with that one. If the user has deleted
   that one there, the retry is `failed`, and `error` says so.
