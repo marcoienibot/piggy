@@ -1,12 +1,12 @@
 # Terms of service
 
-What the terms of the other services mean for you and for Piggy. Checked on 29 December 2026, Mastodon and Telegram a day later.
-This is a careful reading, not legal advice, and terms change: the links go to the originals.
+What the terms of the other services mean for you and for Piggy. Checked on 29 December 2026, Mastodon, Telegram and Discord
+a day later. This is a careful reading, not legal advice, and terms change: the links go to the originals.
 
 Piggy is made for **one person who uses their own accounts**. All of this holds only as long as that is true.
 
-Piggy is not made, checked or endorsed by Mastodon, Telegram, Buffer, Postiz, Anthropic or OpenAI, and none of them gives
-any warranty or takes any liability for it.
+Piggy is not made, checked or endorsed by Mastodon, Telegram, Discord, Buffer, Postiz, Anthropic or OpenAI, and none of them
+gives any warranty or takes any liability for it.
 
 ## Mastodon
 
@@ -26,6 +26,21 @@ any warranty or takes any liability for it.
   thread, and waits when Telegram says so.
 - **A bot needs a privacy policy** (4). Without one of your own, the standard one of Telegram applies. Piggy stores nothing
   about the people in your channels and groups. When it looks for the chats of your bot, it only shows their names to you.
+
+## Discord
+
+- **You are the developer of your bot.** So the
+  [terms for developers](https://support-dev.discord.com/hc/en-us/articles/8562894815383-Discord-Developer-Terms-of-Service)
+  and the [policy](https://support-dev.discord.com/hc/en-us/articles/8563934450327-Discord-Developer-Policy) apply to you.
+  Only parts of these two pages were checked here, because they do not open for programs. Read them yourself.
+- **Only a bot, never your own account.** Discord
+  [forbids](https://docs.discord.com/developers/topics/oauth2#bot-vs-user-accounts) to automate the account of a person. So
+  Piggy takes the token of a bot, and nobody should paste another one.
+- **Keep the token secret.** Whoever has it can do everything that the bot may do. If it got out, reset it on the page
+  “Bot” of your application.
+- **No messages that nobody asked for.** Piggy only writes into the channel that you chose, and mentions notify nobody.
+- **An app needs a privacy policy.** The terms want one that says what the app does with the data of people. Piggy reads
+  the messages of the channel only to find its own posts, and stores nothing about the people there.
 
 ## Buffer
 

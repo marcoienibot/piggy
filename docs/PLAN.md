@@ -1,6 +1,6 @@
 # Piggy: plan
 
-Piggy is a self-hosted, local-first web app for writing a post once and publishing it to many social networks. It publishes through **Buffer** (GraphQL API) and a **self-hosted Postiz** (REST API), and to some networks **by itself**, with an account of the user there. So far these are Mastodon and Telegram, and [more are to follow](#pull-requests). Buffer and Postiz are optional.
+Piggy is a self-hosted, local-first web app for writing a post once and publishing it to many social networks. It publishes through **Buffer** (GraphQL API) and a **self-hosted Postiz** (REST API), and to some networks **by itself**, with an account of the user there. So far these are Mastodon, Telegram and Discord, and [more are to follow](#pull-requests). Buffer and Postiz are optional.
 
 ## Decisions
 
@@ -46,7 +46,7 @@ Root `Cargo.toml` is a workspace with `members = ["crates/*"]`.
 
 ## Data model
 
-All ids are UUIDv7 made by whoever creates the row, so the browser can create rows offline. Only the id of a channel is a hash of its service and remote id, so a channel stays the same after it was connected again or a backup was restored. For a direct account, the remote id is made of the network, the server and the id of the account there, or of the chat on Telegram. [SYNC.md](SYNC.md) has the fields that browsers see.
+All ids are UUIDv7 made by whoever creates the row, so the browser can create rows offline. Only the id of a channel is a hash of its service and remote id, so a channel stays the same after it was connected again or a backup was restored. For a direct account, the remote id is made of the network, the server and the id of the account there, of the chat on Telegram, or of the channel and the bot on Discord. [SYNC.md](SYNC.md) has the fields that browsers see.
 
 - `post`: shared content as an ordered list of segments (`id`, `text`, `media_ids`; more than one segment is a thread), selected channel ids, variants, `origin` (the name of the token of the first agent that worked on it, or `null`), `deleted_at`. Whether it is a draft, scheduled or published follows from its deliveries.
 - Variant, inside the post, by channel: content override (`null` means "follow the shared text") and the platform settings, such as a subreddit or a YouTube title.
@@ -116,6 +116,15 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - A group that becomes a supergroup gets another id. Telegram names it (`migrate_to_chat_id`) when Piggy sends there, or asks for the number of members, and Piggy follows. The channel keeps the id that the group had when it was added, and Piggy stores the other one next to it. So it knows the group by both when the user connects it again. If that is with another bot, which cannot know the old id, Piggy asks with the login that it has.
 - There are no alt texts. Piggy says so if a post has some.
 
+**Discord** (docs at <https://docs.discord.com/developers/reference>)
+- The user makes an application with a bot, and adds the bot to their server. The login is the token of the bot and one channel, so each channel of the server is a channel in Piggy, and so is each bot in it: a bot only knows for sure which messages it has written itself. With the token, Piggy finds the text and announcement channels that the bot can see, and makes the link that adds it to a server with exactly the permissions that it needs.
+- The bot needs View Channel, Send Messages and Read Message History. Without the last one, Discord does not refuse to list messages, but lists none, and Piggy would take that for "not published". So it asks Discord for the permissions when it connects, before each look, and before anything goes out. Without Attach Files, the channel works for posts without files, and says so.
+- `nonce` with `enforce_nonce` keeps Discord from publishing the same message again "in the past few minutes". Piggy sends one that is made of the key, the channel and the place in the thread, because a bot can write the same into several channels. It does not rely on it: it looks for a post among the messages of the bot in the channel, by text, time, number of files and the message that it answers. The id of a message has its time in it, so Piggy can jump over what came long after. It reads at most 10 pages of 100 messages for each look.
+- Discord gives back a message for its nonce even if somebody deleted it since. So if the message is older than the request, Piggy asks whether it is still there.
+- A text can have 2,000 characters, counted in code points. A post can have 10 files. The docs have a limit of 20 MiB for each file and of 25 MiB for the whole request, so Piggy takes 20 MB and 24 MB. The files are a part of the request, so only an error that Discord explains itself, and a connection that ended before Piggy had read the last byte of them, say that nothing was published.
+- A thread is a chain of replies. The threads of Discord are places of their own for a conversation, and Piggy does not use them.
+- Mentions notify nobody (`allowed_mentions` is empty), because an AI agent can have written the text. A message in an announcement channel is not sent on to the servers that follow it. The user can do that on Discord.
+
 **What it costs.** Measured with a fake Buffer:
 
 | | Requests to Buffer |
@@ -136,7 +145,7 @@ Everything Buffer, Postiz or Piggy itself can publish to. A limit belongs to a (
 
 - **Buffer**: Instagram, Threads, LinkedIn, X, Facebook, Google Business Profile, Mastodon, YouTube, Pinterest, Bluesky, TikTok, Substack.
 - **Postiz**: X, LinkedIn, LinkedIn Page, Reddit, Instagram, Instagram Standalone, Facebook Page, Threads, YouTube, Google My Business, TikTok, TikTok Business, Pinterest, Dribbble, Discord, Slack, Kick, Twitch, Mastodon, Bluesky, Lemmy, Farcaster, Telegram, Nostr, VK, Medium, Dev.to, Hashnode, WordPress, Listmonk, Moltbook, Whop, Skool, MeWe, Tumblr.
-- **Direct accounts**: Mastodon and Telegram. Bluesky, Discord, Dev.to and WordPress (a site of the user) are next.
+- **Direct accounts**: Mastodon, Telegram and Discord. Bluesky, Dev.to and WordPress (a site of the user) are next.
 
 Left out as direct accounts. Buffer or Postiz can still publish to most of them:
 
