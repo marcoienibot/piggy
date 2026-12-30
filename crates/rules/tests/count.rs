@@ -174,6 +174,14 @@ fn buffer_counts_an_emoji_in_another_way_than_mastodon() {
 }
 
 #[test]
+fn discord_counts_code_points() {
+    let rules = find(Service::Direct, "discord").unwrap();
+    for (text, used) in [("cafe\u{301}", 5), ("👨‍👩‍👧", 5), ("a\r\nb", 4)] {
+        assert_eq!(count(text, rules.counting, None).used, used, "{text}");
+    }
+}
+
+#[test]
 fn overflow_is_an_offset_into_a_javascript_string() {
     let overflow = |text, counting, limit| count(text, counting, Some(limit)).overflow_at;
     assert_eq!(overflow("Hello", Counting::Utf16, 5), None);
