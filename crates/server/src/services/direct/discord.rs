@@ -77,9 +77,9 @@ const EPOCH: u64 = 1_420_070_400_000;
 const PAGE: usize = 100;
 /// How many times Piggy asks for older messages before it leaves the question to the user.
 const MAX_PAGES: usize = 10;
-/// How long after an attempt its messages can be, in seconds. No clock is more wrong than this, not even one with
-/// another idea of summer time.
-const LATEST: i64 = 60 * 60 + LATE;
+/// How far from an attempt its messages can be, in seconds, before or after it. No clock is more wrong than this, not
+/// even one with another idea of summer time.
+const FARTHEST: i64 = 60 * 60 + LATE;
 /// How many servers Piggy looks at for channels. A bot that somebody made for Piggy is in one or two.
 const MAX_SERVERS: usize = 20;
 
@@ -497,14 +497,14 @@ impl<'a> Discord<'a> {
                     posts.push(self.posted(message, time)?);
                 }
             }
-            if at < time - EARLY {
+            if at < time - FARTHEST {
                 return Ok(Posts {
                     posts,
                     is_all: true,
                 });
             }
             // A post from last week can have thousands of messages after it.
-            before = Some(oldest.min(first_id_at(time + LATEST)));
+            before = Some(oldest.min(first_id_at(time + FARTHEST)));
         }
         Ok(Posts {
             posts,

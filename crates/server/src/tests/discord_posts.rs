@@ -34,6 +34,7 @@ const HAD_ARRIVED: &str =
 const NOT_VISIBLE: &str = "The bot cannot see this channel on Discord. Check that the channel is still there, and that the bot is on its server. A private channel has to let the bot in, too. Then test the connection in the settings of Piggy.";
 const NO_FILES: &str = "The bot may not attach files in this channel on Discord, so posts with images or videos cannot go out. Allow “Attach Files” in the settings of the channel, and then test the connection.";
 const LOST: &str = "The connection to Discord was interrupted.";
+const SIMILAR: &str = "Discord has a post with this text or at this time, but Piggy cannot tell whether it is this one. Look on Discord, and then say here what you found.";
 
 fn link(channel: &str) -> String {
     format!("https://discord.com/channels/{ACME}/{channel}")
@@ -700,8 +701,8 @@ async fn without_the_history_piggy_does_not_say_that_nothing_is_there() {
 async fn a_post_can_be_behind_many_others() {
     // How many messages there are, how old the oldest one is, and whether that is enough to be sure.
     for (amount, minutes, state, pages) in [
-        (250, 0, "failed", 4),
-        (250, -10, "failed", 3),
+        (250, -70, "failed", 4),
+        (250, -90, "failed", 3),
         (1_001, 0, "unknown", 10),
     ] {
         let setup = Setup::discord().await;
@@ -748,17 +749,32 @@ async fn a_look_for_an_old_attempt_skips_what_came_long_after() {
             discord.add("77", "Thank you", -minute);
         }
         discord.add("900", "Fresh bread", 30 - week);
-        discord.add("77", "Hello", -20 - week);
+        discord.add("77", "Hello", -90 - week);
     }
     setup.fake.take();
     browser.retry(&post, "Fresh bread", &setup.channel).await;
     let delivery = browser.outcome(&post, &setup.channel).await;
     assert_eq!(setup.fake.take(), [RIGHTS, LIST, LIST]);
     assert_eq!(delivery["state"], "unknown");
-    assert_eq!(
-        delivery["error"],
-        "Discord has a post with this text or at this time, but Piggy cannot tell whether it is this one. Look on Discord, and then say here what you found."
-    );
+    assert_eq!(delivery["error"], SIMILAR);
+}
+
+#[tokio::test]
+async fn a_clock_that_is_ahead_does_not_hide_a_post() {
+    let setup = Setup::discord().await;
+    {
+        // It arrived, but by the clock of this computer that was an hour ago.
+        let discord = &mut setup.fake.service().discord;
+        discord.add("900", "Fresh bread", -60);
+        for _ in 0..100 {
+            discord.add("77", "Thank you", -60);
+        }
+    }
+    setup.fake.next(POST, problem());
+    let post = setup.publish("Fresh bread", None).await;
+    let delivery = setup.browser().outcome(&post, &setup.channel).await;
+    assert_eq!(delivery["state"], "unknown");
+    assert_eq!(delivery["error"], SIMILAR);
 }
 
 /// Discord does nothing before it has the whole request.
