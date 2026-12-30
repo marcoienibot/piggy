@@ -2,12 +2,12 @@
 
 use rusqlite::{Connection, OptionalExtension};
 
-use super::{note_failure, search::Verdict, store};
+use super::{interference, note_failure, search::Verdict, store};
 use crate::{
     channel::{self, Stored},
     connection,
     db::Json,
-    delivery::{self, Content, Delivery, State, change},
+    delivery::{self, Content, Delivery, MAX_AGE, OVERDUE, State, change},
     http::App,
     id::Id,
     media,
@@ -20,6 +20,10 @@ use crate::{
 
 /// Buffer deletes files after 7 days if no post has them. In seconds.
 const REUSE_FILES: i64 = 6 * 24 * 60 * 60;
+
+/// How much later than without an upload a post of a direct account can go out, in seconds. Nobody wants it after
+/// that, for example because the computer slept in the meantime.
+const LONGEST_UPLOAD: i64 = OVERDUE - MAX_AGE;
 
 /// Sends a post to the channels of a service that are waiting for it, one after the other.
 pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
@@ -157,41 +161,45 @@ async fn is_done(
         Ok(look) => look,
         Err(failure) => return Ok(Err(failure)),
     };
-    let is_done = app
-        .write(move |conn| {
-            let (parts, verdict) = look.judge(&attempt, &[], &delivery::claimed(conn, id)?);
-            let is_out = !parts.is_empty();
-            let mut is_done = is_out || verdict != Verdict::NotThere;
-            change(conn, id, request, State::Pending, |delivery| {
-                let had_arrived = format!(
-                    "The post had arrived at {service} the first time, so it was not sent again."
-                );
-                if is_out {
-                    delivery.is_earlier_attempt();
-                    delivery.was_found(&parts, &verdict, service);
-                    delivery.error.get_or_insert(had_arrived);
-                    return;
-                }
-                match &verdict {
-                    Verdict::NotThere => {
+    app.write(move |conn| {
+        if let Some(failure) = interference(conn, id, service)? {
+            return Ok(Err(failure));
+        }
+        let (parts, verdict) = look.judge(&attempt, &[], &delivery::claimed(conn, id)?);
+        let is_out = !parts.is_empty();
+        let mut is_done = is_out || verdict != Verdict::NotThere;
+        change(conn, id, request, State::Pending, |delivery| {
+            let had_arrived = format!(
+                "The post had arrived at {service} the first time, so it was not sent again."
+            );
+            if is_out {
+                delivery.is_earlier_attempt();
+                delivery.was_found(&parts, &verdict, service);
+                delivery.error.get_or_insert(had_arrived);
+                return;
+            }
+            match &verdict {
+                Verdict::NotThere => {
+                    is_done = delivery.waits(service, unix_now());
+                    // The attempt can still arrive until this one is due. Then Piggy looks again.
+                    if !is_done {
                         delivery.doubt = None;
-                        is_done = delivery.waits(service, unix_now());
-                    }
-                    Verdict::Found(remote_id) => {
-                        delivery.is_earlier_attempt();
-                        delivery.arrived(remote_id);
-                        delivery.error = Some(had_arrived);
-                    }
-                    Verdict::Unsure(reason) => {
-                        delivery.is_earlier_attempt();
-                        delivery.is_unclear(&format!("{service} {reason}"), service);
                     }
                 }
-            })?;
-            Ok(is_done)
-        })
-        .await?;
-    Ok(Ok(is_done))
+                Verdict::Found(remote_id) => {
+                    delivery.is_earlier_attempt();
+                    delivery.arrived(remote_id);
+                    delivery.error = Some(had_arrived);
+                }
+                Verdict::Unsure(reason) => {
+                    delivery.is_earlier_attempt();
+                    delivery.is_unclear(&format!("{service} {reason}"), service);
+                }
+            }
+        })?;
+        Ok(Ok(is_done))
+    })
+    .await
 }
 
 /// Uploads the images and videos, except the ones that the service has already.
@@ -334,9 +342,12 @@ async fn claim(
             if delivery.waits(service, now) {
                 return;
             }
-            // The services refuse a post whose time has passed. If Piggy publishes it, only its start has to be in time.
-            let late = delivery.is_late(service, now);
-            if let Some(reason) = late.filter(|_| !service.is_direct()) {
+            // The services refuse a post whose time has passed.
+            let started_at = match service {
+                Outlet::Service(_) => now,
+                Outlet::Direct { .. } => now - LONGEST_UPLOAD,
+            };
+            if let Some(reason) = delivery.is_late(service, started_at) {
                 delivery.is_gone(reason, None);
                 return;
             }

@@ -26,7 +26,7 @@ pub struct Toot {
     pub created_at: i64,
     pub files: usize,
     pub warning: String,
-    /// The name of the application that it was written with.
+    /// The name of the application that it was written with. Empty if the server does not say it.
     pub application: &'static str,
 }
 
@@ -82,12 +82,13 @@ impl Toot {
     }
 
     fn json(&self) -> Value {
+        let application = json!({ "name": self.application, "website": null });
         json!({
             "id": self.id, "url": format!("https://example.social/@bakery/{}", self.id),
             "created_at": to_iso(self.created_at), "in_reply_to_id": self.reply_to,
             "content": format!("<p>{}</p>", self.text), "spoiler_text": self.warning,
             "media_attachments": vec![json!({}); self.files],
-            "application": { "name": self.application, "website": null },
+            "application": (!self.application.is_empty()).then_some(application),
         })
     }
 }

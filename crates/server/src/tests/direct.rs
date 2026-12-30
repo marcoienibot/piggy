@@ -1,5 +1,7 @@
 //! Posts that Piggy publishes by itself: when they go out, and what became of them. Mastodon is a fake one here.
 
+use std::slice::from_ref;
+
 use tokio::{sync::oneshot, task::JoinHandle};
 
 use super::{
@@ -514,13 +516,18 @@ async fn a_request_that_comes_a_bit_late_still_counts() {
     assert_eq!(setup.texts(), ["Fresh bread"]);
 }
 
-/// Only its start has to be in time, because nobody but Piggy could refuse it.
 #[tokio::test]
 async fn a_slow_upload_does_not_stop_a_post() {
     let setup = Setup::new().await;
-    let post = setup.upload_while_time_passes(-3600).await;
+    let post = setup.upload_while_time_passes(-50 * 60).await;
     setup.wait(&post, "published").await;
     assert_eq!(setup.texts(), ["Look"]);
+
+    // The computer slept in the meantime.
+    let setup = Setup::new().await;
+    let post = setup.upload_while_time_passes(-70 * 60).await;
+    assert_eq!(setup.error(&post, "failed").await, MISSED);
+    assert_eq!(setup.fake.take(), ["POST /api/v2/media"]);
 }
 
 #[tokio::test]
@@ -621,6 +628,10 @@ async fn a_post_with_the_same_text_can_be_another_one() {
         warning: "Food".into(),
         ..Toot::new("other", "Look")
     };
+    let other = Toot {
+        application: "Web",
+        ..same.clone()
+    };
     for (toot, state) in [
         (same.clone(), "published"),
         (
@@ -637,11 +648,35 @@ async fn a_post_with_the_same_text_can_be_another_one() {
             },
             "unknown",
         ),
+        // An old server does not say it.
+        (
+            Toot {
+                application: "",
+                ..same.clone()
+            },
+            "published",
+        ),
+        // The user could have connected the account with another application since.
+        (other.clone(), "unknown"),
         // Certainly not from Piggy.
         (
             Toot {
-                application: "Web",
-                ..same
+                text: "Good morning".into(),
+                ..other.clone()
+            },
+            "failed",
+        ),
+        (
+            Toot {
+                files: 0,
+                ..other.clone()
+            },
+            "failed",
+        ),
+        (
+            Toot {
+                created_at: unix_now() - 3600,
+                ..other
             },
             "failed",
         ),
@@ -747,6 +782,49 @@ async fn a_post_of_a_thread_is_not_taken_for_another_one() {
     assert_eq!(setup.error(&post, "failed").await, NOT_THERE);
 }
 
+/// It is online already, but Piggy does not have its id yet.
+#[tokio::test]
+async fn a_post_that_is_being_sent_is_not_taken_for_another_one() {
+    let busy = "Another post is going out on Mastodon at the moment.";
+    for is_retry in [false, true] {
+        let setup = Setup::new().await;
+        let browser = setup.browser();
+        let post = browser.draft("Fresh bread", &[&setup.channel]).await;
+        if is_retry {
+            setup.fake.next(POST, problem());
+            browser.retry(&post, "Fresh bread", &setup.channel).await;
+            setup.wait(&post, "failed").await;
+        }
+        let (go_on, ready) = oneshot::channel();
+        setup.fake.next(TOOT, Reaction::Wait(ready));
+        let other = setup.publish("Fresh bread", None).await;
+        setup.fake.until(TOOT).await;
+        if !is_retry {
+            setup.fake.next(POST, problem());
+        }
+        browser.retry(&post, "Fresh bread", &setup.channel).await;
+        let has_to_wait =
+            |delivery: &Value| delivery["error"].as_str().unwrap_or("").contains(busy);
+        let channel = &setup.channel;
+        let delivery = browser.wait_until(&post, channel, has_to_wait).await;
+        let state = if is_retry { "pending" } else { "unknown" };
+        assert_eq!(delivery["state"], state);
+
+        go_on.send(None).unwrap();
+        let other = setup.wait(&other, "published").await;
+        assert_eq!(other["remote_id"], "toot-1");
+        let sql = "UPDATE delivery SET check_at = unixepoch() WHERE state = 'unknown' RETURNING 1";
+        if is_retry {
+            let delivery = setup.wait(&post, "published").await;
+            assert_eq!(delivery["remote_id"], "toot-2");
+        } else {
+            setup.server.sql(sql).await;
+            setup.server.app.publisher.wake();
+            assert_eq!(setup.error(&post, "failed").await, NOT_THERE);
+        }
+    }
+}
+
 /// So if the first attempt was only slow, Mastodon answers with that one.
 #[tokio::test]
 async fn a_retry_with_the_same_content_has_the_same_key() {
@@ -779,7 +857,49 @@ async fn a_retry_with_the_same_content_has_the_same_key() {
     assert_ne!(keys[3], keys[0]);
 }
 
-/// While the user is there, and not when the post is due.
+/// While Piggy looks for the first attempt, the delivery is about that one.
+#[tokio::test]
+async fn an_earlier_attempt_keeps_its_key() {
+    let setup = Setup::new().await;
+    let browser = setup.browser();
+    setup.fake.next(POST, problem());
+    let post = setup.publish("Fresh bread", None).await;
+    setup.wait(&post, "failed").await;
+    let (bread, cake) = (segment(&post, "Fresh bread"), segment(&post, "Fresh cake"));
+    let edit = save(&post, from_ref(&bread), from_ref(&cake));
+    browser.push(edit).await;
+    let other = Toot::new("other", "Good morning");
+    setup.fake.service().mastodon.toots.push(other);
+    browser.retry(&post, "Fresh cake", &setup.channel).await;
+    browser.outcome(&post, &setup.channel).await;
+    browser.resolve(&post, &setup.channel, false).await;
+    browser.push(save(&post, &[cake], &[bread])).await;
+    browser.retry(&post, "Fresh bread", &setup.channel).await;
+    setup.wait(&post, "published").await;
+    let keys = setup.keys();
+    assert_eq!(keys.len(), 2);
+    assert_eq!(keys[0], keys[1]);
+}
+
+#[tokio::test]
+async fn a_retry_of_a_post_that_was_deleted_says_so() {
+    let setup = Setup::new().await;
+    let browser = setup.browser();
+    // It arrives, and Mastodon does not list it yet.
+    setup.fake.next(POST, Reaction::Lost);
+    let nothing = Reaction::Answer(200, &[], json!([]));
+    setup.fake.next(LIST, nothing);
+    let post = setup.publish("Fresh bread", None).await;
+    setup.wait(&post, "failed").await;
+    setup.fake.service().mastodon.toots.clear();
+    browser.retry(&post, "Fresh bread", &setup.channel).await;
+    assert_eq!(
+        setup.error(&post, "failed").await,
+        "Mastodon published this before, and the post was deleted there since. Change it, or publish it again in an hour."
+    );
+}
+
+/// While the user is there, and not only when the post is due.
 #[tokio::test]
 async fn piggy_looks_at_once_for_a_post_that_goes_out_later() {
     let down = "Mastodon has a problem at the moment (503 Service Unavailable). Piggy tries again.";
@@ -808,10 +928,28 @@ async fn piggy_looks_at_once_for_a_post_that_goes_out_later() {
 
         let delivery = setup.wait(&post, "published").await;
         assert!(delivery["published_at"].as_i64().unwrap() >= at);
-        let look = if is_down { &[APP, LIST][..] } else { &[] };
-        let send = ["POST /api/v2/media", POST, &toot("toot-1")];
-        assert_eq!(setup.fake.take(), [look, &send].concat());
+        let (upload, shown) = ("POST /api/v2/media", toot("toot-1"));
+        assert_eq!(setup.fake.take(), [APP, LIST, upload, POST, &shown]);
     }
+}
+
+#[tokio::test]
+async fn an_attempt_that_arrives_after_the_first_look_is_found_when_the_post_is_due() {
+    let setup = Setup::new().await;
+    setup.fake.next(POST, problem());
+    let post = setup.publish("Fresh bread", None).await;
+    setup.wait(&post, "failed").await;
+    let browser = setup.browser();
+    let request = publish(&post, "Fresh bread", later(), &[&setup.channel]);
+    browser.push(request).await;
+    let waits = |delivery: &Value| delivery["check_at"] == delivery["due_at"];
+    browser.wait_until(&post, &setup.channel, waits).await;
+    let late = Toot::new("late", "Fresh bread");
+    setup.fake.service().mastodon.toots.push(late);
+    setup.make_due().await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["remote_id"], "late");
+    assert_eq!(setup.texts(), ["Fresh bread"]);
 }
 
 #[tokio::test]
@@ -1212,6 +1350,12 @@ async fn an_older_browser_does_not_bring_back_what_was_stopped() {
         for (id, delivery) in known.into_iter().flatten() {
             browser.restore(&id, delivery, 0).await;
         }
+        // The older browser comes once more, when the post would have been due.
+        for (id, mut delivery) in newer.clone() {
+            delivery["state"] = "pending".into();
+            delivery["due_at"] = (unix_now() - 60).into();
+            browser.restore(&id, delivery, 0).await;
+        }
         for (_, delivery) in newer {
             let post = delivery["post"].as_str().unwrap();
             let now = browser.delivery(post, &setup.channel).await.unwrap();
@@ -1288,8 +1432,99 @@ async fn a_request_without_an_answer_does_not_replace_a_post_that_waits() {
     browser.restore(&id(), sent(&lost, 60), 0).await;
     setup.fake.until(LIST).await;
     let waits = |delivery: &Value| delivery["check_at"] == delivery["due_at"];
-    let delivery = browser.wait_until(&post, &setup.channel, waits).await;
+    let mut delivery = browser.wait_until(&post, &setup.channel, waits).await;
+    // Piggy looks once more when the post is due.
+    assert_eq!(delivery["doubt"].take()["key"], lost["id"]);
     assert_eq!(delivery, known);
+}
+
+/// A browser cannot know what the server is doing at the moment.
+#[tokio::test]
+async fn a_post_that_goes_out_is_not_replaced() {
+    let setup = Setup::new().await;
+    let browser = setup.browser();
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next(POST, Reaction::Wait(ready));
+    let post = setup.publish("Fresh bread", None).await;
+    setup.fake.until(POST).await;
+    let (id, mut newer) = browser.rows("delivery").await.remove(0);
+    newer["request"] = self::id().into();
+    newer["state"] = "canceled".into();
+    browser.restore(&id, newer.clone(), 0).await;
+    setup.wait(&post, "submitting").await;
+    go_on.send(None).unwrap();
+    setup.wait(&post, "published").await;
+    browser.restore(&id, newer, 0).await;
+    setup.wait(&post, "published").await;
+}
+
+#[tokio::test]
+async fn a_request_to_mastodon_that_the_server_remembers_is_not_restored() {
+    let setup = Setup::new().await;
+    let browser = setup.browser();
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next(POST, Reaction::Wait(ready));
+    let post = setup.publish("Fresh bread", None).await;
+    setup.fake.until(POST).await;
+    let (id, older) = browser.rows("delivery").await.remove(0);
+    assert_eq!(older["state"], "submitting");
+    go_on.send(Some(refusal())).unwrap();
+    setup.wait(&post, "failed").await;
+    let request = publish(&post, "Fresh bread", later(), &[&setup.channel]);
+    browser.push(request).await;
+    browser.unschedule(&post, &setup.channel).await;
+    let known = setup.wait(&post, "canceled").await;
+    browser.restore(&id, older, 0).await;
+    let delivery = browser.delivery(&post, &setup.channel).await.unwrap();
+    assert_eq!(delivery, known);
+}
+
+/// The other browser knows about a newer request, but that one never went out.
+#[tokio::test]
+async fn a_browser_knows_that_a_post_is_online_although_it_was_canceled_later() {
+    let setup = Setup::new().await;
+    let browser = setup.browser();
+    let post = browser.draft("Fresh bread", &[&setup.channel]).await;
+    let backup = setup.server.back_up().await;
+    browser.retry(&post, "Fresh bread", &setup.channel).await;
+    setup.wait(&post, "published").await;
+    let (id, published) = browser.rows("delivery").await.remove(0);
+    drop(browser);
+    let setup = setup.crash().await.restore(backup);
+    let browser = setup.browser();
+    let request = publish(&post, "Fresh bread", later(), &[&setup.channel]);
+    browser.push(request).await;
+    browser.unschedule(&post, &setup.channel).await;
+    browser.restore(&id, published, 0).await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["url"], "https://example.social/@bakery/toot-1");
+}
+
+#[tokio::test]
+async fn the_beginning_of_a_thread_stays_published_after_a_backup_is_restored() {
+    let setup = Setup::new().await;
+    let backup = setup.server.back_up().await;
+    let (_go_on, ready) = oneshot::channel();
+    setup.fake.next(POST, works());
+    setup.fake.next(POST, Reaction::Wait(ready));
+    let post = setup.publish_thread(&["One", "Two"]).await;
+    let browser = setup.browser();
+    let has_begun = |delivery: &Value| delivery["parts"] == json!(["toot-1"]);
+    browser.wait_until(&post, &setup.channel, has_begun).await;
+    let (id, begun) = browser.rows("delivery").await.remove(0);
+    assert_eq!(begun["state"], "submitting");
+    drop(browser);
+    let setup = setup.crash().await.restore(backup);
+    let browser = setup.browser();
+    setup.fake.next(APP, problem());
+    browser.restore(&id, begun, 0).await;
+    assert_eq!(
+        setup.error(&post, "published").await,
+        "The thread stopped after 1 of its 2 posts, and the rest may be missing. A backup was restored, so Piggy looks whether the next post arrived."
+    );
+    // The user cannot say that nothing was published.
+    let answer = browser.resolve(&post, &setup.channel, false).await;
+    assert_eq!(answer, "Piggy knows by now what became of this post.");
 }
 
 /// The first attempt arrives late, and either the backup or the browser still knows that it could.
@@ -1349,6 +1584,40 @@ async fn a_post_fails_if_a_backup_does_not_have_its_account() {
         delivery["error"],
         "A backup was restored that does not have this account. Add the account again in the settings, and then publish the post again."
     );
+}
+
+/// An older browser still thinks that it waits. The user has added the account again in the meantime.
+#[tokio::test]
+async fn a_canceled_post_stays_so_if_a_backup_does_not_have_its_account() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = Browser::first(&server).await;
+    let backup = server.back_up().await;
+    let channel = browser.connect_mastodon(&fake, KEY).await;
+    let post = browser.draft("Fresh bread", &[&channel]).await;
+    let mut known = Vec::new();
+    for _ in 0..2 {
+        let request = publish(&post, "Fresh bread", later(), &[&channel]);
+        browser.push(request).await;
+        known.push(browser.rows("delivery").await.remove(0).1);
+        browser.unschedule(&post, &channel).await;
+    }
+    let (id, canceled) = browser.rows("delivery").await.remove(0);
+    let cookie = browser.cookie;
+    let server = server.restore(backup, &fake);
+    let browser = server.browser(&cookie);
+    browser.restore(&id, canceled.clone(), 0).await;
+    for is_connected in [false, true] {
+        if is_connected {
+            browser.connect_mastodon(&fake, KEY).await;
+        }
+        for pending in &known {
+            browser.restore(&id, pending.clone(), 0).await;
+            let delivery = browser.delivery(&post, &channel).await.unwrap();
+            assert_eq!(delivery["state"], "canceled");
+            assert_eq!(delivery["request"], canceled["request"]);
+        }
+    }
 }
 
 /// Buffer and Postiz still have the files that they got.

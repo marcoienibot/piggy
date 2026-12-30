@@ -155,7 +155,7 @@ impl Failure {
         Self::new(Cause::Refused, message)
     }
 
-    fn unclear(message: impl Into<String>) -> Self {
+    pub fn unclear(message: impl Into<String>) -> Self {
         Self::new(Cause::Unclear, message)
     }
 

@@ -48,6 +48,10 @@ const SCOPES: [&[&str]; 4] = [
 /// <https://github.com/mastodon/mastodon/blob/v5.0.4/app/lib/antispam.rb>
 const DROPPED: &str = "Mastodon did not publish this, because your server takes something in it for spam. Change it before you publish it again.";
 
+/// What a server that still knows the key says is that the post is not there.
+/// <https://github.com/mastodon/mastodon/blob/v5.0.4/app/services/post_status_service.rb>
+const DELETED: &str = "Mastodon published this before, and the post was deleted there since. Change it, or publish it again in an hour.";
+
 #[derive(Deserialize)]
 pub struct Form {
     server: String,
@@ -290,10 +294,11 @@ impl Mastodon<'_> {
             .header("Idempotency-Key", format!("{}-{index}", submission.key))
             .body(body.to_string());
         let answer = self.send(request).await?;
-        if answer.status == StatusCode::NOT_FOUND && index > 0 {
-            return Err(Failure::refused(
-                "The post before it is not on Mastodon any more.",
-            ));
+        if answer.status == StatusCode::NOT_FOUND {
+            return Err(Failure::refused(match index {
+                0 => DELETED,
+                _ => "The post before it is not on Mastodon any more.",
+            }));
         }
         let status: Status = read(check(&answer)?)?;
         match self.is_dropped(&status.id).await {
@@ -347,7 +352,7 @@ impl Mastodon<'_> {
                 .application
                 .as_ref()
                 .is_none_or(|app| app.name == own);
-            if !is_own || at < time - DAY {
+            if at < time - DAY {
                 continue;
             }
             let same_time = (time - EARLY..=time + LATE).contains(&at);
@@ -362,6 +367,7 @@ impl Mastodon<'_> {
                 text,
                 reply_to: status.in_reply_to_id.clone(),
                 same_time,
+                is_own,
                 files: status.media_attachments.len(),
                 warning: status.spoiler_text.clone(),
                 part: status.into_part(),

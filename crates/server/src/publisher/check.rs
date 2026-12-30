@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::{extract, http::StatusCode};
 use rusqlite::Connection;
 
-use super::{note_failure, search::Verdict};
+use super::{interference, note_failure, search::Verdict};
 use crate::{
     channel::{self, Stored},
     connection,
@@ -196,6 +196,10 @@ async fn find(
     let result = look.as_ref().map(drop).map_err(Clone::clone);
     let login = login.clone();
     app.write(move |conn| {
+        let look = match interference(conn, id, service)? {
+            Some(failure) => look.and(Err(failure)),
+            None => look,
+        };
         let claimed = delivery::claimed(conn, id)?;
         change(
             conn,

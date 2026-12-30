@@ -597,5 +597,5 @@ async fn a_late_answer_says_nothing_about_a_new_key() {
     let revoked = Reaction::Answer(401, &[], json!({}));
     go_on.send(Some(revoked)).unwrap();
     browser.wait(&post, &x, "failed").await;
-    assert_eq!(browser.connections().await[0]["error"], Value::Null);
+    assert_eq!(browser.connections().await["buffer"]["error"], Value::Null);
 }

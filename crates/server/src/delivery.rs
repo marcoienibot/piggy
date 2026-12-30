@@ -25,7 +25,7 @@ use crate::{
 
 /// How old a "publish now" can get, in seconds. An offline device can send one much later. Piggy also publishes a
 /// scheduled post by itself up to this late.
-const MAX_AGE: i64 = 15 * 60;
+pub const MAX_AGE: i64 = 15 * 60;
 /// How long before its time a post cannot be stopped any more, in seconds.
 pub const UNSCHEDULE_MARGIN: i64 = 60;
 /// After this many seconds, a post that is still waiting is not about to go out.
@@ -427,6 +427,13 @@ pub fn claimed(conn: &Connection, id: Id) -> rusqlite::Result<HashSet<String>> {
     conn.prepare(sql)?
         .query_map([id], |row| row.get(0))?
         .collect()
+}
+
+/// Whether another post is being sent on the channel of a delivery. It can be online before its id is stored.
+pub fn is_sending_other(conn: &Connection, id: Id) -> rusqlite::Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM delivery WHERE id != ?1 AND state = 'submitting'
+        AND channel_id = (SELECT channel_id FROM delivery WHERE id = ?1))";
+    conn.query_row(sql, [id], |row| row.get(0))
 }
 
 /// Whether something of the post is still on its way.
@@ -925,9 +932,9 @@ fn choose_direct(known: &Delivery, lost: &Delivery, now: i64, is_applied: bool) 
         lost.state.is_live() && !(lost.state == State::Pending && lost.due_at > Some(now));
     if !is_out && has_answer && lost.progress() > known.progress() {
         Choice::Replace
-    } else if is_applied || !may_be_out {
+    } else if is_applied || !may_be_out || known.request == lost.request {
         Choice::Keep
-    } else if known.state.is_live() || has_answer {
+    } else if known.state.is_live() {
         Choice::Look
     } else {
         Choice::Replace
@@ -940,7 +947,12 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
     let now = unix_now();
     let channel = channel::read(conn, lost.channel)?;
     let outlet = channel.map(|stored| stored.outlet());
-    let is_direct = outlet.is_some_and(Outlet::is_direct);
+    let is_early = lost.state == State::Pending && lost.due_at > Some(now);
+    let is_direct = match outlet {
+        Some(outlet) => outlet.is_direct(),
+        // Only Piggy has a time to send a post, and browsers bring back what is over only if Piggy had it.
+        None => !lost.state.is_live() || (is_early && lost.check_at.is_some()),
+    };
     let is_applied = sync::is_applied(conn, lost.request)?;
     let known = find(conn, lost.post, lost.channel)?;
     let choice = match &known {
@@ -972,9 +984,7 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
     if let Some(known) = known {
         lost.doubt = lost.doubt.or(known.doubt);
     }
-    let is_early = lost.state == State::Pending && lost.due_at > Some(now);
-    // Only Piggy has a time to send a post, so this one was for a direct account.
-    if is_early && outlet.is_none() && lost.check_at.is_some() {
+    if is_early && is_direct && outlet.is_none() {
         lost.is_gone(NO_ACCOUNT, None);
     }
     let delivery = match lost.state {
@@ -989,6 +999,14 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
             ..lost
         },
         State::Unknown if lost.remote_id.is_some() => lost,
+        _ if !lost.parts.is_empty() => {
+            lost.has_stopped(
+                "A backup was restored, so Piggy looks whether the next post arrived.",
+                true,
+                Some(now),
+            );
+            lost
+        }
         _ => Delivery {
             state: State::Unknown,
             error: Some(

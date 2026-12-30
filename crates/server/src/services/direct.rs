@@ -41,6 +41,8 @@ pub struct Posted {
     pub reply_to: Option<String>,
     /// It came at the time when Piggy sent the other one.
     pub same_time: bool,
+    /// It was written with the application that the access token belongs to, as far as the network says.
+    pub is_own: bool,
     /// How many files it has.
     pub files: usize,
     /// The content warning.

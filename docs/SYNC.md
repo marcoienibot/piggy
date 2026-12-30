@@ -182,22 +182,25 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
 
 - A post for later stays `pending`, and `check_at` is its time. `unschedule` cancels it at once, until the moment in
   which it becomes `submitting`.
-- If an earlier attempt may have arrived, Piggy looks for it at once, while the user is there, and not when the post is
-  due. If it is not there, the post waits for its time.
+- If an earlier attempt may have arrived, Piggy looks for it at once, while the user is there. If it is not there, the
+  post waits for its time, and Piggy looks once more before it sends the post.
 - While one is waiting, Piggy sleeps for at most a minute, because its timers stand still while the computer sleeps.
 - If it is late, it still goes out up to 15 minutes after its time, or after `requested_at` if it is for now. Later than
-  that it is `failed`. Only the start has to be in time, however long the upload takes.
+  that it is `failed`. Only the start has to be in time: after a long upload, it still goes out up to an hour late.
 - If the network certainly did not publish it, and the reason passes, it is `pending` again. `error` says why, and
   `check_at` is a minute later, or when the limit of the network ends. If that is too late, it is `failed`. A retry
   uploads the files again.
 - With a clear answer it is `published` at once, with its `url`. Without one it is `unknown`, and Piggy looks for it among
-  the posts of the account. If it is there, with the same content warning and as many files, it is `published`.
+  the posts of the account. If it is there, with the same content warning and as many files, it is `published`. If another
+  application has written that one, the user has to look, because they can have connected the account with a new one since.
+  While another post is going out on the account, the two can be mixed up, so Piggy looks again later.
 - The posts of a thread go out one by one, and `parts` has those that are out. If one fails, or if the account
   was removed or connected again in the meantime, the thread is `published`, and `error` says how much of it is missing. If
   nobody knows whether the next one arrived, Piggy looks for that one, also while no browser is open. It never sends the
   rest by itself.
 - The network knows a post by the `key` and its place in the thread. The key is the id of the `publish`. A retry with the
-  same content keeps it, so if the first attempt was only slow, the network answers with that one.
+  same content keeps it, so if the first attempt was only slow, the network answers with that one. If the user has deleted
+  that one there, the retry is `failed`, and `error` says so.
 - A removed account loses its login. Its posts stay `pending`, and are `failed` when they are due, unless the account is
   connected again.
 
@@ -222,15 +225,18 @@ knows counts:
 - A `publish` that no server has answered may never have arrived. So it does not replace what can still go out, and Piggy
   only looks for it.
 - A `pending` one that is not due cannot be anywhere, and stays `pending` after a start and after a `restore_delivery`. If
-  the backup does not have its account, it is `failed`, and `error` says to add the account again.
+  the backup does not have its account, it is `failed`, and `error` says to add the account again. What was `failed` or
+  `canceled` comes back without the account too.
+- A thread of which some posts are out is `published`, and Piggy looks for the next one.
 - A `doubt` stays, whether the server or the browser has it.
 
 Everything that a stop interrupted could have arrived, and the database could be a backup. So at a start,
 `submitting` becomes `unknown`, and a `pending` post that is due is only sent after a look whether it is there already.
 Every change before a browser pulls could hide from it that a backup was restored. What is left of that: a backup from the
 moment in which Piggy sent a post, deliveries that are `pending`, `unknown` or `canceling` in the backup, with which Piggy
-goes on at once, `scheduled` ones that are not at the service any more, and posts for direct accounts that are due before
-the browser that knows better is there.
+goes on at once, `scheduled` ones that are not at the service any more, posts for direct accounts that are due before the
+browser that knows better is there, and two requests for a direct account from two devices, if one was offline: the clocks
+say which one is later, and not the order in which they arrived.
 
 Agents write drafts through [MCP](MCP.md), with the same merge as `save_post` and the others. Their changes count too, so
 after a backup was restored, all browsers should be opened before an agent writes anything.

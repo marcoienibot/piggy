@@ -54,11 +54,17 @@ fn follow(
     let mut out = Vec::new();
     for segment in attempt.content.segments.iter().skip(parts.len()) {
         let answers = posts.posts.iter().filter(|post| post.reply_to == before);
-        let candidates = answers.map(|post| Candidate {
-            id: post.part.id.clone(),
-            text: post.text.clone(),
-            same_time: post.same_time,
-            fits: post.files == segment.media.len() && words(&post.warning).eq(words(warning)),
+        let candidates = answers.filter_map(|post| {
+            let fits = post.files == segment.media.len() && words(&post.warning).eq(words(warning));
+            let is_same = words(&post.text).eq(words(&segment.text));
+            // The user can have connected the account with another application in the meantime.
+            let may_be_own = post.is_own || (fits && is_same && post.same_time);
+            may_be_own.then(|| Candidate {
+                id: post.part.id.clone(),
+                text: post.text.clone(),
+                same_time: post.same_time,
+                fits: fits && post.is_own,
+            })
         });
         let found = Found {
             posts: candidates.collect(),

@@ -280,6 +280,14 @@ fn note_failure(
     }
 }
 
+/// Why a look for a delivery counts for nothing, if that is so. Another post that is going out on the account can be
+/// online already, and Piggy does not know its id yet.
+fn interference(conn: &Connection, id: Id, network: Outlet) -> rusqlite::Result<Option<Failure>> {
+    let is_so = network.is_direct() && delivery::is_sending_other(conn, id)?;
+    let message = || format!("Another post is going out on {network} at the moment.");
+    Ok(is_so.then(|| Failure::unclear(message())))
+}
+
 #[cfg(test)]
 mod tests {
     use piggy_rules::Service;
