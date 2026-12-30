@@ -1,5 +1,5 @@
-//! A server that behaves like Buffer, Postiz, Mastodon, Telegram and Discord, as their docs and answers describe it. Tests
-//! can make it fail in every way that matters.
+//! A server that behaves like Buffer, Postiz, Mastodon, Bluesky, Telegram and Discord, as their docs and answers describe
+//! it. Tests can make it fail in every way that matters.
 
 use std::{
     collections::HashMap,
@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use tokio::{net::TcpListener, sync::oneshot, time::timeout};
 use url::Url;
 
-use super::{discord::Discord, mastodon::Mastodon, telegram::Telegram};
+use super::{bluesky::Bluesky, discord::Discord, mastodon::Mastodon, telegram::Telegram};
 use crate::{
     auth::lock,
     services,
@@ -121,6 +121,7 @@ pub struct Service {
     /// What was uploaded, by the id that it got.
     pub files: HashMap<String, Vec<u8>>,
     pub mastodon: Mastodon,
+    pub bluesky: Bluesky,
     pub telegram: Telegram,
     pub discord: Discord,
 }
@@ -149,6 +150,9 @@ impl Fake {
         services::Options {
             buffer_api: self.url.clone(),
             buffer_uploads: self.url.clone(),
+            bluesky_api: self.url.clone(),
+            bluesky_directory: self.url.clone(),
+            bluesky_video: self.url.clone(),
             telegram_api: self.url.clone(),
             discord_api: self.url.join("/api/v10").unwrap(),
             ..super::services()
@@ -310,14 +314,10 @@ async fn answer(
     let is_mastodon = ["/api/v1/", "/api/v2/"]
         .iter()
         .any(|api| path.starts_with(api));
+    let is_bluesky = path.starts_with("/xrpc/") || path.starts_with("/did:");
     let is_postiz = uri.path().starts_with("/api/public/v1/");
-    if bot.is_none()
-        && discord.is_none()
-        && !is_postiz
-        && !is_mastodon
-        && operation.is_none()
-        && !path.starts_with("/uploads")
-    {
+    let is_network = is_mastodon || is_bluesky || bot.is_some() || discord.is_some();
+    if !is_postiz && !is_network && operation.is_none() && !path.starts_with("/uploads") {
         // The web app of Postiz.
         return Redirect::temporary("/auth").into_response();
     }
@@ -325,8 +325,7 @@ async fn answer(
         Some(key) if is_postiz => Some(key),
         other => other.and_then(|header| header.strip_prefix("Bearer ")),
     };
-    let has_other_key = bot.is_some() || discord.is_some() || is_mastodon;
-    if !has_other_key && !matches!(key, Some(KEY | NEW_KEY)) {
+    if !is_network && !matches!(key, Some(KEY | NEW_KEY)) {
         return json_answer(401, &json!({ "errors": [{ "message": "Unauthorized" }] }));
     }
     let answer = {
@@ -341,6 +340,9 @@ async fn answer(
             service.postiz(&method, path, &query, &json)
         } else if is_mastodon {
             service.mastodon.answer(key, &method, path, &headers, &body)
+        } else if is_bluesky {
+            let bluesky = &mut service.bluesky;
+            bluesky.answer(key, &method, path, &query, &headers, &body)
         } else if let Some(name) = operation {
             json_answer(200, &service.buffer(name, &json))
         } else {

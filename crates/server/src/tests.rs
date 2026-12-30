@@ -4,6 +4,8 @@ mod accounts;
 mod agents;
 mod ai;
 mod backups;
+mod bluesky;
+mod bluesky_posts;
 mod bots;
 mod channels;
 mod connections;
