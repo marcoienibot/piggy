@@ -26,7 +26,7 @@ use crate::{
     delivery::{self, Delivery, State, change},
     http::App,
     id::Id,
-    services::{Failure, Login, Outlet},
+    services::{Failure, Login, Look, Outlet},
     time::unix_now,
 };
 pub use check::check_now;
@@ -289,8 +289,15 @@ fn note_failure(
 
 /// Why a look for a delivery counts for nothing, if that is so. Another post that is going out on the account can be
 /// online already, and Piggy does not know its id yet. That is no problem if Piggy looks for an id, and not for a text.
-fn interference(conn: &Connection, id: Id, network: Outlet) -> rusqlite::Result<Option<Failure>> {
-    let compares = network.is_direct() && network.can_look() && !network.takes_ids();
+/// `look` is what it found, if there was an answer.
+fn interference(
+    conn: &Connection,
+    id: Id,
+    network: Outlet,
+    look: Option<&Look>,
+) -> rusqlite::Result<Option<Failure>> {
+    let by_id = network.takes_ids() || matches!(look, Some(Look::Keyed(_) | Look::Unsure(_)));
+    let compares = network.is_direct() && network.can_look() && !by_id;
     let is_so = compares && delivery::is_sending_other(conn, id)?;
     let message = || format!("Another post is going out on {network} at the moment.");
     Ok(is_so.then(|| Failure::unclear(message())))

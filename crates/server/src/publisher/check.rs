@@ -208,7 +208,7 @@ async fn find(
     let result = look.as_ref().map(drop).map_err(Clone::clone);
     let login = login.clone();
     app.write(move |conn| {
-        let interference = interference(conn, id, service)?;
+        let interference = interference(conn, id, service, look.as_ref().ok())?;
         let is_busy = interference.is_some();
         let look = match interference {
             Some(failure) => look.and(Err(failure)),

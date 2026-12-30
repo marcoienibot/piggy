@@ -882,6 +882,32 @@ async fn a_draft_that_the_user_published_is_not_published_again() {
     }
 }
 
+/// Piggy cannot mix up the two, because it looks for an id.
+#[tokio::test]
+async fn a_retry_of_an_article_does_not_wait_for_another_one() {
+    for network in NETWORKS {
+        let setup = network.setup().await;
+        setup.fake.next(network.publish(), network.error(422, "No"));
+        let post = setup.article(network, "Fresh bread", None).await;
+        setup.wait(&post, "failed").await;
+        let publish = match network {
+            Devto => "PUT /api/articles/102",
+            WordPress => "POST /wp/v2/posts/502",
+        };
+        let (go_on, ready) = oneshot::channel();
+        setup.fake.next(publish, Reaction::Wait(ready));
+        let other = setup.article(network, "Fresh bread", None).await;
+        setup.fake.until(publish).await;
+        setup
+            .article_again(network, &post, "Fresh bread", None)
+            .await;
+        assert_eq!(setup.error(&post, "published").await, Value::Null);
+        setup.wait(&other, "submitting").await;
+        go_on.send(None).unwrap();
+        setup.wait(&other, "published").await;
+    }
+}
+
 /// Some drafts are changed already when something else goes wrong, and some are not.
 #[tokio::test]
 async fn a_draft_that_the_user_published_between_two_tries_shows_what_is_in_it() {

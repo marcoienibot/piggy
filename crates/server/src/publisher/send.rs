@@ -296,7 +296,7 @@ async fn is_done(
         Err(failure) => return Ok(Err(failure)),
     };
     app.write(move |conn| {
-        if let Some(failure) = interference(conn, id, service)? {
+        if let Some(failure) = interference(conn, id, service, Some(&look))? {
             return Ok(Err(failure));
         }
         let (parts, verdict) = look.judge(&attempt, &[], &delivery::claimed(conn, id)?);
