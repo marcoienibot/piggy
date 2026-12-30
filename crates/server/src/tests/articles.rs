@@ -1091,6 +1091,32 @@ async fn a_draft_that_the_user_published_is_not_published_again() {
 }
 
 /// Piggy cannot mix up the two, because it looks for an id.
+/// Dev.to lists only the newest ones, and the time of an article says nothing about the time of the retry.
+#[tokio::test]
+async fn an_article_behind_many_newer_ones_is_not_published_again() {
+    let setup = Devto.setup().await;
+    setup.fake.next(Devto.publish(), Devto.error(422, "No"));
+    let post = setup.article(Devto, "Fresh bread", None).await;
+    setup.wait(&post, "failed").await;
+    Devto.publish_by_hand(&setup.fake);
+    let days_ago = |days: i64| Some(unix_now() - days * 24 * 60 * 60);
+    let newer = (0..300).map(|n: i64| Article {
+        published_at: days_ago(2 + n),
+        ..Article::new(900 + n as u64, "Other", "Something else")
+    });
+    setup.fake.service().devto.articles[0].published_at = days_ago(400);
+    setup.fake.service().devto.articles.extend(newer);
+    setup.fake.take();
+    setup.article_again(Devto, &post, "Fresh bread", None).await;
+    let delivery = setup.browser().outcome(&post, &setup.channel).await;
+    assert_eq!(delivery["state"], "unknown", "{delivery}");
+    assert_eq!(
+        delivery["error"],
+        "Dev.to has so many articles that Piggy cannot tell whether this one is there. Look on Dev.to, and then say here what you found."
+    );
+    assert_eq!(setup.fake.count("P"), 0);
+}
+
 #[tokio::test]
 async fn a_retry_of_an_article_does_not_wait_for_another_one() {
     for network in NETWORKS {

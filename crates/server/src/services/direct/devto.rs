@@ -272,15 +272,17 @@ impl Devto<'_> {
                 version(posted, &attempt.content, rival)
             });
         }
-        let oldest = articles.last().and_then(Article::at);
-        let is_all = articles.len() < PAGE || oldest.is_some_and(|oldest| oldest < time - DAY);
+        let is_full = articles.len() >= PAGE;
         if attempt.draft.is_some() {
-            return Ok(if is_all {
-                Look::Gone
-            } else {
+            // The user can have published the draft long before this attempt.
+            return Ok(if is_full {
                 Look::Unsure(TOO_MANY)
+            } else {
+                Look::Gone
             });
         }
+        let oldest = articles.last().and_then(Article::at);
+        let is_all = !is_full || oldest.is_some_and(|oldest| oldest < time - DAY);
         // Piggy does not know the id, for example because a backup was restored.
         let published = articles.iter().filter(|article| article.published);
         let posts = published.map(|article| article.posted(&attempt.content, time));
