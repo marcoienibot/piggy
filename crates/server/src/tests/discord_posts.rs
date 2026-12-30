@@ -720,7 +720,7 @@ async fn a_message_that_was_deleted_since_is_not_shown_as_published() {
     browser.retry(&post, "Fresh bread", &setup.channel).await;
     assert_eq!(
         setup.error(&post, "failed").await,
-        "Discord published this before, and the message was deleted there since. Change it, or publish it again in some minutes."
+        "Discord published this, but the message is not there any more, because somebody or another bot has deleted it. Change it, or publish it again in some minutes."
     );
     setup.fake.service().discord.nonces.clear();
     browser.retry(&post, "Fresh bread", &setup.channel).await;

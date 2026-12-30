@@ -99,9 +99,9 @@ const THEN_TEST: &str = " Then test the connection in the settings of Piggy.";
 const OTHER_KIND: &str =
     "This is not a text or announcement channel of a server, and Piggy publishes only to those.";
 const NO_FILES: &str = "The bot may not attach files in this channel on Discord, so posts with images or videos cannot go out. Allow “Attach Files” in the settings of the channel, and then test the connection.";
-/// What Discord gives back for a nonce does not have to be there any more:
-/// <https://github.com/discord/discord-api-docs/pull/6647>
-const DELETED: &str = "Discord published this before, and the message was deleted there since. Change it, or publish it again in some minutes.";
+/// A bot that moderates the server can do that at once. What Discord gives back for a nonce does not have to be there any
+/// more either: <https://github.com/discord/discord-api-docs/pull/6647>
+const DELETED: &str = "Discord published this, but the message is not there any more, because somebody or another bot has deleted it. Change it, or publish it again in some minutes.";
 
 #[derive(Deserialize)]
 pub struct Form {
