@@ -457,6 +457,19 @@ async fn with_images(setup: &Setup) -> (String, Value) {
     (post, request)
 }
 
+/// Takes the images of [`with_images`] out of the post again, and changes its text.
+async fn without_images(setup: &Setup, post: &str, request: &Value) {
+    let media = &request["deliveries"][0]["segments"][0]["media"];
+    let files = media.as_array().unwrap().iter();
+    let ids: Vec<&Value> = files.clone().map(|file| &file["id"]).collect();
+    let before = json!({ "id": post, "text": "**Look**\nhere", "media_ids": ids });
+    let mut change = save(post, &[before], &[segment(post, "Fresh cake")]);
+    change["alt_texts"] = files
+        .map(|file| (file["id"].as_str().unwrap(), file["alt_text"].clone()))
+        .collect();
+    assert_eq!(setup.browser().push(change).await.0, Value::Null);
+}
+
 #[tokio::test]
 async fn an_article_goes_out_with_everything() {
     let setup = Devto.setup().await;
@@ -1852,23 +1865,12 @@ async fn a_file_stays_while_a_draft_or_an_earlier_attempt_has_it() {
             .fake
             .next(WordPress.publish(), Reaction::Answer(502, &[], json!({})));
         let (post, request) = with_images(&setup).await;
-        let media = request["deliveries"][0]["segments"][0]["media"].clone();
-        let of_file = |name| {
-            let files = media.as_array().unwrap().iter();
-            files.map(move |file| file[name].clone())
-        };
-        setup.article_with(request, WordPress.settings()).await;
+        setup
+            .article_with(request.clone(), WordPress.settings())
+            .await;
         setup.wait(&post, "failed").await;
-
-        let ids: Vec<Value> = of_file("id").collect();
-        let before = json!({ "id": post, "text": "**Look**\nhere", "media_ids": ids });
-        let mut change = save(&post, &[before], &[segment(&post, "Fresh cake")]);
-        let texts = ids.iter().zip(of_file("alt_text"));
-        change["alt_texts"] = texts
-            .map(|(id, text)| (id.as_str().unwrap(), text))
-            .collect();
+        without_images(&setup, &post, &request).await;
         let browser = setup.browser();
-        assert_eq!(browser.push(change).await.0, Value::Null);
         // While Piggy cannot look, the doubt stays.
         for _ in 0..2 {
             setup
@@ -1888,6 +1890,42 @@ async fn a_file_stays_while_a_draft_or_an_earlier_attempt_has_it() {
             setup.server.clean_up().await;
         }
         assert_eq!(browser.rows("media").await.len(), 3, "{column}");
+    }
+}
+
+/// The last cleanup before the backup can have found no post with the file.
+#[tokio::test]
+async fn a_file_of_a_delivery_that_a_browser_brings_back_stays() {
+    for is_doubt in [false, true] {
+        let setup = WordPress.setup().await;
+        let browser = setup.browser();
+        let (post, request) = with_images(&setup).await;
+        without_images(&setup, &post, &request).await;
+        setup.server.clean_up().await;
+        let unused = "SELECT count(*) FROM media WHERE unused_seq IS NOT NULL";
+        assert_eq!(setup.server.sql(unused).await, 3);
+        if is_doubt {
+            setup
+                .article_again(WordPress, &post, "Fresh cake", later())
+                .await;
+            // While Piggy cannot look, the doubt stays.
+            setup
+                .fake
+                .next("GET /", Reaction::Answer(503, &[], json!({})));
+        }
+        browser.restore(&id(), sent(&request, -60), 0).await;
+        let content = if is_doubt {
+            let has_looked = |delivery: &Value| !delivery["error"].is_null();
+            let delivery = browser.wait_until(&post, &setup.channel, has_looked).await;
+            delivery["doubt"]["content"].clone()
+        } else {
+            browser.outcome(&post, &setup.channel).await["content"].clone()
+        };
+        assert_eq!(content["segments"], request["deliveries"][0]["segments"]);
+        browser.catch_up().await;
+        setup.server.clean_up().await;
+        assert_eq!(browser.rows("media").await.len(), 3, "{is_doubt}");
+        assert_eq!(setup.server.sql(unused).await, 0);
     }
 }
 
