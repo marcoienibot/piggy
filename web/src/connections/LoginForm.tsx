@@ -1,19 +1,14 @@
-import {
-  type ChangeEvent,
-  Fragment,
-  type ReactNode,
-  type SubmitEvent,
-  useId,
-  useState,
-} from "react";
+import { Fragment, type ReactNode, type SubmitEvent, useId, useState } from "react";
 import { useAction } from "../useAction";
 
 export interface Field {
   /** As the server calls it. */
   name: string;
   label: string;
-  kind: "address" | "secret";
+  kind: "text" | "address" | "secret";
   placeholder?: string;
+  /** The server does not get it if it is empty. */
+  isOptional?: boolean;
 }
 
 export type Values = Record<string, string>;
@@ -21,36 +16,41 @@ export type Values = Record<string, string>;
 /** What it takes to use a service or an account. */
 export interface Login {
   fields: Field[];
-  /** How the user gets the secret. `values` is what they have entered so far. */
+  /** How the user gets the secrets. They come right before the first one. `values` has what is not secret. */
   Steps: (props: { values: Values }) => ReactNode;
 }
 
 /** The server tries the login first. If it does not work, whatever was there before stays. */
 export function LoginForm(props: {
   login: Login;
-  /** What does not have to be entered again. */
-  known?: Values;
+  /** What the server has already, by the names of the fields. It never sends a secret. */
+  known?: object | null;
   onSubmit: (values: Values) => Promise<void>;
   onCancel: () => void;
 }) {
   const { fields, Steps } = props.login;
-  const [values, setValues] = useState<Values>(props.known ?? {});
+  const [values, setValues] = useState(() => knownValues(fields, props.known ?? {}));
   const { busy, error, run } = useAction();
+  const firstSecret = fields.find(({ kind }) => kind === "secret");
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    const trimmed = fields.map(({ name }) => [name, (values[name] ?? "").trim()]);
-    run(() => props.onSubmit(Object.fromEntries(trimmed)));
+    const entered = new FormData(event.currentTarget);
+    const login = fields
+      .map((field) => ({ ...field, value: String(entered.get(field.name) ?? "").trim() }))
+      .filter(({ value, isOptional }) => value || !isOptional);
+    run(() => props.onSubmit(Object.fromEntries(login.map(({ name, value }) => [name, value]))));
   }
 
   return (
     <form onSubmit={submit} aria-busy={busy}>
       {fields.map((field) => (
         <Fragment key={field.name}>
-          {field.kind === "secret" && <Steps values={values} />}
+          {field === firstSecret && <Steps values={values} />}
           <LoginField
             field={field}
             value={values[field.name] ?? ""}
+            isReadOnly={busy}
             onChange={(value) => setValues({ ...values, [field.name]: value })}
           />
         </Fragment>
@@ -70,41 +70,54 @@ export function LoginForm(props: {
   );
 }
 
-function LoginField(props: { field: Field; value: string; onChange: (value: string) => void }) {
-  const { name, label, kind, placeholder } = props.field;
+function knownValues(fields: Field[], known: object): Values {
+  const names = fields.filter(({ kind }) => kind !== "secret").map(({ name }) => name);
+  return Object.fromEntries(
+    Object.entries(known).filter(([name, value]) => value && names.includes(name)),
+  );
+}
+
+function LoginField(props: {
+  field: Field;
+  value: string;
+  /** Unlike a disabled one, it keeps the focus. */
+  isReadOnly: boolean;
+  onChange: (value: string) => void;
+}) {
+  const { name, label, kind, placeholder, isOptional = false } = props.field;
   const id = useId();
   const common = {
     id,
     name,
     placeholder,
-    required: true,
-    value: props.value,
-    onChange: (event: ChangeEvent<HTMLInputElement>) => props.onChange(event.currentTarget.value),
+    required: !isOptional,
+    readOnly: props.isReadOnly,
+    // It is not the login of this site, so no password manager should fill it in or keep it.
+    autoComplete: "off",
+    "data-1p-ignore": true,
+    "data-lpignore": "true",
   };
   return (
     <div className="field">
-      <label htmlFor={id}>{label}</label>
-      {kind === "address" ? (
+      <label htmlFor={id}>{isOptional ? `${label} (optional)` : label}</label>
+      {kind === "secret" ? (
+        <>
+          {/* React would write a value that it controls into the HTML. */}
+          <input {...common} type="password" />
+          <p className="muted">It stays on your server, and nobody can read it there again.</p>
+        </>
+      ) : (
         <input
           {...common}
           // The server completes an address without "https://", and a field for URLs refuses that.
           type="text"
-          inputMode="url"
+          inputMode={kind === "address" ? "url" : undefined}
           autoCapitalize="none"
           autoCorrect="off"
+          spellCheck={false}
+          value={props.value}
+          onChange={(event) => props.onChange(event.currentTarget.value)}
         />
-      ) : (
-        <>
-          <input
-            {...common}
-            type="password"
-            // It is not the password of this site, so no password manager should fill it in or keep it.
-            autoComplete="off"
-            data-1p-ignore
-            data-lpignore="true"
-          />
-          <p className="muted">It stays on your server, and nobody can read it there again.</p>
-        </>
       )}
     </div>
   );

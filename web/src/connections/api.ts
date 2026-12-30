@@ -16,14 +16,17 @@ export interface Connection {
 
 export type Connections = Record<Service, Connection | null>;
 
-/** An account that Piggy publishes to by itself. The server never sends its login. */
+/**
+ * An account that Piggy publishes to by itself. The server never sends a secret. Everything else that the user entered is
+ * here, too, by the name of its field in the form.
+ */
 export interface Account {
   /** Its name is there, too. */
   channel: string;
   /** Such as "mastodon". */
   network: string;
-  /** An address. */
-  server: string;
+  /** An address, if the network has more than one server. */
+  server?: string;
   /** Unix seconds. */
   checked_at: number;
   /** Why the last check failed. */

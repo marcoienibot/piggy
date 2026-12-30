@@ -76,7 +76,7 @@ function ServicePanel(props: {
   const form = (close: () => void) => (
     <LoginForm
       login={SERVICES[service]}
-      known={connection?.url ? { url: connection.url } : undefined}
+      known={connection}
       onSubmit={async (values: Values) => {
         onChange(await connect(service, values));
         close();

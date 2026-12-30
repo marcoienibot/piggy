@@ -25,7 +25,7 @@ const account: Account = {
 
 /** Requests that change something, and the answer to the next one. */
 const requests: [string, unknown][] = [];
-let answer: () => Response;
+let answer: () => Response | Promise<Response>;
 
 function openSettings(accounts: Account[]) {
   fetchMock.mockImplementation(async (path, init) => {
@@ -66,6 +66,8 @@ test("adds an account, and explains why a token does not work", async () => {
   openSettings([]);
   const accounts = await panel("Accounts");
   await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
+  // The form can be far below the button that was there.
+  expect(document.activeElement).toBe(accounts.getByRole("heading", { name: "Add an account" }));
   expect(accounts.getByRole<HTMLInputElement>("radio", { name: "Mastodon" }).checked).toBe(true);
   accounts.getByText("write:statuses");
   expect(accounts.queryByRole("link", { name: "Open that page" })).toBeNull();
@@ -86,8 +88,7 @@ test("adds an account, and explains why a token does not work", async () => {
   await userEvent.click(accounts.getByRole("button", { name: "Connect" }));
   await accounts.findByText("Connected to example.social.");
   expect(accounts.queryByLabelText("Access token")).toBeNull();
-  // The button is gone, and the focus has to stay near.
-  expect(document.activeElement?.textContent).toBe("Accounts");
+  expect(document.activeElement).toBe(accounts.getByRole("heading", { name: "Mastodon" }));
   const login = { network: "mastodon", server: "example.social" };
   expect(requests).toEqual([
     ["POST /api/accounts", { ...login, token: "wrong" }],
@@ -97,6 +98,25 @@ test("adds an account, and explains why a token does not work", async () => {
   // Sync brings its name.
   await act(() => receive("channel", BAKERY, account.channel));
   await panel("Mastodon (The Bakery)");
+});
+
+test("the network cannot be changed while the server tries the login", async () => {
+  openSettings([]);
+  const accounts = await panel("Accounts");
+  await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
+  await userEvent.type(accounts.getByLabelText("Address of your server"), "example.social");
+  await userEvent.type(accounts.getByLabelText("Access token"), "token");
+  let finish = (_: Response) => {};
+  answer = () => new Promise((resolve) => (finish = resolve));
+  await userEvent.click(accounts.getByRole("button", { name: "Connect" }));
+  const network = accounts.getByRole<HTMLInputElement>("radio", { name: "Mastodon" });
+  expect(network.matches(":disabled")).toBe(true);
+  finish(Response.json({ error: "It does not work." }, { status: 422 }));
+  await accounts.findByText("It does not work.");
+  expect(network.matches(":disabled")).toBe(false);
+
+  await userEvent.click(accounts.getByRole("button", { name: "Cancel" }));
+  expect(document.activeElement).toBe(accounts.getByRole("button", { name: "Add an account" }));
 });
 
 test("shows whose account it is, where, and whether it works", async () => {
@@ -123,7 +143,7 @@ test("replaces a token, and says so if it is for another account", async () => {
   await userEvent.click(shown.getByRole("button", { name: "Replace the token" }));
   expect(document.activeElement?.textContent).toContain("The Bakery");
   const server = shown.getByLabelText<HTMLInputElement>("Address of your server");
-  expect(server.value).toBe("https://example.social");
+  expect(server.value).toBe("https://example.social/");
   await userEvent.type(shown.getByLabelText("Access token"), "new");
   const other = { ...account, channel: newId() };
   answer = () => Response.json(other);
@@ -136,7 +156,7 @@ test("replaces a token, and says so if it is for another account", async () => {
   answer = () => Response.json(account);
   await userEvent.click(shown.getByRole("button", { name: "Connect" }));
   await shown.findByRole("button", { name: "Replace the token" });
-  const login = { network: "mastodon", server: "https://example.social", token: "new" };
+  const login = { network: "mastodon", server: "https://example.social/", token: "new" };
   expect(requests).toEqual(Array(2).fill(["POST /api/accounts", login]));
 });
 

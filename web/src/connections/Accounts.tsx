@@ -1,5 +1,6 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { ChannelName, PlatformMark } from "../channels/ChannelName";
 import { listed, type NamedChannel, useChannels } from "../channels/useChannels";
 import { db, type Row, rowsOf, view } from "../sync/db";
@@ -13,7 +14,7 @@ import {
 } from "./api";
 import { Connected } from "./Connected";
 import { Loading } from "./Loading";
-import { LoginForm } from "./LoginForm";
+import { LoginForm, type Values } from "./LoginForm";
 import { NETWORKS } from "./networks";
 
 /** The accounts that Piggy publishes to by itself. */
@@ -23,6 +24,7 @@ export function Accounts() {
   const channels = useChannels();
   const { error, run } = useAction();
   const heading = useRef<HTMLHeadingElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `run` only keeps a second one from starting
   const load = useCallback(() => run(async () => setAccounts(await getAccounts())), []);
@@ -30,17 +32,25 @@ export function Accounts() {
     load();
   }, [load]);
 
-  /** The button that was used goes away, and the focus must not get lost with it. */
-  function show(isAdding: boolean) {
-    setIsAdding(isAdding);
-    heading.current?.focus();
-  }
-
   function store(account: Account) {
     setAccounts((accounts = []) => {
       const index = accounts.findIndex(({ channel }) => channel === account.channel);
       return index < 0 ? [...accounts, account] : accounts.with(index, account);
     });
+  }
+
+  // The button that was used goes away with the form, and the focus must not get lost with it.
+  function cancel() {
+    flushSync(() => setIsAdding(false));
+    addButton.current?.focus();
+  }
+
+  function add(account: Account) {
+    flushSync(() => {
+      store(account);
+      setIsAdding(false);
+    });
+    document.getElementById(headingId(account))?.focus();
   }
 
   return (
@@ -72,28 +82,40 @@ export function Accounts() {
       )}
       {!accounts && <Loading error={error} onRetry={load} />}
       {accounts && !isAdding && (
-        <button type="button" className="button" onClick={() => show(true)}>
+        <button type="button" ref={addButton} className="button" onClick={() => setIsAdding(true)}>
           Add an account
         </button>
       )}
-      {accounts && isAdding && (
-        <NewAccount
-          onConnected={(account) => {
-            store(account);
-            show(false);
-          }}
-          onCancel={() => show(false)}
-        />
-      )}
+      {accounts && isAdding && <NewAccount onConnected={add} onCancel={cancel} />}
     </section>
   );
 }
 
+const headingId = ({ channel }: Account) => `account-${channel}`;
+
 function NewAccount(props: { onConnected: (account: Account) => void; onCancel: () => void }) {
   const [network, setNetwork] = useState(NETWORKS[0]);
+  const [isTrying, setIsTrying] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // It opens below all accounts.
+  useEffect(() => heading.current?.focus(), []);
+
+  async function connect(login: Values) {
+    setIsTrying(true);
+    try {
+      props.onConnected(await connectAccount(network.id, login));
+    } finally {
+      setIsTrying(false);
+    }
+  }
+
   return (
     <>
-      <fieldset>
+      <h3 ref={heading} tabIndex={-1}>
+        Add an account
+      </h3>
+      {/* Another network has another form, and the answer for this one would get lost. */}
+      <fieldset disabled={isTrying}>
         <legend>Network</legend>
         <div className="chips">
           {NETWORKS.map((one) => (
@@ -110,12 +132,7 @@ function NewAccount(props: { onConnected: (account: Account) => void; onCancel: 
           ))}
         </div>
       </fieldset>
-      <LoginForm
-        key={network.id}
-        login={network}
-        onSubmit={async (values) => props.onConnected(await connectAccount(network.id, values))}
-        onCancel={props.onCancel}
-      />
+      <LoginForm key={network.id} login={network} onSubmit={connect} onCancel={props.onCancel} />
     </>
   );
 }
@@ -137,13 +154,13 @@ function AccountItem(props: {
   const problem = (channel?.state === "reconnect" && channel.note) || account.error;
   return (
     <section className="account" aria-label={name}>
-      <h3 ref={heading} tabIndex={-1}>
+      <h3 ref={heading} id={headingId(account)} tabIndex={-1}>
         {channel ? <ChannelName channel={channel} /> : name}
       </h3>
       <Connected
         name={name}
         secret={secret}
-        where={new URL(account.server).host}
+        where={account.server ? new URL(account.server).host : ""}
         checkedAt={account.checked_at}
         problem={problem}
         heading={heading}
@@ -153,7 +170,7 @@ function AccountItem(props: {
           ((close) => (
             <LoginForm
               login={network}
-              known={{ server: account.server.replace(/\/$/, "") }}
+              known={account}
               onSubmit={async (values) => {
                 const connected = await connectAccount(network.id, values);
                 onChange(connected);
