@@ -4,6 +4,7 @@ use icu_normalizer::ComposingNormalizer;
 use serde::Serialize;
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::bluesky;
 use crate::links::{links, mention_servers, scheme_length};
 
 /// How a (service, platform) pair measures text.
@@ -27,6 +28,8 @@ pub enum Counting {
     MastodonGraphemes,
     /// Graphemes, and a link counts as its host plus up to 16 more characters.
     Bluesky,
+    /// Graphemes, with links as short as [`crate::bluesky`] makes them.
+    BlueskyShortened,
     /// X's weighted count: links are 23, emoji are 2, and so are most non-European letters.
     X,
 }
@@ -85,6 +88,9 @@ fn pieces(text: &str, counting: Counting) -> Vec<(&str, u32)> {
         Counting::Bluesky => links(false)
             .map(|link| (link.clone(), bluesky_link_cost(&text[link])))
             .collect(),
+        Counting::BlueskyShortened => bluesky::links(text)
+            .map(|(link, shown)| (link, grapheme_length(&shown)))
+            .collect(),
         Counting::Mastodon | Counting::MastodonGraphemes => links(false)
             .map(|link| (link, 23))
             .chain(mention_servers(text).into_iter().map(|server| (server, 0)))
@@ -114,7 +120,7 @@ fn graphemes(text: &str, counting: Counting) -> impl Iterator<Item = (&str, u32)
                 utf16_length(grapheme)
             }
             Counting::CodePoints => grapheme.chars().count() as u32,
-            Counting::Bluesky | Counting::MastodonGraphemes => 1,
+            Counting::Bluesky | Counting::BlueskyShortened | Counting::MastodonGraphemes => 1,
             Counting::X => x_cost(grapheme),
         };
         (grapheme, cost)
@@ -123,6 +129,15 @@ fn graphemes(text: &str, counting: Counting) -> impl Iterator<Item = (&str, u32)
 
 pub(crate) fn grapheme_length(text: &str) -> u32 {
     text.graphemes(true).count() as u32
+}
+
+/// The length in UTF-8, as the text is sent.
+pub(crate) fn byte_length(text: &str, counting: Counting) -> u32 {
+    let sent = match counting {
+        Counting::BlueskyShortened => bluesky::rich_text(text).text.len(),
+        _ => text.len(),
+    };
+    sent as u32
 }
 
 fn utf16_length(text: &str) -> u32 {

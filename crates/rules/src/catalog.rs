@@ -123,6 +123,7 @@ pub(crate) const ANY_MEDIA: MediaRule = MediaRule {
     dimensions: &[],
     max_sides: None,
     max_ratio: None,
+    max_pixels: None,
     max_bytes: None,
     hint: "",
 };
@@ -150,6 +151,10 @@ const IMAGES_OR_ONE_VIDEO: MediaRule = MediaRule {
 };
 const UP_TO_4_IMAGES_OR_ONE_VIDEO: MediaRule = MediaRule {
     max_images: Some(4),
+    ..IMAGES_OR_ONE_VIDEO
+};
+const UP_TO_10_IMAGES_OR_ONE_VIDEO: MediaRule = MediaRule {
+    max_images: Some(10),
     ..IMAGES_OR_ONE_VIDEO
 };
 /// For Postiz, this follows its code: it drops the media and still says that the post is published.
@@ -228,6 +233,7 @@ const fn buffer(platform: Platform, text_limit: Option<u32>, counting: Counting)
         paid_text_limit: None,
         max_text_limit: None,
         special_text_limits: &[],
+        max_text_bytes: None,
         counted_setting: None,
         text_required: Never,
         text_ignored: Never,
@@ -267,6 +273,21 @@ const MASTODON_FILES: &[FileType] = &[
     FileType {
         mimes: &["video/mp4", "video/quicktime", "video/webm"],
         max_bytes: 99 * MB,
+    },
+];
+
+/// <https://github.com/bluesky-social/bsky/tree/0903fac8cd88ed0cac4670015b4f1f76ce12034d/lexicons/app/bsky/embed>
+///
+/// Bluesky takes a GIF too, but only shows its first picture. An image can only have 2 MB, but Piggy makes larger ones
+/// smaller. More than this needs too much memory.
+const BLUESKY_FILES: &[FileType] = &[
+    FileType {
+        mimes: &["image/jpeg", "image/png", "image/webp"],
+        max_bytes: 50_000_000,
+    },
+    FileType {
+        mimes: &["video/mp4"],
+        max_bytes: 300_000_000,
     },
 ];
 
@@ -1223,6 +1244,34 @@ pub static CATALOG: &[Rules] = &[
             Setting::optional("sensitive", "sensitive media choice", Check::Boolean),
         ],
         ..direct(MASTODON, Some(500), MastodonGraphemes, MASTODON_FILES)
+    },
+    Rules {
+        // https://github.com/bluesky-social/bsky/blob/0903fac8cd88ed0cac4670015b4f1f76ce12034d/lexicons/app/bsky/feed/post.json
+        max_text_bytes: Some(3_000),
+        // The schema allows 20, and says that nobody should offer more than 10.
+        media: &[(
+            Always,
+            MediaRule {
+                max_pixels: Some(64_000_000),
+                ..UP_TO_10_IMAGES_OR_ONE_VIDEO
+            },
+        )],
+        // The network has no limit. This is the one of its app.
+        alt_text_limit: Some(2_000),
+        settings: &[
+            // Without one, everyone can reply.
+            Setting::optional(
+                "replies",
+                "reply choice",
+                Check::OneOf(&["everyone", "mentioned", "following", "followers", "nobody"]),
+            ),
+            Setting::optional(
+                "content_warning",
+                "content warning",
+                Check::OneOf(&["suggestive", "nudity", "adult", "graphic_media"]),
+            ),
+        ],
+        ..direct(BLUESKY, Some(300), BlueskyShortened, BLUESKY_FILES)
     },
     Rules {
         // https://core.telegram.org/bots/api#sendphoto

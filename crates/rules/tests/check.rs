@@ -338,6 +338,21 @@ fn a_problem_says_which_file_is_wrong() {
     assert_eq!(report.problems[0].media, Some(1));
 }
 
+/// Bluesky counts what is left of a link.
+#[test]
+fn links_are_short_in_every_limit_of_bluesky() {
+    let link = format!(" https://example.com/{}", "a".repeat(3_000));
+    let text = |length: usize| "a".repeat(length) + &link;
+    let mut fits = post("direct", "bluesky", &text(300 - 1 - 27), &[], json!({}));
+    assert_eq!(codes(fits.clone()), []);
+    fits["segments"][0]["text"] = text(300 - 27).into();
+    assert_eq!(codes(fits), [Code::TextTooLong]);
+    // Too long in both ways is one problem.
+    let both = "👨‍👩‍👧".repeat(301);
+    let both = post("direct", "bluesky", &both, &[], json!({}));
+    assert_eq!(codes(both), [Code::TextTooLong]);
+}
+
 /// One example of every code, and of every shape of message.
 #[test]
 fn messages() {
@@ -351,6 +366,7 @@ fn messages() {
     toot["reminder"] = json!(true);
     let file = |mime: &str, bytes: u64| json!({ "mime": mime, "bytes": bytes });
     let shot = json!({ "mime": "image/png", "bytes": 1, "width": 640, "height": 480 });
+    let scan = json!({ "mime": "image/png", "bytes": 1, "width": 9_000, "height": 8_000 });
     let described = json!({ "mime": "image/png", "bytes": 1, "alt_text": "a".repeat(1_001) });
     let sized = |width, height| json!({ "mime": "image/png", "bytes": 1, "width": width, "height": height });
     let youtube_with = |settings: Value| {
@@ -402,6 +418,11 @@ fn messages() {
             post("buffer", "bluesky", &"a".repeat(301), &[], json!({})),
             TextTooLong,
             "This text is 1 character over the limit of 300 on Bluesky.",
+        ),
+        (
+            post("direct", "bluesky", &"👨‍👩‍👧".repeat(200), &[], json!({})),
+            TextTooLong,
+            "This text needs 3600 bytes, and Bluesky takes at most 3000. Emoji and accents need more than other letters.",
         ),
         (
             post(
@@ -552,6 +573,11 @@ fn messages() {
             post("postiz", "dribbble", "Hi", &[shot], json!({ "title": "T" })),
             MediaDimensions,
             "This image is 640×480 pixels. Dribbble only accepts 400×300 or 800×600.",
+        ),
+        (
+            post("direct", "bluesky", "Hi", &[scan], json!({})),
+            MediaDimensions,
+            "This image is 9000×8000 pixels. Bluesky only accepts images with at most 64 megapixels.",
         ),
         (
             post(

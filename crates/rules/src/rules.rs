@@ -56,6 +56,8 @@ pub struct Rules {
     /// Limits of special kinds of post. A reported limit is about ordinary posts, so it never
     /// raises them. It lowers them only if they are lower than `text_limit` themselves.
     pub special_text_limits: Cases<u32>,
+    /// How many bytes the text of a post can have in UTF-8, as it is sent.
+    pub max_text_bytes: Option<u32>,
     /// A setting with text that counts in every post of a thread, one for each character.
     pub counted_setting: Option<&'static str>,
     /// Media alone is not enough.
@@ -138,6 +140,8 @@ pub struct MediaRule {
     pub max_sides: Option<u32>,
     /// How many times longer than the other one a side of an image can be.
     pub max_ratio: Option<u32>,
+    /// The width of an image times its height.
+    pub max_pixels: Option<u64>,
     /// All files of the post together, if the network gets them in one request.
     pub max_bytes: Option<u64>,
     /// Explains the rule to the user, if it needs explaining.
