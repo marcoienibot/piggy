@@ -32,6 +32,9 @@ const NOT_THERE: &str =
     "The post is not on Bluesky, so it was not published. You can publish it again.";
 const HAD_ARRIVED: &str =
     "The post had arrived at Bluesky the first time, so it was not sent again.";
+const OTHER_VERSION: &str = "Bluesky has another version of this post, and takes only one. If you want this one instead, delete the other one there first, with all posts of its thread. Then say here what you found.";
+const IS_OTHER_VERSION: &str =
+    "Another version of this post is online, and not the one that you see here.";
 /// An image of 3 by 2 pixels, and what a program wrote into it.
 const NOTE: &[u8] = b"\0\0\0\x0CtEXtPlace\0Bakery\0\0\0\0";
 const IMAGE_START: &[u8] =
@@ -1149,10 +1152,7 @@ async fn other_version(is_wanted: bool) {
         .await;
     let delivery = setup.browser().outcome(&post, &setup.channel).await;
     assert_eq!(delivery["state"], "unknown");
-    assert_eq!(
-        delivery["error"],
-        "Bluesky has another version of this post. Look on Bluesky, and then say here what you found."
-    );
+    assert_eq!(delivery["error"], OTHER_VERSION);
     assert_eq!(delivery["content"]["segments"][0]["text"], last[0]["text"]);
     assert_eq!(setup.out(), ["Meet at 6"]);
     let address = &setup.attempts()[1][0];
@@ -1163,10 +1163,7 @@ async fn other_version(is_wanted: bool) {
     let (browser, channel) = (setup.browser(), &setup.channel);
     if is_wanted {
         browser.resolve(&post, channel, true).await;
-        assert_eq!(
-            setup.error(&post, "published").await,
-            "Another version of this post is online, and not the one that you see here."
-        );
+        assert_eq!(setup.error(&post, "published").await, IS_OTHER_VERSION);
     } else {
         // They have deleted it.
         setup.fake.service().bluesky.records.clear();

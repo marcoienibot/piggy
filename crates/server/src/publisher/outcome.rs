@@ -196,10 +196,12 @@ impl Delivery {
 
     /// Another version of the post is there, and Piggy does not know any more what was in it.
     pub fn is_another(&mut self, url: String, service: Outlet) {
-        self.is_unclear(
-            &format!("{service} has another version of this post."),
-            service,
-        );
+        self.state = State::Unknown;
+        self.error = Some(format!(
+            "{service} has another version of this post, and takes only one. If you want this one instead, delete the \
+             other one there first, with all posts of its thread. Then say here what you found."
+        ));
+        self.check_at = None;
         self.url = Some(url);
     }
 
