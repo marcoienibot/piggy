@@ -35,6 +35,8 @@ export interface Account {
   link?: string;
   /** The user name of the bot on Telegram. */
   bot?: string;
+  /** Of a site with WordPress. */
+  username?: string;
   /** Unix seconds. */
   checked_at: number;
   /** Why the last check failed. */
@@ -129,7 +131,7 @@ export async function disconnectAccount(channel: string) {
   await call("DELETE", `/api/accounts/${channel}`);
 }
 
-/** What Postiz offers for a setting, such as the boards of an account. */
+/** What Postiz or the network offers for a setting, such as the boards of an account. */
 export async function lookUp(channel: string, tool: string, data: Record<string, string>) {
   return (await call("POST", `/api/channels/${channel}/lookup`, { tool, data }))?.output;
 }

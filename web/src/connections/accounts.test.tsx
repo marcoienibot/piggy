@@ -111,7 +111,7 @@ test("adds an account on Bluesky with an app password", async () => {
   openSettings([]);
   const accounts = await panel("Accounts");
   accounts.getByText(
-    /^Piggy publishes to your accounts on Mastodon, Bluesky, Telegram and Discord by itself/,
+    /^Piggy publishes to your accounts on Mastodon, Bluesky, Telegram, Discord, Dev\.to and WordPress by itself/,
   );
   await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
   await userEvent.click(accounts.getByRole("radio", { name: "Bluesky" }));
@@ -303,6 +303,65 @@ test("a new token for a channel on Discord does not need the link again", async 
   await shown.findByRole("button", { name: "Replace the token" });
   const login = { network: "discord", token: "new", link: room.link };
   expect(requests).toEqual([[`PUT /api/accounts/${room.channel}`, login]]);
+});
+
+test("adds an account on Dev.to with its key only", async () => {
+  openSettings([]);
+  const accounts = await panel("Accounts");
+  await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
+  await userEvent.click(accounts.getByRole("radio", { name: "Dev.to" }));
+  expect(accounts.getByRole("link", { name: "Open that page" }).getAttribute("href")).toBe(
+    "https://dev.to/settings/extensions",
+  );
+  const { channel, checked_at, error } = account;
+  const added = { channel, network: "devto", checked_at, error };
+  answer = () => Response.json(added);
+  stored = [added];
+  await userEvent.type(accounts.getByLabelText("API key"), "key");
+  await userEvent.click(accounts.getByRole("button", { name: "Connect" }));
+  await accounts.findByText("Connected.");
+  accounts.getByRole("button", { name: "Replace the API key" });
+  expect(requests).toEqual([["POST /api/accounts", { network: "devto", key: "key" }]]);
+});
+
+test("adds a site with WordPress, and leads to the page with its passwords", async () => {
+  openSettings([]);
+  const accounts = await panel("Accounts");
+  await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
+  await userEvent.click(accounts.getByRole("radio", { name: "WordPress" }));
+  const address = accounts.getByLabelText("Address of your site");
+  const profile = "/wp-admin/profile.php#application-passwords-section";
+  for (const [typed, site] of [
+    ["example.com", "https://example.com"],
+    ["https://example.com/blog/", "https://example.com/blog"],
+    ["https://example.com/blog/wp-admin/index.php?a=b", "https://example.com/blog"],
+    ["https://example.com/wp-login.php", "https://example.com"],
+  ]) {
+    await userEvent.clear(address);
+    expect(accounts.queryByRole("link", { name: "Open that page" })).toBeNull();
+    await userEvent.type(address, typed ?? "");
+    const link = accounts.getByRole("link", { name: "Open that page" });
+    expect(link.getAttribute("href")).toBe(site + profile);
+  }
+  await userEvent.type(accounts.getByLabelText("Username"), "pig");
+  await userEvent.type(accounts.getByLabelText("Application password"), "abcd efgh");
+  const login = { server: "https://example.com/wp-login.php", username: "pig" };
+  const known = { server: "https://example.com/blog", username: "pig" };
+  const added = { ...account, network: "wordpress", ...known };
+  answer = () => Response.json(added);
+  stored = [added];
+  await userEvent.click(accounts.getByRole("button", { name: "Connect" }));
+  await accounts.findByText("Connected to example.com/blog.");
+  expect(requests).toEqual([
+    ["POST /api/accounts", { network: "wordpress", ...login, password: "abcd efgh" }],
+  ]);
+
+  // Only the password is missing when it is replaced.
+  await userEvent.click(accounts.getByRole("button", { name: "Replace the application password" }));
+  const values = ["Address of your site", "Username", "Application password"].map(
+    (name) => accounts.getByLabelText<HTMLInputElement>(name).value,
+  );
+  expect(values).toEqual([known.server, known.username, ""]);
 });
 
 test("the network cannot be changed while the server tries the login", async () => {

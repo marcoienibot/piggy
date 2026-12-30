@@ -223,7 +223,9 @@ function AccountItem(props: {
 
 function whereOf({ server, bot }: Account) {
   if (server) {
-    return new URL(server).host;
+    // Such as "example.social" or "example.com/blog".
+    const { host, pathname } = new URL(server);
+    return `${host}${pathname}`.replace(/\/$/, "");
   }
   return bot ? `the bot @${bot}` : "";
 }
