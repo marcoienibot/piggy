@@ -3,16 +3,17 @@ import { startFakes } from "./seed.ts";
 import type { Trouble } from "./server.ts";
 
 /** Runs the fakes to try Piggy by hand. See "Develop" in the README. */
-const fakes = await startFakes({ buffer: 4801, postiz: 4802, mastodon: 4803 });
-const { buffer, postiz, mastodon } = fakes;
+const fakes = await startFakes({ buffer: 4801, postiz: 4802, mastodon: 4803, telegram: 4805 });
+const { buffer, postiz, mastodon, telegram } = fakes;
 
 console.log(`Start Piggy with:
 
-  PIGGY_BUFFER_API=${buffer.url} PIGGY_BUFFER_UPLOADS=${buffer.url} piggy
+  PIGGY_BUFFER_API=${buffer.url} PIGGY_BUFFER_UPLOADS=${buffer.url} PIGGY_TELEGRAM_API=${telegram.url} piggy
 
 Then connect in the settings what you want to try:
 
   Mastodon: ${[...mastodon.tokens.keys()].join(" or ")} at ${mastodon.url}
+  Telegram: ${[...telegram.tokens][0]} for @acmenews, or let Piggy find the chats
   Buffer:   ${[...buffer.keys.keys()][0]}
   Postiz:   ${postiz.key} at ${postiz.url}
 

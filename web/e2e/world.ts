@@ -12,14 +12,16 @@ import type { FakeBuffer } from "./fakes/buffer";
 import type { FakeMastodon } from "./fakes/mastodon";
 import type { FakePostiz } from "./fakes/postiz";
 import { startFakes } from "./fakes/seed";
+import type { FakeTelegram } from "./fakes/telegram";
 import { Device, expectSoon, TestServer } from "./harness";
 
-/** Piggy with a Buffer, a Postiz and a Mastodon that only exist here. */
+/** Piggy with a Buffer, a Postiz, a Mastodon and a Telegram that only exist here. */
 export class World {
   readonly server: TestServer;
   readonly buffer: FakeBuffer;
   readonly postiz: FakePostiz;
   readonly mastodon: FakeMastodon;
+  readonly telegram: FakeTelegram;
   readonly #devices: Device[] = [];
 
   private constructor(server: TestServer, fakes: Awaited<ReturnType<typeof startFakes>>) {
@@ -27,6 +29,7 @@ export class World {
     this.buffer = fakes.buffer;
     this.postiz = fakes.postiz;
     this.mastodon = fakes.mastodon;
+    this.telegram = fakes.telegram;
   }
 
   static async start() {
@@ -34,6 +37,7 @@ export class World {
     const server = await TestServer.start({
       PIGGY_BUFFER_API: fakes.buffer.url,
       PIGGY_BUFFER_UPLOADS: fakes.buffer.url,
+      PIGGY_TELEGRAM_API: fakes.telegram.url,
     });
     return new World(server, fakes);
   }
@@ -44,7 +48,8 @@ export class World {
       await device.db.delete();
     }
     await this.server.stop();
-    await Promise.all([this.buffer.stop(), this.postiz.stop(), this.mastodon.stop()]);
+    const { buffer, postiz, mastodon, telegram } = this;
+    await Promise.all([buffer, postiz, mastodon, telegram].map((fake) => fake.stop()));
   }
 
   async device() {
@@ -54,8 +59,16 @@ export class World {
   }
 
   /** Connects an account of the Mastodon, which needs no service. */
-  async account(device: Device, token = "acme-token"): Promise<NamedChannel> {
-    const form = { network: "mastodon", server: this.mastodon.url, token };
+  account(device: Device, token = "acme-token") {
+    return this.#connect(device, { network: "mastodon", server: this.mastodon.url, token });
+  }
+
+  /** Connects a channel or group on Telegram. */
+  chat(device: Device, chat = "@acmenews") {
+    return this.#connect(device, { network: "telegram", token: "123456:acme-token", chat });
+  }
+
+  async #connect(device: Device, form: object): Promise<NamedChannel> {
     const { channel } = await device.call("POST", "/api/accounts", form);
     return vi.waitFor(async () => {
       const found = (await device.channels()).find(({ id }) => id === channel);
@@ -114,7 +127,10 @@ export async function attach({ db }: Device, post: string, type = "image/png") {
   const file = new File([type === "image/png" ? PNG : MP4], "pig", { type });
   await db.blobs.put({ id: media, blob: file, name: file.name });
   const segments = view(await getRow(db, "post", post))?.segments ?? [];
-  const withImage = segments.map((segment) => ({ ...segment, media_ids: [media] }));
+  const withImage = segments.map((segment) => ({
+    ...segment,
+    media_ids: [...segment.media_ids, media],
+  }));
   await savePost(db, post, segments, withImage);
   return media;
 }

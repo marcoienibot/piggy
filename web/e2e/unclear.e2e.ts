@@ -1,4 +1,6 @@
 import { test as base } from "vitest";
+import type { Delivery } from "../src/sync/db";
+import { resolveDelivery } from "../src/sync/mutations";
 import type { BufferPost } from "./fakes/buffer";
 import { expectSoon } from "./harness";
 import { channel, draft, expectStates, inAnHour, publishAll, World } from "./world";
@@ -56,6 +58,30 @@ test.concurrent(
   },
   LOOK_UP_MS + 20_000,
 );
+
+test.concurrent("a post that Telegram published without an answer is left to the user", async ({
+  world,
+  expect,
+}) => {
+  const { server, telegram } = world;
+  const phone = await world.device();
+  const news = await world.chat(phone);
+  telegram.trouble = "drop-after";
+  const id = await draft(phone, "Did it arrive?", [[news]]);
+  await publishAll(phone, id, null, [news]);
+  await expectStates(phone, id, "unknown");
+  // Another start does not send it again either.
+  await server.kill("SIGKILL");
+  await server.run();
+  phone.goOnline();
+  const [unknown] = await phone.deliveries(id);
+  expect(unknown).toMatchObject({ state: "unknown", check_at: null });
+  expect(unknown?.error).toContain("Look on Telegram, and then say here what you found.");
+
+  await resolveDelivery(phone.db, id, unknown as Delivery, true);
+  await expectStates(phone, id, "published");
+  expect(telegram.count("/sendMessage")).toBe(1);
+});
 
 test.concurrent(
   "a post is found no matter how many came after it",
