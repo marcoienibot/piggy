@@ -119,6 +119,8 @@ pub(crate) const ANY_MEDIA: MediaRule = MediaRule {
     max_documents: None,
     mixed: true,
     dimensions: &[],
+    max_sides: None,
+    max_ratio: None,
     hint: "",
 };
 const ONE_IMAGE_OR_VIDEO: MediaRule = MediaRule {

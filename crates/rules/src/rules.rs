@@ -69,7 +69,7 @@ pub struct Rules {
     /// Anything, if no case applies.
     pub media: Cases<MediaRule>,
     pub files: &'static [FileType],
-    /// For images only.
+    /// For images only. 0 if nobody there gets to see alt texts.
     pub alt_text_limit: Option<u32>,
     pub settings: &'static [Setting],
     /// The service can remind a person to publish the post.
@@ -132,6 +132,10 @@ pub struct MediaRule {
     pub mixed: bool,
     /// The only accepted sizes in pixels (width, height). Empty means any.
     pub dimensions: &'static [(u32, u32)],
+    /// The width and the height of an image together, in pixels.
+    pub max_sides: Option<u32>,
+    /// How many times longer than the other one a side of an image can be.
+    pub max_ratio: Option<u32>,
     /// Explains the rule to the user, if it needs explaining.
     pub hint: &'static str,
 }
