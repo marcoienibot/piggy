@@ -10,7 +10,7 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::count::grapheme_length;
-use crate::links::{is_ending, scheme_length};
+use crate::links::{address, is_ending, scheme_length};
 
 /// What comes after the host stays as it is up to this length.
 const SHORT_PATH: usize = 15;
@@ -171,40 +171,6 @@ fn tag(text: &str) -> Option<One> {
     let fits = tag.len() <= MAX_TAG_BYTES && grapheme_length(tag) <= MAX_TAG;
     let length = sign + tag.len();
     (has_letter && fits).then(|| (length, Target::Tag(tag.into()), text[..length].into()))
-}
-
-/// The start of the text up to where an address ends, without the end of the sentence around it.
-fn address(text: &str) -> &str {
-    let is_over = |c: char| {
-        let is_quote = matches!(c, '<' | '>' | '"' | '“' | '”' | '«' | '»');
-        // Punctuation of Chinese and Japanese, where no space follows.
-        let is_wide = matches!(c, '\u{3000}'..='\u{3003}' | '\u{3008}'..='\u{3011}')
-            || matches!(c, '！' | '（' | '）' | '，' | '：' | '；' | '？');
-        c.is_whitespace() || is_quote || is_wide || c == '\u{200B}'
-    };
-    let mut address = text.split(is_over).next().unwrap_or_default();
-    let count = |bracket| address.matches(bracket).count();
-    // `(https://example.com/a_(b))`
-    let brackets = [('(', ')'), ('[', ']'), ('{', '}')];
-    let mut unopened = brackets.map(|(open, close)| count(close).saturating_sub(count(open)));
-    while let Some(last) = address.chars().next_back() {
-        match brackets.iter().position(|(_, close)| *close == last) {
-            Some(index) if unopened[index] > 0 => unopened[index] -= 1,
-            None if ends_text(last) => {}
-            _ => break,
-        }
-        address = &address[..address.len() - last.len_utf8()];
-    }
-    address
-}
-
-/// Whether it belongs to the text around an address if it is the last character: the end of a sentence, a quote, or a
-/// sign for bold or slanted text.
-fn ends_text(c: char) -> bool {
-    matches!(
-        c,
-        '.' | ',' | ';' | ':' | '!' | '?' | '…' | '\'' | '’' | '‘' | '›' | '*' | '_' | '`'
-    )
 }
 
 /// The longest start of the text that could be a domain, if it is one.

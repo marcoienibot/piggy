@@ -87,16 +87,7 @@ fn with_links<'a>(text: &str) -> Vec<Event<'a>> {
         .min()
     {
         let (before, link) = rest.split_at(start);
-        let end = link.find(|character: char| character.is_whitespace() || character == '<');
-        let mut link = &link[..end.unwrap_or(link.len())];
-        // What ends the sentence or stands around the address does not belong to it.
-        while let Some(last) = link.chars().next_back() {
-            let is_open = last == ')' && link.matches(')').count() <= link.matches('(').count();
-            if is_open || !".,:;!?'\")".contains(last) {
-                break;
-            }
-            link = &link[..link.len() - last.len_utf8()];
-        }
+        let link = piggy_rules::address(link);
         events.push(text_event(before));
         rest = &rest[before.len() + link.len()..];
         if link.ends_with("://") {
@@ -206,6 +197,10 @@ mod tests {
             (
                 "See https://a.example/x_y_z, or (http://b.example/(1)).",
                 format!("<p>See {a}, or ({b}).</p>\n"),
+            ),
+            (
+                "[https://a.example/x_y_z] “https://a.example/x_y_z”…",
+                format!("<p>[{a}] “{a}”…</p>\n"),
             ),
             ("https://a.example/x_y_z", format!("<p>{a}</p>\n")),
             (

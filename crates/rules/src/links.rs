@@ -204,6 +204,40 @@ fn query_length(text: &str) -> usize {
     .len()
 }
 
+/// The start of the text up to where an address ends, without the end of the sentence around it.
+pub fn address(text: &str) -> &str {
+    let is_over = |c: char| {
+        let is_quote = matches!(c, '<' | '>' | '"' | '“' | '”' | '«' | '»');
+        // Punctuation of Chinese and Japanese, where no space follows.
+        let is_wide = matches!(c, '\u{3000}'..='\u{3003}' | '\u{3008}'..='\u{3011}')
+            || matches!(c, '！' | '（' | '）' | '，' | '：' | '；' | '？');
+        c.is_whitespace() || is_quote || is_wide || c == '\u{200B}'
+    };
+    let mut address = text.split(is_over).next().unwrap_or_default();
+    let count = |bracket| address.matches(bracket).count();
+    // `(https://example.com/a_(b))`
+    let brackets = [('(', ')'), ('[', ']'), ('{', '}')];
+    let mut unopened = brackets.map(|(open, close)| count(close).saturating_sub(count(open)));
+    while let Some(last) = address.chars().next_back() {
+        match brackets.iter().position(|(_, close)| *close == last) {
+            Some(index) if unopened[index] > 0 => unopened[index] -= 1,
+            None if ends_text(last) => {}
+            _ => break,
+        }
+        address = &address[..address.len() - last.len_utf8()];
+    }
+    address
+}
+
+/// Whether it belongs to the text around an address if it is the last character: the end of a sentence, a quote, or a
+/// sign for bold or slanted text.
+fn ends_text(c: char) -> bool {
+    matches!(
+        c,
+        '.' | ',' | ';' | ':' | '!' | '?' | '…' | '\'' | '’' | '‘' | '›' | '*' | '_' | '`'
+    )
+}
+
 /// The `@server.com` part of each `@user@server.com`.
 pub fn mention_servers(text: &str) -> Vec<Range<usize>> {
     let is_name = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
