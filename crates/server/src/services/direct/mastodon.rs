@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use url::Url;
 
-use super::{Part, Posted, Posts};
+use super::{EARLY, LATE, Part, Posted, Posts};
 use crate::{
     channel::{Channel, Reminders, State, Stored},
     config,
@@ -30,10 +30,6 @@ const PAGE: usize = 40;
 /// A video can take minutes.
 const LONGEST_PROCESSING: Duration = Duration::from_secs(10 * 60);
 const DAY: i64 = 24 * 60 * 60;
-/// How much earlier than Piggy sent it a post can be, in seconds, because no two clocks are the same.
-pub const EARLY: i64 = 5 * 60;
-/// How long after its time a post can come, in seconds: Piggy sends it late if it could not do it before.
-pub const LATE: i64 = 20 * 60;
 
 /// What the access token has to allow, and the wider scopes that include it.
 /// <https://docs.joinmastodon.org/api/oauth-scopes/>

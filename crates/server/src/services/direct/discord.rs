@@ -15,10 +15,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use url::Url;
 
-use super::{
-    Part, Posted, Posts,
-    mastodon::{EARLY, LATE},
-};
+use super::{EARLY, LATE, Part, Posted, Posts};
 use crate::{
     channel::{Channel, Reminders, State, Stored},
     delivery::Attempt,

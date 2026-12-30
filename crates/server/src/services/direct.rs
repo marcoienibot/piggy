@@ -16,6 +16,11 @@ use discord::Discord;
 use mastodon::Mastodon;
 use telegram::Telegram;
 
+/// How much earlier than Piggy sent it a post can be, in seconds, because no two clocks are the same.
+const EARLY: i64 = 5 * 60;
+/// How long after its time a post can come, in seconds: Piggy sends it late if it could not do it before.
+const LATE: i64 = 20 * 60;
+
 /// What the user enters to add an account.
 #[derive(Deserialize)]
 #[serde(tag = "network", rename_all = "lowercase")]
