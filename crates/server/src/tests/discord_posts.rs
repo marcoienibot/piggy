@@ -19,6 +19,8 @@ use crate::{auth::lock, services::Failure, time::unix_now};
 
 const POST: &str = "POST /channels/200/messages";
 const LIST: &str = "GET /channels/200/messages";
+/// Whether a message is there. Its id follows.
+const LOOK: &str = "GET /channels/200/messages/";
 const RIGHTS: &str = "GET /channels/200/permissions/member/900";
 /// What Piggy asks before it connects a channel.
 const CHECK: [&str; 4] = [
@@ -92,6 +94,22 @@ impl Setup {
     fn message_texts(&self) -> Vec<String> {
         let messages = self.messages().into_iter();
         messages.map(|message| message.text).collect()
+    }
+
+    /// The question whether a message is there.
+    fn look_at(&self, index: usize) -> String {
+        format!("{LOOK}{}", self.messages()[index].id)
+    }
+
+    /// Waits until Piggy has tried in vain to find out whether a post is there.
+    async fn could_not_look(&self, post: &str, reason: &str) {
+        let is_so = |delivery: &Value| {
+            let error = delivery["error"].as_str().unwrap_or_default();
+            error.contains("could not look for it") && error.contains(reason)
+        };
+        let browser = self.browser();
+        let delivery = browser.wait_until(post, &self.channel, is_so).await;
+        assert_eq!(delivery["state"], "unknown");
     }
 
     fn allow(&self, rights: u64) {
@@ -314,7 +332,7 @@ async fn a_text_goes_out_with_its_settings() {
         })
     );
     // Nothing is left to ask.
-    assert_eq!(setup.fake.take(), [RIGHTS, POST]);
+    assert_eq!(setup.fake.take(), [RIGHTS, POST, &setup.look_at(0)]);
 
     for (name, flags) in [
         ("disable_link_preview", 1 << 2),
@@ -357,7 +375,7 @@ async fn images_and_videos_go_out_together_with_the_text() {
     {
         assert!(body.contains(&format!("name=\"files[{index}]\"; filename=\"{name}\"")));
     }
-    assert_eq!(setup.fake.take(), [RIGHTS, POST]);
+    assert_eq!(setup.fake.take(), [RIGHTS, POST, &setup.look_at(0)]);
     assert_eq!(setup.messages()[0].files, [png.clone(), mp4]);
 
     // With a description.
@@ -385,7 +403,11 @@ async fn a_thread_is_a_chain_of_answers() {
     assert_eq!(delivery["url"], format!("{}/{}", link(NEWS), ids[0]));
     let chain: Vec<_> = messages.iter().map(|one| one.reply_to.as_ref()).collect();
     assert_eq!(chain, [None, Some(ids[0]), Some(ids[1])]);
-    assert_eq!(setup.fake.take(), [RIGHTS, POST, POST, POST]);
+    let [first, second, third] = [0, 1, 2].map(|index| setup.look_at(index));
+    assert_eq!(
+        setup.fake.take(),
+        [RIGHTS, POST, &first, POST, &second, POST, &third]
+    );
 
     // Somebody deletes the first one before the second one is there.
     let (go_on, ready) = oneshot::channel();
@@ -509,14 +531,7 @@ async fn an_answer_that_explains_nothing_is_unclear() {
         setup.fake.next(LIST, problem());
         setup.fake.next(POST, reaction);
         let post = setup.publish("Fresh bread", None).await;
-        let could_not_look = |delivery: &Value| {
-            let error = delivery["error"].as_str().unwrap_or_default();
-            error.contains("could not look for it")
-        };
-        let delivery = browser
-            .wait_until(&post, &setup.channel, could_not_look)
-            .await;
-        assert_eq!(delivery["state"], "unknown", "{index}");
+        setup.could_not_look(&post, "").await;
         // The account still works.
         let channel = browser.channel_data(&setup.channel).await;
         assert_eq!(channel["state"], "ready", "{index}");
@@ -562,7 +577,8 @@ async fn a_refusal_that_discord_explains_is_clear() {
         // Nobody has to look for it before the next try.
         browser.retry(&post, "Fresh bread", &setup.channel).await;
         setup.wait(&post, "published").await;
-        assert_eq!(setup.fake.take(), [RIGHTS, POST]);
+        assert_eq!(setup.fake.count(POST), 1);
+        assert_eq!(setup.fake.count(LIST), setup.fake.count(LOOK));
     }
     assert_eq!(setup.messages().len(), 5);
     let channel = browser.channel_data(&setup.channel).await;
@@ -639,13 +655,8 @@ async fn a_message_that_was_deleted_since_is_not_shown_as_published() {
     setup.fake.next(LIST, answer(200, json!([])));
     let post = setup.publish("Fresh bread", None).await;
     setup.wait(&post, "failed").await;
-    // Some time passes, and somebody deletes it. Discord still knows its nonce.
-    {
-        let discord = &mut setup.fake.service().discord;
-        let old = id_at(unix_now() - 60, 1);
-        discord.nonces[0].2 = old;
-        discord.messages.clear();
-    }
+    // Somebody deletes it. Discord still knows its nonce.
+    setup.fake.service().discord.messages.clear();
     browser.retry(&post, "Fresh bread", &setup.channel).await;
     assert_eq!(
         setup.error(&post, "failed").await,
@@ -655,6 +666,43 @@ async fn a_message_that_was_deleted_since_is_not_shown_as_published() {
     browser.retry(&post, "Fresh bread", &setup.channel).await;
     setup.wait(&post, "published").await;
     assert_eq!(setup.message_texts(), ["Fresh bread"]);
+}
+
+#[tokio::test]
+async fn piggy_makes_sure_that_a_message_is_there() {
+    let problems: [fn() -> Reaction; 7] = [
+        problem,
+        || limit(39.2),
+        || refusal(403, 50001, "Missing Access"),
+        || refusal(404, 10003, "Unknown Channel"),
+        || page(404),
+        || page(200),
+        || Reaction::Lost,
+    ];
+    for problem in problems {
+        let setup = Setup::discord().await;
+        for reaction in [problem(), problem()] {
+            setup.fake.next(LOOK, reaction);
+        }
+        // So it is not looked for yet.
+        setup.fake.next(LIST, page(502));
+        let post = setup.publish("Fresh bread", None).await;
+        setup.could_not_look(&post, "").await;
+        setup.browser().check().await;
+        let delivery = setup.wait(&post, "published").await;
+        assert_eq!(delivery["error"], Value::Null);
+        assert_eq!(setup.fake.count(POST), 1);
+    }
+
+    // Discord can need a moment.
+    let setup = Setup::discord().await;
+    for reaction in [refusal(404, 10008, "Unknown Message"), problem()] {
+        setup.fake.next(LOOK, reaction);
+        let post = setup.publish("Fresh cake", None).await;
+        setup.wait(&post, "published").await;
+        assert_eq!(setup.fake.count(LIST), 2);
+        setup.fake.take();
+    }
 }
 
 #[tokio::test]
@@ -669,14 +717,7 @@ async fn without_the_history_piggy_does_not_say_that_nothing_is_there() {
     setup.allow(VIEW | SEND);
     go_on.send(Some(Reaction::Lost)).unwrap();
     let missing = needs("Read Message History");
-    let could_not_look = |delivery: &Value| {
-        let error = delivery["error"].as_str().unwrap_or_default();
-        error.contains(&missing)
-    };
-    let delivery = browser
-        .wait_until(&post, &setup.channel, could_not_look)
-        .await;
-    assert_eq!(delivery["state"], "unknown");
+    setup.could_not_look(&post, &missing).await;
     let channel = browser.channel_data(&setup.channel).await;
     assert_eq!(
         (&channel["state"], &channel["note"]),
@@ -713,15 +754,7 @@ async fn a_right_that_goes_away_during_a_look_is_noticed() {
     setup.allow(ALL & !HISTORY);
     go_on.send(None).unwrap();
     let missing = needs("Read Message History");
-    let could_not_look = |delivery: &Value| {
-        let error = delivery["error"].as_str().unwrap_or_default();
-        error.contains(&missing)
-    };
-    let browser = setup.browser();
-    let delivery = browser
-        .wait_until(&post, &setup.channel, could_not_look)
-        .await;
-    assert_eq!(delivery["state"], "unknown");
+    setup.could_not_look(&post, &missing).await;
 }
 
 #[tokio::test]

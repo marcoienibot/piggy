@@ -435,7 +435,6 @@ impl<'a> Discord<'a> {
         };
         // It can take a while to open the files.
         may_go.await?;
-        let start = unix_now();
         let answer = self.send(request).await.and_then(|answer| check(&answer));
         let message: Message = answer
             .and_then(read)
@@ -444,12 +443,12 @@ impl<'a> Discord<'a> {
         if message.channel_id != self.login.channel {
             return Err(nonsense());
         }
-        let part = self.part(&message)?;
-        // Discord had it before. That is rare, and a clock that is a bit wrong only costs a request.
-        if part.at < start - 1 && self.is_deleted(&part.id).await {
-            return Err(Failure::refused(DELETED));
+        match self.is_deleted(&message.id).await {
+            Ok(false) => Ok(Created::Out(self.part(&message)?, None)),
+            Ok(true) => Err(Failure::refused(DELETED)),
+            // Whatever went wrong with the question says nothing about the post.
+            Err(failure) => Err(Failure::unclear(failure.message)),
         }
-        Ok(Created::Out(part, None))
     }
 
     fn part(&self, message: &Message) -> Result<Part, Failure> {
@@ -461,15 +460,27 @@ impl<'a> Discord<'a> {
         })
     }
 
-    /// Whether Discord certainly does not have a message any more.
-    async fn is_deleted(&self, id: &str) -> bool {
-        let path = ["channels", &self.login.channel, "messages", id];
-        let Ok(request) = self.request(Method::GET, self.address(&path)).await else {
-            return false;
+    /// Whether Discord does not have a message, although it said before that it published it. It says so for a nonce that
+    /// it knows, too, even if somebody has deleted the message since. One other answer is not enough, because Discord can
+    /// need a moment.
+    async fn is_deleted(&self, id: &str) -> Result<bool, Failure> {
+        let is_missing = async || {
+            let url = self.address(&["channels", &self.login.channel, "messages", id]);
+            let answer = self.send(self.request(Method::GET, url).await?).await?;
+            let refusal = serde_json::from_str::<Refusal>(&answer.body);
+            let is_unknown =
+                matches!(refusal, Ok(refusal) if refusal.code == Some(UNKNOWN_MESSAGE));
+            if answer.status == StatusCode::NOT_FOUND && is_unknown {
+                return Ok(true);
+            }
+            let _: Message = read(check(&answer)?)?;
+            Ok(false)
         };
-        let answer = self.send(request).await;
-        let refusal = answer.map(|answer| serde_json::from_str::<Refusal>(&answer.body));
-        matches!(refusal, Ok(Ok(refusal)) if refusal.code == Some(UNKNOWN_MESSAGE))
+        if let Ok(false) = is_missing().await {
+            return Ok(false);
+        }
+        tokio::time::sleep(self.services.options.upload_retry).await;
+        is_missing().await
     }
 
     /// Finds what is wrong with the login or the channel before anything is out. After that, the rest of a thread would be
