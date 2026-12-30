@@ -34,7 +34,9 @@ const NOT_THERE: &str =
     "The post is not on Discord, so it was not published. You can publish it again.";
 const HAD_ARRIVED: &str =
     "The post had arrived at Discord the first time, so it was not sent again.";
-const NOT_VISIBLE: &str = "The bot cannot see this channel on Discord. Check that the channel is still there, and that the bot is on its server. A private channel has to let the bot in, too. Then test the connection in the settings of Piggy.";
+const NOT_VISIBLE: &str = "The bot cannot see this channel on Discord. Check that the channel is still there, and that the bot is on its server. A private channel has to let the bot in, too.";
+/// What follows if the channel is connected already.
+const THEN_TEST: &str = " Then test the connection in the settings of Piggy.";
 const NO_FILES: &str = "The bot may not attach files in this channel on Discord, so posts with images or videos cannot go out. Allow “Attach Files” in the settings of the channel, and then test the connection.";
 const LOST: &str = "The connection to Discord was interrupted.";
 const SIMILAR: &str = "Discord has a post with this text or at this time, but Piggy cannot tell whether it is this one. Look on Discord, and then say here what you found.";
@@ -45,7 +47,7 @@ fn link(channel: &str) -> String {
 
 fn needs(rights: &str) -> String {
     format!(
-        "The bot needs more permissions in this channel on Discord: {rights}. Allow them in the settings of the channel, and then test the connection in the settings of Piggy."
+        "The bot needs more permissions in this channel on Discord: {rights}. Allow them in the settings of the channel."
     )
 }
 
@@ -774,7 +776,7 @@ async fn without_the_history_piggy_does_not_say_that_nothing_is_there() {
     // Discord would answer with an empty list.
     setup.allow(VIEW | SEND);
     go_on.send(Some(Reaction::Lost)).unwrap();
-    let missing = needs("Read Message History");
+    let missing = needs("Read Message History") + THEN_TEST;
     setup.could_not_look(&post, &missing).await;
     let channel = browser.channel_data(&setup.channel).await;
     assert_eq!(
@@ -811,7 +813,7 @@ async fn a_right_that_goes_away_during_a_look_is_noticed() {
     }
     setup.allow(ALL & !HISTORY);
     go_on.send(None).unwrap();
-    let missing = needs("Read Message History");
+    let missing = needs("Read Message History") + THEN_TEST;
     setup.could_not_look(&post, &missing).await;
 }
 
@@ -1077,6 +1079,7 @@ async fn piggy_asks_for_all_rights_before_anything_goes_out() {
         (ALL & !SEND, needs("Send Messages")),
         (0, NOT_VISIBLE.to_owned()),
     ] {
+        let problem = format!("{problem}{THEN_TEST}");
         setup.allow(rights);
         let post = setup.publish_thread(&["Three", "Four"]).await;
         assert_eq!(setup.error(&post, "failed").await, problem);
@@ -1100,7 +1103,9 @@ async fn piggy_asks_for_all_rights_before_anything_goes_out() {
     let post = setup.publish("Fresh cake", None).await;
     assert_eq!(
         setup.error(&post, "failed").await,
-        "Discord refused this: Missing Permissions. Allow the bot to write in the channel, and then test the connection in the settings of Piggy."
+        format!(
+            "Discord refused this: Missing Permissions. Allow the bot to write in the channel.{THEN_TEST}"
+        )
     );
 }
 

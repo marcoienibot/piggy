@@ -4,7 +4,7 @@
 //! rely on it. So Piggy looks for a post that got no clear answer among the messages of the channel, and the bot has to be
 //! allowed to read them.
 
-use std::time::Duration;
+use std::{fmt::Display, time::Duration};
 
 use piggy_rules::Service;
 use reqwest::{
@@ -93,7 +93,9 @@ const SHORT_PAUSE: i64 = 10;
 const MAX_SERVERS: usize = 20;
 
 const NO_CHANNEL: &str = "Enter the link to the channel. In Discord, right-click the channel and choose “Copy Link”. It looks like https://discord.com/channels/123/456.";
-const NOT_VISIBLE: &str = "The bot cannot see this channel on Discord. Check that the channel is still there, and that the bot is on its server. A private channel has to let the bot in, too. Then test the connection in the settings of Piggy.";
+const NOT_VISIBLE: &str = "The bot cannot see this channel on Discord. Check that the channel is still there, and that the bot is on its server. A private channel has to let the bot in, too.";
+/// What follows if the user can do something about it on Discord, and the channel is connected.
+const THEN_TEST: &str = " Then test the connection in the settings of Piggy.";
 const OTHER_KIND: &str =
     "This is not a text or announcement channel of a server, and Piggy publishes only to those.";
 const NO_FILES: &str = "The bot may not attach files in this channel on Discord, so posts with images or videos cannot go out. Allow “Attach Files” in the settings of the channel, and then test the connection.";
@@ -247,7 +249,7 @@ pub async fn connect(services: &Services, form: Form) -> Result<(Login, Stored),
     let me = discord.me().await.map_err(new_login)?;
     discord.login.channel = channel;
     discord.login.bot_id = me.id;
-    let (server, stored) = discord.load(me.username).await?;
+    let (server, stored) = discord.load(me.username).await.map_err(not_connected)?;
     discord.login.server = server;
     Ok((discord.login, stored))
 }
@@ -263,7 +265,7 @@ pub async fn find_channels(services: &Services, search: &Search) -> Result<Chann
     let is_all = servers.len() <= MAX_SERVERS;
     let mut channels = Vec::new();
     for server in servers.into_iter().take(MAX_SERVERS) {
-        let rooms = discord.rooms(&server.id).await?;
+        let rooms = discord.rooms(&server.id).await.map_err(not_connected)?;
         let mut usable: Vec<&Room> = rooms.iter().filter(|room| room.can_be_used()).collect();
         // As in Discord: what has no category comes first.
         usable.sort_by_key(|room| (room.category(&rooms).map(Room::place), room.place()));
@@ -324,6 +326,11 @@ fn new_login(failure: Failure) -> Failure {
         ),
         _ => failure,
     }
+}
+
+/// There is nothing to test yet.
+fn not_connected(failure: Failure) -> Failure {
+    Failure::new(failure.cause, failure.message.replace(THEN_TEST, ""))
 }
 
 impl<'a> Discord<'a> {
@@ -405,7 +412,7 @@ impl<'a> Discord<'a> {
             return Ok(rights);
         }
         Err(no_access(format!(
-            "The bot needs more permissions in this channel on Discord: {}. Allow them in the settings of the channel, and then test the connection in the settings of Piggy.",
+            "The bot needs more permissions in this channel on Discord: {}. Allow them in the settings of the channel.",
             missing.join(", ")
         )))
     }
@@ -719,8 +726,8 @@ impl Rights {
 }
 
 /// The user can change that on Discord, and test the connection after that.
-fn no_access(message: impl Into<String>) -> Failure {
-    Failure::new(Cause::Unauthorized, message)
+fn no_access(message: impl Display) -> Failure {
+    Failure::new(Cause::Unauthorized, format!("{message}{THEN_TEST}"))
 }
 
 /// What Discord answered. Only an error that it explains itself says that it did nothing.
@@ -750,7 +757,7 @@ fn check(answer: &http::Answer) -> Result<Value, Failure> {
         (StatusCode::UNAUTHORIZED, _) => Failure::unauthorized(NAME, SECRET),
         (_, UNKNOWN_CHANNEL | UNKNOWN_SERVER | MISSING_ACCESS) => no_access(NOT_VISIBLE),
         (_, MISSING_PERMISSIONS) => no_access(format!(
-            "{} Allow the bot to write in the channel, and then test the connection in the settings of Piggy.",
+            "{} Allow the bot to write in the channel.",
             refusal.explain()
         )),
         _ => Failure::refused(refusal.explain()),
