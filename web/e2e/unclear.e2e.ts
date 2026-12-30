@@ -59,6 +59,30 @@ test.concurrent(
   LOOK_UP_MS + 20_000,
 );
 
+for (const network of ["devto", "wordpress"] as const) {
+  test.concurrent(
+    `an article that ${network} published without an answer is found and not published again`,
+    async ({ world, expect }) => {
+      const phone = await world.device();
+      const isDevto = network === "devto";
+      const target = await (isDevto ? world.devtoAccount(phone) : world.site(phone));
+      world[network].trouble = "drop-after";
+      const settings = { title: "Pigs", ...(isDevto && { ai_disclosure_level: "no_ai" }) };
+      const id = await draft(phone, "Did it arrive?", [[target, settings]]);
+      await publishAll(phone, id, null, [target]);
+      await expectStates(phone, id, "unknown");
+      await expect
+        .poll(async () => (await phone.deliveries(id))[0]?.state, { timeout: LOOK_UP_MS })
+        .toBe("published");
+      expect((await phone.deliveries(id))[0]?.url).toMatch(/^https:\/\/.*\/pigs/);
+      const known = isDevto ? world.devto.articles : world.wordpress.posts;
+      expect(known).toMatchObject([{ title: "Pigs" }]);
+      expect(known[0]?.publishedAt).toBeDefined();
+    },
+    LOOK_UP_MS + 20_000,
+  );
+}
+
 test.concurrent(
   "a post that Discord published without an answer is found and not sent again",
   async ({ world, expect }) => {

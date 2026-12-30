@@ -1,9 +1,11 @@
 import { FakeBluesky } from "./bluesky.ts";
 import { type BufferChannel, FakeBuffer } from "./buffer.ts";
+import { FakeDevto } from "./devto.ts";
 import { FakeDiscord } from "./discord.ts";
 import { FakeMastodon } from "./mastodon.ts";
 import { FakePostiz, type PostizChannel, type PostizTool } from "./postiz.ts";
 import { FakeTelegram } from "./telegram.ts";
+import { FakeWordPress } from "./wordpress.ts";
 
 const BUFFER_CHANNELS: BufferChannel[] = [
   {
@@ -187,20 +189,23 @@ const POSTIZ_CHANNELS: PostizChannel[] = [
 
 const MASTODON_SCOPES = ["profile", "read:statuses", "write:statuses", "write:media"];
 
+const PORTS = {
+  buffer: 0,
+  postiz: 0,
+  mastodon: 0,
+  bluesky: 0,
+  telegram: 0,
+  discord: 0,
+  devto: 0,
+  wordpress: 0,
+};
+
 /**
  * Buffer and Postiz with a few channels, a Mastodon and a Bluesky with two accounts each, a Telegram with a bot that is in
- * a channel and in a private group, and a Discord with a bot on a server, for the tests and for trying things out.
+ * a channel and in a private group, a Discord with a bot on a server, a Dev.to and a site with WordPress, for the tests and
+ * for trying things out.
  */
-export async function startFakes(
-  ports: {
-    buffer?: number;
-    postiz?: number;
-    mastodon?: number;
-    bluesky?: number;
-    telegram?: number;
-    discord?: number;
-  } = {},
-) {
+export async function startFakes(ports: typeof PORTS = PORTS) {
   const fakes = {
     buffer: new FakeBuffer(),
     postiz: new FakePostiz(),
@@ -208,8 +213,10 @@ export async function startFakes(
     bluesky: new FakeBluesky(),
     telegram: new FakeTelegram(),
     discord: new FakeDiscord(),
+    devto: new FakeDevto(),
+    wordpress: new FakeWordPress(),
   };
-  const { buffer, postiz, mastodon, bluesky, telegram, discord } = fakes;
+  const { buffer, postiz, mastodon, bluesky, telegram, discord, devto, wordpress } = fakes;
   buffer.channels = BUFFER_CHANNELS.map((channel) => ({ ...channel }));
   postiz.channels = POSTIZ_CHANNELS.map((channel) => ({ ...channel }));
   mastodon.accounts = [
@@ -256,6 +263,12 @@ export async function startFakes(
     { ...inAcme, id: "202", name: "questions", type: 15 },
     { ...inAcme, id: "203", name: "team", isOpen: false },
   ];
+  devto.users.set("acme-key", { id: 7, username: "acme", name: "Acme" });
+  wordpress.users = [
+    { id: 3, username: "acme", password: "pigs like mudd more than rain", canPublish: true },
+    { id: 4, username: "guest", password: "cows like hays more than mudd", canPublish: false },
+  ];
+  wordpress.categories.set(5, "Farm life").set(6, "Bread &amp; butter");
   await Promise.all([
     buffer.start(ports.buffer),
     postiz.start(ports.postiz),
@@ -263,6 +276,8 @@ export async function startFakes(
     bluesky.start(ports.bluesky),
     telegram.start(ports.telegram),
     discord.start(ports.discord),
+    devto.start(ports.devto),
+    wordpress.start(ports.wordpress),
   ]);
   return fakes;
 }
