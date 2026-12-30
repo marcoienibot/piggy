@@ -153,7 +153,7 @@ impl Devto<'_> {
     }
 
     /// Dev.to only takes 10 images in an hour, and every article can have them.
-    pub async fn upload(&self, file: &File) -> Result<RemoteFile, Failure> {
+    pub async fn upload(&self, file: &File, may_go: &MayGo<'_>) -> Result<RemoteFile, Failure> {
         let (part, size) = files::part(self.services, file, NAME, IMAGE_LIMITS).await?;
         let form = multipart::Form::new().part("image", part);
         let timeout = self.services.options.answer_timeout + http::upload_time(size);
@@ -162,6 +162,7 @@ impl Devto<'_> {
             .await?;
         let request = request.timeout(timeout).multipart(form);
         self.pause().await;
+        may_go().await?;
         let Uploaded { url } = read(check(&self.send(request).await?)?)?;
         Ok(RemoteFile {
             id: url.into(),

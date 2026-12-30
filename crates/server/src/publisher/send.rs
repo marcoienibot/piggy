@@ -419,17 +419,9 @@ async fn upload(
                 mime: media.mime,
                 alt_text: alt_text.clone(),
             };
-            let known_file = known.get(&id).cloned();
-            // The files of an article stay at the network, whether it goes out or not.
-            if known_file.is_none()
-                && client.has_drafts()
-                && let Err(failure) = may_go().await
-            {
-                return Ok(Err(failure));
-            }
-            let remote = match known_file {
+            let remote = match known.get(&id).cloned() {
                 Some(remote) => remote,
-                None => match upload_file(app, client, owner.clone(), id, &local).await? {
+                None => match upload_file(app, client, owner.clone(), id, &local, may_go).await? {
                     Ok(remote) => remote,
                     Err(failure) => return Ok(Err(failure)),
                 },
@@ -458,9 +450,10 @@ async fn upload_file(
     owner: Option<String>,
     id: Id,
     file: &File,
+    may_go: &MayGo<'_>,
 ) -> anyhow::Result<Result<RemoteFile, Failure>> {
     let remote = match client
-        .upload(owner.as_deref().unwrap_or_default(), file)
+        .upload(owner.as_deref().unwrap_or_default(), file, may_go)
         .await
     {
         Ok(remote) => remote,

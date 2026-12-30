@@ -75,11 +75,15 @@ impl Network {
     }
 
     async fn setup(self) -> Setup {
+        self.setup_with(|_| ()).await
+    }
+
+    async fn setup_with(self, change: impl Fn(&mut services::Options)) -> Setup {
         let connect = async |browser: &Browser<'_>, fake: &Fake| match self {
             Devto => browser.connect_devto(fake, KEY).await,
             WordPress => browser.connect_wordpress(fake, PASSWORD).await,
         };
-        Setup::connect(|_| (), connect).await
+        Setup::connect(change, connect).await
     }
 
     /// An error as the API writes it.
@@ -1409,6 +1413,35 @@ async fn a_post_can_be_taken_back_right_before_the_draft_changes() {
     Devto.publish_by_hand(&setup.fake);
     nothing_but_another_article_goes_out(Devto, &setup).await;
     assert_eq!(setup.fake.service().devto.articles[0].body, "Fresh bread");
+}
+
+/// Getting a photo ready can take seconds, and Dev.to makes Piggy wait after that. Nobody can delete a file there.
+#[tokio::test]
+async fn a_post_can_be_taken_back_right_before_an_image_is_uploaded() {
+    let pause = |options: &mut services::Options| options.devto_pause = Duration::from_millis(300);
+    for network in NETWORKS {
+        let setup = network.setup_with(pause).await;
+        let (post, request) = with_images(&setup).await;
+        let drawing = &setup.server.app.services.drawing;
+        let other_photo = drawing.lock().await;
+        setup.article_with(request, network.settings()).await;
+        // Until Piggy waits for the other photo.
+        while Arc::strong_count(drawing) == 1 {
+            tokio::task::yield_now().await;
+        }
+        let browser = setup.browser();
+        if network == Devto {
+            drop(other_photo);
+            // The photo is ready long before the pause ends.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            browser.unschedule(&post, &setup.channel).await;
+        } else {
+            browser.unschedule(&post, &setup.channel).await;
+            drop(other_photo);
+        }
+        nothing_but_another_article_goes_out(network, &setup).await;
+        setup.wait(&post, "canceled").await;
+    }
 }
 
 /// Whatever happens in the meantime, the next try uses the draft that is there.

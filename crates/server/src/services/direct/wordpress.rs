@@ -328,7 +328,7 @@ impl WordPress<'_> {
     }
 
     /// Adds a file to the media of the site.
-    pub async fn upload(&self, file: &File) -> Result<RemoteFile, Failure> {
+    pub async fn upload(&self, file: &File, may_go: &MayGo<'_>) -> Result<RemoteFile, Failure> {
         let (part, size) = files::part(self.services, file, NAME, NO_LIMITS).await?;
         let mut form = multipart::Form::new().part("file", part);
         if !file.alt_text.is_empty() {
@@ -337,6 +337,7 @@ impl WordPress<'_> {
         let timeout = self.services.options.answer_timeout + http::upload_time(size);
         let url = self.address(&["media"]);
         let request = self.request(Method::POST, url).await?;
+        may_go().await?;
         let mut answer = self.fetch(request.timeout(timeout).multipart(form)).await?;
         // PHP leaves out a body that is too long for it.
         if answer.status == StatusCode::PAYLOAD_TOO_LARGE

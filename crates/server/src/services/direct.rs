@@ -309,7 +309,8 @@ impl Direct<'_> {
         }
     }
 
-    pub async fn upload(&self, file: &File) -> Result<RemoteFile, Failure> {
+    /// See [`Client::upload`](super::Client::upload).
+    pub async fn upload(&self, file: &File, may_go: &MayGo<'_>) -> Result<RemoteFile, Failure> {
         match self {
             Self::Mastodon(mastodon) => mastodon.upload(file).await,
             Self::Bluesky(bluesky) => bluesky.upload(file).await,
@@ -318,8 +319,8 @@ impl Direct<'_> {
                 id: file.name.clone(),
                 ..RemoteFile::default()
             }),
-            Self::Devto(devto) => devto.upload(file).await,
-            Self::WordPress(wordpress) => wordpress.upload(file).await,
+            Self::Devto(devto) => devto.upload(file, may_go).await,
+            Self::WordPress(wordpress) => wordpress.upload(file, may_go).await,
         }
     }
 

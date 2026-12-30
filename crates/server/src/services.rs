@@ -453,7 +453,7 @@ pub struct Services {
     /// is when Piggy may log in with the password again.
     renewing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<i64>>>>,
     /// Held while Piggy gets an image ready for a network. A large photo needs a lot of memory for that.
-    drawing: Arc<tokio::sync::Mutex<()>>,
+    pub drawing: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// What it takes to use a service.
@@ -563,11 +563,17 @@ impl Client<'_> {
         }
     }
 
-    pub async fn upload(&self, owner: &str, file: &File) -> Result<RemoteFile, Failure> {
+    /// The files of an article stay at the network, whether it goes out or not. So `may_go` has the last word there.
+    pub async fn upload(
+        &self,
+        owner: &str,
+        file: &File,
+        may_go: &MayGo<'_>,
+    ) -> Result<RemoteFile, Failure> {
         match self {
             Self::Buffer(buffer) => buffer.upload(owner, file).await,
             Self::Postiz(postiz) => postiz.upload(file).await,
-            Self::Direct(direct) => direct.upload(file).await,
+            Self::Direct(direct) => direct.upload(file, may_go).await,
         }
     }
 
