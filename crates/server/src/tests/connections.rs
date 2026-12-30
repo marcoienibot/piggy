@@ -15,12 +15,12 @@ use super::{
 use crate::{auth::lock, time::unix_now};
 
 impl Browser<'_> {
-    async fn connect(&self, service: &str, body: Value) -> Response<Body> {
+    pub async fn connect(&self, service: &str, body: Value) -> Response<Body> {
         let path = format!("/api/connections/{service}");
         self.send(Method::PUT, &path, body.to_string()).await
     }
 
-    async fn connections(&self) -> Value {
+    pub async fn connections(&self) -> Value {
         let path = "/api/connections";
         json_body(&mut self.send(Method::GET, path, Body::empty()).await).await
     }

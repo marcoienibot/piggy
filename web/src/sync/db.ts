@@ -127,6 +127,10 @@ export interface Delivery {
   remote_id: string | null;
   /** The same goes for the posts of a thread that Piggy publishes itself. */
   parts?: string[];
+  /** And for what a network recognizes the post by. Missing if no server has answered the `publish`. */
+  key?: string | null;
+  /** And for an earlier attempt that may have arrived. */
+  doubt?: object | null;
   /** Exactly what went to the service. */
   content: Content;
 }

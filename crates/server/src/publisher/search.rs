@@ -157,6 +157,7 @@ mod tests {
             reminder: false,
             due_at: None,
             submitted_at: 0,
+            key: None,
         };
         let posts = posts.to_vec();
         let claimed = HashSet::from(["claimed".to_owned()]);

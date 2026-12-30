@@ -34,7 +34,7 @@ pub async fn unschedule(app: &App, service: Outlet) -> anyhow::Result<()> {
         Ok((deliveries, connection::login(conn, service)?))
     };
     let (deliveries, login) = app.db.call(read).await?;
-    let client = login.map(|login| app.services.client(login));
+    let client = login.clone().map(|login| app.services.client(login));
     for (id, before, channel) in deliveries {
         // Another account does not have the posts of a channel that is gone.
         let client = client.as_ref();
@@ -47,6 +47,7 @@ pub async fn unschedule(app: &App, service: Outlet) -> anyhow::Result<()> {
         };
         let is_clear = !matches!(outcome, Outcome::Unclear(_));
         let pause = app.publisher.pause(service, is_clear);
+        let login = login.clone();
         store(app, move |conn| {
             change(
                 conn,
@@ -73,9 +74,9 @@ pub async fn unschedule(app: &App, service: Outlet) -> anyhow::Result<()> {
                     Outcome::Unclear(failure) => delivery.may_be_gone(service, failure, pause),
                 },
             )?;
-            match &outcome {
-                Outcome::Failed(failure) | Outcome::Unclear(failure) => {
-                    note_failure(conn, service, failure)
+            match (&outcome, &login) {
+                (Outcome::Failed(failure) | Outcome::Unclear(failure), Some(login)) => {
+                    note_failure(conn, service, login, failure)
                 }
                 _ => Ok(()),
             }

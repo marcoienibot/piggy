@@ -459,6 +459,7 @@ async function restoreSentDeliveries(
       check_at: Math.floor(Date.now() / 1000),
       url: null,
       remote_id: null,
+      // There is no `key`. That tells the server that this `publish` may never have arrived.
       content,
     };
     await putRow(db, { ...emptyRow("delivery", id), local });

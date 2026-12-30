@@ -22,11 +22,11 @@ use tracing::error;
 use crate::{
     account,
     auth::lock,
-    connection,
+    channel, connection,
     delivery::{self, Delivery, State, change},
     http::App,
     id::Id,
-    services::{Cause, Failure, Outlet},
+    services::{Cause, Failure, Login, Outlet},
     time::unix_now,
 };
 pub use check::check_now;
@@ -112,7 +112,8 @@ pub fn recover(conn: &mut Connection, lookup_delay: i64) -> rusqlite::Result<()>
     delivery::ask_about_scheduled(&transaction, unix_now())?;
     // It may have been sent already.
     for (id, delivery) in delivery::in_state(&transaction, State::Pending)? {
-        if !delivery.is_kept(unix_now()) {
+        let channel = channel::read(&transaction, delivery.channel)?;
+        if !channel.is_some_and(|stored| delivery.is_kept(stored.outlet(), unix_now())) {
             delivery::doubt(&transaction, id, &delivery.attempt())?;
         }
     }
@@ -122,6 +123,7 @@ pub fn recover(conn: &mut Connection, lookup_delay: i64) -> rusqlite::Result<()>
             if !delivery.parts.is_empty() {
                 delivery.has_stopped(
                     "Piggy was stopped while it sent the thread, so it looks whether the next post arrived.",
+                    true,
                     look_at,
                 );
                 return;
@@ -210,8 +212,8 @@ fn plan(open: &[delivery::Open], now: i64, is_watched: bool) -> Plan {
             },
             State::Scheduled if delivery.canceling => Job::Unschedule(service),
             // Nobody waits for the outcome while no browser is there. But a post that may be lost is
-            // always looked for.
-            State::Scheduled | State::Published if !is_watched => continue,
+            // always looked for, and so is the next post of a thread that Piggy publishes by itself.
+            State::Scheduled | State::Published if !is_watched && !service.is_direct() => continue,
             State::Scheduled | State::Published | State::Unknown => match delivery.check_at {
                 Some(at) if at <= now => Job::Check(service),
                 Some(at) => {
@@ -247,20 +249,32 @@ async fn work(app: Arc<App>, job: Job) {
 }
 
 /// Stores something that must not get lost, however long that takes.
-async fn store(
+async fn store<T: Send + 'static>(
     app: &App,
-    work: impl Fn(&Connection) -> rusqlite::Result<()> + Clone + Send + 'static,
-) {
-    while let Err(error) = app.write(work.clone()).await {
-        error!("cannot store the state of a post, trying again: {error:#}");
+    work: impl Fn(&Connection) -> rusqlite::Result<T> + Clone + Send + 'static,
+) -> T {
+    loop {
+        match app.write(work.clone()).await {
+            Ok(result) => return result,
+            Err(error) => error!("cannot store the state of a post, trying again: {error:#}"),
+        }
         tokio::time::sleep(PAUSE).await;
     }
 }
 
-/// Shows on the connection or the account that its login does not work any more.
-fn note_failure(conn: &Connection, service: Outlet, failure: &Failure) -> rusqlite::Result<()> {
+/// Shows on the connection or the account that its login does not work any more, unless it has another one by now.
+fn note_failure(
+    conn: &Connection,
+    service: Outlet,
+    login: &Login,
+    failure: &Failure,
+) -> rusqlite::Result<()> {
+    if failure.cause != Cause::Unauthorized
+        || connection::login(conn, service)?.as_ref() != Some(login)
+    {
+        return Ok(());
+    }
     match service {
-        _ if failure.cause != Cause::Unauthorized => Ok(()),
         Outlet::Service(service) => connection::set_error(conn, service, &failure.message),
         Outlet::Direct { channel, .. } => account::has_no_access(conn, channel, &failure.message),
     }
@@ -292,6 +306,7 @@ mod tests {
     fn there_is_only_a_timer_if_something_is_waiting() {
         let (post, other) = (Id::new(), Id::new());
         let buffer = Service::Buffer.into();
+        let mastodon = Outlet::new(Service::Direct, Id::new(), "mastodon");
         let open = |post, state, canceling, check_at| delivery::Open {
             post,
             outlet: buffer,
@@ -365,6 +380,16 @@ mod tests {
                 false,
                 vec![],
                 Some(1_000 + NAP),
+            ),
+            // The next post of a thread may be lost, and no service watches it.
+            (
+                vec![delivery::Open {
+                    outlet: mastodon,
+                    ..open(post, State::Published, false, Some(1_000))
+                }],
+                false,
+                vec![Job::Check(mastodon)],
+                None,
             ),
         ] {
             let plan = plan(&deliveries, now, is_watched);

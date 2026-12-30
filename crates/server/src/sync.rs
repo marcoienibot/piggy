@@ -114,7 +114,7 @@ pub enum Change {
     Publish(Publish),
     Unschedule(Unschedule),
     ResolveDelivery(Resolve),
-    RestoreDelivery(Restore),
+    RestoreDelivery(Box<Restore>),
     SaveAiAction {
         action: Id,
         #[serde(flatten)]
@@ -155,7 +155,7 @@ impl Change {
             Self::Publish(request) => delivery::publish(conn, request, push),
             Self::Unschedule(request) => delivery::unschedule(conn, request),
             Self::ResolveDelivery(answer) => delivery::resolve(conn, &answer),
-            Self::RestoreDelivery(lost) => delivery::restore(conn, lost, push).map(|()| None),
+            Self::RestoreDelivery(lost) => delivery::restore(conn, *lost, push).map(|()| None),
             Self::SaveAiAction { action, changes } => {
                 ai_settings::save_action(conn, action, changes)
             }

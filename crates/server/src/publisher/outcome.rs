@@ -51,14 +51,15 @@ impl Delivery {
     }
 
     /// The beginning of a thread is out, and the rest is not going to follow. Piggy looks at `check_at` whether the
-    /// next post is there after all.
-    pub fn has_stopped(&mut self, reason: &str, check_at: Option<i64>) {
+    /// next post is there after all, and `may_be_out` if nobody knows it yet.
+    pub fn has_stopped(&mut self, reason: &str, may_be_out: bool, check_at: Option<i64>) {
         self.state = State::Published;
         self.canceling = false;
         self.check_at = check_at;
         let (out, all) = (self.parts.len(), self.content.segments.len());
+        let is_missing = if may_be_out { "may be" } else { "is" };
         let error = format!(
-            "The thread stopped after {out} of its {all} posts, and the rest is missing. {reason}"
+            "The thread stopped after {out} of its {all} posts, and the rest {is_missing} missing. {reason}"
         );
         self.error = Some(error.trim_end().to_owned());
     }
@@ -75,7 +76,7 @@ impl Delivery {
                 Verdict::Unsure(reason) => format!("{network} {reason}"),
                 _ => String::new(),
             };
-            self.has_stopped(&reason, None);
+            self.has_stopped(&reason, !reason.is_empty(), None);
         }
         amount > 0
     }
@@ -87,7 +88,13 @@ impl Delivery {
             failure.cause,
             Cause::Unreachable | Cause::Limited { .. } | Cause::Unclear
         );
-        let at = Some(unix_now() + pause).max(failure.retry_at());
+        let now = unix_now();
+        let mut at = Some(now + pause).max(failure.retry_at());
+        if let Some(attempt) = self.doubt.as_ref().filter(|_| self.is_kept(network, now)) {
+            // Piggy only wanted to look for an earlier attempt, and has time for that until the post is due.
+            let pause = pause_after(now - attempt.submitted_at);
+            at = at.max(Some(now + pause)).min(self.due_at);
+        }
         let is_in_time = at.is_some_and(|at| self.is_late(network, at).is_none());
         if !network.is_direct() || !passes || !is_in_time || self.canceling {
             return false;
@@ -124,6 +131,7 @@ impl Delivery {
         self.reminder = attempt.reminder;
         self.due_at = attempt.due_at;
         self.submitted_at = Some(attempt.submitted_at);
+        self.key = attempt.key;
         self.check_at = Some(unix_now());
         true
     }

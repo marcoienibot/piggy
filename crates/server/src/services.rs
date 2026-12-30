@@ -208,8 +208,8 @@ pub struct RemoteFile {
 
 /// A post for one channel.
 pub struct Submission {
-    /// The same for the same post, even after a backup was restored.
-    pub request: Id,
+    /// What a network recognizes the post by. See [`Delivery::key`].
+    pub key: Id,
     pub channel: Stored,
     pub segments: Vec<Segment>,
     pub settings: Map<String, Value>,

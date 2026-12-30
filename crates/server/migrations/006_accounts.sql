@@ -10,3 +10,5 @@ CREATE TABLE account (
 
 -- JSON list: the posts of a thread that a network has published so far, by the ids that it gave them.
 ALTER TABLE delivery ADD COLUMN parts TEXT NOT NULL DEFAULT '[]';
+-- What a network recognizes the post by. NULL, before there were direct accounts: the same as `request`.
+ALTER TABLE delivery ADD COLUMN key TEXT;

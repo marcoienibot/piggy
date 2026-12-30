@@ -287,7 +287,7 @@ impl Mastodon<'_> {
         let request = request
             .header(CONTENT_TYPE, "application/json")
             // For an hour, Mastodon does not publish anything again that comes with the same key.
-            .header("Idempotency-Key", format!("{}-{index}", submission.request))
+            .header("Idempotency-Key", format!("{}-{index}", submission.key))
             .body(body.to_string());
         let answer = self.send(request).await?;
         if answer.status == StatusCode::NOT_FOUND && index > 0 {

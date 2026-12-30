@@ -12,7 +12,7 @@ use crate::{
     delivery::{self, Delivery, State, change},
     http::{ApiError, App},
     id::Id,
-    services::{Client, Failure, Known, Outlet},
+    services::{Client, Failure, Known, Login, Outlet},
     time::unix_now,
 };
 
@@ -82,14 +82,14 @@ pub async fn check(
     let Some(login) = login.filter(|_| !deliveries.is_empty()) else {
         return Ok(Ok(()));
     };
-    let client = app.services.client(login);
+    let client = app.services.client(login.clone());
     // A network publishes at once, so there is nothing to ask it about a post that arrived.
     let (known, lost): (Vec<_>, Vec<_>) = deliveries
         .into_iter()
         .partition(|(_, delivery, _)| delivery.remote_id.is_some() && !service.is_direct());
-    let mut result = ask(app, &client, service, known).await?;
+    let mut result = ask(app, &client, &login, service, known).await?;
     for (id, delivery, channel) in lost {
-        result = result.and(find(app, &client, id, delivery, &channel).await?);
+        result = result.and(find(app, &client, &login, id, delivery, &channel).await?);
     }
     Ok(result)
 }
@@ -128,6 +128,7 @@ async fn give_up(
 async fn ask(
     app: &App,
     client: &Client<'_>,
+    login: &Login,
     service: Outlet,
     deliveries: Vec<(Id, Delivery, Stored)>,
 ) -> anyhow::Result<Result<(), Failure>> {
@@ -139,6 +140,7 @@ async fn ask(
     let statuses = client.statuses(&posts).await;
     let result = statuses.as_ref().map(drop).map_err(Clone::clone);
     let pause = app.publisher.pause(service, statuses.is_ok());
+    let login = login.clone();
     app.write(move |conn| {
         let now = unix_now();
         for (index, (id, before, _)) in deliveries.iter().enumerate() {
@@ -172,7 +174,7 @@ async fn ask(
         }
         match &statuses {
             Ok(_) => Ok(()),
-            Err(failure) => note_failure(conn, service, failure),
+            Err(failure) => note_failure(conn, service, &login, failure),
         }
     })
     .await?;
@@ -183,6 +185,7 @@ async fn ask(
 async fn find(
     app: &App,
     client: &Client<'_>,
+    login: &Login,
     id: Id,
     delivery: Delivery,
     channel: &Stored,
@@ -191,6 +194,7 @@ async fn find(
     let attempt = delivery.attempt();
     let look = client.look(channel, &attempt).await;
     let result = look.as_ref().map(drop).map_err(Clone::clone);
+    let login = login.clone();
     app.write(move |conn| {
         let claimed = delivery::claimed(conn, id)?;
         change(
@@ -232,7 +236,7 @@ async fn find(
         )?;
         match &look {
             Ok(_) => Ok(()),
-            Err(failure) => note_failure(conn, service, failure),
+            Err(failure) => note_failure(conn, service, &login, failure),
         }
     })
     .await?;

@@ -764,7 +764,7 @@ mod tests {
         };
         let settings = json!({ "retweet": { "id": "20" } });
         let mut submission = Submission {
-            request: Id::new(),
+            key: Id::new(),
             channel: remote.store("org", None).unwrap(),
             segments: vec![
                 segment(

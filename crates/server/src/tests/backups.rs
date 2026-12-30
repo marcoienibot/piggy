@@ -48,7 +48,7 @@ impl Browser<'_> {
 }
 
 /// All that a browser knows about a `publish` that it sent without an answer.
-fn sent(publish: &Value, clock: i64) -> Value {
+pub fn sent(publish: &Value, clock: i64) -> Value {
     let request = &publish["deliveries"][0];
     json!({
         "post": publish["post"], "channel": request["channel"], "request": publish["id"],
@@ -193,7 +193,14 @@ async fn a_post_that_can_still_go_out_is_not_forgotten() {
     // Another device published it too, and never heard that this was refused.
     let lost = publish(&post, "Fresh bread", None, &[&x]);
     browser.restore(&id(), sent(&lost, 60), 0).await;
-    assert_eq!(browser.delivery(&post, &x).await, Some(known));
+    let mut delivery = browser.delivery(&post, &x).await.unwrap();
+    // This is all that is new.
+    let doubt = delivery["doubt"].take();
+    assert_eq!(
+        (&doubt["key"], &doubt["due_at"]),
+        (&lost["id"], &Value::Null)
+    );
+    assert_eq!(delivery, known);
     assert_eq!(browser.unschedule(&post, &x).await, Value::Null);
     browser.wait(&post, &x, "canceled").await;
     // If that did arrive, this would find it.

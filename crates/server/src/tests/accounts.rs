@@ -1,5 +1,7 @@
 //! Accounts that Piggy publishes to by itself. Mastodon is a fake one here.
 
+use tokio::sync::oneshot;
+
 use super::{
     connections::capture_log,
     fake::{Fake, KEY, NEW_KEY, Reaction},
@@ -271,6 +273,25 @@ async fn an_account_whose_login_stops_working_has_to_be_connected_again() {
     fake.next("GET /api/v2/instance", gone());
     browser.refresh_account(&channel).await;
     is_lost().await;
+}
+
+#[tokio::test]
+async fn a_slow_check_says_nothing_about_a_new_login() {
+    let fake = Fake::start().await;
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let channel = browser.connect_mastodon(&fake, KEY).await;
+    let (go_on, ready) = oneshot::channel();
+    fake.next("GET /api/v2/instance", Reaction::Wait(ready));
+    let connect_again = async {
+        fake.until("GET /api/v2/instance").await;
+        browser.connect_mastodon(&fake, NEW_KEY).await;
+        let revoked = Reaction::Answer(401, &[], json!({}));
+        go_on.send(Some(revoked)).unwrap();
+    };
+    let (mut refreshed, ()) = tokio::join!(browser.refresh_account(&channel), connect_again);
+    assert_eq!(json_body(&mut refreshed).await["error"], Value::Null);
+    assert_eq!(browser.channel_data(&channel).await["state"], "ready");
 }
 
 #[tokio::test]
