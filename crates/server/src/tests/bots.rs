@@ -1163,7 +1163,7 @@ async fn a_backup_publishes_nothing_twice() {
 
     // The browser got no answer to the request, and sends it again. That can take a while.
     let mut stopped = setup.crash().await;
-    stopped.uptime = Duration::from_secs(100);
+    stopped.uptime = Duration::from_secs(320);
     let setup = stopped.restore(backup);
     let browser = setup.browser();
     let texts = [segment(&post, "Fresh bread")];
@@ -1186,10 +1186,11 @@ async fn a_post_from_a_device_that_was_offline_goes_out() {
     let setup = Setup::telegram(NEWS).await;
     // The database could be a backup, so what is from before the start may be there already.
     let mut stopped = setup.crash().await;
-    stopped.uptime = Duration::from_secs(600);
+    stopped.uptime = Duration::from_secs(900);
     let setup = stopped.start();
     let browser = setup.browser();
-    // The clock of the device is wrong, but that does not matter unless it was changed in the meantime.
+    // The clock of the device is wrong, but that does not matter unless it was changed in the meantime. The margin is for
+    // a bit of that and a slow request together.
     for (requested_at, now, state) in [
         (5_000, 5_000, "published"),
         (5_000, 5_200, "published"),
