@@ -432,6 +432,10 @@ impl Telegram<'_> {
         submission: &Submission,
         may_go: impl Future<Output = Result<(), Failure>>,
     ) -> Result<Created, Failure> {
+        let left = Duration::from_secs((submission.until - unix_now()).max(0) as u64);
+        if left.is_zero() {
+            return Err(Failure::refused("It is too late for this now."));
+        }
         let segment = submission.segments.get(submission.parts.len());
         let segment = segment.ok_or_else(nonsense)?;
         let files = &segment.media[..];
@@ -447,8 +451,7 @@ impl Telegram<'_> {
         let request = if files.is_empty() {
             self.question(method, body).await?
         } else {
-            self.form(method, body, files, submission.until, &is_sent)
-                .await?
+            self.form(method, body, files, left, &is_sent).await?
         };
         // It can take a while to open the files.
         may_go.await?;
@@ -532,14 +535,14 @@ impl Telegram<'_> {
         Ok(request.timeout(self.services.options.answer_timeout))
     }
 
-    /// A request with files. It does not take longer than `until`, and `is_sent` tells whether Telegram can have all of
-    /// it.
+    /// A request with files. It does not take longer than what is `left`, and `is_sent` tells whether Telegram can have
+    /// all of it.
     async fn form(
         &self,
         method: &str,
         body: Map<String, Value>,
         files: &[Media],
-        until: i64,
+        left: Duration,
         is_sent: &Arc<AtomicBool>,
     ) -> Result<RequestBuilder, Failure> {
         let mut form = multipart::Form::new();
@@ -551,15 +554,15 @@ impl Telegram<'_> {
             form = form.text(name, text);
         }
         let size: u64 = files.iter().map(|media| media.local.size).sum();
-        let left = Arc::new(AtomicU64::new(size));
+        let unread = Arc::new(AtomicU64::new(size));
         is_sent.store(size == 0, Ordering::Relaxed);
         for (index, media) in files.iter().enumerate() {
             let file = &media.local;
-            let (left, is_sent) = (left.clone(), is_sent.clone());
+            let (unread, is_sent) = (unread.clone(), is_sent.clone());
             let bytes = http::stream(file, 0, file.size).await?;
             let bytes = bytes.inspect_ok(move |bytes| {
                 let read = bytes.len() as u64;
-                if left.fetch_sub(read, Ordering::Relaxed) == read {
+                if unread.fetch_sub(read, Ordering::Relaxed) == read {
                     is_sent.store(true, Ordering::Relaxed);
                 }
             });
@@ -572,7 +575,6 @@ impl Telegram<'_> {
             };
             form = form.part(name, part);
         }
-        let left = Duration::from_secs((until - unix_now()).max(0) as u64);
         let timeout = time_for(size, left, self.services.options.answer_timeout);
         let request = self.request(method).await?;
         Ok(request.timeout(timeout).multipart(form))
@@ -588,7 +590,7 @@ impl Telegram<'_> {
 
 /// How long an upload of this size and its answer may take, if nobody wants the post any more when no time is `left`.
 fn time_for(size: u64, left: Duration, answer: Duration) -> Duration {
-    (answer + http::upload_time(size)).min(left.max(answer))
+    left.min(answer + http::upload_time(size))
 }
 
 /// How the database names a chat, by the first id that Piggy knew it by.
@@ -879,7 +881,9 @@ mod tests {
         // Ten large videos.
         assert_eq!(time_for(500 * 1024 * 1024, hour, answer), hour);
         assert_eq!(time_for(500 * 1024 * 1024, short, answer), short);
-        assert_eq!(time_for(1, Duration::ZERO, answer), answer);
+        // Not even the answer gets more time.
+        let second = Duration::from_secs(1);
+        assert_eq!(time_for(1, second, answer), second);
     }
 
     #[test]

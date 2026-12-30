@@ -1020,7 +1020,7 @@ async fn nothing_goes_out_for_an_account_that_was_removed() {
 async fn the_last_look_at_the_account_comes_after_everything_else() {
     let setup = Setup::telegram(NEWS).await;
     let [image, ..] = setup.upload_files().await;
-    let (login, submission) = setup.submission(&image).await;
+    let (login, mut submission) = setup.submission(&image).await;
     let client = setup.server.app.services.client(login);
     let gone = async { Err(Failure::refused("No")) };
     let failure = client.create(&submission, gone).await.err().unwrap();
@@ -1033,6 +1033,18 @@ async fn the_last_look_at_the_account_comes_after_everything_else() {
     };
     assert!(client.create(&submission, delete).await.is_ok());
     assert_eq!(setup.sent()[0].files, [("image/png".to_owned(), PNG.len())]);
+    // The next post of a thread can come too late too.
+    setup.fake.take();
+    submission.parts.push("1".into());
+    submission.segments.push(Segment {
+        text: "And look".into(),
+        media: Vec::new(),
+    });
+    submission.until = unix_now();
+    let late = client.create(&submission, async { Ok(()) }).await;
+    let message = late.err().unwrap().message;
+    assert_eq!(message, "It is too late for this now.");
+    assert!(setup.fake.take().is_empty());
 }
 
 #[tokio::test]

@@ -186,8 +186,8 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   due. If it is not there, the post waits for its time.
 - While one is waiting, Piggy sleeps for at most a minute, because its timers stand still while the computer sleeps.
 - If it is late, it still goes out up to 15 minutes after its time, or after `requested_at` if it is for now. Later than
-  that it is `failed`. Only the start has to be in time: after a long upload, it still goes out up to an hour late. An
-  upload that belongs to the request that publishes, as on Telegram, ends by then.
+  that it is `failed`. Only the start has to be in time: after a long upload, it still goes out up to an hour late. On
+  Telegram, the upload is a part of the request that publishes. So it ends by then, and no post of a thread starts later.
 - If a part of a post could be out before the network refuses the rest, Piggy asks it first whether the login works and may
   send everything. That is so for an album and for a thread with files on Telegram. The post is still `pending` then. Before
   each request that publishes, Piggy looks whether the account still has the same login.
