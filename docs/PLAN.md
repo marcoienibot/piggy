@@ -156,7 +156,7 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 
 **WordPress** (docs at <https://developer.wordpress.org/rest-api/>)
 - Only for sites that take an application password, over HTTPS. That is WordPress 5.6 or newer, unless a plugin or the server prevents it. Piggy asks the site where its API is, so it also works without pretty permalinks.
-- WordPress takes HTML. Piggy makes it from the Markdown with `pulldown-cmark`. HTML in it stays the text that was typed, because an agent can have written it, and because `Vec<String>` is not a tag. The same goes for titles, excerpts and tags.
+- WordPress takes HTML. Piggy makes it from the Markdown with `pulldown-cmark`. HTML in it stays the text that was typed, because an agent can have written it, and because `Vec<String>` is not a tag. The same goes for titles, excerpts and tags. WordPress would run a shortcode such as `[video]` in the text, so Piggy writes `[` as `&#91;`, which looks the same on the page.
 - The mark is the slug of the draft. It also has the id of the user, because editors of a site see the drafts of each other. When Piggy publishes it, it empties the slug, and WordPress makes one from the title.
 - Tags are names, and Piggy creates those that the site does not have. Categories come from the site: `POST /api/channels/{id}/lookup` asks for the 100 that have the most posts.
 - A retry uses the files again that are still on the site. An article that the user edited in between gets its files again, because the alt text belongs to the file there. The first ones stay in the media library of the site.

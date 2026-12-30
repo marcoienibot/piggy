@@ -531,7 +531,7 @@ async fn a_post_goes_to_a_site_with_everything() {
             "status": "draft", "slug": format!("piggy-{key}-3"), "title": "Our bread",
             "content": format!(
                 "<p><strong>Look</strong><br />\nhere</p>\n{}{}",
-                figure(2, "A [big]\nloaf &quot;&lt;1 kg&quot;"),
+                figure(2, "A &#91;big]\nloaf &quot;&lt;1 kg&quot;"),
                 figure(3, ""),
             ),
             "excerpt": "How we bake", "categories": [4], "tags": [1, 2], "featured_media": 1,
@@ -583,6 +583,21 @@ async fn what_looks_like_html_reaches_a_site_as_it_was_written() {
         "<p>An <code>Option&lt;T&gt;</code> &amp; a Vec&lt;String&gt;</p>\n<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>\n"
     );
     assert_eq!(service.wordpress.tags, ["Bread", "Vec&lt;T&gt;", "R&amp;D"]);
+}
+
+/// WordPress runs what is in square brackets, everywhere in the text.
+#[tokio::test]
+async fn a_shortcode_reaches_a_site_as_it_was_written() {
+    let setup = WordPress.setup().await;
+    setup.fake.next(WordPress.publish(), Reaction::Lost);
+    let text = "My talk [video] and `[gallery]`\n\n[a](https://a.example/?b[]=1 \"[c]\") [[d]]";
+    let post = setup.article(WordPress, text, None).await;
+    // Piggy recognizes the text again.
+    assert_eq!(setup.error(&post, "published").await, Value::Null);
+    let service = setup.fake.service();
+    let content = &service.wordpress.posts[0].content;
+    assert!(!content.contains('['), "{content}");
+    assert!(content.starts_with("<p>My talk &#091;video] and <code>&#091;gallery]</code></p>"));
 }
 
 #[tokio::test]

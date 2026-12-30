@@ -121,7 +121,8 @@ impl Page {
             let text = with_entities(value.as_str().unwrap_or_default());
             match name.as_str() {
                 "title" => self.title = without_tags(&text),
-                "content" => self.content = text,
+                // Users who are no administrators get every number with three digits.
+                "content" => self.content = text.replace("&#91;", "&#091;"),
                 "excerpt" => self.fields[name] = without_tags(&text).into(),
                 "slug" => self.slug = text,
                 "status" => self.status = text,

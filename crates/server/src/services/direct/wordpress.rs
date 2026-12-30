@@ -779,7 +779,8 @@ fn content(segment: &Segment) -> String {
             )
         };
     }
-    content
+    // Otherwise WordPress takes `[video]` for a shortcode, and runs it: <https://codex.wordpress.org/Shortcode>.
+    content.replace('[', "&#91;")
 }
 
 fn with(request: RequestBuilder, body: &Value) -> RequestBuilder {
