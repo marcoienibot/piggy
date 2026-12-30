@@ -54,7 +54,7 @@ All ids are UUIDv7 made by whoever creates the row, so the browser can create ro
 - `account`: the login of a direct account as JSON, by its channel, and why the last check failed. The login goes to the network and nowhere else.
 - `channel`: `service` (`buffer` | `postiz` | `direct`), remote id, platform, name, the limits the service reported, settings schema, state.
 - `media`: mime, size, dimensions, sha256, `alt_text`, `alt_source` (`none` | `pending` | `ai` | `user`), why the AI wrote none. Bytes live on disk, not in SQLite.
-- `delivery` (`post_id`, `channel_id`): state, time, exactly what was handed over, remote id, the posts of a thread that are out, public URL, error.
+- `delivery` (`post_id`, `channel_id`): state, time, exactly what was handed over, remote id, the posts of a thread that are out, what a network recognizes the post by, an earlier attempt that may have arrived, public URL, error.
 - `ai_action`: what the user changed about an AI button (label, prompt, model, position, removed). The defaults are in the web app, so they can still get better.
 - `ai_settings`: default model, whether images get alt texts.
 - `token`: name, hash, when it was created and last used, to five minutes.
@@ -67,7 +67,7 @@ All ids are UUIDv7 made by whoever creates the row, so the browser can create ro
 - `POST /api/sync/push` sends mutations. Each has a client-made id, so a resend is a no-op.
 - `GET /api/sync/pull?since=<seq>` returns changes after a sequence number. `GET /api/sync/events` (SSE) only says "there is something new".
 - Scalars: last write wins, per field. Text: a three-way merge against the version the client started from. If both sides changed the same words, the server's text stays and the other text is saved on the post as a conflict copy that the user can restore.
-- Scheduling and publishing need the server. Offline they wait in the outbox, and the UI says so and lets the user cancel. If a scheduled time has passed by the time the request arrives, or a "publish now" is more than 15 minutes old, nothing is published: the post is marked as needing attention.
+- Scheduling and publishing need the server. Offline they wait in the outbox, and the UI says so and lets the user cancel. If a scheduled time has passed by the time the request arrives, or a "publish now" is more than 15 minutes old, nothing is published: the post is marked as needing attention. Only on a direct account does a scheduled post have the 15 minutes too.
 
 ## Publishing
 
@@ -76,7 +76,7 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - **Never publish twice.** Buffer and Postiz have no idempotency key for posts. If a request may have reached the service but no answer arrived (timeout, crash), the delivery becomes `unknown`. Piggy looks the post up remotely before it offers a retry, looks once more before it sends the retry, and never retries by itself what could have arrived. If it cannot tell whether a post is the one, it asks the user.
 - **Publish exactly what the user saw.** The request to publish has the whole content. If the server has something else by then, it publishes nothing and asks.
 - One failed channel does not affect the others, and can be retried alone.
-- To edit a scheduled post, Piggy first deletes it remotely, which turns it back into a draft.
+- To edit a scheduled post, Piggy first takes it back, which turns it into a draft again. If Buffer or Postiz has it, Piggy deletes it there.
 - If the same account is connected in more than one way, warn before posting to both.
 
 **Buffer** (`https://api.buffer.com`, docs at <https://developers.buffer.com/llms.txt>)
@@ -94,15 +94,16 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - A post for later stays in Piggy until it is due. So taking it back is certain, and possible until the last second.
 - While a post is waiting, Piggy looks at the clock once a minute, because its timers stand still while the computer sleeps. Otherwise it has no timer.
 - If Piggy was down, or the network cannot be reached, says that it is too much, or has a problem before the request that publishes, Piggy tries again until 15 minutes after the chosen time. Nobody watches a scheduled post, and nothing was published. After that, it asks the user.
-- What names a post at the network comes from the id of the `publish` and the place in the thread, never from chance or from the text. So a restored backup uses the same names.
-- The posts of a thread go out one by one, and Piggy stores each one. If one fails, the rest is not sent later: the thread is `published`, and `error` says what is missing.
+- What names a post at the network comes from the id of the `publish` and the place in the thread, never from chance or from the text. A retry with the same content keeps the id of the first `publish`: if that attempt was only slow, the network answers with it instead of publishing the same twice. Browsers know the id too, so a restored backup uses the same names.
+- The posts of a thread go out one by one, and Piggy stores each one. If one fails, or the account is removed or connected again in between, the rest is not sent later: the thread is `published`, and `error` says what is missing.
 - Files are uploaded for each post, because a network does not always let two posts share them.
 
 **Mastodon** (docs at <https://docs.joinmastodon.org/client/intro/>)
 - The access token comes from an application that the user creates on their server, under Preferences → Development. It needs `profile`, `read:statuses`, `write:statuses` and `write:media`, or the wider `read` and `write`. Piggy checks that when it connects.
 - The server says how long a post can be. A content warning counts too, in every post of a thread.
-- `Idempotency-Key` keeps a server from publishing the same post again within an hour. Piggy does not rely on it: it looks for a post among the last 40 of the account, by its original text.
-- A server can answer as if it had published a post that it takes for spam. So Piggy asks for each post once more after it published it.
+- `Idempotency-Key` keeps a server from publishing the same post again within an hour. Piggy does not rely on it: it looks for a post among the last 40 of the account, by its original text, its content warning and the number of its files. What another application has written is not from Piggy.
+- A server can answer as if it had published a post that it takes for spam. So Piggy asks for each post once more after it published it. If it gets no answer twice, the post may or may not be there, and Piggy looks for it.
+- With a content warning, every post needs text, because Mastodon would show the warning as the text. An alt text can have 1,500 characters, because servers before version 4.4 do not take more.
 
 **What it costs.** Measured with a fake Buffer:
 

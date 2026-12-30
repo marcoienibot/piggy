@@ -26,7 +26,7 @@ A browser shows its own copy, works offline, and catches up later.
 | `post` | `segments`: list of `{ id, text, media_ids }`<br>`copies`: list of `{ id, of, text }`, where `of` is the segment or image that the text belongs to<br>`channels`: ids of the selected channels<br>`variants`: `{ segments, settings, reminder }` by channel id, only for channels that differ. `segments` is `null` for the shared text, and otherwise has segments with ids of their own. `reminder` is `null` for the default of the channel.<br>`origin`: the name of the first agent that worked on the post, or `null`<br>`deleted_at`: Unix seconds or `null` |
 | `media` | `mime`, `size`, `width`, `height` (`null` when unknown), `alt_text`<br>`alt_source`: who wrote the alt text, `none`, `ai` or `user`, or `pending` while the AI is writing it. What an agent wrote counts as `user`.<br>`alt_problem`: why the AI wrote none, or `null` |
 | `channel` | Where to publish, and what Buffer, Postiz or the network say about it. The fields are in `crates/server/src/channel.rs`. `service` is `buffer`, `postiz`, or `direct` if Piggy publishes there by itself. `platform` is the network. `state` is `ready`, `reconnect` or `gone`: a channel that the service does not have any more, or a direct account that the user removed, stays as a row. `defaults` are the settings of the last post that was handed over. |
-| `delivery` | What became of a post on a channel. There is one for each pair, and a retry uses it again.<br>`post`, `channel`, `state`, `requested_at`, `due_at` (`null` to publish now), `published_at`, `url`, `reminder`, `canceling`<br>`request`: the id of the `publish` that it is about<br>`error`: a sentence for the user, in any state<br>`retry_at`: when the limit of the service ends<br>`check_at`: when Piggy asks the service about it again, or `null` if it only does that when the user wants to know. For a `pending` one: when Piggy sends it, or `null` for at once. For a `scheduled` or `published` post this can be old, because a change of it alone gets no new seq.<br>`remote_id`: the post at the service, which browsers only keep for `restore_delivery`<br>`parts`: the same for each post of a thread that is out, on a direct account<br>`content`: `segments` as `{ id, text, media: [{ id, alt_text }] }` and `settings`, exactly as they were handed over |
+| `delivery` | What became of a post on a channel. There is one for each pair, and a retry uses it again.<br>`post`, `channel`, `state`, `requested_at`, `due_at` (`null` to publish now), `published_at`, `url`, `reminder`, `canceling`<br>`request`: the id of the `publish` that it is about<br>`error`: a sentence for the user, in any state<br>`retry_at`: when the limit of the service ends<br>`check_at`: when Piggy asks the service about it again, or `null` if it only does that when the user wants to know. For a `pending` one: when Piggy sends it, or `null` if it goes on at once. For a `scheduled` or `published` post this can be old, because a change of it alone gets no new seq.<br>`remote_id`: the post at the service, which browsers only keep for `restore_delivery`<br>`parts`: the same for each post of a thread that is out, on a direct account<br>`key`: what a network recognizes the post by. Browsers have none for a `publish` that no server has answered.<br>`doubt`: an earlier attempt that may have arrived, or `null`. Browsers only keep it for `restore_delivery` too.<br>`content`: `segments` as `{ id, text, media: [{ id, alt_text }] }` and `settings`, exactly as they were handed over |
 | `ai_action` | What the user changed about an AI button, all optional: `label`, `prompt`, `model`, `position`, `removed`. The web app has the default buttons. |
 | `ai_settings` | What the user chose, all optional: `model`, `describe_images`. There is one row, with an id of zeros. |
 
@@ -182,18 +182,22 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
 
 - A post for later stays `pending`, and `check_at` is its time. `unschedule` cancels it at once, until the moment in
   which it becomes `submitting`.
+- If an earlier attempt may have arrived, Piggy looks for it at once, while the user is there, and not when the post is
+  due. If it is not there, the post waits for its time.
 - While one is waiting, Piggy sleeps for at most a minute, because its timers stand still while the computer sleeps.
 - If it is late, it still goes out up to 15 minutes after its time, or after `requested_at` if it is for now. Later than
-  that it is `failed`.
+  that it is `failed`. Only the start has to be in time, however long the upload takes.
 - If the network certainly did not publish it, and the reason passes, it is `pending` again. `error` says why, and
   `check_at` is a minute later, or when the limit of the network ends. If that is too late, it is `failed`. A retry
   uploads the files again.
 - With a clear answer it is `published` at once, with its `url`. Without one it is `unknown`, and Piggy looks for it among
-  the posts of the account. If it is there, it is `published`.
-- The posts of a thread go out one by one, and `parts` has those that are out. If one fails, the thread is `published`, and
-  `error` says how much of it is missing. If nobody knows whether the next one arrived, Piggy looks for that one. It never
-  sends the rest by itself.
-- The network knows a post by the `request` and its place in the thread.
+  the posts of the account. If it is there, with the same content warning and as many files, it is `published`.
+- The posts of a thread go out one by one, and `parts` has those that are out. If one fails, or if the account
+  was removed or connected again in the meantime, the thread is `published`, and `error` says how much of it is missing. If
+  nobody knows whether the next one arrived, Piggy looks for that one, also while no browser is open. It never sends the
+  rest by itself.
+- The network knows a post by the `key` and its place in the thread. The key is the id of the `publish`. A retry with the
+  same content keeps it, so if the first attempt was only slow, the network answers with that one.
 - A removed account loses its login. Its posts stay `pending`, and are `failed` when they are due, unless the account is
   connected again.
 
@@ -203,15 +207,23 @@ After a backup was restored, two things keep Piggy from publishing something twi
 
 - `restore_delivery` brings a delivery back, unless the server remembers its `request`. What was published stays
   published, and what has a `remote_id` stays as it was, and Piggy asks the service about it. Everything else that was on
-  its way becomes `unknown`, and Piggy looks for it. If the server has another delivery there that is on its way itself, that one stays, and Piggy looks
-  for the lost one before it sends anything there again.
+  its way becomes `unknown`, and Piggy looks for it. If the server has another delivery there that is on its way itself,
+  that one stays, and Piggy looks for the lost one before it sends anything there again.
 - A `publish` that is `resent` and that the server does not remember is only sent after a look whether it is there
   already.
 
-Nobody but Piggy has a post that a direct account is to get later. So a `pending` one that is not due cannot be anywhere,
-and stays `pending` after a start and after a `restore_delivery`. But the backup can still have one that the user has taken
-back since, or that went out. So for direct accounts, a browser also sends deliveries that are `failed` or `canceled`, and
-these and `published` ones replace what is `pending` on the server, unless that was requested later.
+Nobody but Piggy has a post that a direct account is to get later, so no service can say that the user has taken it back
+since. So for direct accounts, a browser also sends deliveries that are `failed` or `canceled`, and the latest that anybody
+knows counts:
+
+- The delivery with the later `requested_at` replaces the other one. In the same second, the ids of the requests tell which
+  one is later. If both are about the same request, `published` comes last, and `pending` first.
+- What is `submitting` or `published` on the server stays.
+- A `publish` that no server has answered may never have arrived. So it does not replace what can still go out, and Piggy
+  only looks for it.
+- A `pending` one that is not due cannot be anywhere, and stays `pending` after a start and after a `restore_delivery`. If
+  the backup does not have its account, it is `failed`, and `error` says to add the account again.
+- A `doubt` stays, whether the server or the browser has it.
 
 Everything that a stop interrupted could have arrived, and the database could be a backup. So at a start,
 `submitting` becomes `unknown`, and a `pending` post that is due is only sent after a look whether it is there already.
