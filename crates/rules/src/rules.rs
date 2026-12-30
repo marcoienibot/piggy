@@ -138,6 +138,8 @@ pub struct MediaRule {
     pub max_sides: Option<u32>,
     /// How many times longer than the other one a side of an image can be.
     pub max_ratio: Option<u32>,
+    /// All files of the post together, if the network gets them in one request.
+    pub max_bytes: Option<u64>,
     /// Explains the rule to the user, if it needs explaining.
     pub hint: &'static str,
 }

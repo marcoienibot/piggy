@@ -384,6 +384,20 @@ impl<'a> Checker<'a> {
                 format!("{name} does not accept images and videos together. Keep only one kind."),
             );
         }
+        let sizes = segment.media.iter().map(|media| media.bytes);
+        if let Some(max) = rule.max_bytes
+            // What is wrong with a single file comes below.
+            && sizes.clone().all(|bytes| bytes <= max)
+            && sizes.sum::<u64>() > max
+        {
+            error(
+                Code::MediaTooLarge,
+                format!(
+                    "These files are too large together for {name}. The limit for one post is {} MB.",
+                    max / 1024 / 1024
+                ),
+            );
+        }
         for (media_index, media) in segment.media.iter().enumerate() {
             let max = match media.kind() {
                 Kind::Image => rule.max_images,

@@ -122,6 +122,7 @@ pub(crate) const ANY_MEDIA: MediaRule = MediaRule {
     dimensions: &[],
     max_sides: None,
     max_ratio: None,
+    max_bytes: None,
     hint: "",
 };
 const ONE_IMAGE_OR_VIDEO: MediaRule = MediaRule {
@@ -268,6 +269,10 @@ const MASTODON_FILES: &[FileType] = &[
     },
 ];
 
+/// The docs allow 50 MB for a file, but Telegram takes no more than that for the whole request, with all files of a post
+/// and everything else in it. <https://github.com/tdlib/telegram-bot-api/issues/720>
+const TELEGRAM_BYTES: u64 = 49 * MB;
+
 /// <https://core.telegram.org/bots/api#sending-files>. The docs do not say which images Telegram takes, so these are
 /// the ones that are certain. They only name MP4 for videos.
 const TELEGRAM_FILES: &[FileType] = &[
@@ -277,7 +282,7 @@ const TELEGRAM_FILES: &[FileType] = &[
     },
     FileType {
         mimes: &["video/mp4"],
-        max_bytes: 50 * MB,
+        max_bytes: TELEGRAM_BYTES,
     },
 ];
 
@@ -1208,6 +1213,7 @@ pub static CATALOG: &[Rules] = &[
                 max_documents: Some(0),
                 max_sides: Some(10_000),
                 max_ratio: Some(20),
+                max_bytes: Some(TELEGRAM_BYTES),
                 ..ANY_MEDIA
             },
         )],

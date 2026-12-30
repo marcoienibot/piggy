@@ -527,6 +527,17 @@ fn messages() {
             "This file is too large for Nostr. The limit is 10 MB.",
         ),
         (
+            post(
+                "direct",
+                "telegram",
+                "Hi",
+                &vec![file("video/mp4", 30 << 20); 2],
+                json!({}),
+            ),
+            MediaTooLarge,
+            "These files are too large together for Telegram. The limit for one post is 49 MB.",
+        ),
+        (
             post("postiz", "dribbble", "Hi", &[shot], json!({ "title": "T" })),
             MediaDimensions,
             "This image is 640×480 pixels. Dribbble only accepts 400×300 or 800×600.",

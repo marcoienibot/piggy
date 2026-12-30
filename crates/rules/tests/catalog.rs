@@ -919,7 +919,7 @@ fn files_of_each_service() {
         ("image/jpeg image/png image/gif image/webp", 16),
         ("video/mp4 video/quicktime video/webm", 99),
     ];
-    let telegram = [("image/jpeg image/png", 10), ("video/mp4", 50)];
+    let telegram = [("image/jpeg image/png", 10), ("video/mp4", 49)];
     let channels = [
         ("buffer linkedin", &buffer[..], "image/bmp"),
         ("postiz slack", &postiz[..], "video/quicktime"),
@@ -969,6 +969,20 @@ fn files_of_each_service() {
     // The limits are for images only.
     message["segments"][0]["media"][0]["mime"] = json!("video/mp4");
     assert_eq!(codes(&message), []);
+    // Telegram gets all files of a post in one request, and those of the next one in another.
+    add_reply(&mut message);
+    let video = |bytes: u64| json!({ "mime": "video/mp4", "bytes": bytes });
+    let megabyte = 1024 * 1024;
+    for (rest, expected) in [
+        (24 * megabyte, vec![]),
+        (24 * megabyte + 1, vec![Code::MediaTooLarge]),
+        // Once is enough.
+        (50 * megabyte, vec![Code::MediaTooLarge]),
+    ] {
+        message["segments"][0]["media"] = json!([video(25 * megabyte), video(24 * megabyte)]);
+        message["segments"][1]["media"] = json!([video(25 * megabyte), video(rest)]);
+        assert_eq!(codes(&message), expected, "{rest}");
+    }
 
     for channel in ["postiz instagram", "postiz instagram-standalone"] {
         let mut post = post(channel);
