@@ -4,8 +4,10 @@ export interface DiscordChannel {
   id: string;
   server: string;
   name: string;
-  /** 0 is a text channel, 5 an announcement channel and 15 a forum. */
+  /** 0 is a text channel, 4 a category, 5 an announcement channel and 15 a forum. */
   type: number;
+  /** The category that it is in. */
+  parent_id?: string;
   /** Whether the bot can see it, write there and read what others wrote. */
   isOpen: boolean;
 }
@@ -207,11 +209,12 @@ export class FakeDiscord extends Fake {
 /** To see a channel, write there with links and files, and read what is there. */
 const RIGHTS = String((1 << 10) | (1 << 11) | (1 << 14) | (1 << 15) | (1 << 16));
 
-const shownChannel = ({ id, server, name, type }: DiscordChannel, position = 0) => ({
-  id,
-  guild_id: server,
-  name,
-  type,
+const shownChannel = (channel: DiscordChannel, position = 0) => ({
+  id: channel.id,
+  guild_id: channel.server,
+  name: channel.name,
+  type: channel.type,
+  parent_id: channel.parent_id ?? null,
   position,
 });
 

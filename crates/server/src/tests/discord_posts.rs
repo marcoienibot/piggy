@@ -7,7 +7,7 @@ use super::{
     direct::Setup,
     discord::{
         ACME, ALL, ANNOUNCEMENTS, ATTACH, FORUM, HISTORY, Message, NEW_TOKEN, NEWS, OTHER_BOT,
-        SECRET, SEND, TOKEN, VIEW, id_at,
+        PUBLIC, SECRET, SEND, TEAM, TOKEN, VIEW, id_at,
     },
     fake::{Fake, KEY, Reaction, works},
     media::{MP4, PNG, upload},
@@ -23,11 +23,12 @@ const LIST: &str = "GET /channels/200/messages";
 const LOOK: &str = "GET /channels/200/messages/";
 const RIGHTS: &str = "GET /channels/200/permissions/member/900";
 /// What Piggy asks before it connects a channel.
-const CHECK: [&str; 4] = [
+const CHECK: [&str; 5] = [
     "GET /users/@me",
     "GET /channels/200",
     RIGHTS,
     "GET /guilds/100",
+    "GET /guilds/100/channels",
 ];
 const NOT_THERE: &str =
     "The post is not on Discord, so it was not published. You can publish it again.";
@@ -310,6 +311,52 @@ async fn piggy_finds_the_channels_of_a_bot() {
         error(wrong).await,
         "Discord does not accept this bot token. Copy it again from the page of the bot. Discord shows it only once, so you may have to reset it there."
     );
+}
+
+#[tokio::test]
+async fn channels_with_the_same_name_can_be_told_apart() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = Browser::first(&server).await;
+    // The categories of the two channels, and what Piggy finds then.
+    for (announcements, news, expected) in [
+        (
+            json!(PUBLIC),
+            json!(TEAM),
+            [(ANNOUNCEMENTS, "#news (Public)"), (NEWS, "#news (Team)")],
+        ),
+        (
+            json!(PUBLIC),
+            Value::Null,
+            [(NEWS, "#news (200)"), (ANNOUNCEMENTS, "#news (Public)")],
+        ),
+        (
+            json!(TEAM),
+            json!(TEAM),
+            [(NEWS, "#news (200)"), (ANNOUNCEMENTS, "#news (201)")],
+        ),
+    ] {
+        {
+            let channels = &mut fake.service().discord.channels;
+            channels[0]["name"] = json!("news");
+            channels[0]["parent_id"] = announcements;
+            channels[1]["parent_id"] = news;
+        }
+        let mut found = json_body(&mut browser.find_channels(TOKEN).await).await;
+        assert_eq!(
+            found["channels"].take(),
+            json!(
+                expected.map(|(id, name)| {
+                    json!({ "link": link(id), "name": name, "server": "Acme" })
+                })
+            )
+        );
+        for (id, name) in expected {
+            let channel = browser.connect_channel(&fake, TOKEN, id).await;
+            let data = browser.channel_data(&channel).await;
+            assert_eq!(data["name"], format!("Acme {name}"));
+        }
+    }
 }
 
 #[tokio::test]

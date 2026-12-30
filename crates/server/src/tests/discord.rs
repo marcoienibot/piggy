@@ -26,6 +26,9 @@ pub const ANNOUNCEMENTS: &str = "201";
 pub const FORUM: &str = "202";
 /// The bots cannot see this one.
 pub const SECRET: &str = "203";
+/// Two categories.
+pub const PUBLIC: &str = "210";
+pub const TEAM: &str = "211";
 
 pub const VIEW: u64 = 1 << 10;
 pub const SEND: u64 = 1 << 11;
@@ -62,7 +65,7 @@ impl Default for Discord {
         let channel = |id, kind, name, position| {
             json!({
                 "id": id, "type": kind, "guild_id": ACME, "name": name, "position": position,
-                "permission_overwrites": [],
+                "parent_id": null, "permission_overwrites": [],
             })
         };
         Self {
@@ -72,12 +75,16 @@ impl Default for Discord {
                 channel(NEWS, 0, "news", 1),
                 channel(FORUM, 15, "questions", 3),
                 channel(SECRET, 0, "secret", 4),
+                channel(TEAM, 4, "Team", 1),
+                channel(PUBLIC, 4, "Public", 0),
                 json!({ "id": "300", "type": 1, "recipients": [] }),
             ],
             rights: HashMap::from([
                 (NEWS, ALL),
                 (ANNOUNCEMENTS, ALL),
                 (FORUM, ALL),
+                (TEAM, ALL),
+                (PUBLIC, ALL),
                 ("300", ALL),
             ]),
             messages: Vec::new(),

@@ -186,6 +186,8 @@ struct Room {
     name: Option<String>,
     #[serde(default)]
     position: i64,
+    /// The category that it is in.
+    parent_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -264,12 +266,13 @@ pub async fn find_channels(services: &Services, search: &Search) -> Result<Chann
     let is_all = servers.len() <= MAX_SERVERS;
     let mut channels = Vec::new();
     for server in servers.into_iter().take(MAX_SERVERS) {
-        let mut rooms: Vec<Room> = discord.get(&["guilds", &server.id, "channels"]).await?;
-        rooms.retain(Room::can_be_used);
-        rooms.sort_by_key(|room| room.position);
-        channels.extend(rooms.into_iter().map(|room| Found {
+        let rooms = discord.rooms(&server.id).await?;
+        let mut usable: Vec<&Room> = rooms.iter().filter(|room| room.can_be_used()).collect();
+        // As in Discord: what has no category comes first.
+        usable.sort_by_key(|room| (room.category(&rooms).map(Room::place), room.place()));
+        channels.extend(usable.into_iter().map(|room| Found {
             link: link_to(&server.id, &room.id),
-            name: room.name(),
+            name: room.name_among(&rooms),
             server: server.name.clone(),
         }));
     }
@@ -363,6 +366,7 @@ impl<'a> Discord<'a> {
         let guild = guild.ok_or_else(|| Failure::refused(OTHER_KIND))?;
         let rights = self.rights().await?;
         let server: Server = self.get(&["guilds", &guild]).await?;
+        let rooms = self.rooms(&guild).await?;
         let stored = Stored {
             // Each bot only finds its own messages.
             remote_id: format!("{PLATFORM} {channel} {bot_id}"),
@@ -370,7 +374,7 @@ impl<'a> Discord<'a> {
             channel: Channel {
                 service: Service::Direct,
                 platform: PLATFORM.into(),
-                name: format!("{} {}", server.name, room.name()),
+                name: format!("{} {}", server.name, room.name_among(&rooms)),
                 handle: Some(bot.clone()),
                 kind: None,
                 state: State::Ready,
@@ -386,6 +390,11 @@ impl<'a> Discord<'a> {
             },
         };
         Ok((guild, stored))
+    }
+
+    /// The channels of a server that the bot can see, and their categories.
+    async fn rooms(&self, server: &str) -> Result<Vec<Room>, Failure> {
+        self.get(&["guilds", server, "channels"]).await
     }
 
     /// What the bot may do in the channel. Fails if it is not enough.
@@ -685,8 +694,30 @@ impl Room {
         matches!(self.kind, TEXT_CHANNEL | ANNOUNCEMENT_CHANNEL)
     }
 
-    fn name(&self) -> String {
-        format!("#{}", self.name.as_ref().unwrap_or(&self.id))
+    /// Where it is in the list of the channels, or of those with the same category.
+    fn place(&self) -> (i64, u64) {
+        (self.position, self.id.parse().unwrap_or_default())
+    }
+
+    fn category<'a>(&self, rooms: &'a [Self]) -> Option<&'a Self> {
+        let parent = self.parent_id.as_ref()?;
+        rooms.iter().find(|room| room.id == *parent)
+    }
+
+    /// What it is called. Two channels of a server can have the same name, and then it takes more to tell them apart.
+    fn name_among(&self, rooms: &[Self]) -> String {
+        let name = self.name.as_ref().unwrap_or(&self.id);
+        let category = |room: &Self| room.category(rooms).and_then(|room| room.name.clone());
+        let twins = rooms.iter().filter(|room| {
+            let is_other = room.id != self.id && room.can_be_used();
+            is_other && room.name == self.name
+        });
+        let categories: Vec<_> = twins.map(category).collect();
+        if categories.is_empty() {
+            return format!("#{name}");
+        }
+        let own = category(self).filter(|own| !categories.contains(&Some(own.clone())));
+        format!("#{name} ({})", own.as_ref().unwrap_or(&self.id))
     }
 }
 
