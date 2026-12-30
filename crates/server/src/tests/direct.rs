@@ -51,11 +51,11 @@ impl Server {
 }
 
 /// A server that publishes to an account of the fake Mastodon.
-struct Setup {
-    fake: Fake,
-    server: Server,
+pub struct Setup {
+    pub fake: Fake,
+    pub server: Server,
     cookie: String,
-    channel: String,
+    pub channel: String,
     publisher: JoinHandle<()>,
 }
 
@@ -65,12 +65,22 @@ impl Setup {
     }
 
     async fn with(change: impl Fn(&mut services::Options)) -> Self {
+        let connect =
+            async |browser: &Browser<'_>, fake: &Fake| browser.connect_mastodon(fake, KEY).await;
+        Self::connect(change, connect).await
+    }
+
+    /// `connect` adds an account, and returns the id of its channel.
+    pub async fn connect(
+        change: impl Fn(&mut services::Options),
+        connect: impl AsyncFn(&Browser<'_>, &Fake) -> String,
+    ) -> Self {
         let fake = Fake::start().await;
         let mut options = fake.options();
         change(&mut options);
         let server = Server::with_services(options);
         let browser = Browser::first(&server).await;
-        let channel = browser.connect_mastodon(&fake, KEY).await;
+        let channel = connect(&browser, &fake).await;
         Self {
             cookie: browser.cookie,
             channel,
@@ -80,7 +90,7 @@ impl Setup {
         }
     }
 
-    fn browser(&self) -> Browser<'_> {
+    pub fn browser(&self) -> Browser<'_> {
         self.server.browser(&self.cookie)
     }
 
@@ -91,7 +101,7 @@ impl Setup {
     }
 
     /// Publishes a post with one text, and returns its id.
-    async fn publish(&self, text: &str, at: Option<i64>) -> String {
+    pub async fn publish(&self, text: &str, at: Option<i64>) -> String {
         let post = self.browser().draft(text, &[&self.channel]).await;
         let request = publish(&post, text, at, &[&self.channel]);
         assert_eq!(self.browser().push(request).await.0, Value::Null);
@@ -99,11 +109,11 @@ impl Setup {
     }
 
     /// Publishes a thread, and returns the id of the post.
-    async fn publish_thread(&self, texts: &[&str]) -> String {
+    pub async fn publish_thread(&self, texts: &[&str]) -> String {
         self.publish_with(texts, json!({})).await
     }
 
-    async fn publish_with(&self, texts: &[&str], settings: Value) -> String {
+    pub async fn publish_with(&self, texts: &[&str], settings: Value) -> String {
         let browser = self.browser();
         let post = browser.draft(texts[0], &[&self.channel]).await;
         let ids: Vec<String> = texts.iter().skip(1).map(|_| id()).collect();
@@ -143,7 +153,7 @@ impl Setup {
     }
 
     /// The posts that wait are due now.
-    async fn make_due(&self) {
+    pub async fn make_due(&self) {
         let sql = "UPDATE delivery SET due_at = unixepoch(), check_at = unixepoch()
             WHERE state = 'pending' RETURNING 1";
         self.server.sql(sql).await;
@@ -158,37 +168,40 @@ impl Setup {
         keys.map(|key| key.to_str().unwrap().to_owned()).collect()
     }
 
-    async fn wait(&self, post: &str, state: &str) -> Value {
+    pub async fn wait(&self, post: &str, state: &str) -> Value {
         self.browser().wait(post, &self.channel, state).await
     }
 
-    async fn error(&self, post: &str, state: &str) -> Value {
+    pub async fn error(&self, post: &str, state: &str) -> Value {
         self.wait(post, state).await["error"].take()
     }
 
     /// Kills Piggy.
-    async fn crash(self) -> Stopped {
+    pub async fn crash(self) -> Stopped {
         kill(self.publisher).await;
         Stopped {
             fake: self.fake,
             server: self.server,
             cookie: self.cookie,
             channel: self.channel,
+            uptime: Duration::ZERO,
         }
     }
 }
 
 /// A Piggy that does not run.
-struct Stopped {
-    fake: Fake,
-    server: Server,
+pub struct Stopped {
+    pub fake: Fake,
+    pub server: Server,
+    /// How long it is supposed to have been running after the next start.
+    pub uptime: Duration,
     cookie: String,
     channel: String,
 }
 
 impl Stopped {
     /// Changes when posts are due, in seconds from now.
-    async fn pass_time(&self, due: i64) {
+    pub async fn pass_time(&self, due: i64) {
         let sql = format!(
             "UPDATE delivery SET due_at = unixepoch() + {due}, check_at = unixepoch() + {due}
              WHERE due_at IS NOT NULL RETURNING 1"
@@ -196,8 +209,9 @@ impl Stopped {
         self.server.sql(&sql).await;
     }
 
-    fn start(self) -> Setup {
+    pub fn start(self) -> Setup {
         let server = self.server.restart_with(self.fake.options());
+        let server = server.since(self.uptime);
         Setup {
             publisher: server.publisher(),
             fake: self.fake,
@@ -208,8 +222,9 @@ impl Stopped {
     }
 
     /// Starts again with an older database.
-    fn restore(self, backup: PathBuf) -> Setup {
+    pub fn restore(self, backup: PathBuf) -> Setup {
         let server = self.server.restore(backup, &self.fake);
+        let server = server.since(self.uptime);
         Setup {
             publisher: server.publisher(),
             fake: self.fake,
@@ -612,6 +627,11 @@ async fn a_post_that_cannot_be_told_apart_is_left_to_the_user() {
         delivery["error"],
         "Mastodon has a post with this text or at this time, but Piggy cannot tell whether it is this one. Look on Mastodon, and then say here what you found."
     );
+    // Without the account, a check could only say less than that.
+    browser.remove_account(&setup.channel).await;
+    browser.check().await;
+    assert_eq!(setup.wait(&post, "unknown").await, delivery);
+    browser.connect_mastodon(&setup.fake, KEY).await;
     browser.resolve(&post, &setup.channel, false).await;
     setup.wait(&post, "failed").await;
     // The user knows better than another look.

@@ -110,6 +110,35 @@ test("the posts of a thread answer each other", async () => {
   ]);
 });
 
+test("an album and the rest of its thread go to a private group on Telegram", async () => {
+  const phone = await world.device();
+  const token = "123456:acme-token";
+  const found = await phone.call("POST", "/api/accounts/telegram/chats", { token });
+  const [news, friends] = found.chats;
+  expect(news).toMatchObject({ name: "Acme News", is_channel: true });
+  expect(friends).toMatchObject({ handle: null, is_channel: false });
+  const group = await world.chat(phone, friends.chat);
+  expect(group).toMatchObject({ platform: "telegram", name: "Friends of Acme", state: "ready" });
+  expect(JSON.stringify(await phone.call("GET", "/api/accounts"))).not.toContain("acme-token");
+
+  const id = await draft(phone, "Two pigs", [[group]]);
+  await attach(phone, id);
+  await attach(phone, id);
+  await phone.write(id, "Two pigs", "And no more");
+  await publishAll(phone, id, null, [group]);
+  await expectStates(phone, id, "published");
+  const file = { mime: "image/png", content: PNG };
+  const album = world.telegram.messages[0]?.album;
+  expect(album).toBeTruthy();
+  expect(world.telegram.messages).toMatchObject([
+    { id: 1, text: "Two pigs", reply_to: null, file, album },
+    { id: 2, text: "", reply_to: null, file, album },
+    { id: 3, text: "And no more", reply_to: 1, file: null, album: null },
+  ]);
+  const [delivery] = await phone.deliveries(id);
+  expect(delivery).toMatchObject({ parts: ["1", "3"], url: "https://t.me/c/1000000002/1" });
+});
+
 test("a thread that stops in the middle says what is missing", async () => {
   const phone = await world.device();
   const mastodon = await world.account(phone);

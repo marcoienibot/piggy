@@ -1,6 +1,7 @@
 import { type BufferChannel, FakeBuffer } from "./buffer.ts";
 import { FakeMastodon } from "./mastodon.ts";
 import { FakePostiz, type PostizChannel, type PostizTool } from "./postiz.ts";
+import { FakeTelegram } from "./telegram.ts";
 
 const BUFFER_CHANNELS: BufferChannel[] = [
   {
@@ -184,16 +185,20 @@ const POSTIZ_CHANNELS: PostizChannel[] = [
 
 const MASTODON_SCOPES = ["profile", "read:statuses", "write:statuses", "write:media"];
 
-/** Buffer and Postiz with a few channels, and a Mastodon with two accounts, for the tests and for trying things out. */
+/**
+ * Buffer and Postiz with a few channels, a Mastodon with two accounts, and a Telegram with a bot that is in a channel and
+ * in a private group, for the tests and for trying things out.
+ */
 export async function startFakes(
-  ports: { buffer?: number; postiz?: number; mastodon?: number } = {},
+  ports: { buffer?: number; postiz?: number; mastodon?: number; telegram?: number } = {},
 ) {
   const fakes = {
     buffer: new FakeBuffer(),
     postiz: new FakePostiz(),
     mastodon: new FakeMastodon(),
+    telegram: new FakeTelegram(),
   };
-  const { buffer, postiz, mastodon } = fakes;
+  const { buffer, postiz, mastodon, telegram } = fakes;
   buffer.channels = BUFFER_CHANNELS.map((channel) => ({ ...channel }));
   postiz.channels = POSTIZ_CHANNELS.map((channel) => ({ ...channel }));
   mastodon.accounts = [
@@ -204,10 +209,19 @@ export async function startFakes(
     const token = { account: id, application: "Piggy", scopes: MASTODON_SCOPES };
     mastodon.tokens.set(`${username}-token`, token);
   }
+  telegram.tokens.add("123456:acme-token");
+  telegram.chats = [
+    { id: -1001000000001, type: "channel", title: "Acme News", username: "acmenews" },
+    { id: -1001000000002, type: "supergroup", title: "Friends of Acme" },
+    { id: -1001000000003, type: "channel", title: "Other News", username: "othernews" },
+  ];
+  telegram.roles.set(-1001000000002, "member");
+  telegram.roles.set(-1001000000001, "administrator");
   await Promise.all([
     buffer.start(ports.buffer),
     postiz.start(ports.postiz),
     mastodon.start(ports.mastodon),
+    telegram.start(ports.telegram),
   ]);
   return fakes;
 }

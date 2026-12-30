@@ -15,6 +15,7 @@ import { inOrder, publish, removeChannel, resolveDelivery, unschedule } from "..
 import { useAction } from "../useAction";
 import { isChanged, type MediaById } from "./content";
 import { describe, obstacleTo, toneOf } from "./describe";
+import { useCanLook, useLinkTo } from "./lookup";
 import {
   canTakeBack,
   isBeingLookedFor,
@@ -147,6 +148,8 @@ function Retry({ id, progress, now }: { id: string; progress: Progress; now: num
  */
 function Uncertain({ id, progress, channel, now }: ItemProps) {
   const action = useAction();
+  const canLook = useCanLook(channel);
+  const link = useLinkTo(channel);
   const isDirect = channel.service === "direct";
   const service = SERVICE_NAMES[channel.service];
   const place = isDirect ? `on ${channel.platformName}` : `in ${service}`;
@@ -183,7 +186,12 @@ function Uncertain({ id, progress, channel, now }: ItemProps) {
         {isDirect ? `Is it on ${channel.label}?` : question} Piggy does not publish it again before
         it knows.
       </p>
-      <AskAgain {...action}>
+      {link && (
+        <a className="post-link" href={link} target="_blank" rel="noreferrer">
+          Open {channel.name} on {channel.platformName}
+        </a>
+      )}
+      <AskAgain {...action} isUseful={canLook}>
         {isDue && (
           <button type="button" className="button secondary" onClick={() => resolve(true)}>
             It was published
@@ -202,17 +210,21 @@ function Overdue() {
   return <AskAgain {...useAction()} />;
 }
 
-function AskAgain(props: ReturnType<typeof useAction> & { children?: ReactNode }) {
-  const { busy, error, run, children } = props;
+function AskAgain(
+  props: ReturnType<typeof useAction> & { isUseful?: boolean; children?: ReactNode },
+) {
+  const { busy, error, run, isUseful = true, children } = props;
   return (
     <>
       <p role="alert" className="error">
         {error}
       </p>
       <div className="actions">
-        <button type="button" className="button secondary" onClick={() => run(checkDeliveries)}>
-          {busy ? "Asking…" : "Ask again"}
-        </button>
+        {isUseful && (
+          <button type="button" className="button secondary" onClick={() => run(checkDeliveries)}>
+            {busy ? "Asking…" : "Ask again"}
+          </button>
+        )}
         {children}
       </div>
     </>

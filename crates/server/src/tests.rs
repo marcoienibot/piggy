@@ -4,6 +4,7 @@ mod accounts;
 mod agents;
 mod ai;
 mod backups;
+mod bots;
 mod channels;
 mod connections;
 mod direct;
@@ -12,6 +13,7 @@ mod mastodon;
 mod media;
 mod publishing;
 mod sync;
+mod telegram;
 mod unclear;
 
 use std::{
@@ -45,12 +47,14 @@ fn services() -> services::Options {
     let nowhere: Url = "http://127.0.0.1:1".parse().unwrap();
     services::Options {
         buffer_api: nowhere.clone(),
-        buffer_uploads: nowhere,
+        buffer_uploads: nowhere.clone(),
+        telegram_api: nowhere,
         answer_timeout: Duration::from_secs(10),
         upload_part: 48,
         upload_retry: Duration::ZERO,
         lookup_delay: 0,
         retry_delay: 1,
+        message_pause: Duration::ZERO,
     }
 }
 
@@ -106,6 +110,14 @@ impl Server {
 
     fn restart_with(self, services: services::Options) -> Self {
         Self::open(self.data_dir, ORIGIN, services, MAX_RUN)
+    }
+
+    /// As if it had been started so long ago. Not once it publishes.
+    fn since(mut self, uptime: Duration) -> Self {
+        self.router = Router::new();
+        Arc::get_mut(&mut self.app).unwrap().started_at -= uptime;
+        self.router = http::router(self.app.clone());
+        self
     }
 
     /// Runs the cleanup, as if the last one was long ago.

@@ -6,8 +6,10 @@ use std::{
     time::Duration,
 };
 
+use axum::body::Bytes;
+use futures_util::Stream;
 use reqwest::{
-    Body, Client, Method, RequestBuilder, StatusCode,
+    Body, Client, Method, RequestBuilder, Response, StatusCode,
     header::{
         AUTHORIZATION, CONTENT_LENGTH, HeaderMap, HeaderName, HeaderValue, LOCATION, RETRY_AFTER,
     },
@@ -30,7 +32,7 @@ const MAX_ANSWER: usize = 16 * 1024 * 1024;
 /// In seconds, if the service does not say when it takes requests again.
 const DEFAULT_WAIT: i64 = 15 * 60;
 /// In seconds. The limits of Buffer are for 30 days at most.
-const LONGEST_WAIT: i64 = 30 * 24 * 60 * 60;
+pub const LONGEST_WAIT: i64 = 30 * 24 * 60 * 60;
 const LIMIT_RESET: HeaderName = HeaderName::from_static("x-ratelimit-reset");
 /// In bytes per second. An upload that is slower than this is given up.
 const SLOWEST_UPLOAD: u64 = 50 * 1024;
@@ -40,7 +42,7 @@ const MAX_REASON: usize = 500;
 #[derive(Default)]
 pub struct Http(OnceCell<Client>);
 
-/// An answer that is neither a redirect nor an error of the server.
+/// What a server answered.
 pub struct Answer {
     pub status: StatusCode,
     pub headers: HeaderMap,
@@ -56,6 +58,15 @@ impl Http {
         prefix: &str,
         key: &ApiKey,
     ) -> Result<RequestBuilder, Failure> {
+        let mut key = HeaderValue::try_from(format!("{prefix}{}", key.0))
+            .map_err(|_| Failure::refused("This is not an API key or access token."))?;
+        key.set_sensitive(true);
+        let request = self.without_key(method, url).await?;
+        Ok(request.header(AUTHORIZATION, key))
+    }
+
+    /// For a service that takes the key somewhere else.
+    pub async fn without_key(&self, method: Method, url: Url) -> Result<RequestBuilder, Failure> {
         let client = self.0.get_or_try_init(async || client()).await;
         let client = client.map_err(|error| {
             tracing::error!("cannot create the HTTP client: {error}");
@@ -63,10 +74,7 @@ impl Http {
                 "Piggy cannot connect to other servers. The server log has the details.",
             )
         })?;
-        let mut key = HeaderValue::try_from(format!("{prefix}{}", key.0))
-            .map_err(|_| Failure::refused("This is not an API key or access token."))?;
-        key.set_sensitive(true);
-        Ok(client.request(method, url).header(AUTHORIZATION, key))
+        Ok(client.request(method, url))
     }
 }
 
@@ -92,9 +100,47 @@ pub async fn send(
     key: &ApiKey,
     request: RequestBuilder,
 ) -> Result<Answer, Failure> {
-    let lost = |error: reqwest::Error| lost(service, &error);
-    let mut response = request.send().await.map_err(lost)?;
+    let response = start(service, request).await?;
+    let address = response.url().clone();
+    let answer = receive(service, key, response).await?;
+    let (status, headers) = (answer.status, &answer.headers);
+    if status == StatusCode::UNAUTHORIZED {
+        return Err(Failure::unauthorized(service, secret));
+    }
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        return Err(Failure::limited(service, unix_now() + wait(headers)));
+    }
+    if status.is_redirection() {
+        return Err(redirected(service, secret, &address, headers));
+    }
+    match answer.trouble(service) {
+        Some(failure) => Err(failure),
+        None => Ok(answer),
+    }
+}
+
+/// Sends a request to a service that says in the answer itself what became of it. So this takes every answer.
+pub async fn exchange(
+    service: impl Display + Copy,
+    key: &ApiKey,
+    request: RequestBuilder,
+) -> Result<Answer, Failure> {
+    let response = start(service, request).await?;
+    receive(service, key, response).await
+}
+
+async fn start(service: impl Display, request: RequestBuilder) -> Result<Response, Failure> {
+    let response = request.send().await;
+    response.map_err(|error| lost(service, &error))
+}
+
+async fn receive(
+    service: impl Display + Copy,
+    key: &ApiKey,
+    mut response: Response,
+) -> Result<Answer, Failure> {
     let mut body = Vec::new();
+    let lost = |error: reqwest::Error| lost(service, &error);
     while let Some(chunk) = response.chunk().await.map_err(lost)? {
         if body.len() + chunk.len() > MAX_ANSWER {
             return Err(Failure::unclear(format!(
@@ -103,29 +149,37 @@ pub async fn send(
         }
         body.extend_from_slice(&chunk);
     }
-    // Nothing that a service says about the key can end up in an error or a log.
-    let body = String::from_utf8_lossy(&body).replace(&key.0, "…");
-    let status = response.status();
-    let headers = response.headers().clone();
-    if status == StatusCode::UNAUTHORIZED {
-        return Err(Failure::unauthorized(service, secret));
-    }
-    if status == StatusCode::TOO_MANY_REQUESTS {
-        return Err(Failure::limited(service, unix_now() + wait(&headers)));
-    }
-    if status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT {
-        return Err(Failure::unclear(format!(
-            "{service} has a problem at the moment ({status})."
-        )));
-    }
-    if status.is_redirection() {
-        return Err(redirected(service, secret, response.url(), &headers));
-    }
     Ok(Answer {
-        status,
-        headers,
-        body,
+        status: response.status(),
+        headers: response.headers().clone(),
+        body: without(key, &String::from_utf8_lossy(&body)),
     })
+}
+
+/// Nothing that a service says about the key can end up in an error or a log. JSON can have it in another form, such as
+/// with `\u003a` for a colon.
+fn without(key: &ApiKey, body: &str) -> String {
+    let hide = |text: &str| text.replace(&key.0, "…");
+    let json = Some(body).filter(|body| body.contains('\\'));
+    match json.and_then(|body| serde_json::from_str(body).ok()) {
+        Some(json) => map_texts(json, &hide).to_string(),
+        None => hide(body),
+    }
+}
+
+fn map_texts(json: Value, change: &impl Fn(&str) -> String) -> Value {
+    match json {
+        Value::String(text) => change(&text).into(),
+        Value::Array(items) => items
+            .into_iter()
+            .map(|one| map_texts(one, change))
+            .collect(),
+        Value::Object(fields) => fields
+            .into_iter()
+            .map(|(name, value)| (change(&name), map_texts(value, change)))
+            .collect(),
+        other => other,
+    }
 }
 
 fn redirected(service: impl Display, secret: &str, from: &Url, headers: &HeaderMap) -> Failure {
@@ -182,6 +236,14 @@ pub async fn with_file(
 }
 
 pub async fn read(file: &File, offset: u64, length: u64) -> Result<Body, Failure> {
+    stream(file, offset, length).await.map(Body::wrap_stream)
+}
+
+pub async fn stream(
+    file: &File,
+    offset: u64,
+    length: u64,
+) -> Result<impl Stream<Item = io::Result<Bytes>> + Send + 'static, Failure> {
     let open = async || {
         let mut open = tokio::fs::File::open(&file.path).await?;
         open.seek(SeekFrom::Start(offset)).await?;
@@ -191,7 +253,7 @@ pub async fn read(file: &File, offset: u64, length: u64) -> Result<Body, Failure
         tracing::error!("cannot read {}: {error}", file.path.display());
         Failure::refused("An image or video of this post cannot be read on the server.")
     })?;
-    Ok(Body::wrap_stream(ReaderStream::new(open.take(length))))
+    Ok(ReaderStream::new(open.take(length)))
 }
 
 /// How long it may take to send this many bytes.
@@ -200,7 +262,7 @@ pub fn upload_time(bytes: u64) -> Duration {
 }
 
 /// How long to wait, in seconds.
-fn wait(headers: &HeaderMap) -> i64 {
+pub fn wait(headers: &HeaderMap) -> i64 {
     let text = |name| headers.get(name)?.to_str().ok();
     let wait = text(RETRY_AFTER).and_then(|wait| wait.trim().parse().ok());
     // Mastodon only says when it is over.
@@ -210,6 +272,14 @@ fn wait(headers: &HeaderMap) -> i64 {
 }
 
 impl Answer {
+    /// What to say if the server has a problem, so that nobody knows what became of the request.
+    pub fn trouble(&self, service: impl Display) -> Option<Failure> {
+        let status = self.status;
+        let is_so = status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT;
+        let message = || format!("{service} has a problem at the moment ({status}).");
+        is_so.then(|| Failure::unclear(message()))
+    }
+
     /// The answer as JSON. Nobody knows what happened if it is something else.
     pub fn json(&self, service: impl Display) -> Result<Value, Failure> {
         serde_json::from_str(&self.body)
@@ -240,5 +310,45 @@ pub fn shorten(text: &str) -> String {
     match text.char_indices().nth(MAX_REASON) {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_reason_of_an_error_is_read() {
+        let reason = |body: &str| {
+            let answer = Answer {
+                status: StatusCode::BAD_REQUEST,
+                headers: HeaderMap::new(),
+                body: body.into(),
+            };
+            answer.reason()
+        };
+        let text = |text: &str| Some(text.to_owned());
+        assert_eq!(reason(r#"{"error":"No"}"#), text("No"));
+        assert_eq!(reason(r#"{"message":["No","Never"]}"#), text("No Never"));
+        // Mastodon can describe other things with this.
+        assert_eq!(reason(r#"{"description":"No"}"#), None);
+        assert_eq!(reason("No"), None);
+    }
+
+    #[test]
+    fn a_key_is_removed_in_every_form() {
+        let key = ApiKey("1:a/b".into());
+        for (body, expected) in [
+            (r#"The key 1:a/b is wrong"#, "The key … is wrong"),
+            (r#"{"error":"1:a/b"}"#, r#"{"error":"…"}"#),
+            (
+                r#"{"\u0031:a/b":[{"error":"No \"1\u003aa\/b\"","code":4}]}"#,
+                r#"{"…":[{"code":4,"error":"No \"…\""}]}"#,
+            ),
+            // This is no JSON.
+            (r#"\ 1:a/b"#, r#"\ …"#),
+        ] {
+            assert_eq!(without(&key, body), expected);
+        }
     }
 }

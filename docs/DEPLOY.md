@@ -96,8 +96,9 @@ Add them in the settings of Piggy, see [the README](../README.md#connect-your-ac
 
 **Keep Piggy running** if you schedule posts for these accounts. Nobody but Piggy has them until they are due. After a
 restart, or if the server was down, Piggy still publishes what is up to 15 minutes late. What is later than that does not
-go out, and Piggy asks you for a new time. Buffer and Postiz get a post as soon as you schedule it, so they do not need
-Piggy at that time.
+go out, and Piggy asks you for a new time. On Telegram, Piggy cannot look whether a post is there already. So it asks you
+about each one that was due while it was down, and does not publish it by itself. Buffer and Postiz get a post as soon as
+you schedule it, so they do not need Piggy at that time.
 
 **Postiz on the same server** is an option for more networks. It has
 [a guide of its own](https://docs.postiz.com/self-host/installation/docker-compose), and is
@@ -161,9 +162,9 @@ sudo systemctl start piggy
 ```
 
 This does no harm. Browsers go on offline for these seconds. If a post for one of your own accounts is due just then,
-Piggy publishes it after the start, unless that is more than 15 minutes later. Buffer and Postiz have theirs already. Do
-not copy the files while Piggy runs. The latest changes are in another file than the database, and images can come and
-go in between.
+Piggy publishes it after the start, unless that is more than 15 minutes later, and on Telegram it asks you first. Buffer
+and Postiz have theirs already. Do not copy the files while Piggy runs. The latest changes are in another file than the
+database, and images can come and go in between.
 
 **Keep backups as safe as a password.** They contain the access tokens of your accounts, and the keys of Buffer and Postiz.
 

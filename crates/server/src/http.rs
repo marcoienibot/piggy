@@ -37,6 +37,7 @@ use crate::{
 
 pub struct App {
     pub db: Db,
+    pub started_at: Instant,
     pub public_url: PublicUrl,
     /// Needed to choose the password. Not stored: until then, every start makes a new one.
     pub setup_code: String,
@@ -70,6 +71,7 @@ impl App {
         let latest_seq = sync::latest_seq(&conn)?;
         Ok(Arc::new(Self {
             db: Db::new(conn),
+            started_at: Instant::now(),
             public_url,
             setup_code: auth::new_setup_code()?,
             rate_limit: Mutex::default(),
@@ -132,6 +134,7 @@ pub fn router(app: Arc<App>) -> Router {
         )
         .route("/connections/{service}/refresh", post(connection::refresh))
         .route("/accounts", get(account::list).post(account::connect))
+        .route("/accounts/telegram/chats", post(account::find_chats))
         .route(
             "/accounts/{id}",
             put(account::replace).delete(account::disconnect),

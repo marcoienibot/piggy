@@ -47,6 +47,7 @@ const INSTAGRAM: Platform = platform("instagram", "Instagram");
 const LINKEDIN: Platform = platform("linkedin", "LinkedIn");
 const MASTODON: Platform = platform("mastodon", "Mastodon");
 const PINTEREST: Platform = platform("pinterest", "Pinterest");
+const TELEGRAM: Platform = platform("telegram", "Telegram");
 const THREADS: Platform = platform("threads", "Threads");
 const TIKTOK: Platform = platform("tiktok", "TikTok");
 const X: Platform = Platform {
@@ -119,6 +120,9 @@ pub(crate) const ANY_MEDIA: MediaRule = MediaRule {
     max_documents: None,
     mixed: true,
     dimensions: &[],
+    max_sides: None,
+    max_ratio: None,
+    max_bytes: None,
     hint: "",
 };
 const ONE_IMAGE_OR_VIDEO: MediaRule = MediaRule {
@@ -237,6 +241,7 @@ const fn buffer(platform: Platform, text_limit: Option<u32>, counting: Counting)
             Not(&Automatic),
             "Buffer will only remind you. Nobody sees this until you publish it yourself.",
         )],
+        shows_posts: true,
     }
 }
 
@@ -261,6 +266,24 @@ const MASTODON_FILES: &[FileType] = &[
     FileType {
         mimes: &["video/mp4", "video/quicktime", "video/webm"],
         max_bytes: 99 * MB,
+    },
+];
+
+/// The docs allow 50 MB for a file, but Telegram takes no more than that for the whole request, with all files of a post
+/// and everything else in it. Somebody has measured that:
+/// <https://github.com/yuldashevsardor/telegram-bot/blob/HEAD/docs/architecture/real-bot-load-test.md>
+const TELEGRAM_BYTES: u64 = 49 * MB;
+
+/// <https://core.telegram.org/bots/api#sending-files>. The docs do not say which images Telegram takes, so these are
+/// the ones that are certain. They only name MP4 for videos.
+const TELEGRAM_FILES: &[FileType] = &[
+    FileType {
+        mimes: &["image/jpeg", "image/png"],
+        max_bytes: 10 * MB,
+    },
+    FileType {
+        mimes: &["video/mp4"],
+        max_bytes: TELEGRAM_BYTES,
     },
 ];
 
@@ -1020,7 +1043,7 @@ pub static CATALOG: &[Rules] = &[
             Some(800),
         )
     },
-    postiz(platform("telegram", "Telegram"), Some(4_096)),
+    postiz(TELEGRAM, Some(4_096)),
     postiz(platform("nostr", "Nostr"), Some(100_000)),
     postiz(platform("vk", "VK"), Some(2_048)),
     Rules {
@@ -1179,6 +1202,36 @@ pub static CATALOG: &[Rules] = &[
             Setting::optional("sensitive", "sensitive media choice", Check::Boolean),
         ],
         ..direct(MASTODON, Some(500), MastodonGraphemes, MASTODON_FILES)
+    },
+    Rules {
+        // https://core.telegram.org/bots/api#sendphoto
+        special_text_limits: &[(HasMedia, 1_024)],
+        media: &[(
+            Always,
+            MediaRule {
+                // https://core.telegram.org/bots/api#sendmediagroup
+                max: Some(10),
+                max_documents: Some(0),
+                max_sides: Some(10_000),
+                max_ratio: Some(20),
+                max_bytes: Some(TELEGRAM_BYTES),
+                ..ANY_MEDIA
+            },
+        )],
+        alt_text_limit: Some(0),
+        // The names of the API, except that it has the link preview as an object.
+        settings: &[
+            Setting::optional("disable_notification", "silent choice", Check::Boolean),
+            Setting::optional(
+                "disable_link_preview",
+                "link preview choice",
+                Check::Boolean,
+            ),
+            Setting::optional("has_spoiler", "hidden media choice", Check::Boolean),
+        ],
+        // A bot does not even see what it has written itself.
+        shows_posts: false,
+        ..direct(TELEGRAM, Some(4_096), Utf16, TELEGRAM_FILES)
     },
 ];
 

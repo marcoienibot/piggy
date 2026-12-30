@@ -186,7 +186,11 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   due. If it is not there, the post waits for its time.
 - While one is waiting, Piggy sleeps for at most a minute, because its timers stand still while the computer sleeps.
 - If it is late, it still goes out up to 15 minutes after its time, or after `requested_at` if it is for now. Later than
-  that it is `failed`. Only the start has to be in time: after a long upload, it still goes out up to an hour late.
+  that it is `failed`. Only the start has to be in time: after a long upload, it still goes out up to an hour late. On
+  Telegram, the upload is a part of the request that publishes. So it ends by then, and no post of a thread starts later.
+- If a part of a post could be out before the network refuses the rest, Piggy asks it first whether the login works and may
+  send everything. That is so for an album and for a thread with files on Telegram. The post is still `pending` then. Before
+  each request that publishes, Piggy looks whether the account still has the same login.
 - If the network certainly did not publish it, and the reason passes, it is `pending` again. `error` says why, and
   `check_at` is a minute later, or when the limit of the network ends. If that is too late, it is `failed`. A retry
   uploads the files again.
@@ -194,10 +198,20 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   the posts of the account. If it is there, with the same content warning and as many files, it is `published`. If another
   application has written that one, the user has to look, because they can have connected the account with a new one since.
   While another post is going out on the account, the two can be mixed up, so Piggy looks again a minute later.
+- Telegram does not let Piggy look for posts. There, an `unknown` post has no `check_at`: only the user can find out, and
+  answers with `resolve_delivery`. If they say that it is not there, a retry sends it at once. They are asked once: their
+  answer clears the `doubt` about the attempt, and a check does not change the question. In all cases below in which Piggy
+  would look for a post, it is `unknown` in this way, too.
+- Only two things say that Telegram certainly published nothing: an error that it explains itself, and a connection that ended
+  before Piggy had read the last byte of the files. Its server begins when it has the whole request. For an album, its errors
+  do not say that, because they are the same if some of the messages are out.
+- A group on Telegram gets another id when it becomes a supergroup. Its channel keeps the first one in `remote_id`, and the
+  database has the other one next to it, so the channel stays the same with both.
 - The posts of a thread go out one by one, and `parts` has those that are out. If one fails, or if the account
   was removed or connected again in the meantime, the thread is `published`, and `error` says how much of it is missing. If
-  nobody knows whether the next one arrived, Piggy looks for that one, also while no browser is open. It never sends the
-  rest by itself.
+  the network only wants Piggy to wait, the thread waits up to a minute, or until Piggy is stopped. If nobody knows
+  whether the next one arrived, Piggy looks for that one, also while no browser is open. It never sends the rest by
+  itself.
 - The network knows a post by the `key` and its place in the thread. The key is the id of the `publish`. A retry with the
   same content keeps it, so if the first attempt was only slow, the network answers with that one. If the user has deleted
   that one there, the retry is `failed`, and `error` says so.
@@ -213,7 +227,11 @@ After a backup was restored, two things keep Piggy from publishing something twi
   its way becomes `unknown`, and Piggy looks for it. If the server has another delivery there that is on its way itself,
   that one stays, and Piggy looks for the lost one before it sends anything there again.
 - A `publish` that is `resent` and that the server does not remember is only sent after a look whether it is there
-  already.
+  already. If Piggy cannot look there, it asks the user, unless the user pressed the button after the server had started.
+  Then no earlier server can have had it. To know that, the server compares how long it has been running with how long the
+  device had the request (`now` − `requested_at`), and leaves a margin of ten minutes. It does not use its own clock. This
+  relies on one thing: the time that the request is on its way, and what somebody sets back the clock of the device by in
+  between, must stay below ten minutes together.
 
 Nobody but Piggy has a post that a direct account is to get later, so no service can say that the user has taken it back
 since. So for direct accounts, a browser also sends deliveries that are `failed` or `canceled`, and the latest that anybody
@@ -227,7 +245,7 @@ knows counts:
   another `doubt` already, it replaces the other one, and Piggy looks at once.
 - If both are about the same request, the one with more `parts` counts.
 - A `publish` that no server has answered may never have arrived. So it does not replace what can still go out, and Piggy
-  only looks for it.
+  only looks for it, also if it is for later: the server may have refused it, or another device may have taken it back.
 - A `pending` one that is not due cannot be anywhere, and stays `pending` after a start and after a `restore_delivery`. If
   the backup does not have its account, it is `failed`, and `error` says to add the account again. What was `failed` or
   `canceled` comes back without the account too.

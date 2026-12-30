@@ -122,6 +122,8 @@ pub enum Code {
     MediaTooLarge,
     MediaDimensions,
     AltTextTooLong,
+    /// Warning: the network has no alt texts.
+    AltTextIgnored,
     SettingMissing,
     SettingInvalid,
     SettingTooShort,
@@ -151,6 +153,7 @@ pub fn check(post: &Post) -> Report {
         );
     }
     let counts = checker.segments();
+    checker.alt_texts();
     checker.settings();
     checker.manual();
     Report {
@@ -381,6 +384,20 @@ impl<'a> Checker<'a> {
                 format!("{name} does not accept images and videos together. Keep only one kind."),
             );
         }
+        let sizes = segment.media.iter().map(|media| media.bytes);
+        if let Some(max) = rule.max_bytes
+            // What is wrong with a single file comes below.
+            && sizes.clone().all(|bytes| bytes <= max)
+            && sizes.sum::<u64>() > max
+        {
+            error(
+                Code::MediaTooLarge,
+                format!(
+                    "These files are too large together for {name}. The limit for one post is {} MB.",
+                    max / 1024 / 1024
+                ),
+            );
+        }
         for (media_index, media) in segment.media.iter().enumerate() {
             let max = match media.kind() {
                 Kind::Image => rule.max_images,
@@ -394,6 +411,19 @@ impl<'a> Checker<'a> {
             for (code, message) in self.file(media, &rule) {
                 self.segment_error(index, code, message).media = Some(media_index);
             }
+        }
+    }
+
+    /// Says it once, because nothing is wrong with the images.
+    fn alt_texts(&mut self) {
+        let mut files = self.post.segments.iter().flat_map(|post| &post.media);
+        let has_some = files.any(|file| !file.alt_text.trim().is_empty());
+        if self.rules.alt_text_limit == Some(0) && has_some {
+            let message = format!(
+                "{} has no alt texts, so nobody there gets to see the ones of this post.",
+                self.name
+            );
+            self.warn(Code::AltTextIgnored, message);
         }
     }
 
@@ -449,7 +479,35 @@ impl<'a> Checker<'a> {
                 ),
             ));
         }
-        if let Some(limit) = self.rules.alt_text_limit
+        if let (Some(width), Some(height)) = (media.width, media.height)
+            && media.kind() == Kind::Image
+        {
+            let (short, long) = (width.min(height), width.max(height));
+            let sides = rule
+                .max_sides
+                .filter(|max| short.saturating_add(long) > *max);
+            let ratio = rule
+                .max_ratio
+                .filter(|max| long > short.saturating_mul(*max));
+            let limit = match (sides, ratio) {
+                (Some(max), _) => {
+                    format!("whose width and height are at most {max} pixels together")
+                }
+                (_, Some(max)) => {
+                    format!("whose longer side is at most {max} times as long as the other one")
+                }
+                _ => String::new(),
+            };
+            if !limit.is_empty() {
+                problems.push((
+                    Code::MediaDimensions,
+                    format!(
+                        "This image is {width}×{height} pixels. {name} only accepts images {limit}."
+                    ),
+                ));
+            }
+        }
+        if let Some(limit) = self.rules.alt_text_limit.filter(|limit| *limit > 0)
             && media.kind() == Kind::Image
         {
             let used = count(&media.alt_text, Counting::Utf16, None).used;

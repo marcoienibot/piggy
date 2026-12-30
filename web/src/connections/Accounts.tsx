@@ -190,7 +190,7 @@ function AccountItem(props: {
         <Connected
           name={name}
           secret={secret}
-          where={account.server ? new URL(account.server).host : ""}
+          where={whereOf(account)}
           checkedAt={account.checked_at}
           problem={problem}
           heading={heading}
@@ -219,6 +219,13 @@ function AccountItem(props: {
       )}
     </section>
   );
+}
+
+function whereOf({ server, bot }: Account) {
+  if (server) {
+    return new URL(server).host;
+  }
+  return bot ? `the bot @${bot}` : "";
 }
 
 function Removal(props: { name: string; secret: string; waiting: number }) {

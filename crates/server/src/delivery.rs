@@ -3,7 +3,10 @@
 //! Only `publisher.rs` talks to the services. The changes here are what the user asks for, and they
 //! work while a service cannot be reached.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use piggy_rules::{Report, Service, Severity};
 use rusqlite::{Connection, OptionalExtension};
@@ -26,6 +29,9 @@ use crate::{
 /// How old a "publish now" can get, in seconds. An offline device can send one much later. Piggy also publishes a
 /// scheduled post by itself up to this late.
 pub const MAX_AGE: i64 = 15 * 60;
+/// How much older a request can be than its device says, in seconds: the time that it was on its way, and what the clock
+/// of the device was set back by in between.
+const AGE_MARGIN: i64 = 10 * 60;
 /// How long before its time a post cannot be stopped any more, in seconds.
 pub const UNSCHEDULE_MARGIN: i64 = 60;
 /// After this many seconds, a post that is still waiting is not about to go out.
@@ -608,8 +614,12 @@ pub fn publish(
             channel.not_ready().or_else(|| problems(&preview.report))
         };
         let is_kept = outlet.is_direct() && publish.at.is_some();
-        // The server may have lost with a backup that it sent this.
-        let may_be_sent = push.resent && !(is_kept && publish.at > Some(now));
+        // The server may have lost with a backup that it sent this. If only the user can look for it, they are not asked
+        // about a device that was offline. The clock of the server says nothing here, because it can be corrected.
+        let is_new = push.now >= Some(publish.requested_at)
+            && Duration::from_secs((age + AGE_MARGIN) as u64) < push.uptime;
+        let may_be_sent =
+            push.resent && !(is_kept && publish.at > Some(now)) && (outlet.can_look() || !is_new);
         let state = match problem {
             None => State::Pending,
             // Piggy looks before it says no.
@@ -870,6 +880,8 @@ pub fn resolve(conn: &Connection, answer: &Resolve) -> rusqlite::Result<Option<S
         Some((id, delivery)) if delivery.state == State::Unknown => (id, delivery),
         _ => return Ok(Some("Piggy knows by now what became of this post.".into())),
     };
+    let stored = channel::read(conn, channel)?;
+    let can_look = stored.is_none_or(|stored| stored.outlet().can_look());
     if answer.published && delivery.time() > unix_now() {
         return Ok(Some(
             "This post is not due yet. If it is there, wait until it went out, and say so then."
@@ -882,9 +894,13 @@ pub fn resolve(conn: &Connection, answer: &Resolve) -> rusqlite::Result<Option<S
             delivery.state = State::Published;
             delivery.error = None;
         } else {
-            // Piggy did not finish looking. Otherwise the user knows better than another look, which would only
-            // find the same again.
-            if delivery.check_at.is_some() {
+            if !can_look {
+                // Nobody knows better than the user, so they are not asked about the same attempt again.
+                let key = delivery.key();
+                delivery.doubt.take_if(|doubt| doubt.key == Some(key));
+            } else if delivery.check_at.is_some() {
+                // Piggy did not finish looking. Otherwise the user knows better than another look, which would only
+                // find the same again.
                 delivery.doubt = Some(delivery.attempt());
             }
             delivery.is_gone("The post did not arrive. You can publish it again.", None);

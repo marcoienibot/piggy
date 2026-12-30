@@ -60,7 +60,9 @@ pub async fn check(
             // The service has it, or not. The user wants to take it back, maybe right before it goes out.
             State::Unknown if delivery.canceling && delivery.remote_id.is_some() => true,
             // The service may still be working on the request, and Piggy looks soon anyway.
-            State::Unknown => delivery.check_at.is_none_or(|at| at > now + lookup_delay),
+            State::Unknown => delivery
+                .check_at
+                .map_or(service.can_look(), |at| at > now + lookup_delay),
             _ => delivery.time() <= now,
         };
         is_due || (is_wanted && is_worth_it)
@@ -111,14 +113,20 @@ async fn give_up(
                     delivery.is_unfinished(GONE);
                     return;
                 }
+                // The user is asked already, and knows from that what happened.
+                if delivery.state == State::Unknown && delivery.check_at.is_none() {
+                    return;
+                }
                 // Somebody can connect the channel again until it is due.
                 if delivery.is_waiting(now) {
                     delivery.check_at = delivery.next_check(now);
                     return;
                 }
                 // Nobody looked for it.
-                let attempt = delivery.attempt();
-                delivery.doubt.get_or_insert(attempt);
+                if service.can_look() {
+                    let attempt = delivery.attempt();
+                    delivery.doubt.get_or_insert(attempt);
+                }
                 delivery.is_unclear(GONE, service);
             })?;
         }

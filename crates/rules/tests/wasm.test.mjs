@@ -51,7 +51,7 @@ test("wrong input throws, and the module still works after it", () => {
 });
 
 test("the catalog has every platform", () => {
-  assert.equal(catalog().length, 12 + 35 + 1);
+  assert.equal(catalog().length, 12 + 35 + 2);
   assert.equal(catalog().find(({ platform }) => platform.aliases.includes("wrapcast")).platform.name, "Farcaster");
 });
 

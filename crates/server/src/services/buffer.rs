@@ -740,6 +740,7 @@ fn asset(media: &Media) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::File;
     use crate::{id::Id, services::RemoteFile};
 
     #[test]
@@ -755,6 +756,7 @@ mod tests {
                 id: id.into(),
                 path: None,
             },
+            local: File::default(),
             is_video,
             alt_text: alt_text.into(),
         };
@@ -776,6 +778,7 @@ mod tests {
             settings: settings.as_object().unwrap().clone(),
             reminder: true,
             due_at: Some(1_900_000_000),
+            until: 1_900_003_600,
             parts: Vec::new(),
         };
         let first = json!([

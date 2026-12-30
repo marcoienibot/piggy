@@ -1,6 +1,6 @@
 # Piggy: plan
 
-Piggy is a self-hosted, local-first web app for writing a post once and publishing it to many social networks. It publishes through **Buffer** (GraphQL API) and a **self-hosted Postiz** (REST API), and to some networks **by itself**, with an account of the user there. So far that is Mastodon, and [more are to follow](#pull-requests). Buffer and Postiz are optional.
+Piggy is a self-hosted, local-first web app for writing a post once and publishing it to many social networks. It publishes through **Buffer** (GraphQL API) and a **self-hosted Postiz** (REST API), and to some networks **by itself**, with an account of the user there. So far these are Mastodon and Telegram, and [more are to follow](#pull-requests). Buffer and Postiz are optional.
 
 ## Decisions
 
@@ -46,7 +46,7 @@ Root `Cargo.toml` is a workspace with `members = ["crates/*"]`.
 
 ## Data model
 
-All ids are UUIDv7 made by whoever creates the row, so the browser can create rows offline. Only the id of a channel is a hash of its service and remote id, so a channel stays the same after it was connected again or a backup was restored. For a direct account, the remote id is made of the network, the server and the id of the account there. [SYNC.md](SYNC.md) has the fields that browsers see.
+All ids are UUIDv7 made by whoever creates the row, so the browser can create rows offline. Only the id of a channel is a hash of its service and remote id, so a channel stays the same after it was connected again or a backup was restored. For a direct account, the remote id is made of the network, the server and the id of the account there, or of the chat on Telegram. [SYNC.md](SYNC.md) has the fields that browsers see.
 
 - `post`: shared content as an ordered list of segments (`id`, `text`, `media_ids`; more than one segment is a thread), selected channel ids, variants, `origin` (the name of the token of the first agent that worked on it, or `null`), `deleted_at`. Whether it is a draft, scheduled or published follows from its deliveries.
 - Variant, inside the post, by channel: content override (`null` means "follow the shared text") and the platform settings, such as a subreddit or a YouTube title.
@@ -97,6 +97,7 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - What names a post at the network comes from the id of the `publish` and the place in the thread, never from chance or from the text. A retry with the same content keeps the id of the first `publish`: if that attempt was only slow, the network answers with it instead of publishing the same twice. Browsers know the id too, so a restored backup uses the same names.
 - The posts of a thread go out one by one, and Piggy stores each one. If one fails, or the account is removed or connected again in between, the rest is not sent later: the thread is `published`, and `error` says what is missing.
 - Files are uploaded for each post, because a network does not always let two posts share them.
+- Not every network lets Piggy look for a post. There, nothing is sent again unless the network certainly did not take it. In every other case Piggy asks the user at once and only once, with a link to the place if it knows one.
 
 **Mastodon** (docs at <https://docs.joinmastodon.org/client/intro/>)
 - The access token comes from an application that the user creates on their server, under Preferences → Development. It needs `profile`, `read:statuses`, `write:statuses` and `write:media`, or the wider `read` and `write`. Piggy checks that when it connects.
@@ -104,6 +105,16 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - `Idempotency-Key` keeps a server from publishing the same post again within an hour. Piggy does not rely on it: it looks for a post among the last 40 of the account, by its original text, its content warning and the number of its files. If another application has written a post like that, the user has to look: the account can have been connected again with another one. If the user has deleted the post, a server refuses it for the rest of the hour, and Piggy says so.
 - A server can answer as if it had published a post that it takes for spam. So Piggy asks for each post once more after it published it. If it gets no answer twice, the post may or may not be there, and Piggy looks for it.
 - With a content warning, every post needs text, because Mastodon would show the warning as the text. An alt text can have 1,500 characters, because servers before version 4.4 do not take more.
+
+**Telegram** (Bot API, docs at <https://core.telegram.org/bots/api>)
+- The user creates a bot with @BotFather, and adds it to a channel or a group. The login is the token of the bot and one chat, so each chat is a channel of its own. A private chat has no name to enter. So Piggy can ask Telegram what happened to the bot in the last 24 hours (`getUpdates`), and shows the chats. Telegram gives at most the 100 oldest updates, so a chat can be missing, and Piggy says so. The user can also enter a link. Piggy stores nothing of that, and the updates stay there for other programs.
+- The token is a part of every address. So no address gets into an error or a log.
+- There is no idempotency key, and a bot cannot read what it has sent. Only an error that Telegram explains itself, and a connection that ended before Piggy had read the last byte of the files, say that nothing was published. A lost answer, an answer without sense and an error of a proxy are `unknown` at once, and only the user can say what became of the post. The same goes for a post that was due while Piggy was not running: the database could be a backup, and the post could be out already.
+- Telegram answers with the same errors if only a part of an album went out. So Piggy checks the token, the chat and the rights of the bot before it claims a post with an album, or a thread with files. After that, every error of an album is unclear.
+- A text can have 4,096 characters, and 1,024 below images and videos, both counted in UTF-16 units. A post can have 10 files with 49 MB together: the docs only have a limit of 50 MB for each file, but Telegram takes no more than that for the whole request. The docs name no formats for images, so Piggy only allows JPEG and PNG, and MP4 for videos.
+- A thread is a chain of replies, a second apart, because a chat takes about one message per second. Nothing keeps that second between two posts. If Telegram wants Piggy to wait (`retry_after`), a thread that has begun waits up to a minute, and everything else is tried again later.
+- A group that becomes a supergroup gets another id. Telegram names it (`migrate_to_chat_id`) when Piggy sends there, or asks for the number of members, and Piggy follows. The channel keeps the id that the group had when it was added, and Piggy stores the other one next to it. So it knows the group by both when the user connects it again. If that is with another bot, which cannot know the old id, Piggy asks with the login that it has.
+- There are no alt texts. Piggy says so if a post has some.
 
 **What it costs.** Measured with a fake Buffer:
 
@@ -125,7 +136,7 @@ Everything Buffer, Postiz or Piggy itself can publish to. A limit belongs to a (
 
 - **Buffer**: Instagram, Threads, LinkedIn, X, Facebook, Google Business Profile, Mastodon, YouTube, Pinterest, Bluesky, TikTok, Substack.
 - **Postiz**: X, LinkedIn, LinkedIn Page, Reddit, Instagram, Instagram Standalone, Facebook Page, Threads, YouTube, Google My Business, TikTok, TikTok Business, Pinterest, Dribbble, Discord, Slack, Kick, Twitch, Mastodon, Bluesky, Lemmy, Farcaster, Telegram, Nostr, VK, Medium, Dev.to, Hashnode, WordPress, Listmonk, Moltbook, Whop, Skool, MeWe, Tumblr.
-- **Direct accounts**: Mastodon. Bluesky, Telegram, Discord, Dev.to and WordPress (a site of the user) are next.
+- **Direct accounts**: Mastodon and Telegram. Bluesky, Discord, Dev.to and WordPress (a site of the user) are next.
 
 Left out as direct accounts. Buffer or Postiz can still publish to most of them:
 

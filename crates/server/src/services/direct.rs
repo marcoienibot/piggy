@@ -2,19 +2,24 @@
 //! they get it, so Piggy keeps the time.
 
 pub mod mastodon;
+pub mod telegram;
+
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use super::{Failure, File, RemoteFile, Services, Submission};
+use super::{Created, Failure, File, Look, RemoteFile, Segment, Services, Submission};
 use crate::{channel::Stored, delivery::Attempt};
 use mastodon::Mastodon;
+use telegram::Telegram;
 
 /// What the user enters to add an account.
 #[derive(Deserialize)]
 #[serde(tag = "network", rename_all = "lowercase")]
 pub enum Form {
     Mastodon(mastodon::Form),
+    Telegram(telegram::Form),
 }
 
 /// What it takes to use an account. The database has it as JSON, and nobody else gets to see it.
@@ -22,6 +27,15 @@ pub enum Form {
 #[serde(tag = "network", rename_all = "lowercase")]
 pub enum Login {
     Mastodon(mastodon::Login),
+    Telegram(telegram::Login),
+}
+
+/// What the user entered besides the secret, and whose login it is if that is not the account itself.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum Place {
+    Server { server: Url },
+    Chat { bot: String, chat: String },
 }
 
 /// A post of a thread that is online.
@@ -30,6 +44,14 @@ pub struct Part {
     pub id: String,
     pub url: Option<String>,
     pub at: i64,
+}
+
+/// What an account is called.
+#[derive(Clone)]
+pub struct Names {
+    pub name: String,
+    /// Without "@".
+    pub handle: Option<String>,
 }
 
 /// A post that could be one that Piggy sent.
@@ -56,12 +78,21 @@ pub struct Posts {
     pub is_all: bool,
 }
 
-/// The login that the form is for, if it works, and the channel of the account.
-pub async fn connect(services: &Services, form: Form) -> Result<(Login, Stored), Failure> {
+/// The login that the form is for, if it works, and the channel of the account. `known` are the channels of all accounts
+/// that there are or were, with the logins of those that are there.
+pub async fn connect(
+    services: &Services,
+    form: Form,
+    known: &[(Option<Login>, Stored)],
+) -> Result<(Login, Stored), Failure> {
     match form {
         Form::Mastodon(form) => {
             let (login, stored) = mastodon::connect(services, form).await?;
             Ok((Login::Mastodon(login), stored))
+        }
+        Form::Telegram(form) => {
+            let (login, stored) = telegram::connect(services, form, known).await?;
+            Ok((Login::Telegram(login), stored))
         }
     }
 }
@@ -70,6 +101,7 @@ impl Login {
     pub fn client(self, services: &Services) -> Direct<'_> {
         match self {
             Self::Mastodon(login) => Direct::Mastodon(Mastodon { services, login }),
+            Self::Telegram(login) => Direct::Telegram(Telegram { services, login }),
         }
     }
 
@@ -77,12 +109,20 @@ impl Login {
     pub fn network(&self) -> &'static str {
         match self {
             Self::Mastodon(_) => mastodon::PLATFORM,
+            Self::Telegram(_) => telegram::PLATFORM,
         }
     }
 
-    pub fn server(&self) -> &Url {
+    /// `organization` is that of the channel.
+    pub fn place(&self, organization: Option<String>) -> Place {
         match self {
-            Self::Mastodon(login) => &login.server,
+            Self::Mastodon(login) => Place::Server {
+                server: login.server.clone(),
+            },
+            Self::Telegram(login) => Place::Chat {
+                bot: login.bot.clone(),
+                chat: organization.unwrap_or_else(|| login.chat.to_string()),
+            },
         }
     }
 }
@@ -90,33 +130,70 @@ impl Login {
 /// An account with its login.
 pub enum Direct<'a> {
     Mastodon(Mastodon<'a>),
+    Telegram(Telegram<'a>),
 }
 
 impl Direct<'_> {
-    /// The account as a channel. Shows whether the login works.
-    pub async fn channel(&self) -> Result<Stored, Failure> {
+    /// The account as a channel, which is `known` already. Shows whether the login works.
+    pub async fn channel(&self, known: &Stored) -> Result<Stored, Failure> {
         match self {
             Self::Mastodon(mastodon) => mastodon.channel().await,
+            Self::Telegram(telegram) => telegram.channel(known).await,
         }
     }
 
     pub async fn upload(&self, file: &File) -> Result<RemoteFile, Failure> {
         match self {
             Self::Mastodon(mastodon) => mastodon.upload(file).await,
+            // It gets the file together with the post.
+            Self::Telegram(_) => Ok(RemoteFile {
+                id: file.name.clone(),
+                path: None,
+            }),
         }
     }
 
     /// Publishes the first post of the submission that is not out yet.
-    pub async fn create(&self, submission: &Submission) -> Result<Part, Failure> {
+    pub async fn create(
+        &self,
+        submission: &Submission,
+        may_go: impl Future<Output = Result<(), Failure>>,
+    ) -> Result<Created, Failure> {
         match self {
-            Self::Mastodon(mastodon) => mastodon.create(submission).await,
+            Self::Mastodon(mastodon) => {
+                may_go.await?;
+                let part = mastodon.create(submission).await?;
+                Ok(Created::Out(part, None))
+            }
+            Self::Telegram(telegram) => telegram.create(submission, may_go).await,
         }
     }
 
-    /// The posts of the account since shortly before an attempt.
-    pub async fn posts(&self, attempt: &Attempt) -> Result<Posts, Failure> {
+    /// See [`Client::check`](super::Client::check).
+    pub async fn check(
+        &self,
+        channel: &Stored,
+        segments: &[Segment],
+    ) -> Result<Option<String>, Failure> {
         match self {
-            Self::Mastodon(mastodon) => mastodon.posts(attempt).await,
+            Self::Mastodon(_) => Ok(None),
+            Self::Telegram(telegram) => telegram.check(channel, segments).await,
+        }
+    }
+
+    /// How long a thread waits between two posts.
+    pub fn pause(&self) -> Duration {
+        match self {
+            Self::Mastodon(_) => Duration::ZERO,
+            Self::Telegram(telegram) => telegram.services.options.message_pause,
+        }
+    }
+
+    /// The posts of the account since shortly before an attempt, if the network shows them.
+    pub async fn look(&self, attempt: &Attempt) -> Result<Look, Failure> {
+        match self {
+            Self::Mastodon(mastodon) => mastodon.posts(attempt).await.map(Look::Out),
+            Self::Telegram(_) => Ok(Look::Never),
         }
     }
 }

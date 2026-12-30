@@ -24,6 +24,7 @@ pub enum Verdict {
 const SIMILAR: &str =
     "has a post with this text or at this time, but Piggy cannot tell whether it is this one.";
 const TOO_MANY: &str = "has so many posts that Piggy cannot tell whether this one is there.";
+const NO_LOOK: &str = "does not let Piggy look for posts, and this one may be there already.";
 
 impl Look {
     /// What became of an attempt of which `parts` are certainly out. Returns the posts of the thread after them that
@@ -37,6 +38,7 @@ impl Look {
         match self {
             Self::Held(found) => (Vec::new(), judge(attempt, found, claimed)),
             Self::Out(posts) => follow(attempt, parts, posts, claimed),
+            Self::Never => (Vec::new(), Verdict::Unsure(NO_LOOK)),
         }
     }
 }

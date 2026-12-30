@@ -1,5 +1,14 @@
-import { Fragment, type ReactNode, type SubmitEvent, useId, useState } from "react";
+import {
+  type ChangeEvent,
+  Fragment,
+  type ReactNode,
+  type SubmitEvent,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { useAction } from "../useAction";
+import { Choices, type Search } from "./Choices";
 
 export interface Field {
   /** As the server calls it. */
@@ -9,6 +18,8 @@ export interface Field {
   placeholder?: string;
   /** The server does not get it if it is empty. */
   isOptional?: boolean;
+  /** The server can find the values that the user can choose. */
+  search?: Search;
 }
 
 export type Values = Record<string, string>;
@@ -30,20 +41,36 @@ export function LoginForm(props: {
 }) {
   const { fields, Steps } = props.login;
   const [values, setValues] = useState(() => knownValues(fields, props.known ?? {}));
+  // What the server found is for one login, so it goes away with that.
+  const [login, setLogin] = useState(0);
   const { busy, error, run } = useAction();
   const firstSecret = fields.find(({ kind }) => kind === "secret");
+  const form = useRef<HTMLFormElement>(null);
 
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const entered = new FormData(event.currentTarget);
+  function read(): Values {
+    const entered = new FormData(form.current ?? undefined);
     const login = fields
       .map((field) => ({ ...field, value: String(entered.get(field.name) ?? "").trim() }))
       .filter(({ value, isOptional }) => value || !isOptional);
-    run(() => props.onSubmit(Object.fromEntries(login.map(({ name, value }) => [name, value]))));
+    return Object.fromEntries(login.map(({ name, value }) => [name, value]));
+  }
+
+  function change({ name, kind, search }: Field, value: string) {
+    if (kind !== "secret") {
+      setValues({ ...values, [name]: value });
+    }
+    if (!search) {
+      setLogin(login + 1);
+    }
+  }
+
+  function submit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    run(() => props.onSubmit(read()));
   }
 
   return (
-    <form onSubmit={submit} aria-busy={busy}>
+    <form ref={form} onSubmit={submit} aria-busy={busy}>
       {fields.map((field) => (
         <Fragment key={field.name}>
           {field === firstSecret && <Steps values={values} />}
@@ -51,8 +78,18 @@ export function LoginForm(props: {
             field={field}
             value={values[field.name] ?? ""}
             isReadOnly={busy}
-            onChange={(value) => setValues({ ...values, [field.name]: value })}
+            onChange={(value) => change(field, value)}
           />
+          {field.search && (
+            <Choices
+              key={login}
+              search={field.search}
+              value={values[field.name] ?? ""}
+              isDisabled={busy}
+              read={read}
+              onChoose={(value) => change(field, value)}
+            />
+          )}
         </Fragment>
       ))}
       <p role="alert" className="error">
@@ -84,6 +121,7 @@ function LoginField(props: {
   isReadOnly: boolean;
   onChange: (value: string) => void;
 }) {
+  const { onChange } = props;
   const { name, label, kind, placeholder, isOptional = false } = props.field;
   const id = useId();
   const common = {
@@ -92,6 +130,7 @@ function LoginField(props: {
     placeholder,
     required: !isOptional,
     readOnly: props.isReadOnly,
+    onChange: (event: ChangeEvent<HTMLInputElement>) => onChange(event.currentTarget.value),
     // It is not the login of this site, so no password manager should fill it in or keep it.
     autoComplete: "off",
     "data-1p-ignore": true,
@@ -116,7 +155,6 @@ function LoginField(props: {
           autoCorrect="off"
           spellCheck={false}
           value={props.value}
-          onChange={(event) => props.onChange(event.currentTarget.value)}
         />
       )}
     </div>

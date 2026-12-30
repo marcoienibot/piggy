@@ -40,6 +40,12 @@ const REDDIT = channelLike({
 });
 
 const MASTODON = channelLike({ service: "direct", platform: "mastodon", name: "Bakery" });
+const TELEGRAM = channelLike({
+  service: "direct",
+  platform: "telegram",
+  name: "Acme News",
+  handle: "acmenews",
+});
 
 const NO_POST: Post = { segments: [], copies: [], deleted_at: null, ...NO_CHANNELS };
 const segment = (text: string): Segment => ({ id: newId(), text, media_ids: [] });
@@ -613,6 +619,30 @@ test("a post that Piggy publishes itself is with Piggy or on the platform", asyn
   );
   await button("It was published");
   await button("It is not there");
+});
+
+test("the user looks for a post where Piggy cannot, and gets a link for that", async () => {
+  const { id, channels } = await open("Hello", TELEGRAM);
+  const [channel = ""] = channels;
+  const unknown = deliveryLike({ post: id, channel, state: "unknown" });
+  await act(() => receive("delivery", unknown));
+  await screen.findByText(/^Is it on Telegram \(Acme News\)\?/);
+  const link = () => screen.queryByRole("link", { name: "Open Acme News on Telegram" });
+  expect(link()?.getAttribute("href")).toBe("https://t.me/acmenews");
+  await button("It was published");
+  await button("It is not there");
+  expect(screen.queryByRole("button", { name: "Ask again" })).toBeNull();
+
+  // Only a post leads to a private chat, and not one from the time when it was public.
+  const out = { channel, state: "published" } as const;
+  const old = { ...out, published_at: 3, url: "https://t.me/acmenews/1" };
+  await act(() => receive("delivery", deliveryLike(old)));
+  await act(() => receive("channel", { ...TELEGRAM, handle: null }, channel));
+  await vi.waitFor(() => expect(link()).toBeNull());
+  const [first, last] = ["https://t.me/c/1/1", "https://t.me/c/1/2"];
+  await act(() => receive("delivery", deliveryLike({ ...out, published_at: 2, url: last })));
+  await act(() => receive("delivery", deliveryLike({ ...out, published_at: 1, url: first })));
+  await vi.waitFor(() => expect(link()?.getAttribute("href")).toBe(last));
 });
 
 test("Piggy has to be running when it publishes a post itself", async () => {

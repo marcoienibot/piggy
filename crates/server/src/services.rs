@@ -32,7 +32,7 @@ use crate::{
     time::unix_now,
 };
 use buffer::Buffer;
-use direct::{Direct, Part, Posts};
+use direct::{Direct, Names, Part, Posts};
 use http::Http;
 use postiz::Postiz;
 
@@ -78,7 +78,12 @@ pub enum Outlet {
     /// Buffer or Postiz.
     Service(Service),
     /// A network, for one account of the user.
-    Direct { channel: Id, network: &'static str },
+    Direct {
+        channel: Id,
+        network: &'static str,
+        /// See [`piggy_rules::Rules`].
+        shows_posts: bool,
+    },
 }
 
 impl Outlet {
@@ -88,8 +93,11 @@ impl Outlet {
             return Self::Service(service);
         }
         let rules = piggy_rules::find(service, platform);
-        let network = rules.map_or("the network", |rules| rules.platform.name);
-        Self::Direct { channel, network }
+        Self::Direct {
+            channel,
+            network: rules.map_or("the network", |rules| rules.platform.name),
+            shows_posts: rules.is_none_or(|rules| rules.shows_posts),
+        }
     }
 
     /// Where a post is that arrived there.
@@ -103,6 +111,14 @@ impl Outlet {
     /// It publishes a post as soon as it gets it, so Piggy keeps the post until it is due.
     pub fn is_direct(self) -> bool {
         matches!(self, Self::Direct { .. })
+    }
+
+    /// Whether Piggy can look there for a post that got no clear answer. Otherwise only the user can.
+    pub fn can_look(self) -> bool {
+        match self {
+            Self::Service(_) => true,
+            Self::Direct { shows_posts, .. } => shows_posts,
+        }
     }
 }
 
@@ -127,6 +143,8 @@ pub struct Failure {
     pub cause: Cause,
     /// For the user.
     pub message: String,
+    /// The login does not work any more, whatever became of the request.
+    pub is_locked_out: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -148,6 +166,7 @@ impl Failure {
         Self {
             cause,
             message: message.into(),
+            is_locked_out: cause == Cause::Unauthorized,
         }
     }
 
@@ -188,6 +207,7 @@ pub struct Account {
 }
 
 /// A file to upload.
+#[cfg_attr(test, derive(Default))]
 pub struct File {
     pub path: PathBuf,
     /// With the extension of its type, because the services look at it.
@@ -216,6 +236,8 @@ pub struct Submission {
     pub reminder: bool,
     /// `None` to publish now.
     pub due_at: Option<i64>,
+    /// Nobody wants it any more after this.
+    pub until: i64,
     /// What a network has published of it, by the ids that it gave.
     pub parts: Vec<String>,
 }
@@ -227,6 +249,8 @@ pub struct Segment {
 
 pub struct Media {
     pub file: RemoteFile,
+    /// The one on this server, for networks that get it together with the post.
+    pub local: File,
     pub is_video: bool,
     pub alt_text: String,
 }
@@ -295,8 +319,10 @@ pub struct Candidate {
 pub enum Created {
     /// The service has the whole post, and calls it this.
     Held(String),
-    /// A network has published the next post of the thread.
-    Out(Part),
+    /// A network has published the next post of the thread. Some also say what the account is called now.
+    Out(Part, Option<Names>),
+    /// The network did nothing, because it knows the channel by this id now. See [`Stored::organization`].
+    Moved(String),
 }
 
 /// What was found at the service.
@@ -310,12 +336,15 @@ pub struct Found {
 pub enum Look {
     Held(Found),
     Out(Posts),
+    /// Nowhere. See [`Outlet::can_look`].
+    Never,
 }
 
 /// How to use the services.
 pub struct Options {
     pub buffer_api: Url,
     pub buffer_uploads: Url,
+    pub telegram_api: Url,
     /// How long a service can take to answer, once it is reached.
     pub answer_timeout: Duration,
     /// How much of a file goes to Buffer in one request, in bytes.
@@ -327,6 +356,9 @@ pub struct Options {
     pub lookup_delay: i64,
     /// How long to wait before trying again to publish a post by itself, in seconds.
     pub retry_delay: i64,
+    /// How long a thread waits between two posts on a network that wants that. A chat on Telegram takes about one message
+    /// per second: <https://core.telegram.org/bots/faq#broadcasting-to-users>.
+    pub message_pause: Duration,
 }
 
 /// What Piggy knows about the services until it stops.
@@ -444,11 +476,38 @@ impl Client<'_> {
         }
     }
 
-    pub async fn create(&self, submission: &Submission) -> Result<Created, Failure> {
+    /// `may_go` has the last word right before a network gets the next post of a thread. The services get all of it at
+    /// once.
+    pub async fn create(
+        &self,
+        submission: &Submission,
+        may_go: impl Future<Output = Result<(), Failure>>,
+    ) -> Result<Created, Failure> {
         match self {
             Self::Buffer(buffer) => buffer.create(submission).await.map(Created::Held),
             Self::Postiz(postiz) => postiz.create(submission).await.map(Created::Held),
-            Self::Direct(direct) => direct.create(submission).await.map(Created::Out),
+            Self::Direct(direct) => direct.create(submission, may_go).await,
+        }
+    }
+
+    /// Finds what would go wrong when a part of a post is out already, as far as the network can say that before.
+    /// Returns the id that it knows the channel by now, if that is another one.
+    pub async fn check(
+        &self,
+        channel: &Stored,
+        segments: &[Segment],
+    ) -> Result<Option<String>, Failure> {
+        match self {
+            Self::Buffer(_) | Self::Postiz(_) => Ok(None),
+            Self::Direct(direct) => direct.check(channel, segments).await,
+        }
+    }
+
+    /// How long a thread waits between two posts.
+    pub fn pause(&self) -> Duration {
+        match self {
+            Self::Buffer(_) | Self::Postiz(_) => Duration::ZERO,
+            Self::Direct(direct) => direct.pause(),
         }
     }
 
@@ -474,7 +533,7 @@ impl Client<'_> {
         match self {
             Self::Buffer(buffer) => buffer.candidates(channel, attempt).await.map(Look::Held),
             Self::Postiz(postiz) => postiz.candidates(channel, attempt).await.map(Look::Held),
-            Self::Direct(direct) => direct.posts(attempt).await.map(Look::Out),
+            Self::Direct(direct) => direct.look(attempt).await,
         }
     }
 }

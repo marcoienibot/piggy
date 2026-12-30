@@ -133,6 +133,9 @@ pub struct Push {
     pub resent: bool,
     /// The clock of the device, in milliseconds.
     pub now: Option<i64>,
+    /// How long this server had been running then. What it does not remember from that time never arrived, because a
+    /// backup is only restored between two starts.
+    pub uptime: Duration,
 }
 
 impl Change {
@@ -223,6 +226,7 @@ pub async fn apply(
     mutations: Vec<Mutation>,
     now: Option<i64>,
 ) -> anyhow::Result<Applied> {
+    let uptime = app.started_at.elapsed();
     let applied = app
         .write(move |conn| {
             let before = latest_seq(conn)?;
@@ -236,6 +240,7 @@ pub async fn apply(
                     mutation: id,
                     resent,
                     now,
+                    uptime,
                 };
                 let error = apply_once(conn, change, push)?;
                 results.push(Outcome { id, error });

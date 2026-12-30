@@ -88,14 +88,14 @@ async function lastRequest() {
   return (await changes()).findLast(({ type }) => type === "publish")?.id ?? "";
 }
 
-function publishNow(channels: string[], segments: Segment[]) {
+function publishNow(channels: string[], segments: Segment[], at: number | null = null) {
   const content = segments.map(({ id, text, media_ids }) => ({
     id,
     text,
     media: media_ids.map((id) => ({ id, alt_text: "" })),
   }));
   return publish(db, POST, {
-    at: null,
+    at,
     deliveries: channels.map((channel) => ({
       channel,
       segments: content,
@@ -483,6 +483,20 @@ test("a server that lost a publish without an answer does not get it again", asy
     },
   });
   expect(typesOf(await changes())).not.toContain("publish");
+});
+
+test("a schedule that a server may have refused does not go on by itself after a backup was restored", async () => {
+  const data = channelLike({ service: "direct" });
+  const rows: WireRow[] = [{ entity: "channel", id: X, seq: 1, data }];
+  await finishPull(db, { since: 0 }, { rows, seq: 1 });
+  await savePost(db, POST, [], text("a"));
+  const at = Math.floor(Date.now() / 1000) + 3600;
+  await publishNow([X], text("a"), at);
+  await takeBatch(db, 100);
+  await finishPull(db, { since: 1, seen: 5 }, { rows: [], seq: 0 });
+  const last = (await changes()).at(-1);
+  expect(last).toMatchObject({ delivery: { channel: X, state: "unknown", due_at: at } });
+  expect(last).not.toHaveProperty("delivery.key");
 });
 
 test("a second tap does not publish twice", async () => {

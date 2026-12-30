@@ -1,6 +1,9 @@
 //! Sends pending deliveries.
 
+use std::time::Duration;
+
 use rusqlite::{Connection, OptionalExtension};
+use tokio::time::sleep;
 
 use super::{interference, note_failure, search::Verdict, store};
 use crate::{
@@ -24,6 +27,9 @@ const REUSE_FILES: i64 = 6 * 24 * 60 * 60;
 /// How much later than without an upload a post of a direct account can go out, in seconds. Nobody wants it after
 /// that, for example because the computer slept in the meantime.
 const LONGEST_UPLOAD: i64 = OVERDUE - MAX_AGE;
+
+/// A thread does not wait longer than this until a network takes its next post.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Sends a post to the channels of a service that are waiting for it, one after the other.
 pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
@@ -65,19 +71,51 @@ pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
             settings: delivery.content.settings.clone(),
             reminder: delivery.reminder,
             due_at: delivery.due_at,
+            until: delivery.due_at.unwrap_or(delivery.requested_at) + OVERDUE,
             parts: Vec::new(),
         };
         if !claim(app, id, &delivery, service, login.clone()).await? {
             continue;
         }
+        // How long the next post of a thread has waited because the network asked for it.
+        let mut waited = Duration::ZERO;
+        // A network gets the posts of a thread one by one.
         loop {
-            let result = client.create(&submission).await;
-            // A network gets the posts of a thread one by one.
-            let part = match &result {
-                Ok(Created::Out(part)) => Some(part.id.clone()),
-                _ => None,
+            if !submission.parts.is_empty() {
+                sleep(client.pause()).await;
+            }
+            // The user can have removed the account in the meantime.
+            let may_go = async {
+                let (channel, used) = (delivery.channel, login.clone());
+                let look = move |conn: &Connection| obstacle(conn, channel, service, &used);
+                let reason = store(app, look).await;
+                reason.map_or(Ok(()), |reason| Err(Failure::refused(reason)))
             };
-            submission.parts.extend(part);
+            let mut result = client.create(&submission, may_go).await;
+            let limit = result.as_ref().err().and_then(Failure::retry_at);
+            if let Some(until) = limit.filter(|_| !submission.parts.is_empty()) {
+                // Nobody would send the rest of a thread later.
+                let wait = Duration::from_secs((until - unix_now()).max(1) as u64);
+                waited += wait;
+                if waited <= PATIENCE {
+                    tokio::select! {
+                        () = sleep(wait) => continue,
+                        // Nothing is on its way, so nobody has to look for this post later.
+                        () = app.publisher.stopped() => {
+                            let reason = format!("Piggy was stopped while {service} let it wait.");
+                            result = Err(Failure::refused(reason));
+                        }
+                    }
+                }
+            }
+            match &result {
+                Ok(Created::Out(part, _)) => {
+                    submission.parts.push(part.id.clone());
+                    waited = Duration::ZERO;
+                }
+                Ok(Created::Moved(to)) => submission.channel.organization = Some(to.clone()),
+                _ => {}
+            }
             if !settle(app, id, &delivery, service, login.clone(), result).await {
                 break;
             }
@@ -135,13 +173,24 @@ async fn prepare(
         },
         Err(failure) => Err(failure),
     };
+    let result = match result {
+        Ok(segments) => client
+            .check(channel, &segments)
+            .await
+            .map(|moved| (segments, moved)),
+        Err(failure) => Err(failure),
+    };
     match result {
-        Ok(segments) => Ok(Some(segments)),
-        Err(failure) => {
-            fail(app, id, delivery.request, service, Some(login), failure).await?;
-            Ok(None)
+        Ok((segments, None)) => return Ok(Some(segments)),
+        // It starts again with the new id.
+        Ok((_, Some(to))) => {
+            let channel = delivery.channel;
+            app.write(move |conn| channel::has_moved(conn, channel, &to))
+                .await?;
         }
+        Err(failure) => fail(app, id, delivery.request, service, Some(login), failure).await?,
     }
+    Ok(None)
 }
 
 /// Looks for an earlier attempt that had no clear answer. If it is or could be at the service, the delivery
@@ -223,15 +272,23 @@ async fn upload(
                 )));
             };
             let is_video = media.is_video();
+            let local = File {
+                path: app.media.file(id),
+                name: format!("{id}.{}", media.extension()),
+                size: media.size as u64,
+                mime: media.mime,
+                alt_text: alt_text.clone(),
+            };
             let remote = match remote {
                 Some(remote) => remote,
-                None => match upload_file(app, client, owner.clone(), id, media, alt_text).await? {
+                None => match upload_file(app, client, owner.clone(), id, &local).await? {
                     Ok(remote) => remote,
                     Err(failure) => return Ok(Err(failure)),
                 },
             };
             files.push(Media {
                 file: remote,
+                local,
                 is_video,
                 alt_text: alt_text.clone(),
             });
@@ -249,18 +306,10 @@ async fn upload_file(
     client: &Client<'_>,
     owner: Option<String>,
     id: Id,
-    media: media::Media,
-    alt_text: &str,
+    file: &File,
 ) -> anyhow::Result<Result<RemoteFile, Failure>> {
-    let file = File {
-        path: app.media.file(id),
-        name: format!("{id}.{}", media.extension()),
-        size: media.size as u64,
-        mime: media.mime,
-        alt_text: alt_text.to_owned(),
-    };
     let remote = match client
-        .upload(owner.as_deref().unwrap_or_default(), &file)
+        .upload(owner.as_deref().unwrap_or_default(), file)
         .await
     {
         Ok(remote) => remote,
@@ -374,25 +423,23 @@ async fn settle(
     } = *delivery;
     store(app, move |conn| {
         let now = unix_now();
-        let obstacle = obstacle(conn, channel, service, &login)?;
         let mut goes_on = false;
         let mut sent = None;
         change(conn, id, request, State::Submitting, |delivery| {
             match &result {
-                Ok(Created::Out(part)) => {
+                Ok(Created::Out(part, _)) => {
                     delivery.is_out(part, service);
-                    if delivery.state == State::Submitting {
-                        match &obstacle {
-                            Some(reason) => delivery.has_stopped(reason, false, None),
-                            None => goes_on = true,
-                        }
-                    }
+                    goes_on = delivery.state == State::Submitting;
                 }
+                Ok(Created::Moved(_)) => goes_on = true,
                 Ok(Created::Held(remote_id)) => {
                     delivery.arrived(remote_id);
                     if delivery.canceling && delivery.goes_out_now(now) {
                         delivery.is_too_late(service);
                     }
+                }
+                Err(failure) if failure.cause == Cause::Unclear && !service.can_look() => {
+                    delivery.may_have_arrived(&failure.message, service);
                 }
                 Err(failure) if !delivery.parts.is_empty() => {
                     let may_be_out = failure.cause == Cause::Unclear;
@@ -423,9 +470,14 @@ async fn settle(
             return Ok(false);
         };
         match &result {
-            Ok(_) => {
-                channel::update(conn, channel, |channel| channel.defaults = content.settings)?;
-            }
+            Ok(Created::Moved(to)) => channel::has_moved(conn, channel, to)?,
+            Ok(created) => channel::update(conn, channel, |channel| {
+                channel.defaults = content.settings;
+                if let Created::Out(_, Some(names)) = created {
+                    channel.name.clone_from(&names.name);
+                    channel.handle.clone_from(&names.handle);
+                }
+            })?,
             Err(failure) => {
                 if failure.cause == Cause::Refused && !service.is_direct() {
                     // Maybe the service does not have a file any more. A retry uploads them again.

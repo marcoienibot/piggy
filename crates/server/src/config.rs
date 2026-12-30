@@ -39,6 +39,15 @@ pub struct Config {
     )]
     buffer_uploads: Url,
 
+    /// For tests with a fake Telegram
+    #[arg(
+        long,
+        env = "PIGGY_TELEGRAM_API",
+        default_value = "https://api.telegram.org",
+        hide = true
+    )]
+    telegram_api: Url,
+
     #[command(flatten)]
     pub ai: ai::Options,
 }
@@ -48,11 +57,13 @@ impl Config {
         services::Options {
             buffer_api: self.buffer_api.clone(),
             buffer_uploads: self.buffer_uploads.clone(),
+            telegram_api: self.telegram_api.clone(),
             answer_timeout: Duration::from_secs(90),
             upload_part: 48 * 1024 * 1024,
             upload_retry: Duration::from_secs(3),
             lookup_delay: 30,
             retry_delay: 60,
+            message_pause: Duration::from_secs(1),
         }
     }
 
