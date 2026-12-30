@@ -160,6 +160,10 @@ async fn prepare(
         },
         Err(failure) => Err(failure),
     };
+    let result = match result {
+        Ok(segments) => client.check(&segments).await.map(|()| segments),
+        Err(failure) => Err(failure),
+    };
     match result {
         Ok(segments) => Ok(Some(segments)),
         Err(failure) => {

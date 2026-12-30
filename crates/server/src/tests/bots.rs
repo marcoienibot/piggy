@@ -491,7 +491,10 @@ async fn a_thread_is_a_chain_of_answers() {
         (&delivery["url"], &delivery["parts"]),
         (&Value::Null, &json!(["0"]))
     );
-    assert_eq!(setup.fake.take(), ["POST sendVideo"]);
+    assert_eq!(
+        setup.fake.take(),
+        [&CHECK[..], &["POST sendVideo"]].concat()
+    );
     // Nothing is missing if it is a single one.
     let post = setup.publish_files("Six", &[&video], json!({})).await;
     let delivery = setup.wait(&post, "published").await;
@@ -806,15 +809,17 @@ async fn nobody_knows_how_much_of_an_album_is_out() {
         setup.error(&post, "failed").await,
         "Telegram refused this: 413 Payload Too Large."
     );
+    // The first one of a thread is not out either.
+    let thread: [(&str, &[&str]); 2] = [("One", &[]), ("Two", &files)];
     for question in CHECK {
         for reaction in [problem(), limit(1), Reaction::Lost] {
             setup.fake.next(question, reaction);
-            let post = setup.publish_files("An album", &files, json!({})).await;
+            let post = setup.publish_all(&thread, json!({})).await;
             let delivery = setup.wait(&post, "published").await;
             assert_eq!(delivery["error"], Value::Null);
         }
     }
-    assert_eq!(setup.sent().len(), before + 9 * 2);
+    assert_eq!(setup.sent().len(), before + 9 * 3);
     setup
         .fake
         .service()
@@ -827,7 +832,47 @@ async fn nobody_knows_how_much_of_an_album_is_out() {
 }
 
 #[tokio::test]
+async fn a_group_that_does_not_take_videos_gets_none_of_the_post() {
+    let setup = Setup::telegram(BAKERS).await;
+    let [image, other, video] = setup.upload_files().await;
+    setup.fake.service().telegram.chats[1]["permissions"] =
+        json!({ "can_send_messages": true, "can_send_videos": false });
+    for posts in [
+        &[("An album", &[&*image, &*video][..])][..],
+        &[("One", &[]), ("Two", &[&*video])],
+    ] {
+        let post = setup.publish_all(posts, json!({})).await;
+        assert_eq!(
+            setup.error(&post, "failed").await,
+            "The members of this group may not send videos, so Telegram refuses posts with them. Make the bot @acme_bot an administrator, and then test the connection."
+        );
+    }
+    assert_eq!(setup.sent(), []);
+    // The rest works.
+    let post = setup
+        .publish_files("An album", &[&image, &other], json!({}))
+        .await;
+    setup.wait(&post, "published").await;
+}
+
+#[tokio::test]
 async fn nothing_goes_out_for_an_account_that_was_removed() {
+    // While Piggy asks for the rights of the bot. Nothing is sent, so a stop could not make it unclear either.
+    let setup = Setup::telegram(NEWS).await;
+    let [image, other, _] = setup.upload_files().await;
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next(CHECK[2], Reaction::Wait(ready));
+    let post = setup
+        .publish_files("An album", &[&image, &other], json!({}))
+        .await;
+    setup.fake.until(CHECK[2]).await;
+    setup.wait(&post, "pending").await;
+    setup.browser().remove_account(&setup.channel).await;
+    go_on.send(None).unwrap();
+    let gone = "This channel is not connected any more.";
+    assert_eq!(setup.error(&post, "failed").await, gone);
+    assert_eq!(setup.sent(), []);
+
     // While the next post of a thread waits.
     let setup = Setup::telegram(NEWS).await;
     setup.fake.next(TEXT, works());
@@ -837,7 +882,6 @@ async fn nothing_goes_out_for_an_account_that_was_removed() {
         tokio::task::yield_now().await;
     }
     setup.browser().remove_account(&setup.channel).await;
-    let gone = "This channel is not connected any more.";
     assert_eq!(
         setup.error(&post, "published").await,
         format!("The thread stopped after 1 of its 2 posts, and the rest is missing. {gone}")

@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use super::{Failure, File, Look, RemoteFile, Services, Submission};
+use super::{Created, Failure, File, Look, RemoteFile, Segment, Services, Submission};
 use crate::{channel::Stored, delivery::Attempt};
 use mastodon::Mastodon;
 use telegram::Telegram;
@@ -140,10 +140,21 @@ impl Direct<'_> {
     }
 
     /// Publishes the first post of the submission that is not out yet.
-    pub async fn create(&self, submission: &Submission) -> Result<Part, Failure> {
+    pub async fn create(&self, submission: &Submission) -> Result<Created, Failure> {
         match self {
-            Self::Mastodon(mastodon) => mastodon.create(submission).await,
+            Self::Mastodon(mastodon) => {
+                let part = mastodon.create(submission).await?;
+                Ok(Created::Out(part))
+            }
             Self::Telegram(telegram) => telegram.create(submission).await,
+        }
+    }
+
+    /// See [`Client::check`](super::Client::check).
+    pub async fn check(&self, segments: &[Segment]) -> Result<(), Failure> {
+        match self {
+            Self::Mastodon(_) => Ok(()),
+            Self::Telegram(telegram) => telegram.check(segments).await,
         }
     }
 

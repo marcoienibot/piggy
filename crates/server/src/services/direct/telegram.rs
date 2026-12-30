@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 use super::Part;
 use crate::{
     channel::{Channel, Reminders, State, Stored},
-    services::{ApiKey, Cause, Failure, Media, Segment, Services, Submission, http},
+    services::{ApiKey, Cause, Created, Failure, Media, Segment, Services, Submission, http},
     time::unix_now,
 };
 
@@ -144,6 +144,13 @@ enum Reply {
     Moved(i64),
 }
 
+/// The kinds of files that a bot may not send into a group.
+#[derive(Clone, Copy, Default)]
+struct Missing {
+    images: bool,
+    videos: bool,
+}
+
 /// The login that the user entered, if it works, and the channel for the chat.
 pub async fn connect(services: &Services, form: Form) -> Result<(Login, Stored), Failure> {
     let token = token(&form.token)?;
@@ -154,8 +161,11 @@ pub async fn connect(services: &Services, form: Form) -> Result<(Login, Stored),
         chat: 0,
     };
     let mut telegram = Telegram { services, login };
-    let (login, stored) = telegram.load(&chat).await.map_err(new_login)?;
-    telegram.login = login;
+    let me = telegram.me().await.map_err(new_login)?;
+    let (first, chat, missing) = telegram.look_at(&chat, &me).await?;
+    telegram.login.chat = first;
+    let stored = telegram.store(chat, missing.note(&me));
+    telegram.login.bot = me.username;
     Ok((telegram.login, stored))
 }
 
@@ -170,7 +180,7 @@ pub async fn find_chats(services: &Services, search: &Search) -> Result<Vec<Foun
     let telegram = Telegram { services, login };
     // Without an offset, Telegram still has all of this for another program that asks. A list of the kinds of updates
     // would stay in use after this request.
-    let request = telegram.request("getUpdates", Map::new(), &[]).await?;
+    let request = telegram.question("getUpdates", Map::new()).await?;
     let answer = telegram.send(request).await?;
     if answer.status == StatusCode::CONFLICT {
         return Err(Failure::refused(
@@ -269,27 +279,20 @@ fn new_login(failure: Failure) -> Failure {
 
 impl Telegram<'_> {
     pub async fn channel(&self) -> Result<Stored, Failure> {
-        let loaded = self.load(&self.login.chat.to_string()).await;
-        loaded.map(|(_, stored)| stored)
+        let me = self.me().await?;
+        let (_, chat, missing) = self.look_at(&self.login.chat.to_string(), &me).await?;
+        Ok(self.store(chat, missing.note(&me)))
     }
 
-    /// The login for a chat, and its channel. Fails if the bot may not write there.
-    async fn load(&self, chat: &str) -> Result<(Login, Stored), Failure> {
-        let me: Me = self.get("getMe", Map::new()).await?;
-        let (first, now, note) = self.look_at(chat, &me).await?;
-        let login = Login {
-            bot: me.username,
-            chat: first,
-            ..self.login.clone()
-        };
-        let stored = Stored {
-            remote_id: format!("{PLATFORM} {first}"),
+    fn store(&self, chat: Chat, note: Option<String>) -> Stored {
+        Stored {
+            remote_id: format!("{PLATFORM} {}", self.login.chat),
             organization: None,
             channel: Channel {
                 service: Service::Direct,
                 platform: PLATFORM.into(),
-                name: now.name(),
-                handle: now.username,
+                name: chat.name(),
+                handle: chat.username,
                 kind: None,
                 state: State::Ready,
                 note,
@@ -302,13 +305,16 @@ impl Telegram<'_> {
                 tools: Vec::new(),
                 defaults: Map::new(),
             },
-        };
-        Ok((login, stored))
+        }
     }
 
-    /// The id that a chat had at first, what it is now, and what the user should know about it. Fails if the bot may not
-    /// write there.
-    async fn look_at(&self, chat: &str, me: &Me) -> Result<(i64, Chat, Option<String>), Failure> {
+    async fn me(&self) -> Result<Me, Failure> {
+        self.get("getMe", Map::new()).await
+    }
+
+    /// The id that a chat had at first, what it is now, and what the bot may not send there. Fails if it may not write
+    /// there at all.
+    async fn look_at(&self, chat: &str, me: &Me) -> Result<(i64, Chat, Missing), Failure> {
         let mut chat = self.chat(chat).await?;
         let first = chat.id;
         let mut member = self.member(&chat, me).await?;
@@ -319,8 +325,8 @@ impl Telegram<'_> {
         let Reply::Result(member) = member else {
             return Err(nonsense());
         };
-        let note = read::<Member>(member)?.check(&chat, me)?;
-        Ok((first, chat, note))
+        let missing = read::<Member>(member)?.check(&chat, me)?;
+        Ok((first, chat, missing))
     }
 
     async fn chat(&self, id: &str) -> Result<Chat, Failure> {
@@ -342,36 +348,35 @@ impl Telegram<'_> {
 
     async fn member(&self, chat: &Chat, me: &Me) -> Result<Reply, Failure> {
         let body = json!({ "chat_id": chat.id, "user_id": me.id });
-        let request = self.request("getChatMember", fields(body), &[]).await?;
+        let request = self.question("getChatMember", fields(body)).await?;
         check(&self.send(request).await?, false)
     }
 
     /// Publishes the next post. Its images and videos go along with it, because Telegram takes them only that way.
-    pub async fn create(&self, submission: &Submission) -> Result<Part, Failure> {
-        let before = submission.parts.last();
+    pub async fn create(&self, submission: &Submission) -> Result<Created, Failure> {
         let segment = submission.segments.get(submission.parts.len());
         let segment = segment.ok_or_else(nonsense)?;
+        let files = &segment.media[..];
+        let mut chat = self.login.chat;
         let (method, mut body) = message(segment, &submission.settings);
-        if let Some(before) = before {
+        if let Some(before) = submission.parts.last() {
             let before = before.parse().ok().filter(|id: &i64| *id > 0);
             let before = before.ok_or_else(|| Failure::refused(NO_ID_YET))?;
             body.insert("reply_parameters".into(), json!({ "message_id": before }));
         }
-        let mut chat = self.login.chat;
-        let is_album = segment.media.len() > 1;
-        if is_album {
-            chat = self.check_chat().await?;
-        }
         let mut has_moved = false;
         loop {
             body.insert("chat_id".into(), chat.into());
-            let request = self.request(method, body.clone(), &segment.media).await?;
-            let answer = match self.send(request).await {
-                Ok(answer) => check(&answer, is_album),
-                Err(failure) => Err(failure),
+            let request = if files.is_empty() {
+                self.question(method, body.clone()).await?
+            } else {
+                self.form(method, body.clone(), files).await?
             };
-            match answer {
-                Ok(Reply::Result(result)) => return read_message(result, segment.media.len()),
+            let answer = self.send(request).await;
+            match answer.and_then(|answer| check(&answer, files.len() > 1)) {
+                Ok(Reply::Result(result)) => {
+                    return read_message(result, files.len()).map(Created::Out);
+                }
                 Ok(Reply::Moved(id)) if !has_moved => {
                     has_moved = true;
                     chat = id;
@@ -382,21 +387,26 @@ impl Telegram<'_> {
         }
     }
 
-    /// Finds what is wrong with the login or the chat before an album is sent, because after that nobody knows how
-    /// much of it is out. Returns the id that the chat has now.
-    async fn check_chat(&self) -> Result<i64, Failure> {
-        let check = async {
-            let me: Me = self.get("getMe", Map::new()).await?;
-            self.look_at(&self.login.chat.to_string(), &me).await
-        };
-        match check.await {
-            Ok((_, chat, _)) => Ok(chat.id),
-            // Whatever happened to the question, the album is still here.
-            Err(failure) if failure.cause == Cause::Unclear => {
-                Err(Failure::new(Cause::Unreachable, failure.message))
-            }
-            Err(failure) => Err(failure),
+    /// Finds what is wrong with the login or the chat before anything is out. After that, nobody knows how much of an
+    /// album is, and the rest of a thread would be missing.
+    pub async fn check(&self, segments: &[Segment]) -> Result<(), Failure> {
+        let files: Vec<&Media> = segments.iter().flat_map(|one| &one.media).collect();
+        // Telegram answers clearly if it does not want a single message.
+        if files.is_empty() || (files.len() == 1 && segments.len() == 1) {
+            return Ok(());
         }
+        let me = self.me().await?;
+        let (_, _, missing) = self.look_at(&self.login.chat.to_string(), &me).await?;
+        let is_missing = |file: &&Media| match file.is_video {
+            true => missing.videos,
+            false => missing.images,
+        };
+        if files.iter().any(is_missing)
+            && let Some(note) = missing.note(&me)
+        {
+            return Err(Failure::refused(note));
+        }
+        Ok(())
     }
 
     async fn get<T: DeserializeOwned>(
@@ -404,32 +414,41 @@ impl Telegram<'_> {
         method: &str,
         body: Map<String, Value>,
     ) -> Result<T, Failure> {
-        let request = self.request(method, body, &[]).await?;
+        let request = self.question(method, body).await?;
         match check(&self.send(request).await?, false)? {
             Reply::Result(result) => read(result),
             Reply::Moved(_) => Err(nonsense()),
         }
     }
 
-    /// With files, it is a form instead of JSON.
-    async fn request(
+    async fn request(&self, method: &str) -> Result<RequestBuilder, Failure> {
+        let mut url = self.services.options.telegram_api.clone();
+        if let Ok(mut path) = url.path_segments_mut() {
+            let bot = format!("bot{}", self.login.token.0);
+            path.pop_if_empty().extend([&bot, method]);
+        }
+        self.services.http.without_key(Method::POST, url).await
+    }
+
+    /// A request without files.
+    async fn question(
+        &self,
+        method: &str,
+        body: Map<String, Value>,
+    ) -> Result<RequestBuilder, Failure> {
+        let request = self.request(method).await?;
+        let request = request.header(CONTENT_TYPE, "application/json");
+        let request = request.body(Value::Object(body).to_string());
+        Ok(request.timeout(self.services.options.answer_timeout))
+    }
+
+    /// A request with files.
+    async fn form(
         &self,
         method: &str,
         body: Map<String, Value>,
         files: &[Media],
     ) -> Result<RequestBuilder, Failure> {
-        let options = &self.services.options;
-        let mut url = options.telegram_api.clone();
-        if let Ok(mut path) = url.path_segments_mut() {
-            let bot = format!("bot{}", self.login.token.0);
-            path.pop_if_empty().extend([&bot, method]);
-        }
-        let request = self.services.http.without_key(Method::POST, url).await?;
-        if files.is_empty() {
-            let request = request.header(CONTENT_TYPE, "application/json");
-            let request = request.body(Value::Object(body).to_string());
-            return Ok(request.timeout(options.answer_timeout));
-        }
         let mut form = multipart::Form::new();
         for (name, value) in body {
             let text = match value {
@@ -440,8 +459,8 @@ impl Telegram<'_> {
         }
         for (index, media) in files.iter().enumerate() {
             let file = &media.local;
-            let body = http::read(file, 0, file.size).await?;
-            let part = FormPart::stream_with_length(body, file.size).file_name(file.name.clone());
+            let bytes = http::read(file, 0, file.size).await?;
+            let part = FormPart::stream_with_length(bytes, file.size).file_name(file.name.clone());
             let part = part.mime_str(&file.mime).map_err(|_| nonsense())?;
             let name = match files {
                 [_] => kind(media).to_owned(),
@@ -450,7 +469,8 @@ impl Telegram<'_> {
             form = form.part(name, part);
         }
         let size = files.iter().map(|media| media.local.size).sum();
-        let timeout = options.answer_timeout + http::upload_time(size);
+        let timeout = self.services.options.answer_timeout + http::upload_time(size);
+        let request = self.request(method).await?;
         Ok(request.timeout(timeout).multipart(form))
     }
 
@@ -567,13 +587,13 @@ impl Chat {
 }
 
 impl Member {
-    /// Whether the bot may write in the chat. Returns what the user should know.
-    fn check(&self, chat: &Chat, me: &Me) -> Result<Option<String>, Failure> {
+    /// Whether the bot may write in the chat. Returns what it may not send there.
+    fn check(&self, chat: &Chat, me: &Me) -> Result<Missing, Failure> {
         let (bot, name) = (&me.username, chat.name());
         let rights = match &*self.status {
-            "creator" => return Ok(None),
+            "creator" => return Ok(Missing::default()),
             "administrator" if !chat.is_channel() || self.can_post_messages == Some(true) => {
-                return Ok(None);
+                return Ok(Missing::default());
             }
             _ if chat.is_channel() => {
                 return Err(no_access(format!(
@@ -593,15 +613,26 @@ impl Member {
                 "The bot @{bot} may not write in {name}. Let its members send messages, or make the bot an administrator."
             )));
         }
-        let missing = match (rights.can_send_photos, rights.can_send_videos) {
-            (Some(false), Some(false)) => "images and videos",
-            (Some(false), _) => "images",
-            (_, Some(false)) => "videos",
-            _ => return Ok(None),
+        Ok(Missing {
+            images: rights.can_send_photos == Some(false),
+            videos: rights.can_send_videos == Some(false),
+        })
+    }
+}
+
+impl Missing {
+    /// What the user should know about it.
+    fn note(self, me: &Me) -> Option<String> {
+        let missing = match (self.images, self.videos) {
+            (true, true) => "images and videos",
+            (true, false) => "images",
+            (false, true) => "videos",
+            (false, false) => return None,
         };
-        Ok(Some(format!(
-            "The members of this group may not send {missing}, so Telegram refuses posts with them. Make the bot @{bot} an administrator, and then test the connection."
-        )))
+        Some(format!(
+            "The members of this group may not send {missing}, so Telegram refuses posts with them. Make the bot @{} an administrator, and then test the connection.",
+            me.username
+        ))
     }
 }
 

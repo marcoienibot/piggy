@@ -476,7 +476,15 @@ impl Client<'_> {
         match self {
             Self::Buffer(buffer) => buffer.create(submission).await.map(Created::Held),
             Self::Postiz(postiz) => postiz.create(submission).await.map(Created::Held),
-            Self::Direct(direct) => direct.create(submission).await.map(Created::Out),
+            Self::Direct(direct) => direct.create(submission).await,
+        }
+    }
+
+    /// Finds what would go wrong when a part of a post is out already, as far as the network can say that before.
+    pub async fn check(&self, segments: &[Segment]) -> Result<(), Failure> {
+        match self {
+            Self::Buffer(_) | Self::Postiz(_) => Ok(()),
+            Self::Direct(direct) => direct.check(segments).await,
         }
     }
 
