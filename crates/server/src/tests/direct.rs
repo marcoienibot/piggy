@@ -627,6 +627,11 @@ async fn a_post_that_cannot_be_told_apart_is_left_to_the_user() {
         delivery["error"],
         "Mastodon has a post with this text or at this time, but Piggy cannot tell whether it is this one. Look on Mastodon, and then say here what you found."
     );
+    // Without the account, a check could only say less than that.
+    browser.remove_account(&setup.channel).await;
+    browser.check().await;
+    assert_eq!(setup.wait(&post, "unknown").await, delivery);
+    browser.connect_mastodon(&setup.fake, KEY).await;
     browser.resolve(&post, &setup.channel, false).await;
     setup.wait(&post, "failed").await;
     // The user knows better than another look.

@@ -645,22 +645,29 @@ async fn the_user_is_asked_once_about_an_attempt() {
         browser.resolve(&post, &setup.channel, false).await,
         Value::Null
     );
-    assert_eq!(setup.wait(&post, "failed").await["doubt"], Value::Null);
+    setup.wait(&post, "failed").await;
     browser.connect_chat(&setup.fake, TOKEN, "@acmenews").await;
     browser.retry(&post, "Fresh bread", &setup.channel).await;
     setup.wait(&post, "published").await;
     assert_eq!(setup.fake.take(), [TEXT]);
 
     // The answer says nothing about another text that may be there too.
-    let post = setup.publish("Fresh cake", None).await;
-    setup.wait(&post, "published").await;
-    let sql = "UPDATE delivery SET state = 'unknown', doubt = json_object('content', json(content),
-            'reminder', json('false'), 'due_at', NULL, 'submitted_at', 1, 'key', post_id)
-        WHERE state = 'published' RETURNING 1";
-    setup.server.sql(sql).await;
-    browser.resolve(&post, &setup.channel, false).await;
-    let failed = "SELECT count(*) FROM delivery WHERE state = 'failed' AND doubt IS NOT NULL";
-    assert_eq!(setup.server.sql(failed).await, 1);
+    for (key, is_open) in [("coalesce(key, request)", 0), ("post_id", 1)] {
+        let post = setup.publish("Fresh cake", None).await;
+        setup.wait(&post, "published").await;
+        let sql = format!(
+            "UPDATE delivery SET state = 'unknown', doubt = json_object('content', json(content),
+                'reminder', json('false'), 'due_at', NULL, 'submitted_at', 1, 'key', {key})
+            WHERE post_id = '{post}' RETURNING 1"
+        );
+        setup.server.sql(&sql).await;
+        browser.resolve(&post, &setup.channel, false).await;
+        let sql = format!(
+            "SELECT count(*) FROM delivery
+            WHERE post_id = '{post}' AND state = 'failed' AND doubt IS NOT NULL"
+        );
+        assert_eq!(setup.server.sql(&sql).await, is_open, "{key}");
+    }
 }
 
 /// Telegram cannot have published anything before it has the whole request.
