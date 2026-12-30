@@ -1,4 +1,5 @@
-//! Telegram with a bot and a few chats, as the docs of its API describe it.
+//! Telegram with a bot and a few chats, as the docs and the source of its API describe it. The names of functions are from
+//! <https://github.com/tdlib/telegram-bot-api/blob/master/telegram-bot-api/Client.cpp>.
 
 use std::collections::HashMap;
 
@@ -96,6 +97,14 @@ fn done(result: &Value) -> Response<Body> {
     json_answer(200, &json!({ "ok": true, "result": result }))
 }
 
+/// What a request needs, as in `AccessRights`.
+#[derive(Clone, Copy, PartialEq)]
+enum Access {
+    Read,
+    ReadMembers,
+    Write,
+}
+
 /// What a request asks for, and its files by name.
 type Request = (Map<String, Value>, HashMap<String, (String, usize)>);
 
@@ -173,29 +182,61 @@ impl Telegram {
         let Some(chat) = self.find(&fields["chat_id"]) else {
             return refused(400, "Bad Request: chat not found");
         };
+        let access = match method {
+            // The bot only asks about itself.
+            "getChat" | "getChatMember" => Access::Read,
+            "getChatMemberCount" => Access::ReadMembers,
+            _ => Access::Write,
+        };
+        if let Some(problem) = self.problem(&chat, access) {
+            return problem;
+        }
+        match method {
+            "getChat" => done(&chat),
+            "getChatMember" => done(&self.me(&chat)),
+            "getChatMemberCount" => done(&json!(12)),
+            _ => self.write(method, &chat, &fields, &files),
+        }
+    }
+
+    /// The bot in a chat. A group that became a supergroup has no members any more.
+    fn me(&self, chat: &Value) -> Value {
         let id = chat["id"].as_i64().unwrap();
-        if method == "getChat" {
-            return done(&chat);
+        let me = self.members.get(&id);
+        let me = me.filter(|_| !self.moved.contains_key(&id));
+        me.cloned().unwrap_or_else(|| member("left"))
+    }
+
+    /// `check_chat_access`: why the bot cannot do something in a chat.
+    fn problem(&self, chat: &Value, access: Access) -> Option<Response<Body>> {
+        let id = chat["id"].as_i64().unwrap();
+        let kind = chat["type"].as_str().unwrap();
+        let me = self.me(chat);
+        let is_kicked = me["status"] == "kicked";
+        let has_left = me["status"] == "left" || me["is_member"] == false;
+        let matters = if kind == "group" {
+            access != Access::Read
+        } else {
+            is_kicked || chat["username"].is_null() || access == Access::Write
+        };
+        if kind == "private" || !matters {
+            return None;
         }
         if let Some(moved) = self.moved.get(&id) {
             let reason = "Bad Request: group chat was upgraded to a supergroup chat";
-            return json_answer(
-                400,
-                &json!({
-                    "ok": false, "error_code": 400, "description": reason,
-                    "parameters": { "migrate_to_chat_id": moved },
-                }),
-            );
+            let error = json!({
+                "ok": false, "error_code": 400, "description": reason,
+                "parameters": { "migrate_to_chat_id": moved },
+            });
+            return Some(json_answer(400, &error));
         }
-        let me = self.members.get(&id).cloned();
-        let me = me.unwrap_or_else(|| member("left"));
-        if method == "getChatMember" {
-            return done(&me);
-        }
-        if me["status"] == "left" || me["status"] == "kicked" {
-            return refused(403, "Forbidden: bot is not a member of the channel chat");
-        }
-        self.write(method, &chat, &fields, &files)
+        let reason = match (is_kicked, has_left) {
+            (true, _) => "was kicked from",
+            (_, true) => "is not a member of",
+            _ => return None,
+        };
+        let reason = format!("Forbidden: bot {reason} the {kind} chat");
+        Some(refused(403, &reason))
     }
 
     fn write(

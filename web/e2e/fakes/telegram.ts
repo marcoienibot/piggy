@@ -61,6 +61,8 @@ export class FakeTelegram extends Fake {
         return this.#in(params, (chat) => result({ ...chat, permissions: EVERYTHING }));
       case "getChatMember":
         return this.#in(params, ({ id }) => result(this.#member(id)));
+      case "getChatMemberCount":
+        return this.#in(params, () => result(12));
       case "sendMessage":
       case "sendPhoto":
       case "sendVideo":

@@ -70,15 +70,20 @@ pub struct Posts {
     pub is_all: bool,
 }
 
-/// The login that the form is for, if it works, and the channel of the account.
-pub async fn connect(services: &Services, form: Form) -> Result<(Login, Stored), Failure> {
+/// The login that the form is for, if it works, and the channel of the account. `known` are the channels of all accounts
+/// that there are or were.
+pub async fn connect(
+    services: &Services,
+    form: Form,
+    known: &[Stored],
+) -> Result<(Login, Stored), Failure> {
     match form {
         Form::Mastodon(form) => {
             let (login, stored) = mastodon::connect(services, form).await?;
             Ok((Login::Mastodon(login), stored))
         }
         Form::Telegram(form) => {
-            let (login, stored) = telegram::connect(services, form).await?;
+            let (login, stored) = telegram::connect(services, form, known).await?;
             Ok((Login::Telegram(login), stored))
         }
     }
@@ -151,10 +156,14 @@ impl Direct<'_> {
     }
 
     /// See [`Client::check`](super::Client::check).
-    pub async fn check(&self, segments: &[Segment]) -> Result<(), Failure> {
+    pub async fn check(
+        &self,
+        channel: &Stored,
+        segments: &[Segment],
+    ) -> Result<Option<String>, Failure> {
         match self {
-            Self::Mastodon(_) => Ok(()),
-            Self::Telegram(telegram) => telegram.check(segments).await,
+            Self::Mastodon(_) => Ok(None),
+            Self::Telegram(telegram) => telegram.check(channel, segments).await,
         }
     }
 

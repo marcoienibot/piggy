@@ -10,6 +10,7 @@ use axum::{
     },
     http::StatusCode,
 };
+use piggy_rules::Service;
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde::Serialize;
 
@@ -112,7 +113,9 @@ pub async fn replace(
 /// `expected` is the only account that it can be for.
 async fn log_in(app: &App, form: Form, expected: Option<Id>) -> Result<Json<Account>, ApiError> {
     let refused = |message| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message);
-    let connected = direct::connect(&app.services, form).await;
+    let read = |conn: &mut Connection| channel::of_service(conn, Service::Direct);
+    let known = app.db.call(read).await?;
+    let connected = direct::connect(&app.services, form, &known).await;
     let (login, stored) = connected.map_err(|failure| refused(failure.message))?;
     let id = stored.id();
     if expected.is_some_and(|expected| expected != id) {

@@ -100,9 +100,13 @@ pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
                     continue;
                 }
             }
-            if let Ok(Created::Out(part)) = &result {
-                submission.parts.push(part.id.clone());
-                start = Instant::now();
+            match &result {
+                Ok(Created::Out(part)) => {
+                    submission.parts.push(part.id.clone());
+                    start = Instant::now();
+                }
+                Ok(Created::Moved(to)) => submission.channel.organization = Some(to.clone()),
+                _ => {}
             }
             if !settle(app, id, &delivery, service, login.clone(), result).await {
                 break;
@@ -162,16 +166,23 @@ async fn prepare(
         Err(failure) => Err(failure),
     };
     let result = match result {
-        Ok(segments) => client.check(&segments).await.map(|()| segments),
+        Ok(segments) => client
+            .check(channel, &segments)
+            .await
+            .map(|moved| (segments, moved)),
         Err(failure) => Err(failure),
     };
     match result {
-        Ok(segments) => Ok(Some(segments)),
-        Err(failure) => {
-            fail(app, id, delivery.request, service, Some(login), failure).await?;
-            Ok(None)
+        Ok((segments, None)) => return Ok(Some(segments)),
+        // It starts again with the new id.
+        Ok((_, Some(to))) => {
+            let channel = delivery.channel;
+            app.write(move |conn| channel::has_moved(conn, channel, &to))
+                .await?;
         }
+        Err(failure) => fail(app, id, delivery.request, service, Some(login), failure).await?,
     }
+    Ok(None)
 }
 
 /// Looks for an earlier attempt that had no clear answer. If it is or could be at the service, the delivery
@@ -412,6 +423,7 @@ async fn settle(
                     delivery.is_out(part, service);
                     goes_on = delivery.state == State::Submitting;
                 }
+                Ok(Created::Moved(_)) => goes_on = true,
                 Ok(Created::Held(remote_id)) => {
                     delivery.arrived(remote_id);
                     if delivery.canceling && delivery.goes_out_now(now) {
@@ -450,6 +462,7 @@ async fn settle(
             return Ok(false);
         };
         match &result {
+            Ok(Created::Moved(to)) => channel::has_moved(conn, channel, to)?,
             Ok(_) => {
                 channel::update(conn, channel, |channel| channel.defaults = content.settings)?;
             }

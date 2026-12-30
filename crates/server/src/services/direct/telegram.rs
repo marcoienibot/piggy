@@ -65,7 +65,7 @@ pub struct Login {
     token: ApiKey,
     /// Its name, without "@".
     pub bot: String,
-    /// The id when it was connected. A group gets another one when it becomes a supergroup, and then Telegram says so.
+    /// The id when it was connected. A group gets another one when it becomes a supergroup, see [`Telegram::current`].
     pub chat: i64,
 }
 
@@ -160,8 +160,13 @@ struct Missing {
     videos: bool,
 }
 
-/// The login that the user entered, if it works, and the channel for the chat.
-pub async fn connect(services: &Services, form: Form) -> Result<(Login, Stored), Failure> {
+/// The login that the user entered, if it works, and the channel for the chat. `known` are the channels that Piggy has
+/// or had.
+pub async fn connect(
+    services: &Services,
+    form: Form,
+    known: &[Stored],
+) -> Result<(Login, Stored), Failure> {
     let token = token(&form.token)?;
     let chat = chat_of(&form.chat).map_err(Failure::refused)?;
     let login = Login {
@@ -171,8 +176,8 @@ pub async fn connect(services: &Services, form: Form) -> Result<(Login, Stored),
     };
     let mut telegram = Telegram { services, login };
     let me = telegram.me().await.map_err(new_login)?;
-    let (first, chat, missing) = telegram.look_at(&chat, &me).await?;
-    telegram.login.chat = first;
+    let (chat, missing) = telegram.look_at(&chat, &me).await?;
+    telegram.login.chat = telegram.first_id(&chat, known).await?;
     let stored = telegram.store(chat, missing.note(&me));
     telegram.login.bot = me.username;
     Ok((telegram.login, stored))
@@ -289,14 +294,15 @@ fn new_login(failure: Failure) -> Failure {
 impl Telegram<'_> {
     pub async fn channel(&self) -> Result<Stored, Failure> {
         let me = self.me().await?;
-        let (_, chat, missing) = self.look_at(&self.login.chat.to_string(), &me).await?;
+        let (chat, missing) = self.look_at(&self.login.chat.to_string(), &me).await?;
         Ok(self.store(chat, missing.note(&me)))
     }
 
     fn store(&self, chat: Chat, note: Option<String>) -> Stored {
+        let first = self.login.chat;
         Stored {
-            remote_id: format!("{PLATFORM} {}", self.login.chat),
-            organization: None,
+            remote_id: remote_id(first),
+            organization: (chat.id != first).then(|| chat.id.to_string()),
             channel: Channel {
                 service: Service::Direct,
                 platform: PLATFORM.into(),
@@ -317,25 +323,76 @@ impl Telegram<'_> {
         }
     }
 
+    /// The id that the chat has now.
+    fn current(&self, channel: &Stored) -> i64 {
+        let moved = channel.organization.as_deref();
+        let moved = moved.and_then(|id| id.parse().ok());
+        moved.unwrap_or(self.login.chat)
+    }
+
+    /// The id that Piggy knows a chat by, which is an older one if it was a small group before. Otherwise the same group
+    /// would be two channels, and a post could go out twice.
+    async fn first_id(&self, chat: &Chat, known: &[Stored]) -> Result<i64, Failure> {
+        let id = chat.id.to_string();
+        if known
+            .iter()
+            .any(|stored| stored.remote_id == remote_id(chat.id))
+        {
+            return Ok(chat.id);
+        }
+        for stored in known {
+            let first = stored.remote_id.strip_prefix(PLATFORM);
+            let Some(first) = first.and_then(|first| first.trim_start().parse().ok()) else {
+                continue;
+            };
+            let has_moved = match &stored.organization {
+                Some(now) => *now == id,
+                // It can have happened since Piggy wrote to it for the last time.
+                None => chat.is_large_group() && self.moved_to(first).await? == Some(chat.id),
+            };
+            if has_moved {
+                return Ok(first);
+            }
+        }
+        Ok(chat.id)
+    }
+
     async fn me(&self) -> Result<Me, Failure> {
         self.get("getMe", Map::new()).await
     }
 
-    /// The id that a chat had at first, what it is now, and what the bot may not send there. Fails if it may not write
-    /// there at all.
-    async fn look_at(&self, chat: &str, me: &Me) -> Result<(i64, Chat, Missing), Failure> {
+    /// What a chat is now, and what the bot may not send there. Fails if it may not write there at all.
+    async fn look_at(&self, chat: &str, me: &Me) -> Result<(Chat, Missing), Failure> {
         let mut chat = self.chat(chat).await?;
-        let first = chat.id;
-        let mut member = self.member(&chat, me).await?;
-        if let Reply::Moved(id) = member {
+        // For the other methods, it just looks as if the bot had left.
+        if chat.is_small_group()
+            && let Some(id) = self.moved_to(chat.id).await?
+        {
             chat = self.chat(&id.to_string()).await?;
-            member = self.member(&chat, me).await?;
         }
-        let Reply::Result(member) = member else {
-            return Err(nonsense());
-        };
-        let missing = read::<Member>(member)?.check(&chat, me)?;
-        Ok((first, chat, missing))
+        let body = json!({ "chat_id": chat.id, "user_id": me.id });
+        let member: Member = self.get("getChatMember", fields(body)).await?;
+        let missing = member.check(&chat, me)?;
+        Ok((chat, missing))
+    }
+
+    /// The id that a small group has now, if it became a supergroup. Of the methods that change nothing, only this one
+    /// says it.
+    async fn moved_to(&self, group: i64) -> Result<Option<i64>, Failure> {
+        if group <= FIRST_CHANNEL {
+            return Ok(None);
+        }
+        let body = fields(json!({ "chat_id": group }));
+        let request = self.question("getChatMemberCount", body).await?;
+        match check(&self.send(request).await?, false) {
+            Ok(Reply::Moved(id)) => Ok(Some(id)),
+            Ok(Reply::Result(_)) => Ok(None),
+            // The bot is not in the group any more.
+            Err(failure) if matches!(failure.cause, Cause::Refused | Cause::Unauthorized) => {
+                Ok(None)
+            }
+            Err(failure) => Err(failure),
+        }
     }
 
     async fn chat(&self, id: &str) -> Result<Chat, Failure> {
@@ -355,64 +412,61 @@ impl Telegram<'_> {
         Ok(chat)
     }
 
-    async fn member(&self, chat: &Chat, me: &Me) -> Result<Reply, Failure> {
-        let body = json!({ "chat_id": chat.id, "user_id": me.id });
-        let request = self.question("getChatMember", fields(body)).await?;
-        check(&self.send(request).await?, false)
-    }
-
     /// Publishes the next post. Its images and videos go along with it, because Telegram takes them only that way.
     pub async fn create(&self, submission: &Submission) -> Result<Created, Failure> {
         let segment = submission.segments.get(submission.parts.len());
         let segment = segment.ok_or_else(nonsense)?;
         let files = &segment.media[..];
-        let mut chat = self.login.chat;
+        let chat = self.current(&submission.channel);
         let (method, mut body) = message(segment, &submission.settings);
+        body.insert("chat_id".into(), chat.into());
         if let Some(before) = submission.parts.last() {
             let before = before.parse().ok().filter(|id: &i64| *id > 0);
             let before = before.ok_or_else(|| Failure::refused(NO_ID_YET))?;
             body.insert("reply_parameters".into(), json!({ "message_id": before }));
         }
-        let mut has_moved = false;
-        loop {
-            body.insert("chat_id".into(), chat.into());
-            let is_sent = Arc::new(AtomicBool::new(files.is_empty()));
-            let request = if files.is_empty() {
-                self.question(method, body.clone()).await?
-            } else {
-                self.form(method, body.clone(), files, submission.until, &is_sent)
-                    .await?
-            };
-            let answer = self.send(request).await;
-            match answer.and_then(|answer| check(&answer, files.len() > 1)) {
-                Ok(Reply::Result(result)) => {
-                    return read_message(result, files.len()).map(Created::Out);
-                }
-                Ok(Reply::Moved(id)) if !has_moved => {
-                    has_moved = true;
-                    chat = id;
-                }
-                Ok(Reply::Moved(_)) => return Err(nonsense()),
-                Err(failure)
-                    if failure.cause == Cause::Unclear && !is_sent.load(Ordering::Relaxed) =>
-                {
-                    return Err(Failure::new(Cause::Unreachable, failure.message));
-                }
-                Err(failure) => return Err(failure),
+        let is_sent = Arc::new(AtomicBool::new(files.is_empty()));
+        let request = if files.is_empty() {
+            self.question(method, body).await?
+        } else {
+            self.form(method, body, files, submission.until, &is_sent)
+                .await?
+        };
+        let answer = self.send(request).await;
+        match answer.and_then(|answer| check(&answer, files.len() > 1)) {
+            Ok(Reply::Result(result)) => {
+                let message = read_message(result, files.len())?;
+                let part = Part {
+                    id: message.message_id.to_string(),
+                    url: message.url(),
+                    at: message.date,
+                };
+                Ok(Created::Out(part))
             }
+            Ok(Reply::Moved(id)) if chat > FIRST_CHANNEL => Ok(Created::Moved(id.to_string())),
+            Ok(Reply::Moved(_)) => Err(nonsense()),
+            Err(failure) if failure.cause == Cause::Unclear && !is_sent.load(Ordering::Relaxed) => {
+                Err(Failure::new(Cause::Unreachable, failure.message))
+            }
+            Err(failure) => Err(failure),
         }
     }
 
     /// Finds what is wrong with the login or the chat before anything is out. After that, nobody knows how much of an
     /// album is, and the rest of a thread would be missing.
-    pub async fn check(&self, segments: &[Segment]) -> Result<(), Failure> {
+    pub async fn check(
+        &self,
+        channel: &Stored,
+        segments: &[Segment],
+    ) -> Result<Option<String>, Failure> {
         let files: Vec<&Media> = segments.iter().flat_map(|one| &one.media).collect();
         // Telegram answers clearly if it does not want a single message.
         if files.is_empty() || (files.len() == 1 && segments.len() == 1) {
-            return Ok(());
+            return Ok(None);
         }
+        let current = self.current(channel);
         let me = self.me().await?;
-        let (_, _, missing) = self.look_at(&self.login.chat.to_string(), &me).await?;
+        let (chat, missing) = self.look_at(&current.to_string(), &me).await?;
         let is_missing = |file: &&Media| match file.is_video {
             true => missing.videos,
             false => missing.images,
@@ -422,7 +476,7 @@ impl Telegram<'_> {
         {
             return Err(Failure::refused(note));
         }
-        Ok(())
+        Ok((chat.id != current).then(|| chat.id.to_string()))
     }
 
     async fn get<T: DeserializeOwned>(
@@ -517,6 +571,11 @@ fn time_for(size: u64, left: Duration, answer: Duration) -> Duration {
     (answer + http::upload_time(size)).min(left.max(answer))
 }
 
+/// How the database names a chat, by the first id that Piggy knew it by.
+fn remote_id(first: i64) -> String {
+    format!("{PLATFORM} {first}")
+}
+
 fn fields(body: Value) -> Map<String, Value> {
     match body {
         Value::Object(fields) => fields,
@@ -589,7 +648,7 @@ fn attachment(index: usize) -> String {
 }
 
 /// The first message that Telegram has sent for this many files. Links lead to that one.
-fn read_message(result: Value, files: usize) -> Result<Part, Failure> {
+fn read_message(result: Value, files: usize) -> Result<Message, Failure> {
     let mut messages: Vec<Message> = match files {
         0 | 1 => vec![read(result)?],
         _ => read(result)?,
@@ -597,12 +656,7 @@ fn read_message(result: Value, files: usize) -> Result<Part, Failure> {
     if messages.len() != files.max(1) {
         return Err(nonsense());
     }
-    let first = messages.swap_remove(0);
-    Ok(Part {
-        id: first.message_id.to_string(),
-        url: first.url(),
-        at: first.date,
-    })
+    Ok(messages.swap_remove(0))
 }
 
 impl Chat {
@@ -613,6 +667,15 @@ impl Chat {
     /// Not a chat with a person.
     fn can_be_used(&self) -> bool {
         matches!(&*self.kind, "channel" | "group" | "supergroup")
+    }
+
+    /// Such a group gets another id when it becomes a supergroup.
+    fn is_small_group(&self) -> bool {
+        self.kind == "group"
+    }
+
+    fn is_large_group(&self) -> bool {
+        self.kind == "supergroup"
     }
 
     fn name(&self) -> String {

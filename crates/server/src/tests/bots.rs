@@ -240,7 +240,12 @@ async fn a_bot_that_cannot_write_is_not_connected() {
         assert_eq!(error(response).await, problem, "{token} {chat}");
     }
 
-    let left = |name| format!("The bot @acme_bot is not in {name}. Add it to the group.");
+    let gone_from = |reason| {
+        format!(
+            "Telegram refused this: Forbidden: bot {reason} chat. Let the bot write in the chat again, and then test the connection in the settings of Piggy."
+        )
+    };
+    let left = "The bot @acme_bot is not in The Team. Add it to the group.".to_owned();
     let silent = |name| {
         format!(
             "The bot @acme_bot may not write in {name}. Let its members send messages, or make the bot an administrator."
@@ -256,10 +261,25 @@ async fn a_bot_that_cannot_write_is_not_connected() {
     for (chat, me, problem) in [
         (NEWS, reader, no_post("Acme News")),
         (NEWS, member("member"), no_post("Acme News")),
-        (NEWS, member("kicked"), no_post("Acme News")),
-        (BAKERS, member("left"), left("The Bakers")),
-        (BAKERS, member("kicked"), left("The Bakers")),
-        (BAKERS, gone, left("The Bakers")),
+        (NEWS, member("left"), no_post("Acme News")),
+        (
+            NEWS,
+            member("kicked"),
+            gone_from("was kicked from the channel"),
+        ),
+        (
+            BAKERS,
+            member("left"),
+            gone_from("is not a member of the supergroup"),
+        ),
+        (
+            BAKERS,
+            member("kicked"),
+            gone_from("was kicked from the supergroup"),
+        ),
+        (BAKERS, gone, gone_from("is not a member of the supergroup")),
+        (TEAM, member("left"), left.clone()),
+        (TEAM, member("kicked"), left),
         (BAKERS, restricted, silent("The Bakers")),
     ] {
         fake.service().telegram.members.insert(chat, me);
@@ -925,7 +945,7 @@ async fn nothing_goes_out_for_an_account_that_was_removed() {
 async fn a_bot_that_loses_its_place_has_to_get_it_back() {
     let setup = Setup::telegram(NEWS).await;
     let (browser, telegram) = (setup.browser(), || setup.fake.service());
-    telegram().telegram.members.insert(NEWS, member("kicked"));
+    telegram().telegram.members.insert(NEWS, member("left"));
     let post = setup.publish("Fresh bread", None).await;
     let problem = "Telegram refused this: Forbidden: bot is not a member of the channel chat. Let the bot write in the chat again, and then test the connection in the settings of Piggy.";
     assert_eq!(setup.error(&post, "failed").await, problem);
@@ -969,14 +989,16 @@ async fn a_group_stays_the_same_channel_when_it_gets_another_id() {
     let browser = setup.browser();
     let [image, other, _] = setup.upload_files().await;
     setup.fake.service().telegram.moved.insert(TEAM, BAKERS);
-    let post = setup.publish("Fresh bread", None).await;
+    let post = setup.publish_thread(&["Fresh bread", "And cake"]).await;
     let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["error"], Value::Null);
     assert_eq!(delivery["url"], "https://t.me/c/9876543210/1");
-    assert_eq!(setup.fake.take(), [TEXT, TEXT]);
-    let post = setup
-        .publish_files("An album", &[&image, &other], json!({}))
-        .await;
+    // The channel has the new id from then on.
+    assert_eq!(setup.fake.take(), [TEXT, TEXT, TEXT]);
+    let files = [&*image, &*other];
+    let post = setup.publish_files("An album", &files, json!({})).await;
     setup.wait(&post, "published").await;
+    assert_eq!(setup.fake.take(), [&CHECK[..], &[ALBUM]].concat());
     assert!(setup.sent().iter().all(|message| message.chat == BAKERS));
 
     let mut refreshed = browser.refresh_account(&setup.channel).await;
@@ -986,19 +1008,81 @@ async fn a_group_stays_the_same_channel_when_it_gets_another_id() {
         (&data["name"], &data["state"]),
         (&json!("The Bakers"), &json!("ready"))
     );
-    // The form has the id from before.
+    // The form has the id from before. People copy the link to a new post.
     let account = browser.accounts().await[0].take();
+    assert_eq!(account["chat"], TEAM.to_string());
     let replace = async |chat: &Value| {
         let path = format!("/api/accounts/{}", setup.channel);
         let form = json!({ "network": "telegram", "token": NEW_TOKEN, "chat": chat });
         let mut response = browser.send(Method::PUT, &path, form.to_string()).await;
         json_body(&mut response).await
     };
-    assert_eq!(replace(&account["chat"]).await["channel"], setup.channel);
+    for chat in [&account["chat"], &json!("https://t.me/c/9876543210/2")] {
+        assert_eq!(replace(chat).await["channel"], setup.channel);
+    }
     assert_eq!(
         replace(&json!("@acmenews")).await["error"],
         "This belongs to another account, @acmenews. Nothing was changed."
     );
+    // Also if the account is gone in the meantime.
+    browser.remove_account(&setup.channel).await;
+    let new = BAKERS.to_string();
+    let channel = browser.connect_chat(&setup.fake, TOKEN, &new).await;
+    assert_eq!(channel, setup.channel);
+    let post = setup.publish("Fresh rolls", None).await;
+    setup.wait(&post, "published").await;
+    assert_eq!(setup.fake.take(), [TEXT]);
+}
+
+#[tokio::test]
+async fn piggy_notices_that_a_group_has_another_id() {
+    let count = "POST getChatMemberCount";
+    let small = [CHECK[0], CHECK[1], count, CHECK[2]];
+    let moved = [CHECK[0], CHECK[1], count, CHECK[1], CHECK[2]];
+    // Before an album goes out.
+    let setup = Setup::telegram(TEAM).await;
+    let [image, other, _] = setup.upload_files().await;
+    let files = [&*image, &*other];
+    let post = setup.publish_files("An album", &files, json!({})).await;
+    setup.wait(&post, "published").await;
+    assert_eq!(setup.fake.take(), [&small[..], &[ALBUM]].concat());
+    setup.fake.service().telegram.moved.insert(TEAM, BAKERS);
+    let post = setup.publish_files("An album", &files, json!({})).await;
+    setup.wait(&post, "published").await;
+    let requests = [&moved[..], &CHECK[..], &[ALBUM]].concat();
+    assert_eq!(setup.fake.take(), requests);
+
+    for chat in [BAKERS, TEAM] {
+        // When the user tests the connection, or connects the group again by one of its ids.
+        let setup = Setup::telegram(TEAM).await;
+        let browser = setup.browser();
+        setup.fake.service().telegram.moved.insert(TEAM, BAKERS);
+        if chat == TEAM {
+            let mut refreshed = browser.refresh_account(&setup.channel).await;
+            assert_eq!(json_body(&mut refreshed).await["error"], Value::Null);
+            assert_eq!(setup.fake.take(), moved);
+        }
+        let chat = chat.to_string();
+        let channel = browser.connect_chat(&setup.fake, NEW_TOKEN, &chat).await;
+        assert_eq!(channel, setup.channel);
+        let post = setup.publish("Fresh bread", None).await;
+        setup.wait(&post, "published").await;
+        assert_eq!(setup.fake.take(), [TEXT]);
+        assert_eq!(setup.sent()[0].chat, BAKERS);
+    }
+
+    // Without an answer, it could be the same group.
+    let setup = Setup::telegram(TEAM).await;
+    let browser = setup.browser();
+    setup.fake.service().telegram.moved.insert(TEAM, BAKERS);
+    setup.fake.next(count, problem());
+    let response = browser.add_chat(TOKEN, &BAKERS.to_string()).await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    // A group that nobody knows is a new channel, and not the one of another group.
+    setup.fake.service().telegram.moved.clear();
+    let new = BAKERS.to_string();
+    let channel = browser.connect_chat(&setup.fake, TOKEN, &new).await;
+    assert_ne!(channel, setup.channel);
 }
 
 #[tokio::test]

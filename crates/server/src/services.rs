@@ -321,6 +321,8 @@ pub enum Created {
     Held(String),
     /// A network has published the next post of the thread.
     Out(Part),
+    /// The network did nothing, because it knows the channel by this id now. See [`Stored::organization`].
+    Moved(String),
 }
 
 /// What was found at the service.
@@ -483,10 +485,15 @@ impl Client<'_> {
     }
 
     /// Finds what would go wrong when a part of a post is out already, as far as the network can say that before.
-    pub async fn check(&self, segments: &[Segment]) -> Result<(), Failure> {
+    /// Returns the id that it knows the channel by now, if that is another one.
+    pub async fn check(
+        &self,
+        channel: &Stored,
+        segments: &[Segment],
+    ) -> Result<Option<String>, Failure> {
         match self {
-            Self::Buffer(_) | Self::Postiz(_) => Ok(()),
-            Self::Direct(direct) => direct.check(segments).await,
+            Self::Buffer(_) | Self::Postiz(_) => Ok(None),
+            Self::Direct(direct) => direct.check(channel, segments).await,
         }
     }
 

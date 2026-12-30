@@ -90,7 +90,8 @@ pub struct Param {
 #[derive(Clone, Debug)]
 pub struct Stored {
     pub remote_id: String,
-    /// Only Buffer has them.
+    /// What else it takes to find it: its organization at Buffer, or the id that a group on Telegram has now, if it has
+    /// got another one since.
     pub organization: Option<String>,
     pub channel: Channel,
 }
@@ -164,7 +165,7 @@ pub fn connected(conn: &Connection) -> rusqlite::Result<Vec<Stored>> {
 }
 
 /// All channels of a service, also the ones that are gone.
-fn of_service(conn: &Connection, service: Service) -> rusqlite::Result<Vec<Stored>> {
+pub fn of_service(conn: &Connection, service: Service) -> rusqlite::Result<Vec<Stored>> {
     conn.prepare("SELECT remote_id, organization, data FROM channel WHERE service = ?1")?
         .query_map([Name(service)], from_row)?
         .collect()
@@ -211,6 +212,15 @@ pub fn store(conn: &Connection, mut stored: Stored) -> rusqlite::Result<()> {
         stored.channel.defaults = before.channel.defaults;
     }
     write(conn, &stored)
+}
+
+/// Notes the id that the network knows a channel by from now on. For Piggy, it stays the same channel.
+pub fn has_moved(conn: &Connection, id: Id, to: &str) -> rusqlite::Result<()> {
+    if let Some(mut stored) = read(conn, id)? {
+        stored.organization = Some(to.to_owned());
+        write(conn, &stored)?;
+    }
+    Ok(())
 }
 
 /// Changes what Piggy itself knows about a channel.
