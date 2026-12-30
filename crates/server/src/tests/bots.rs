@@ -495,11 +495,10 @@ async fn a_post_without_an_answer_is_left_to_the_user() {
             delivery["error"],
             format!("{reason} The post may have arrived anyway. {LOOK}")
         );
-        // Piggy asks at once, and has nothing left to try.
+        // Piggy asks at once, and has nothing left to try. So it says nothing else later.
         assert_eq!(delivery["check_at"], Value::Null);
         browser.check().await;
-        let is_new = |delivery: &Value| delivery["error"] == MAY_BE_THERE;
-        browser.wait_until(&post, &setup.channel, is_new).await;
+        assert_eq!(setup.wait(&post, "unknown").await, delivery);
         assert_eq!(setup.fake.take(), [TEXT]);
         let live = browser.retry(&post, "Fresh bread", &setup.channel).await;
         assert_eq!(
@@ -524,6 +523,39 @@ async fn a_post_without_an_answer_is_left_to_the_user() {
         }
         assert_eq!(setup.sent_texts(), ["Fresh bread"]);
     }
+}
+
+#[tokio::test]
+async fn the_user_is_asked_once_about_an_attempt() {
+    let setup = Setup::telegram(NEWS).await;
+    let browser = setup.browser();
+    setup.fake.next(TEXT, problem());
+    let post = setup.publish("Fresh bread", None).await;
+    let delivery = setup.wait(&post, "unknown").await;
+    // Without the account, a check could not find out anything either.
+    browser.remove_account(&setup.channel).await;
+    browser.check().await;
+    assert_eq!(setup.wait(&post, "unknown").await, delivery);
+    assert_eq!(
+        browser.resolve(&post, &setup.channel, false).await,
+        Value::Null
+    );
+    assert_eq!(setup.wait(&post, "failed").await["doubt"], Value::Null);
+    browser.connect_chat(&setup.fake, TOKEN, "@acmenews").await;
+    browser.retry(&post, "Fresh bread", &setup.channel).await;
+    setup.wait(&post, "published").await;
+    assert_eq!(setup.fake.take(), [TEXT]);
+
+    // The answer says nothing about another text that may be there too.
+    let post = setup.publish("Fresh cake", None).await;
+    setup.wait(&post, "published").await;
+    let sql = "UPDATE delivery SET state = 'unknown', doubt = json_object('content', json(content),
+            'reminder', json('false'), 'due_at', NULL, 'submitted_at', 1, 'key', post_id)
+        WHERE state = 'published' RETURNING 1";
+    setup.server.sql(sql).await;
+    browser.resolve(&post, &setup.channel, false).await;
+    let failed = "SELECT count(*) FROM delivery WHERE state = 'failed' AND doubt IS NOT NULL";
+    assert_eq!(setup.server.sql(failed).await, 1);
 }
 
 #[tokio::test]

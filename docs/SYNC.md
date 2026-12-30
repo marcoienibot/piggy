@@ -195,8 +195,9 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   application has written that one, the user has to look, because they can have connected the account with a new one since.
   While another post is going out on the account, the two can be mixed up, so Piggy looks again a minute later.
 - Telegram does not let Piggy look for posts. There, an `unknown` post has no `check_at`: only the user can find out, and
-  answers with `resolve_delivery`. If they say that it is not there, a retry sends it at once. In all cases below in which
-  Piggy would look for a post, it is `unknown` in this way, too.
+  answers with `resolve_delivery`. If they say that it is not there, a retry sends it at once. They are asked once: their
+  answer clears the `doubt` about the attempt, and a check does not change the question. In all cases below in which Piggy
+  would look for a post, it is `unknown` in this way, too.
 - The posts of a thread go out one by one, and `parts` has those that are out. If one fails, or if the account
   was removed or connected again in the meantime, the thread is `published`, and `error` says how much of it is missing. If
   nobody knows whether the next one arrived, Piggy looks for that one, also while no browser is open. It never sends the

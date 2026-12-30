@@ -97,7 +97,7 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - What names a post at the network comes from the id of the `publish` and the place in the thread, never from chance or from the text. A retry with the same content keeps the id of the first `publish`: if that attempt was only slow, the network answers with it instead of publishing the same twice. Browsers know the id too, so a restored backup uses the same names.
 - The posts of a thread go out one by one, and Piggy stores each one. If one fails, or the account is removed or connected again in between, the rest is not sent later: the thread is `published`, and `error` says what is missing.
 - Files are uploaded for each post, because a network does not always let two posts share them.
-- Not every network lets Piggy look for a post. There, nothing is sent again unless the network certainly did not take it. In every other case Piggy asks the user at once, with a link to the place.
+- Not every network lets Piggy look for a post. There, nothing is sent again unless the network certainly did not take it. In every other case Piggy asks the user at once and only once, with a link to the place if it knows one.
 
 **Mastodon** (docs at <https://docs.joinmastodon.org/client/intro/>)
 - The access token comes from an application that the user creates on their server, under Preferences → Development. It needs `profile`, `read:statuses`, `write:statuses` and `write:media`, or the wider `read` and `write`. Piggy checks that when it connects.
