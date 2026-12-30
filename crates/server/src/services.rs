@@ -242,6 +242,17 @@ pub struct Submission {
     pub parts: Vec<String>,
 }
 
+impl Submission {
+    /// How long a network that gets the files together with the post may take.
+    fn time_left(&self) -> Result<Duration, Failure> {
+        let left = Duration::from_secs((self.until - unix_now()).max(0) as u64);
+        if left.is_zero() {
+            return Err(Failure::refused("It is too late for this now."));
+        }
+        Ok(left)
+    }
+}
+
 pub struct Segment {
     pub text: String,
     pub media: Vec<Media>,
