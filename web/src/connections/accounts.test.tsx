@@ -152,6 +152,7 @@ test("finds the channels and groups of a bot on Telegram", async () => {
   await userEvent.click(accounts.getByRole("radio", { name: "Acme News channel @acmenews" }));
   expect(field.value).toBe("-1001234567890");
   answer = () => Response.json(chat);
+  stored = [chat];
   await userEvent.click(accounts.getByRole("button", { name: "Connect" }));
   await accounts.findByText("Connected to the bot @acme_bot.");
   const search = "POST /api/accounts/telegram/chats";
