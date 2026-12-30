@@ -966,6 +966,9 @@ fn files_of_each_service() {
         message["segments"][0]["media"][0]["height"] = json!(height);
         assert_eq!(codes(&message), expected, "{width}×{height}");
     }
+    // The limits are for images only.
+    message["segments"][0]["media"][0]["mime"] = json!("video/mp4");
+    assert_eq!(codes(&message), []);
 
     for channel in ["postiz instagram", "postiz instagram-standalone"] {
         let mut post = post(channel);

@@ -465,7 +465,9 @@ impl<'a> Checker<'a> {
                 ),
             ));
         }
-        if let (Some(width), Some(height)) = (media.width, media.height) {
+        if let (Some(width), Some(height)) = (media.width, media.height)
+            && media.kind() == Kind::Image
+        {
             let (short, long) = (width.min(height), width.max(height));
             let sides = rule
                 .max_sides
