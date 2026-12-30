@@ -1396,6 +1396,55 @@ async fn piggy_remembers_another_version_if_it_cannot_look_again() {
     assert_eq!(setup.out(), ["Meet at 5"]);
 }
 
+/// They can have deleted only its beginning. The rest of it would be an answer to the next version then.
+#[tokio::test]
+async fn the_answer_of_the_user_does_not_forget_a_longer_version() {
+    let setup = Setup::bluesky().await;
+    let (old, new) = (&["One", "Two"], &["New"]);
+    let post = setup.publish_two(old, new, problem()).await;
+    let (browser, channel) = (setup.browser(), &setup.channel);
+    browser.wait_until(&post, channel, could_not_look).await;
+    setup.delete(&["One"]);
+    browser.resolve(&post, channel, false).await;
+    setup.wait(&post, "failed").await;
+    browser.retry(&post, "New", channel).await;
+    assert_eq!(setup.error(&post, "published").await, HAD_ARRIVED);
+    assert_eq!(setup.out(), ["Two"]);
+}
+
+/// The same with the longer one last, and with an account that Piggy cannot ask any more.
+#[tokio::test]
+async fn the_answer_of_the_user_does_not_forget_the_longer_one_of_two() {
+    let setup = Setup::bluesky().await;
+    let (browser, channel) = (setup.browser(), &setup.channel);
+    setup.fake.next(POST, problem());
+    let post = setup.publish("Old", None).await;
+    setup.wait(&post, "failed").await;
+    let (old, long) = ([segment(&post, "Old")], ["One", "Two"]);
+    setup.fake.next(POST, Reaction::Lost);
+    let limit = json!({ "error": "RateLimitExceeded" });
+    let limit = Reaction::Answer(429, &[("retry-after", "300")], limit);
+    for reaction in [works(), works(), problem(), limit] {
+        setup.fake.next(RECORD, reaction);
+    }
+    let before = setup.publish_version(&post, &old, &long, json!({})).await;
+    browser.wait_until(&post, channel, could_not_look).await;
+    browser.remove_account(channel).await;
+    browser.check().await;
+    let is_asked = |delivery: &Value| delivery["check_at"].is_null();
+    let delivery = browser.wait_until(&post, channel, is_asked).await;
+    assert_eq!(delivery["state"], "unknown");
+    setup.delete(&["One"]);
+    browser.resolve(&post, channel, false).await;
+    setup.wait(&post, "failed").await;
+    browser.connect_bluesky(&setup.fake, HANDLE, PASSWORD).await;
+    setup
+        .publish_version(&post, &before, &["New"], json!({}))
+        .await;
+    assert_eq!(setup.error(&post, "published").await, HAD_ARRIVED);
+    assert_eq!(setup.out(), ["Two"]);
+}
+
 /// Piggy knows then that the first attempt has not arrived, although it still could.
 #[tokio::test]
 async fn a_problem_before_an_edited_retry_says_nothing_about_the_first_attempt() {

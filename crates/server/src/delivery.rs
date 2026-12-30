@@ -897,7 +897,9 @@ pub fn resolve(conn: &Connection, answer: &Resolve) -> rusqlite::Result<Option<S
         _ => return Ok(Some("Piggy knows by now what became of this post.".into())),
     };
     let stored = channel::read(conn, channel)?;
-    let can_look = stored.is_none_or(|stored| stored.outlet().can_look());
+    let outlet = stored.map(|stored| stored.outlet());
+    let can_look = outlet.is_none_or(Outlet::can_look);
+    let takes_ids = outlet.is_some_and(Outlet::takes_ids);
     if answer.published && delivery.time() > unix_now() {
         return Ok(Some(
             "This post is not due yet. If it is there, wait until it went out, and say so then."
@@ -916,10 +918,16 @@ pub fn resolve(conn: &Connection, answer: &Resolve) -> rusqlite::Result<Option<S
                 // Nobody knows better than the user, so they are not asked about the same attempt again.
                 let key = delivery.key();
                 delivery.doubt.take_if(|doubt| doubt.key == Some(key));
-            } else if delivery.check_at.is_some() {
+            } else if takes_ids || delivery.check_at.is_some() {
                 // Piggy did not finish looking. Otherwise the user knows better than another look, which would only
-                // find the same again.
-                delivery.doubt = Some(delivery.attempt());
+                // find the same again. But where Piggy asks for ids, it sees if the user has deleted only a part. The
+                // longer attempt has more ids.
+                let attempt = delivery.attempt();
+                let amount = |attempt: &Attempt| attempt.content.segments.len();
+                let is_longer = |doubt: &Attempt| takes_ids && amount(doubt) > amount(&attempt);
+                if !delivery.doubt.as_ref().is_some_and(is_longer) {
+                    delivery.doubt = Some(attempt);
+                }
             }
             delivery.is_gone("The post did not arrive. You can publish it again.", None);
         }

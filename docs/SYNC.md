@@ -214,8 +214,9 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   `doubt`, and the first post that is there decides. If that is from the one in `doubt`, the delivery is about that one
   again, and `error` says so. If it is from neither, only the user can tell which version it is, and `url` is where to look.
   If they say that it was published, `error` says that it is not the version that they see. If they want this one, they have
-  to delete all posts of the other one there first. Who could reply to those stays on Bluesky, and changes together with the
-  posts of the next version.
+  to delete all posts of the other one there first. If they say that nothing is there, the longer one of the two stays in
+  `doubt`, because they can have deleted only a part of it. Who could reply to those posts stays on Bluesky, and changes
+  together with the posts of the next version.
 - If the session on Bluesky ends right before the post goes out, the delivery is `pending` again. Piggy only needs the app
   password when a session cannot be renewed. If it logs in with that and gets no answer, `check_at` is 5 minutes later,
   because Bluesky counts the logins.
