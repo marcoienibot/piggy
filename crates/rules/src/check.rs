@@ -272,8 +272,18 @@ impl<'a> Checker<'a> {
             self.segment_error(index, Code::TextTooLong, message);
         }
         if segment.text.trim().is_empty() {
-            if self.rules.text_required {
-                let message = format!("{name} needs text. Write a description.");
+            let required = self.rules.text_required;
+            if self.applies(&required, Context::default()) {
+                let mut settings = self.rules.settings.iter();
+                let reason = settings
+                    .find(|setting| matches!(required, When::Set(path) if path == setting.path));
+                let message = match reason {
+                    Some(setting) => format!(
+                        "With a {}, {name} needs text. Write a description.",
+                        setting.label
+                    ),
+                    None => format!("{name} needs text. Write a description."),
+                };
                 self.segment_error(index, Code::TextMissing, message);
             } else if segment.media.is_empty() && self.media_rule(index, &[]).min == 0 {
                 self.segment_error(index, Code::Empty, "Write something or add media.".into());

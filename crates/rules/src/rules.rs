@@ -59,7 +59,7 @@ pub struct Rules {
     /// A setting with text that counts in every post of a thread, one for each character.
     pub counted_setting: Option<&'static str>,
     /// Media alone is not enough.
-    pub text_required: bool,
+    pub text_required: When,
     /// The service drops the text without an error.
     pub text_ignored: When,
     /// Characters that the text cannot contain.

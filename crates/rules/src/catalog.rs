@@ -224,7 +224,7 @@ const fn buffer(platform: Platform, text_limit: Option<u32>, counting: Counting)
         max_text_limit: None,
         special_text_limits: &[],
         counted_setting: None,
-        text_required: false,
+        text_required: Never,
         text_ignored: Never,
         forbidden_text: &[],
         replies: &[],
@@ -368,7 +368,7 @@ pub static CATALOG: &[Rules] = &[
         ..buffer(LINKEDIN, Some(3_000), Linkedin)
     },
     Rules {
-        text_required: true,
+        text_required: Always,
         replies: NO_REPLIES,
         media: &[(Always, ONE_IMAGE_OR_VIDEO)],
         settings: &[
@@ -1161,8 +1161,11 @@ pub static CATALOG: &[Rules] = &[
     Rules {
         // https://github.com/mastodon/mastodon/blob/v5.0.4/app/validators/status_length_validator.rb
         counted_setting: Some("spoiler_text"),
+        // Without one, Mastodon shows the content warning as the text, and warns of nothing.
+        text_required: Set("spoiler_text"),
         media: &[(Always, UP_TO_4_IMAGES_OR_ONE_VIDEO)],
-        alt_text_limit: Some(10_000),
+        // Servers before version 4.4 do not take more.
+        alt_text_limit: Some(1_500),
         // https://docs.joinmastodon.org/methods/statuses/
         settings: &[
             // Without one, the post gets what the user chose on Mastodon. Mastodon says "private"

@@ -176,7 +176,6 @@ fn replies_to_an_article_have_their_own_limits() {
     assert_eq!(codes(post), [Code::MediaUnsupported]);
 }
 
-/// An unset field of a form is `undefined` in JavaScript, or `null` once it is JSON.
 #[test]
 fn a_content_warning_counts_in_every_post_of_a_thread() {
     let count = |warning: Value| {
@@ -201,6 +200,7 @@ fn a_content_warning_counts_in_every_post_of_a_thread() {
     assert_eq!(long[0], (34, Some(30), Some(0)));
 }
 
+/// An unset field of a form is `undefined` in JavaScript, or `null` once it is JSON.
 #[test]
 fn optional_fields_can_be_null() {
     let post = json!({
@@ -268,6 +268,20 @@ fn text() {
         codes(post("buffer", "pinterest", "", &[image()], board)),
         [Code::TextMissing]
     );
+
+    // Mastodon would show the content warning as the text.
+    for (warning, expected) in [
+        (json!("Food"), vec![Code::TextMissing; 2]),
+        (json!(" "), vec![]),
+        (json!(null), vec![]),
+    ] {
+        let mut toot = thread("direct", "mastodon", json!({ "spoiler_text": warning }));
+        for segment in toot["segments"].as_array_mut().unwrap() {
+            segment["text"] = "".into();
+            segment["media"] = json!([image()]);
+        }
+        assert_eq!(codes(toot), expected, "{warning}");
+    }
 }
 
 /// The settings of a post with several destinations, where one is right and one is wrong.
@@ -362,6 +376,17 @@ fn messages() {
             ),
             TextMissing,
             "Pinterest needs text. Write a description.",
+        ),
+        (
+            post(
+                "direct",
+                "mastodon",
+                "",
+                &[image()],
+                json!({ "spoiler_text": "Food" }),
+            ),
+            TextMissing,
+            "With a content warning, Mastodon needs text. Write a description.",
         ),
         (
             post("buffer", "bluesky", &"a".repeat(301), &[], json!({})),

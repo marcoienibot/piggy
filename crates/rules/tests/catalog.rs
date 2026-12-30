@@ -688,7 +688,6 @@ fn media() {
         ("postiz tiktok-business", privacy("PUBLIC_TO_EVERYONE"), "v", "", vec![]),
         ("postiz tumblr", none(), "iv", "vv", vec![MediaTooMany]),
         ("postiz tumblr", none(), images(30), images(31), vec![MediaTooMany]),
-    
         ("direct mastodon", none(), "iiii", "iiiii", vec![MediaTooMany]),
         ("direct mastodon", none(), "v", "iv", vec![MediaMixed]),
         ("direct mastodon", none(), "", "d", vec![MediaUnsupported]),
@@ -953,9 +952,9 @@ fn files_of_each_service() {
     }
     let mut toot = post("direct mastodon");
     toot["segments"][0]["media"] = files("i");
-    toot["segments"][0]["media"][0]["alt_text"] = letters(10_000);
+    toot["segments"][0]["media"][0]["alt_text"] = letters(1_500);
     assert_eq!(codes(&toot), []);
-    toot["segments"][0]["media"][0]["alt_text"] = letters(10_001);
+    toot["segments"][0]["media"][0]["alt_text"] = letters(1_501);
     assert_eq!(codes(&toot), [Code::AltTextTooLong]);
 }
 
