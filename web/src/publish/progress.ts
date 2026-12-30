@@ -84,9 +84,9 @@ export function isLive({ state }: Pick<Progress, "state">) {
   return state !== "failed" && state !== "canceled";
 }
 
-/** It was taken back, and the network still has the draft of it. */
-export function leavesDraft({ state, draft }: Progress) {
-  return state === "canceled" && Boolean(draft);
+/** It was taken back, and the network still has the draft of it, which can still become the post. */
+export function leavesDraft({ state, channel, draft }: Progress, post: Post) {
+  return state === "canceled" && Boolean(draft) && post.channels.includes(channel);
 }
 
 /** It is on its way, so the post must not change. */

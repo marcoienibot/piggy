@@ -21,7 +21,8 @@ interface Props {
 const NOTES: Record<string, string> = {
   discord:
     "Discord reads the text as Markdown, so characters such as * and _ can change how it looks. Mentions such as @everyone are shown in the message, but they notify nobody.",
-  devto: "The text is Markdown. The first image is the cover, and the others come below the text.",
+  devto:
+    "The text is Markdown. The first image is the cover, and the others come below the text. Dev.to has no alt text for the cover.",
   wordpress:
     "The text is Markdown. The first image is the cover, and everything else comes below the text.",
 };

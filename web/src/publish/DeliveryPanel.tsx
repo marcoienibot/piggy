@@ -41,7 +41,7 @@ interface Props {
 export function DeliveryPanel({ id, post, progress, channels, media, rules }: Props) {
   const now = useNow();
   const shown = progress.filter(
-    (one) => isLive(one) || needsAttention(one, post) || leavesDraft(one),
+    (one) => isLive(one) || needsAttention(one, post) || leavesDraft(one, post),
   );
   if (shown.length === 0) {
     return null;
@@ -77,7 +77,7 @@ interface ItemProps extends Omit<Props, "progress" | "channels"> {
 }
 
 function DeliveryItem(props: ItemProps) {
-  const { progress, channel, now } = props;
+  const { progress, channel, now, post } = props;
   const { state, error, url } = progress;
   const obstacle = obstacleTo(progress, channel);
   return (
@@ -93,7 +93,7 @@ function DeliveryItem(props: ItemProps) {
         </a>
       )}
       {state === "unknown" && <Uncertain {...props} />}
-      {(state === "failed" || leavesDraft(progress)) && <LeftDraft {...props} />}
+      {(state === "failed" || leavesDraft(progress, post)) && <LeftDraft {...props} />}
       {state === "failed" && <Failed {...props} />}
     </li>
   );
@@ -104,7 +104,7 @@ function LeftDraft({ progress: { draft }, channel }: ItemProps) {
     draft && (
       <p className="muted">
         There is a draft of it on {channel.platformName}, which becomes the post if you publish it
-        again here.{" "}
+        again. Publish it here, not there, because only Piggy gives it the right title and address.{" "}
         {draft.url && (
           <a href={draft.url} target="_blank" rel="noreferrer">
             Open the draft

@@ -948,6 +948,12 @@ test("says that a draft of an article is still at the network", async () => {
   await screen.findByText(/^There is a draft of it on Dev.to/);
   within(screen.getByRole("region", { name: "Where it is" })).getByText("Taken back");
   screen.getByRole("link", { name: "Open the draft" });
+
+  const chip = screen.getByRole("checkbox", { name: /Dev.to/ });
+  await userEvent.click(chip);
+  await vi.waitFor(() => expect(screen.queryByText("Taken back")).toBeNull());
+  await userEvent.click(chip);
+  await screen.findByText("Taken back");
   await act(() => receive("delivery", canceled, row));
   await vi.waitFor(() => expect(screen.queryByText("Taken back")).toBeNull());
 });

@@ -247,7 +247,7 @@ function WordPressSteps({ values }: { values: Values }) {
     <ol className="steps">
       <li>
         Log in to your site as a user who can publish posts. Open Users, then Profile, and go down
-        to Application Passwords.{" "}
+        to Application Passwords. On WordPress.com, only sites with a paid plan have them.{" "}
         {page && (
           <a href={`${page}#application-passwords-section`} target="_blank" rel="noreferrer">
             Open that page

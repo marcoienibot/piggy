@@ -144,7 +144,7 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - An article is a draft at the network first, which visitors do not see. Piggy stores its id before it publishes it, and publishes it by that id. Doing that twice changes nothing, so a retry cannot publish the same article twice, and a look for it is certain. Piggy still compares what is online with what it expects there, because the draft can have got something else since. A retry puts its own text into the draft that is there. Until then, Piggy keeps what is in the draft, because the user can publish it at the network.
 - Until it is published, the draft has a mark with the `key` of the delivery. So Piggy finds it again if the answer to the request that made it got lost.
 - Everybody can load the files of an article. So Piggy takes out of images and videos what it takes out of them for Bluesky, and draws a photo again if it lies on its side. That is why an image can have 50 MB (25 MB on Dev.to) and 64 megapixels here too. GIF and WebM files go out as they are, because cameras do not make them.
-- The first image is the cover, and the others come below the text. Piggy does not take over how much of an article AI wrote from the one before, because the user has to say that each time.
+- The first image is the cover, and the others come below the text. The API of Dev.to takes no alt text for the cover, so the settings of a post say that there is none. Piggy does not take over how much of an article AI wrote from the one before, because the user has to say that each time.
 - If publishing fails for good, or if the user takes the post back after a first try, the draft stays at the network. Piggy says so with a link, and the user can delete it there.
 
 **Dev.to** (docs at <https://developers.forem.com/api/v1>, and <https://github.com/forem/forem> for what they leave out)
@@ -155,7 +155,7 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - Dev.to wants to know how much of an article AI wrote, so the user has to choose it.
 
 **WordPress** (docs at <https://developer.wordpress.org/rest-api/>)
-- Only for sites that take an application password, over HTTPS. That is WordPress 5.6 or newer, unless a plugin or the server prevents it. Piggy asks the site where its API is, so it also works without pretty permalinks.
+- Only for sites that take an application password, over HTTPS. That is WordPress 5.6 or newer, unless a plugin or the server prevents it. Sites on WordPress.com [need a paid plan](https://wordpress.com/support/security/two-step-authentication/application-specific-passwords/) for it. Piggy asks the site where its API is, so it also works without pretty permalinks.
 - WordPress takes HTML. Piggy makes it from the Markdown with `pulldown-cmark`. HTML in it stays the text that was typed, because an agent can have written it, and because `Vec<String>` is not a tag. The same goes for titles, excerpts and tags. WordPress would run a shortcode such as `[video]` in the text, so Piggy writes `[` as `&#91;`, which looks the same on the page.
 - The mark is the slug of the draft. It also has the id of the user, because editors of a site see the drafts of each other. When Piggy publishes it, it empties the slug, and WordPress makes one from the title.
 - The link to a draft leads to the page where the user can change it, at the address of WordPress itself. That can be another one than the address of the site.

@@ -69,7 +69,7 @@ Piggy publishes to these by itself. Add them under "Accounts" in the settings of
   API Keys.
 - **WordPress**, for a site of your own with HTTPS: its address, your username, and an application password. You get one
   on your site under Users → Profile → Application Passwords. The password that you log in with does not work. The user
-  has to be allowed to publish posts.
+  has to be allowed to publish posts. On WordPress.com, only sites with a paid plan have application passwords.
 
 On Dev.to and WordPress, a post becomes an article. It has a title, its text is Markdown, and the first image is the
 cover.
