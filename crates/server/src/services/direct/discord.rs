@@ -468,8 +468,8 @@ impl<'a> Discord<'a> {
     }
 
     /// Whether Discord does not have a message, although it said before that it published it. It says so for a nonce that
-    /// it knows, too, even if somebody has deleted the message since. One other answer is not enough, because Discord can
-    /// need a moment.
+    /// it knows, too, even if somebody has deleted the message since. Only the same answer twice says that, because Discord
+    /// can need a moment.
     async fn is_deleted(&self, id: &str) -> Result<bool, Failure> {
         let is_missing = async || {
             let url = self.address(&["channels", &self.login.channel, "messages", id]);
@@ -483,11 +483,15 @@ impl<'a> Discord<'a> {
             let _: Message = read(check(&answer)?)?;
             Ok(false)
         };
-        if let Ok(false) = is_missing().await {
+        let first = is_missing().await;
+        if let Ok(false) = first {
             return Ok(false);
         }
         tokio::time::sleep(self.services.options.upload_retry).await;
-        is_missing().await
+        match (first, is_missing().await) {
+            (Err(failure), Ok(true)) => Err(failure),
+            (_, second) => second,
+        }
     }
 
     /// Finds what is wrong with the login or the channel before anything is out. After that, the rest of a thread would be

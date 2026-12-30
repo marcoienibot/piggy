@@ -730,18 +730,23 @@ async fn a_message_that_was_deleted_since_is_not_shown_as_published() {
 
 #[tokio::test]
 async fn piggy_makes_sure_that_a_message_is_there() {
-    let problems: [fn() -> Reaction; 7] = [
-        problem,
-        || limit(39.2),
-        || refusal(403, 50001, "Missing Access"),
-        || refusal(404, 10003, "Unknown Channel"),
-        || page(404),
-        || page(200),
-        || Reaction::Lost,
-    ];
-    for problem in problems {
+    let unknown = || refusal(404, 10008, "Unknown Message");
+    let no_access = || refusal(403, 50001, "Missing Access");
+    let no_channel = || refusal(404, 10003, "Unknown Channel");
+    for answers in [
+        [problem(), problem()],
+        [limit(39.2), limit(39.2)],
+        [no_access(), no_access()],
+        [no_channel(), no_channel()],
+        [page(404), page(404)],
+        [page(200), page(200)],
+        [Reaction::Lost, Reaction::Lost],
+        // Only one of them says that somebody has deleted it.
+        [problem(), unknown()],
+        [unknown(), problem()],
+    ] {
         let setup = Setup::discord().await;
-        for reaction in [problem(), problem()] {
+        for reaction in answers {
             setup.fake.next(LOOK, reaction);
         }
         // So it is not looked for yet.
@@ -756,7 +761,7 @@ async fn piggy_makes_sure_that_a_message_is_there() {
 
     // Discord can need a moment.
     let setup = Setup::discord().await;
-    for reaction in [refusal(404, 10008, "Unknown Message"), problem()] {
+    for reaction in [unknown(), problem()] {
         setup.fake.next(LOOK, reaction);
         let post = setup.publish("Fresh cake", None).await;
         setup.wait(&post, "published").await;
