@@ -45,6 +45,7 @@ impl Look {
                 (more.collect(), Verdict::NotThere)
             }
             Self::Other(url) => (Vec::new(), Verdict::Other(url.clone())),
+            Self::Unsure(reason) => (Vec::new(), Verdict::Unsure(reason)),
             Self::Never => (Vec::new(), Verdict::Unsure(NO_LOOK)),
         }
     }
@@ -57,14 +58,17 @@ fn follow(
     posts: &Posts,
     claimed: &HashSet<String>,
 ) -> (Vec<Part>, Verdict) {
-    let warning = attempt.content.settings.get("spoiler_text");
-    let warning = warning.and_then(Value::as_str).unwrap_or_default();
+    let setting = |name| attempt.content.settings.get(name).and_then(Value::as_str);
+    let warning = setting("spoiler_text").unwrap_or_default();
+    let title = setting("title").unwrap_or_default();
     let mut before = parts.last().cloned();
     let mut out = Vec::new();
     for segment in attempt.content.segments.iter().skip(parts.len()) {
         let answers = posts.posts.iter().filter(|post| post.reply_to == before);
         let candidates = answers.filter_map(|post| {
-            let fits = post.files == segment.media.len() && words(&post.warning).eq(words(warning));
+            let fits = post.files == segment.media.len()
+                && words(&post.warning).eq(words(warning))
+                && words(&post.title).eq(words(title));
             let is_same = words(&post.text).eq(words(&segment.text));
             // The user can have connected the account with another application in the meantime.
             let may_be_own = post.is_own || (fits && is_same && post.same_time);
@@ -173,6 +177,7 @@ mod tests {
             due_at: None,
             submitted_at: 0,
             key: None,
+            draft: None,
         };
         let posts = posts.to_vec();
         let claimed = HashSet::from(["claimed".to_owned()]);

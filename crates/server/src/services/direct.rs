@@ -2,26 +2,32 @@
 //! they get it, so Piggy keeps the time.
 
 pub mod bluesky;
+pub mod devto;
 pub mod discord;
 pub mod mastodon;
 pub mod telegram;
+pub mod wordpress;
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use url::Url;
 
-use super::{Created, Failure, File, Look, RemoteFile, Segment, Services, Submission};
+use super::{Created, Failure, File, Look, RemoteFile, Segment, Services, Submission, Written};
 use crate::{
     channel::Stored,
     delivery::{Attempt, Content},
     id::Id,
 };
 use bluesky::Bluesky;
+use devto::Devto;
 use discord::Discord;
 use mastodon::Mastodon;
 use telegram::Telegram;
+use wordpress::WordPress;
 
+const DAY: i64 = 24 * 60 * 60;
 /// How much earlier than Piggy sent it a post can be, in seconds, because no two clocks are the same.
 const EARLY: i64 = 5 * 60;
 /// How long after its time a post can come, in seconds: Piggy sends it late if it could not do it before.
@@ -35,6 +41,8 @@ pub enum Form {
     Bluesky(bluesky::Form),
     Telegram(telegram::Form),
     Discord(discord::Form),
+    Devto(devto::Form),
+    WordPress(wordpress::Form),
 }
 
 /// What it takes to use an account. The database has it as JSON, and nobody else gets to see it.
@@ -45,16 +53,33 @@ pub enum Login {
     Bluesky(bluesky::Login),
     Telegram(telegram::Login),
     Discord(discord::Login),
+    Devto(devto::Login),
+    WordPress(wordpress::Login),
 }
 
 /// What the user entered besides the secret, and whose login it is if that is not the account itself.
 #[derive(Serialize)]
 #[serde(untagged)]
 pub enum Place {
-    Server { server: Url },
-    Handle { handle: String },
-    Chat { bot: String, chat: String },
-    Link { link: String },
+    Server {
+        server: Url,
+    },
+    Handle {
+        handle: String,
+    },
+    Chat {
+        bot: String,
+        chat: String,
+    },
+    Link {
+        link: String,
+    },
+    Site {
+        server: Url,
+        username: String,
+    },
+    /// The secret says everything.
+    Nothing {},
 }
 
 /// A post of a thread that is online.
@@ -89,6 +114,8 @@ pub struct Posted {
     pub files: usize,
     /// The content warning.
     pub warning: String,
+    /// That of an article.
+    pub title: String,
 }
 
 /// What an account has published.
@@ -121,6 +148,14 @@ pub async fn connect(
         Form::Discord(form) => {
             let (login, stored) = discord::connect(services, form).await?;
             Ok((Login::Discord(login), stored))
+        }
+        Form::Devto(form) => {
+            let (login, stored) = devto::connect(services, form).await?;
+            Ok((Login::Devto(login), stored))
+        }
+        Form::WordPress(form) => {
+            let (login, stored) = wordpress::connect(services, form).await?;
+            Ok((Login::WordPress(login), stored))
         }
     }
 }
@@ -160,6 +195,8 @@ impl Login {
             Self::Bluesky(login) => Direct::Bluesky(Bluesky::new(services, login)),
             Self::Telegram(login) => Direct::Telegram(Telegram { services, login }),
             Self::Discord(login) => Direct::Discord(Discord { services, login }),
+            Self::Devto(login) => Direct::Devto(Devto { services, login }),
+            Self::WordPress(login) => Direct::WordPress(WordPress { services, login }),
         }
     }
 
@@ -170,6 +207,8 @@ impl Login {
             Self::Bluesky(_) => bluesky::PLATFORM,
             Self::Telegram(_) => telegram::PLATFORM,
             Self::Discord(_) => discord::PLATFORM,
+            Self::Devto(_) => devto::PLATFORM,
+            Self::WordPress(_) => wordpress::PLATFORM,
         }
     }
 
@@ -187,6 +226,11 @@ impl Login {
                 chat: organization.unwrap_or_else(|| login.chat.to_string()),
             },
             Self::Discord(login) => Place::Link { link: login.link() },
+            Self::Devto(_) => Place::Nothing {},
+            Self::WordPress(login) => Place::Site {
+                server: login.server.clone(),
+                username: login.username.clone(),
+            },
         }
     }
 }
@@ -197,6 +241,8 @@ pub enum Direct<'a> {
     Bluesky(Bluesky<'a>),
     Telegram(Telegram<'a>),
     Discord(Discord<'a>),
+    Devto(Devto<'a>),
+    WordPress(WordPress<'a>),
 }
 
 impl Direct<'_> {
@@ -207,6 +253,8 @@ impl Direct<'_> {
             Self::Bluesky(bluesky) => bluesky.channel().await,
             Self::Telegram(telegram) => telegram.channel(known).await,
             Self::Discord(discord) => discord.channel().await,
+            Self::Devto(devto) => devto.channel().await,
+            Self::WordPress(wordpress) => wordpress.channel().await,
         }
     }
 
@@ -219,7 +267,40 @@ impl Direct<'_> {
                 id: file.name.clone(),
                 ..RemoteFile::default()
             }),
+            Self::Devto(devto) => devto.upload(file).await,
+            Self::WordPress(wordpress) => wordpress.upload(file).await,
         }
+    }
+
+    /// See [`Client::file_owner`](super::Client::file_owner).
+    pub fn file_owner(&self, channel: &Stored, key: Id) -> Option<String> {
+        match self {
+            Self::Devto(_) => Some(channel.remote_id.clone()),
+            // The user can delete it from the site, so only another try gets the same one.
+            Self::WordPress(_) => Some(format!("{} {key}", channel.remote_id)),
+            _ => None,
+        }
+    }
+
+    /// See [`Client::keep_present`](super::Client::keep_present).
+    pub async fn keep_present(&self, files: &mut HashMap<Id, RemoteFile>) -> Result<(), Failure> {
+        match self {
+            Self::WordPress(wordpress) => wordpress.keep_present(files).await,
+            _ => Ok(()),
+        }
+    }
+
+    /// See [`Client::draft`](super::Client::draft).
+    pub async fn draft(&self, submission: &Submission) -> Result<Option<Written>, Failure> {
+        match self {
+            Self::Devto(devto) => devto.draft(submission).await.map(Some),
+            Self::WordPress(wordpress) => wordpress.draft(submission).await.map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn has_drafts(&self) -> bool {
+        matches!(self, Self::Devto(_) | Self::WordPress(_))
     }
 
     /// Publishes the first post of the submission that is not out yet, or all of them if the network does that at once.
@@ -240,6 +321,16 @@ impl Direct<'_> {
             }
             Self::Telegram(telegram) => telegram.create(submission, may_go).await,
             Self::Discord(discord) => discord.create(submission, may_go).await,
+            Self::Devto(devto) => {
+                may_go.await?;
+                let part = devto.create(submission).await?;
+                Ok(Created::Out(vec![part], None))
+            }
+            Self::WordPress(wordpress) => {
+                may_go.await?;
+                let part = wordpress.create(submission).await?;
+                Ok(Created::Out(vec![part], None))
+            }
         }
     }
 
@@ -250,7 +341,7 @@ impl Direct<'_> {
         segments: &[Segment],
     ) -> Result<Option<String>, Failure> {
         match self {
-            Self::Mastodon(_) => Ok(None),
+            Self::Mastodon(_) | Self::Devto(_) | Self::WordPress(_) => Ok(None),
             Self::Bluesky(bluesky) => bluesky.prepare(segments).await.map(|()| None),
             Self::Telegram(telegram) => telegram.check(channel, segments).await,
             Self::Discord(discord) => discord.check(segments).await.map(|()| None),
@@ -260,9 +351,11 @@ impl Direct<'_> {
     /// How long a thread waits between two posts.
     pub fn pause(&self) -> Duration {
         match self {
-            Self::Mastodon(_) | Self::Bluesky(_) => Duration::ZERO,
             Self::Telegram(telegram) => telegram.services.options.message_pause,
             Self::Discord(discord) => discord.services.options.message_pause,
+            Self::Mastodon(_) | Self::Bluesky(_) | Self::Devto(_) | Self::WordPress(_) => {
+                Duration::ZERO
+            }
         }
     }
 
@@ -278,6 +371,16 @@ impl Direct<'_> {
             Self::Bluesky(bluesky) => bluesky.look(post, &attempt.content, rival).await,
             Self::Telegram(_) => Ok(Look::Never),
             Self::Discord(discord) => discord.posts(attempt).await.map(Look::Out),
+            Self::Devto(devto) => devto.look(attempt).await,
+            Self::WordPress(wordpress) => wordpress.look(attempt).await,
+        }
+    }
+
+    /// What there is to choose from for a setting. `tool` is one of the channel.
+    pub async fn look_up(&self, tool: &str) -> Result<Value, Failure> {
+        match (self, tool) {
+            (Self::WordPress(wordpress), "categories") => wordpress.categories().await,
+            _ => Err(Failure::refused("This channel cannot look that up.")),
         }
     }
 }

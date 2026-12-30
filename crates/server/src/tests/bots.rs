@@ -161,6 +161,7 @@ impl Setup {
             due_at: None,
             until: unix_now() + 60,
             parts: Vec::new(),
+            draft: None,
         };
         (login, submission)
     }

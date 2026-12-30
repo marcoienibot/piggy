@@ -1,0 +1,1511 @@
+//! Articles on Dev.to and in WordPress: a draft comes first, and then it is published by its id. Both networks are fake
+//! ones here.
+
+use tokio::sync::oneshot;
+
+use super::{
+    connections::capture_log,
+    devto::Article,
+    direct::Setup,
+    fake::{Fake, KEY, NEW_KEY, Reaction, works},
+    mastodon::OTHER_KEY,
+    media::{upload, upload_png},
+    publishing::{later, publish},
+    sync::{Browser, id, save, segment, with_id},
+    wordpress::{self, NEW_PASSWORD, OTHER_PASSWORD, PASSWORD, Page},
+    *,
+};
+use crate::{
+    auth::lock,
+    time::{to_iso, unix_now},
+};
+
+/// What the two have in common.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Network {
+    Devto,
+    WordPress,
+}
+
+use Network::{Devto, WordPress};
+
+const NETWORKS: [Network; 2] = [Devto, WordPress];
+
+impl Network {
+    fn name(self) -> &'static str {
+        match self {
+            Devto => "Dev.to",
+            WordPress => "WordPress",
+        }
+    }
+
+    /// The request that creates the draft.
+    fn draft(self) -> &'static str {
+        match self {
+            Devto => "POST /api/articles",
+            WordPress => "POST /wp/v2/posts",
+        }
+    }
+
+    /// The one that publishes the first draft, or changes it.
+    fn publish(self) -> &'static str {
+        match self {
+            Devto => "PUT /api/articles/101",
+            WordPress => "POST /wp/v2/posts/501",
+        }
+    }
+
+    fn first_id(self) -> &'static str {
+        match self {
+            Devto => "101",
+            WordPress => "501",
+        }
+    }
+
+    fn settings(self) -> Value {
+        match self {
+            Devto => json!({ "title": "Our bread", "ai_disclosure_level": "no_ai" }),
+            WordPress => json!({ "title": "Our bread" }),
+        }
+    }
+
+    async fn setup(self) -> Setup {
+        let connect = async |browser: &Browser<'_>, fake: &Fake| match self {
+            Devto => browser.connect_devto(fake, KEY).await,
+            WordPress => browser.connect_wordpress(fake, PASSWORD).await,
+        };
+        Setup::connect(|_| (), connect).await
+    }
+
+    /// An error as the API writes it.
+    fn error(self, status: u16, message: &str) -> Reaction {
+        let error = match self {
+            Devto => json!({ "error": message, "status": status }),
+            WordPress => wordpress::problem_json(status, "rest_some_error", message),
+        };
+        Reaction::Answer(status, &[], error)
+    }
+
+    /// The titles of what everybody can see.
+    fn published(self, fake: &Fake) -> Vec<String> {
+        let service = fake.service();
+        let titles = match self {
+            Devto => service.devto.published(),
+            WordPress => service.wordpress.published(),
+        };
+        titles.into_iter().map(str::to_owned).collect()
+    }
+
+    /// How many there are, also drafts.
+    fn count(self, fake: &Fake) -> usize {
+        let service = fake.service();
+        match self {
+            Devto => service.devto.articles.len(),
+            WordPress => service.wordpress.posts.len(),
+        }
+    }
+
+    /// The user publishes the first draft at the network.
+    fn publish_by_hand(self, fake: &Fake) {
+        let mut service = fake.service();
+        match self {
+            Devto => service.devto.articles[0].published_at = Some(unix_now()),
+            WordPress => {
+                let page = &mut service.wordpress.posts[0];
+                (page.status, page.at) = ("publish".into(), Some(unix_now()));
+            }
+        }
+    }
+
+    fn forget_all(self, fake: &Fake) {
+        let mut service = fake.service();
+        match self {
+            Devto => service.devto.articles.clear(),
+            WordPress => service.wordpress.posts.clear(),
+        }
+    }
+
+    /// Something else that the user published just now.
+    fn add(self, fake: &Fake, title: &str, text: &str) {
+        let mut service = fake.service();
+        match self {
+            Devto => service.devto.articles.push(Article::new(900, title, text)),
+            WordPress => {
+                let text = format!("<p>{text}</p>\n");
+                let page = Page::new(900, title, &text);
+                service.wordpress.posts.push(page);
+            }
+        }
+    }
+}
+
+impl Setup {
+    /// Publishes an article with this text, and returns the id of the post.
+    async fn article(&self, network: Network, text: &str, at: Option<i64>) -> String {
+        let post = self.browser().draft(text, &[&self.channel]).await;
+        self.article_again(network, &post, text, at).await;
+        post
+    }
+
+    async fn article_again(&self, network: Network, post: &str, text: &str, at: Option<i64>) {
+        let request = publish(post, text, at, &[&self.channel]);
+        self.article_with(request, network.settings()).await;
+    }
+
+    /// Publishes it again with another text.
+    async fn article_changed(
+        &self,
+        network: Network,
+        post: &str,
+        [old, new]: [&str; 2],
+        at: Option<i64>,
+    ) {
+        let change = save(post, &[segment(post, old)], &[segment(post, new)]);
+        self.browser().push(change).await;
+        self.article_again(network, post, new, at).await;
+    }
+
+    /// Sends the request with these settings.
+    async fn article_with(&self, mut request: Value, settings: Value) {
+        let browser = self.browser();
+        browser
+            .push(with_id(json!({
+                "type": "save_settings", "post": request["post"], "channel": self.channel,
+                "settings": settings,
+            })))
+            .await;
+        request["deliveries"][0]["settings"] = settings;
+        assert_eq!(browser.push(request).await.0, Value::Null);
+    }
+}
+
+impl Browser<'_> {
+    async fn log_in(&self, form: Value) -> Response<Body> {
+        self.send(Method::POST, "/api/accounts", form.to_string())
+            .await
+    }
+
+    async fn connect_article(&self, fake: &Fake, form: Value) -> String {
+        let mut response = self.log_in(form).await;
+        let account = json_body(&mut response).await;
+        fake.take();
+        account["channel"].as_str().expect("an account").to_owned()
+    }
+
+    async fn connect_devto(&self, fake: &Fake, key: &str) -> String {
+        self.connect_article(fake, json!({ "network": "devto", "key": key }))
+            .await
+    }
+
+    async fn connect_wordpress(&self, fake: &Fake, password: &str) -> String {
+        self.connect_article(fake, site(fake, password)).await
+    }
+}
+
+fn site(fake: &Fake, password: &str) -> Value {
+    json!({
+        "network": "wordpress", "server": fake.url.as_str(), "username": "bakery", "password": password,
+    })
+}
+
+#[tokio::test]
+async fn an_account_on_devto_becomes_a_channel() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = Browser::first(&server).await;
+    let form = json!({ "network": "devto", "key": format!(" {KEY}\n") });
+    let account = json_body(&mut browser.log_in(form).await).await;
+    assert_eq!(fake.take(), ["GET /api/users/me"]);
+    let channel = account["channel"].as_str().unwrap();
+    assert_eq!(
+        account,
+        json!({
+            "channel": channel, "network": "devto", "checked_at": account["checked_at"], "error": null,
+        })
+    );
+    assert_eq!(
+        browser.channel_data(channel).await,
+        json!({
+            "service": "direct", "platform": "devto", "name": "The Bakery", "handle": "bakery",
+            "kind": null, "state": "ready", "note": null, "text_limit": null, "reminders": "never",
+            "default_reminder": false, "slots": null, "boards": null, "schema": null, "tools": [],
+            "defaults": {},
+        })
+    );
+    assert_eq!(browser.connect_devto(&fake, NEW_KEY).await, channel);
+    let cafe = browser.connect_devto(&fake, OTHER_KEY).await;
+    assert_ne!(cafe, channel);
+    // It has no other name.
+    assert_eq!(browser.channel_data(&cafe).await["name"], "cafe");
+}
+
+#[tokio::test]
+async fn a_site_becomes_a_channel() {
+    let fake = Fake::start().await;
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    // People copy the address of a page of WordPress.
+    let mut form = site(&fake, PASSWORD);
+    form["server"] = format!(" {}wp-admin/profile.php?a=b#c ", fake.url).into();
+    let account = json_body(&mut browser.log_in(form).await).await;
+    assert_eq!(fake.take(), ["GET /", "GET /wp/v2/users/me"]);
+    let channel = account["channel"].as_str().unwrap();
+    assert_eq!(
+        account,
+        json!({
+            "channel": channel, "network": "wordpress", "server": fake.url.as_str(),
+            "username": "bakery", "checked_at": account["checked_at"], "error": null,
+        })
+    );
+    let data = browser.channel_data(channel).await;
+    let tools = json!([{
+        "name": "categories", "description": "Lists the categories of the site", "params": [],
+    }]);
+    for (name, value) in [
+        ("service", json!("direct")),
+        ("platform", json!("wordpress")),
+        ("name", json!("Tom's Bakery")),
+        ("handle", json!("bakery@bakery.example/blog")),
+        ("text_limit", Value::Null),
+        ("tools", tools),
+    ] {
+        assert_eq!(data[name], value, "{name}");
+    }
+
+    // The same site, although it moved to https and shows its API in another way since.
+    fake.service().wordpress.home = "http://bakery.example/blog/".into();
+    fake.service().wordpress.is_plain = true;
+    let again = browser.connect_wordpress(&fake, NEW_PASSWORD).await;
+    assert_eq!(again, channel);
+    // Another site at the same address.
+    fake.service().wordpress.home = "https://cafe.example".into();
+    let cafe = browser.connect_wordpress(&fake, PASSWORD).await;
+    assert_ne!(cafe, channel);
+}
+
+#[tokio::test]
+async fn a_key_of_devto_that_does_not_work_is_not_stored() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = Browser::first(&server).await;
+    for (key, problem) in [
+        (" ", "Enter the API key."),
+        ("a\nb", "This is not an API key."),
+        (
+            "wrong",
+            "Dev.to does not accept this API key. Copy it again from the settings of Dev.to.",
+        ),
+    ] {
+        let form = json!({ "network": "devto", "key": key });
+        let response = browser.log_in(form).await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(error(response).await, problem, "{key}");
+    }
+    assert_eq!(browser.rows("channel").await, []);
+}
+
+#[tokio::test]
+async fn a_login_of_a_site_that_does_not_work_is_not_stored() {
+    let fake = Fake::start().await;
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let url = fake.url.as_str();
+    let no_address = "Enter the address of your site. It starts with https://, such as https://blog.example.com.";
+    let wrong = "WordPress does not accept this username with this application password. The password that you log in with does not work here.";
+    for (address, username, password, problem) in [
+        ("", "bakery", PASSWORD, no_address),
+        ("ftp://blog.example", "bakery", PASSWORD, no_address),
+        // Everybody on the way could read the password.
+        ("http://blog.example", "bakery", PASSWORD, no_address),
+        (
+            "https://me:secret@blog.example",
+            "bakery",
+            PASSWORD,
+            no_address,
+        ),
+        (url, " ", PASSWORD, "Enter your username."),
+        (url, "bakery", " ", "Enter the application password."),
+        (url, "bakery", "wrong", wrong),
+        (url, "cafe", PASSWORD, wrong),
+        (
+            "http://localhost:1",
+            "bakery",
+            PASSWORD,
+            "WordPress cannot be reached at the moment.",
+        ),
+    ] {
+        let response = browser
+            .log_in(json!({
+                "network": "wordpress", "server": address, "username": username, "password": password,
+            }))
+            .await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(error(response).await, problem, "{address} {password}");
+    }
+
+    let refused = async |change: fn(&mut wordpress::WordPress)| {
+        fake.service().wordpress = wordpress::WordPress::default();
+        change(&mut fake.service().wordpress);
+        error(browser.log_in(site(&fake, PASSWORD)).await).await
+    };
+    assert_eq!(
+        refused(|site| site.has_passwords = false).await,
+        "This site has no application passwords. It needs WordPress 5.6 and https for them, and a plugin can turn them off."
+    );
+    assert_eq!(
+        refused(|site| site.hides_login = true).await,
+        "The web server of this site does not hand the login over to WordPress. Whoever runs it has to let the Authorization header through."
+    );
+    // Somebody who can only write drafts, and PHP for somebody who can do nothing.
+    let cannot = "This user cannot publish posts on the site. That takes the role of an author, an editor or an administrator.";
+    let writes =
+        |site: &mut wordpress::WordPress| site.capabilities = json!({ "edit_posts": true });
+    assert_eq!(refused(writes).await, cannot);
+    assert_eq!(refused(|site| site.capabilities = json!([])).await, cannot);
+
+    fake.service().wordpress = wordpress::WordPress::default();
+    let nothing =
+        "There is no WordPress at this address. Enter the address of the front page of your site.";
+    for (reaction, problem) in [
+        (
+            Reaction::Answer(200, &[], json!({ "name": "A blog" })),
+            nothing,
+        ),
+        (Reaction::Answer(404, &[], json!("<html>")), nothing),
+        (
+            Reaction::Answer(401, &[], json!("<html>")),
+            "This site wants a login even before the one of WordPress, and Piggy cannot use both.",
+        ),
+    ] {
+        fake.next("GET /", reaction);
+        let response = browser.log_in(site(&fake, PASSWORD)).await;
+        assert_eq!(error(response).await, problem);
+        // Nobody got the password.
+        let service = fake.service();
+        let asked = service.requests.iter().rev().take(2);
+        assert!(asked.clone().all(|request| request.name == "GET /"));
+        assert!(
+            !asked
+                .clone()
+                .any(|request| request.headers.contains_key("authorization"))
+        );
+    }
+    assert_eq!(browser.rows("channel").await, []);
+
+    // A plugin shows the API only to users.
+    fake.service().wordpress.is_closed = true;
+    browser.connect_wordpress(&fake, PASSWORD).await;
+}
+
+#[tokio::test]
+async fn a_password_of_a_site_is_not_sent_to_another_one() {
+    let (fake, other) = (Fake::start().await, Fake::start().await);
+    let location: &'static str = String::leak(format!("{}wp-json/", other.url));
+    let headers: &'static [_] = Vec::leak(vec![("location", location)]);
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    for _ in 0..2 {
+        fake.next("GET /", Reaction::Answer(301, headers, json!({})));
+    }
+    let target = other.url.as_str().trim_end_matches('/');
+    assert_eq!(
+        error(browser.log_in(site(&fake, PASSWORD)).await).await,
+        format!(
+            "The address of WordPress leads to {target}. Piggy does not send the application password there. If that is the right address, enter it instead."
+        )
+    );
+    assert_eq!(other.take(), [""; 0]);
+}
+
+/// A post with three images, of which the first one is the cover.
+async fn with_images(setup: &Setup) -> (String, Value) {
+    let browser = setup.browser();
+    let images = [id(), id(), id()];
+    for image in &images {
+        upload_png(&browser, image).await;
+    }
+    let post = browser.draft("Look", &[&setup.channel]).await;
+    let with_media = json!({ "id": post, "text": "**Look**\nhere", "media_ids": images });
+    browser
+        .push(save(&post, &[segment(&post, "Look")], &[with_media]))
+        .await;
+    let alt_texts = ["A loaf", "A [big]\nloaf \"<1 kg\"", ""];
+    let media = images.iter().zip(alt_texts);
+    let media: Vec<Value> = media
+        .map(|(image, alt_text)| json!({ "id": image, "alt_text": alt_text }))
+        .collect();
+    for file in &media {
+        let alt_text = json!({
+            "type": "save_alt_text", "media": file["id"], "post": post, "base": "", "text": file["alt_text"],
+        });
+        browser.push(with_id(alt_text)).await;
+    }
+    let mut request = publish(&post, "**Look**\nhere", None, &[&setup.channel]);
+    request["deliveries"][0]["segments"][0]["media"] = media.into();
+    (post, request)
+}
+
+#[tokio::test]
+async fn an_article_goes_out_with_everything() {
+    let setup = Devto.setup().await;
+    let fake = &setup.fake;
+    let (post, request) = with_images(&setup).await;
+    let settings = json!({
+        "title": "Our bread", "tags": ["bread", "baking"], "ai_disclosure_level": "some_ai",
+        "description": "How we bake", "series": "Bakery", "canonical": "https://bakery.example/bread",
+    });
+    setup.article_with(request.clone(), settings).await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["error"], Value::Null);
+    assert_eq!(delivery["url"], "https://dev.to/bakery/article-101");
+    assert_eq!(delivery["remote_id"], "101");
+    assert!((unix_now() - delivery["published_at"].as_i64().unwrap()).abs() < 5);
+    let key = request["id"].as_str().unwrap();
+    assert_eq!(
+        fake.last("POST /api/articles"),
+        json!({ "article": {
+            "title": format!("piggy-{key}"), "published": false,
+            "body_markdown": "**Look**\nhere\n\n![A \\[big\\] loaf \"<1 kg\"](https://dev-to-uploads.example/2.png)\n\n![](https://dev-to-uploads.example/3.png)",
+            "tags": ["bread", "baking"], "main_image": "https://dev-to-uploads.example/1.png",
+            "canonical_url": "https://bakery.example/bread", "description": "How we bake",
+            "series": "Bakery", "ai_disclosure_level": "some_ai",
+        } })
+    );
+    assert_eq!(
+        fake.last("PUT /api/articles/101"),
+        json!({ "article": { "title": "Our bread", "published": true } })
+    );
+    let image = "POST /api/images";
+    assert_eq!(
+        fake.take(),
+        [
+            image,
+            image,
+            image,
+            "GET /api/articles/me/all",
+            "POST /api/articles",
+            "PUT /api/articles/101",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_post_goes_to_a_site_with_everything() {
+    let setup = WordPress.setup().await;
+    let fake = &setup.fake;
+    let (post, request) = with_images(&setup).await;
+    let settings = json!({
+        "title": "Our bread", "excerpt": "How we bake", "categories": [4], "tags": ["bread", "Baking"],
+    });
+    setup.article_with(request.clone(), settings).await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["error"], Value::Null);
+    assert_eq!(delivery["url"], "https://bakery.example/blog/our-bread/");
+    assert_eq!(delivery["remote_id"], "501");
+    assert!((unix_now() - delivery["published_at"].as_i64().unwrap()).abs() < 5);
+    let key = request["id"].as_str().unwrap();
+    let figure = |id, alt_text| {
+        format!(
+            "<figure class=\"wp-block-image\"><img src=\"https://bakery.example/blog/files/{id}.png?a=1&amp;b=2\" alt=\"{alt_text}\" class=\"wp-image-{id}\"/></figure>\n"
+        )
+    };
+    let sent = {
+        let service = fake.service();
+        let mut requests = service.requests.iter();
+        requests
+            .find(|request| request.name == "POST /wp/v2/posts")
+            .unwrap()
+            .json
+            .clone()
+    };
+    assert_eq!(
+        sent,
+        json!({
+            "status": "draft", "slug": format!("piggy-{key}-3"), "title": "Our bread",
+            "content": format!(
+                "<p><strong>Look</strong><br />\nhere</p>\n{}{}",
+                figure(2, "A [big]\nloaf &quot;&lt;1 kg&quot;"),
+                figure(3, ""),
+            ),
+            "excerpt": "How we bake", "categories": [4], "tags": [1, 2], "featured_media": 1,
+        })
+    );
+    assert_eq!(
+        fake.last("POST /wp/v2/posts/501"),
+        json!({ "status": "publish", "slug": "" })
+    );
+    {
+        let service = fake.service();
+        let body = String::from_utf8_lossy(&service.requests[0].body);
+        assert!(body.contains("name=\"alt_text\"\r\n\r\nA loaf\r\n"));
+        assert_eq!(service.wordpress.tags, ["Bread", "Baking"]);
+    }
+    let (file, tag) = ("POST /wp/v2/media", "POST /wp/v2/tags");
+    assert_eq!(
+        fake.take(),
+        [
+            file,
+            file,
+            file,
+            tag,
+            tag,
+            "GET /wp/v2/posts",
+            "POST /wp/v2/posts",
+            "POST /wp/v2/posts/501",
+        ]
+    );
+}
+
+/// A site takes everything for HTML, and people do not write that.
+#[tokio::test]
+async fn what_looks_like_html_reaches_a_site_as_it_was_written() {
+    let setup = WordPress.setup().await;
+    let text = "An `Option<T>` & a Vec<String>\n<script>alert(1)</script>";
+    let post = setup.browser().draft(text, &[&setup.channel]).await;
+    let request = publish(&post, text, None, &[&setup.channel]);
+    let settings =
+        json!({ "title": "Option<T> & more", "excerpt": "What <T> is", "tags": ["Vec<T>", "R&D"] });
+    setup.article_with(request, settings).await;
+    setup.wait(&post, "published").await;
+    let service = setup.fake.service();
+    let page = &service.wordpress.posts[0];
+    assert_eq!(page.title, "Option&lt;T&gt; &amp; more");
+    assert_eq!(page.fields["excerpt"], "What &lt;T&gt; is");
+    assert_eq!(
+        page.content,
+        "<p>An <code>Option&lt;T&gt;</code> &amp; a Vec&lt;String&gt;</p>\n<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>\n"
+    );
+    assert_eq!(service.wordpress.tags, ["Bread", "Vec&lt;T&gt;", "R&amp;D"]);
+}
+
+#[tokio::test]
+async fn a_video_is_never_the_cover_of_a_post() {
+    let setup = WordPress.setup().await;
+    let browser = setup.browser();
+    let video = id();
+    upload(&browser, &video, &b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom"[..]).await;
+    let (post, request) = browser.draft_with(&video, "", &[&setup.channel]).await;
+    setup.article_with(request, WordPress.settings()).await;
+    setup.wait(&post, "published").await;
+    let service = setup.fake.service();
+    let page = &service.wordpress.posts[0];
+    assert_eq!(page.cover, 0);
+    assert_eq!(
+        page.content,
+        "<p>Look</p>\n<figure class=\"wp-block-video\"><video controls src=\"https://bakery.example/blog/files/1.png?a=1&amp;b=2\"></video></figure>\n"
+    );
+}
+
+#[tokio::test]
+async fn a_post_for_later_goes_out_when_it_is_due() {
+    for network in NETWORKS {
+        let setup = network.setup().await;
+        let at = unix_now() + 2;
+        let post = setup.article(network, "Fresh bread", Some(at)).await;
+        let other = setup.article(network, "Fresh cake", later()).await;
+        setup.wait(&post, "pending").await;
+        // Not even a draft.
+        assert_eq!(setup.fake.take(), [""; 0]);
+        let delivery = setup.wait(&post, "published").await;
+        assert!(delivery["published_at"].as_i64().unwrap() >= at);
+        setup.wait(&other, "pending").await;
+        assert_eq!(network.published(&setup.fake), ["Our bread"]);
+    }
+}
+
+#[tokio::test]
+async fn an_article_that_arrived_without_an_answer_is_found_by_its_id() {
+    for network in NETWORKS {
+        let setup = network.setup().await;
+        // Something that looks the same does not matter.
+        network.add(&setup.fake, "Our bread", "Fresh bread");
+        let publish = match network {
+            Devto => "PUT /api/articles/102",
+            WordPress => "POST /wp/v2/posts/502",
+        };
+        setup.fake.next(publish, Reaction::Lost);
+        let post = setup.article(network, "Fresh bread", None).await;
+        let delivery = setup.wait(&post, "published").await;
+        assert_eq!(delivery["error"], Value::Null, "{network:?}");
+        let id = publish.rsplit('/').next().unwrap();
+        assert_eq!(delivery["remote_id"], id);
+        assert!(delivery["url"].as_str().unwrap().starts_with("https://"));
+        assert_eq!(setup.fake.count(publish), 1);
+        assert_eq!(network.published(&setup.fake).len(), 2);
+    }
+}
+
+/// Nothing but an error of the API says that an article is not online, and nothing but the right answer that it is.
+#[tokio::test]
+async fn an_article_that_did_not_arrive_is_still_a_draft() {
+    for network in NETWORKS {
+        let not_there = format!(
+            "The post is not on {}, so it was not published. You can publish it again.",
+            network.name()
+        );
+        let page = Page {
+            status: "future".into(),
+            ..Page::new(501, "Our bread", "")
+        };
+        let odd = match network {
+            Devto => vec![
+                json!({ "id": 7, "slug": "a", "url": "https://dev.to/a", "published_at": to_iso(unix_now()) }),
+                json!({ "id": 101, "slug": "a", "url": "https://dev.to/a", "published_at": null }),
+                json!({ "id": 101, "slug": "a", "url": "https://dev.to/a", "published_at": to_iso(unix_now() + 3600) }),
+                json!({ "id": 101, "slug": "a-temp-slug-1", "url": null, "published_at": to_iso(unix_now()) }),
+            ],
+            WordPress => vec![
+                json!({ "id": 7, "status": "publish", "link": "https://bakery.example/a" }),
+                json!({ "id": 501, "status": page.status, "link": "https://bakery.example/a" }),
+                json!({ "id": 501, "link": "https://bakery.example/a" }),
+            ],
+        };
+        let odd = odd.into_iter().map(|answer| (200, answer));
+        let strange = [
+            (200, json!("<html>")),
+            (200, json!({ "error": "No", "status": 422 })),
+            (400, json!("<html>")),
+            (401, json!({})),
+            (403, json!("<html>Blocked</html>")),
+            (404, json!({ "message": "No such page" })),
+            // Another status than that of the answer.
+            (422, json!({ "error": "No", "status": 200 })),
+            (400, wordpress::problem_json(200, "rest_some_error", "No")),
+            (500, json!({ "error": "No", "status": 500 })),
+            (503, json!({})),
+        ];
+        for (status, answer) in odd.chain(strange) {
+            let setup = network.setup().await;
+            let reaction = Reaction::Answer(status, &[], answer.clone());
+            setup.fake.next(network.publish(), reaction);
+            let (go_on, ready) = oneshot::channel();
+            setup.fake.next("GET /", works());
+            setup.fake.next("GET /", Reaction::Wait(ready));
+            let post = setup.article(network, "Fresh bread", None).await;
+            let delivery = setup.wait(&post, "unknown").await;
+            let reason = delivery["error"].as_str().unwrap();
+            assert!(
+                reason.ends_with("so Piggy is going to look for it."),
+                "{reason}"
+            );
+            go_on.send(None).unwrap();
+            assert_eq!(setup.error(&post, "failed").await, not_there, "{answer}");
+            assert_eq!(network.published(&setup.fake), [""; 0]);
+
+            // The same draft becomes the article.
+            setup
+                .article_again(network, &post, "Fresh bread", None)
+                .await;
+            let delivery = setup.wait(&post, "published").await;
+            assert_eq!(delivery["remote_id"], network.first_id());
+            assert_eq!(network.count(&setup.fake), 1);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_draft_whose_answer_gets_lost_is_used_again() {
+    for network in NETWORKS {
+        let setup = network.setup().await;
+        setup.fake.next(network.draft(), Reaction::Lost);
+        let post = setup.article(network, "Fresh bread", None).await;
+        let delivery = setup.wait(&post, "published").await;
+        assert_eq!(delivery["remote_id"], network.first_id());
+        assert_eq!(network.count(&setup.fake), 1);
+        assert_eq!(network.published(&setup.fake), ["Our bread"]);
+    }
+}
+
+#[tokio::test]
+async fn a_retry_changes_the_draft_of_the_first_try() {
+    for network in NETWORKS {
+        let setup = network.setup().await;
+        let browser = setup.browser();
+        let refusal = network.error(422, "Title is too &quot;good&quot;");
+        setup.fake.next(network.publish(), refusal);
+        let settings = match network {
+            Devto => json!({
+                "title": "Our bread", "ai_disclosure_level": "no_ai", "tags": ["bread"], "series": "Bakery",
+            }),
+            WordPress => json!({ "title": "Our bread", "categories": [4], "excerpt": "Bread" }),
+        };
+        let post = browser.draft("Fresh bread", &[&setup.channel]).await;
+        let request = publish(&post, "Fresh bread", None, &[&setup.channel]);
+        setup.article_with(request, settings).await;
+        let reason = match network {
+            Devto => "Dev.to refused this: Title is too &quot;good&quot;",
+            WordPress => "WordPress refused this: Title is too \"good\"",
+        };
+        assert_eq!(setup.error(&post, "failed").await, reason);
+        assert_eq!(network.published(&setup.fake), [""; 0]);
+
+        let nothing = json!({ "tags": null, "series": null, "categories": null, "excerpt": null });
+        browser
+            .push(with_id(json!({
+                "type": "save_settings", "post": post, "channel": setup.channel, "settings": nothing,
+            })))
+            .await;
+        setup
+            .article_changed(network, &post, ["Fresh bread", "Fresh cake"], None)
+            .await;
+        let delivery = setup.wait(&post, "published").await;
+        assert_eq!(delivery["remote_id"], network.first_id());
+        assert_eq!(delivery["error"], Value::Null);
+        let service = setup.fake.service();
+        match network {
+            Devto => {
+                let [article] = &service.devto.articles[..] else {
+                    panic!("one article");
+                };
+                assert_eq!(article.body, "Fresh cake");
+                let left = json!({
+                    "tags": [], "main_image": null, "canonical_url": null, "description": null, "series": null,
+                    "ai_disclosure_level": "no_ai",
+                });
+                assert_eq!(article.fields, left);
+            }
+            WordPress => {
+                let [page] = &service.wordpress.posts[..] else {
+                    panic!("one post");
+                };
+                assert_eq!(page.content, "<p>Fresh cake</p>\n");
+                assert_eq!(page.fields, json!({ "excerpt": "", "tags": [] }));
+                // The one that WordPress takes if there is no other.
+                assert_eq!(page.categories, [1]);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_draft_that_the_user_deleted_is_written_again() {
+    for network in NETWORKS {
+        for is_in_trash in [false, true] {
+            let setup = network.setup().await;
+            setup.fake.next(network.publish(), network.error(422, "No"));
+            let post = setup.article(network, "Fresh bread", None).await;
+            setup.wait(&post, "failed").await;
+            if !is_in_trash {
+                network.forget_all(&setup.fake);
+            } else if network == WordPress {
+                setup.fake.service().wordpress.posts[0].status = "trash".into();
+            } else {
+                continue;
+            }
+            setup
+                .article_again(network, &post, "Fresh bread", None)
+                .await;
+            setup.wait(&post, "published").await;
+            assert_eq!(network.published(&setup.fake), ["Our bread"]);
+        }
+    }
+}
+
+/// Editors see the drafts of others, and one request to publish can be for several accounts.
+#[tokio::test]
+async fn two_users_of_a_site_never_share_a_draft() {
+    let setup = WordPress.setup().await;
+    let browser = setup.browser();
+    let mut form = site(&setup.fake, OTHER_PASSWORD);
+    form["username"] = "baker".into();
+    let other = browser.connect_article(&setup.fake, form).await;
+    let channels = [&*setup.channel, &*other];
+    let post = browser.draft("Fresh bread", &channels).await;
+    let mut request = publish(&post, "Fresh bread", later(), &channels);
+    for (index, title) in ["Bread of the bakery", "Bread of the baker"]
+        .iter()
+        .enumerate()
+    {
+        let settings = json!({ "title": title });
+        browser
+            .push(with_id(json!({
+                "type": "save_settings", "post": post, "channel": channels[index], "settings": settings,
+            })))
+            .await;
+        request["deliveries"][index]["settings"] = settings;
+    }
+    assert_eq!(browser.push(request).await.0, Value::Null);
+    let is_due = "UPDATE delivery SET due_at = unixepoch(), check_at = unixepoch()";
+    let refusal = WordPress.error(403, "No");
+    setup.fake.next(WordPress.publish(), refusal);
+    for (channel, state) in [(channels[0], "failed"), (channels[1], "published")] {
+        let sql = format!("{is_due} WHERE channel_id = '{channel}' RETURNING 1");
+        setup.server.sql(&sql).await;
+        setup.server.app.publisher.wake();
+        browser.wait(&post, channel, state).await;
+    }
+    let service = setup.fake.service();
+    let posts = service.wordpress.posts.iter();
+    let posts: Vec<_> = posts
+        .map(|page| (page.author, &*page.title, &*page.status))
+        .collect();
+    assert_eq!(
+        posts,
+        [
+            (3, "Bread of the bakery", "draft"),
+            (5, "Bread of the baker", "publish"),
+        ]
+    );
+}
+
+/// The user can also publish the draft that Piggy left at the network. Then Piggy shows what is in that one.
+#[tokio::test]
+async fn a_draft_that_the_user_published_is_not_published_again() {
+    let texts = ["Fresh bread", "Fresh cake"];
+    for network in NETWORKS {
+        for (text, at) in [(texts[0], None), (texts[1], None), (texts[1], later())] {
+            let setup = network.setup().await;
+            setup.fake.next(network.publish(), network.error(422, "No"));
+            let post = setup.article(network, texts[0], None).await;
+            setup.wait(&post, "failed").await;
+            network.publish_by_hand(&setup.fake);
+            setup.fake.take();
+            setup
+                .article_changed(network, &post, [texts[0], text], at)
+                .await;
+            if at.is_some() {
+                setup.wait(&post, "pending").await;
+                setup.make_due().await;
+            }
+            let delivery = setup.wait(&post, "published").await;
+            assert_eq!(delivery["remote_id"], network.first_id());
+            assert_eq!(delivery["content"]["segments"][0]["text"], texts[0]);
+            assert_eq!(
+                delivery["error"],
+                format!(
+                    "The post had arrived at {} the first time, so it was not sent again.",
+                    network.name()
+                )
+            );
+            assert_eq!(setup.fake.count("P"), 0);
+        }
+    }
+}
+
+/// Some drafts are changed already when something else goes wrong, and some are not.
+#[tokio::test]
+async fn a_draft_that_the_user_published_between_two_tries_shows_what_is_in_it() {
+    let texts = ["Fresh bread", "Fresh cake"];
+    for network in NETWORKS {
+        for (request, text) in [("GET /", texts[0]), (network.publish(), texts[1])] {
+            let setup = network.setup().await;
+            setup.fake.next(network.publish(), network.error(422, "No"));
+            let post = setup.article(network, texts[0], None).await;
+            setup.wait(&post, "failed").await;
+            // The first change works.
+            if request == network.publish() {
+                setup.fake.next(request, works());
+            }
+            let limited = Reaction::Answer(429, &[("retry-after", "60")], json!("Retry later"));
+            setup.fake.next(request, limited);
+            setup.article_changed(network, &post, texts, None).await;
+            let waits =
+                |delivery: &Value| delivery["state"] == "pending" && !delivery["error"].is_null();
+            let browser = setup.browser();
+            browser.wait_until(&post, &setup.channel, waits).await;
+            network.publish_by_hand(&setup.fake);
+            setup.make_due().await;
+            let delivery = setup.wait(&post, "published").await;
+            assert_eq!(
+                delivery["content"]["segments"][0]["text"], text,
+                "{network:?}"
+            );
+            assert_eq!(network.count(&setup.fake), 1);
+        }
+    }
+}
+
+/// The user can take a post back while Piggy still prepares it.
+#[tokio::test]
+async fn a_post_that_was_taken_back_changes_nothing_any_more() {
+    for network in NETWORKS {
+        let upload = match network {
+            Devto => "POST /api/images",
+            WordPress => "POST /wp/v2/media",
+        };
+        for is_retry in [true, false] {
+            let setup = network.setup().await;
+            let (post, request) = with_images(&setup).await;
+            let (go_on, ready) = oneshot::channel();
+            let waits_at = if is_retry {
+                setup.fake.next(network.publish(), network.error(422, "No"));
+                setup
+                    .article_with(request.clone(), network.settings())
+                    .await;
+                setup.wait(&post, "failed").await;
+                setup.fake.take();
+                "GET /"
+            } else {
+                upload
+            };
+            setup.fake.next(waits_at, Reaction::Wait(ready));
+            setup
+                .article_with(with_id(request), network.settings())
+                .await;
+            setup.fake.until(waits_at).await;
+            let browser = setup.browser();
+            let error = browser.unschedule(&post, &setup.channel).await;
+            assert_eq!(error, Value::Null);
+            go_on.send(None).unwrap();
+
+            let other = setup.article(network, "Other", None).await;
+            setup.wait(&other, "published").await;
+            setup.wait(&post, "canceled").await;
+            assert_eq!(network.published(&setup.fake).len(), 1);
+            assert_eq!(network.count(&setup.fake), 1 + usize::from(is_retry));
+            if is_retry {
+                assert_eq!(setup.fake.count(network.publish()), 0);
+            }
+        }
+    }
+}
+
+/// Whatever happens in the meantime, the next try uses the draft that is there.
+#[tokio::test]
+async fn a_draft_of_a_post_that_was_taken_back_is_not_forgotten() {
+    let texts = ["Fresh bread", "Fresh cake"];
+    for network in NETWORKS {
+        let setup = network.setup().await;
+        let (go_on, ready) = oneshot::channel();
+        setup.fake.next(network.draft(), Reaction::Wait(ready));
+        let post = setup.article(network, texts[0], None).await;
+        setup.fake.until(network.draft()).await;
+        let browser = setup.browser();
+        browser.unschedule(&post, &setup.channel).await;
+        go_on.send(None).unwrap();
+        let has_draft = |delivery: &Value| !delivery["draft"].is_null();
+        let delivery = browser.wait_until(&post, &setup.channel, has_draft).await;
+        assert_eq!(delivery["state"], "canceled");
+        assert_eq!(delivery["draft"]["id"], network.first_id());
+        let url = match network {
+            Devto => "https://dev.to/bakery/article-101-temp-slug-1234567/edit",
+            WordPress => "https://bakery.example/blog/?p=501",
+        };
+        assert_eq!(delivery["draft"]["url"], url);
+        assert_eq!(network.published(&setup.fake), [""; 0]);
+
+        setup.article_changed(network, &post, texts, None).await;
+        setup.wait(&post, "published").await;
+        assert_eq!(network.count(&setup.fake), 1);
+    }
+}
+
+/// Piggy publishes nothing for a later time, so somebody else must have done that.
+#[tokio::test]
+async fn a_post_that_somebody_changed_there_is_left_to_the_user() {
+    for network in NETWORKS {
+        let setup = network.setup().await;
+        setup.fake.next(network.publish(), Reaction::Lost);
+        let (go_on, ready) = oneshot::channel();
+        setup.fake.next("GET /", works());
+        setup.fake.next("GET /", Reaction::Wait(ready));
+        let post = setup.article(network, "Fresh bread", None).await;
+        setup.wait(&post, "unknown").await;
+        let reason = match network {
+            Devto => {
+                setup.fake.service().devto.articles[0].published_at = later();
+                "Dev.to has this article, but somebody gave it another time there."
+            }
+            WordPress => {
+                setup.fake.service().wordpress.posts[0].status = "private".into();
+                "WordPress has this post, but somebody made it private or gave it another time there."
+            }
+        };
+        go_on.send(None).unwrap();
+        let delivery = setup.browser().outcome(&post, &setup.channel).await;
+        assert_eq!(delivery["state"], "unknown");
+        let error = delivery["error"].as_str().unwrap();
+        assert!(error.starts_with(reason), "{error}");
+
+        // The user knows better, so Piggy does not find the same again.
+        let browser = setup.browser();
+        let answer = browser.resolve(&post, &setup.channel, false).await;
+        assert_eq!(answer, Value::Null);
+        setup
+            .article_again(network, &post, "Fresh bread", None)
+            .await;
+        let delivery = setup.wait(&post, "published").await;
+        assert_ne!(delivery["remote_id"], network.first_id());
+        assert_eq!(network.count(&setup.fake), 2);
+    }
+}
+
+/// Everything that a plugin does comes after WordPress has published the post.
+#[tokio::test]
+async fn an_error_after_a_post_is_public_does_not_say_that_it_is_not() {
+    for (look, state) in [
+        (works(), "published"),
+        (Reaction::Answer(503, &[], json!({})), "published"),
+        (
+            Reaction::Answer(404, &[], json!({ "message": "No" })),
+            "published",
+        ),
+    ] {
+        let setup = WordPress.setup().await;
+        let (go_on, ready) = oneshot::channel();
+        setup.fake.next(WordPress.publish(), Reaction::Wait(ready));
+        let post = setup.article(WordPress, "Fresh bread", None).await;
+        setup.fake.until(WordPress.publish()).await;
+        WordPress.publish_by_hand(&setup.fake);
+        setup.fake.next("GET /", look);
+        go_on.send(Some(WordPress.error(400, "No"))).unwrap();
+        let delivery = setup.wait(&post, state).await;
+        assert_eq!(delivery["remote_id"], "501");
+        assert_eq!(delivery["error"], Value::Null);
+        assert_eq!(setup.fake.count(WordPress.publish()), 1);
+    }
+}
+
+/// Dev.to lists them before anything else.
+#[tokio::test]
+async fn an_article_is_found_among_many_drafts() {
+    let setup = Devto.setup().await;
+    for id in 900..1050 {
+        let draft = Article {
+            published_at: None,
+            ..Article::new(id, "Idea", "")
+        };
+        setup.fake.service().devto.articles.push(draft);
+    }
+    setup.fake.next(Devto.draft(), Reaction::Lost);
+    setup.fake.next("PUT /api/articles/251", works());
+    setup.fake.next("PUT /api/articles/251", Reaction::Lost);
+    let post = setup.article(Devto, "Fresh bread", None).await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["remote_id"], "251");
+    assert_eq!(Devto.count(&setup.fake), 151);
+}
+
+#[tokio::test]
+async fn a_crash_while_an_article_is_published_does_not_publish_it_twice() {
+    for network in NETWORKS {
+        for has_arrived in [true, false] {
+            let setup = network.setup().await;
+            let (go_on, ready) = oneshot::channel();
+            let reaction = if has_arrived {
+                Reaction::Silent
+            } else {
+                Reaction::Wait(ready)
+            };
+            setup.fake.next(network.publish(), reaction);
+            let post = setup.article(network, "Fresh bread", None).await;
+            setup.wait(&post, "submitting").await;
+            setup.fake.until(network.publish()).await;
+            while has_arrived && network.published(&setup.fake).is_empty() {
+                tokio::task::yield_now().await;
+            }
+            let stopped = setup.crash().await;
+            drop(go_on);
+            stopped.fake.take();
+            let setup = stopped.start();
+            let state = if has_arrived { "published" } else { "failed" };
+            let delivery = setup.wait(&post, state).await;
+            assert_eq!(delivery["error"].is_null(), has_arrived);
+            assert_eq!(setup.fake.count("P"), 0);
+            assert_eq!(
+                network.published(&setup.fake).len(),
+                usize::from(has_arrived)
+            );
+        }
+    }
+}
+
+/// The draft is there, and Piggy does not know its id yet.
+#[tokio::test]
+async fn a_crash_while_the_draft_is_written_leaves_no_second_one() {
+    for network in NETWORKS {
+        let setup = network.setup().await;
+        setup.fake.next(network.draft(), Reaction::Silent);
+        let post = setup.article(network, "Fresh bread", None).await;
+        while network.count(&setup.fake) == 0 {
+            tokio::task::yield_now().await;
+        }
+        let setup = setup.crash().await.start();
+        let delivery = setup.wait(&post, "published").await;
+        assert_eq!(delivery["remote_id"], network.first_id());
+        assert_eq!(network.count(&setup.fake), 1);
+    }
+}
+
+#[tokio::test]
+async fn an_account_that_is_removed_before_the_article_is_public_publishes_nothing() {
+    for network in NETWORKS {
+        let setup = network.setup().await;
+        let (go_on, ready) = oneshot::channel();
+        setup.fake.next(network.draft(), Reaction::Wait(ready));
+        let post = setup.article(network, "Fresh bread", None).await;
+        setup.fake.until(network.draft()).await;
+        setup.browser().remove_account(&setup.channel).await;
+        go_on.send(None).unwrap();
+        setup.wait(&post, "failed").await;
+        assert_eq!(network.published(&setup.fake), [""; 0]);
+        assert_eq!(setup.fake.count(network.publish()), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_rate_limit_only_delays_an_article() {
+    for network in NETWORKS {
+        for is_draft in [true, false] {
+            let setup = network.setup().await;
+            // It is not JSON.
+            let limited = Reaction::Answer(429, &[("retry-after", "2")], json!("Retry later"));
+            let request = if is_draft {
+                network.draft()
+            } else {
+                network.publish()
+            };
+            setup.fake.next(request, limited);
+            let post = setup.article(network, "Fresh bread", None).await;
+            let waits = |delivery: &Value| !delivery["error"].is_null();
+            let browser = setup.browser();
+            let delivery = browser.wait_until(&post, &setup.channel, waits).await;
+            assert_eq!(delivery["state"], "pending");
+            assert_eq!(
+                delivery["error"],
+                format!(
+                    "{} takes no more requests for now, because there were too many. Piggy tries again.",
+                    network.name()
+                )
+            );
+            setup.wait(&post, "published").await;
+            assert_eq!(network.count(&setup.fake), 1);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_login_that_stops_working_has_to_be_replaced() {
+    for (network, secret) in [(Devto, "API key"), (WordPress, "application password")] {
+        for request in [network.draft(), network.publish()] {
+            let setup = network.setup().await;
+            setup.fake.next(request, network.error(401, "Gone"));
+            let post = setup.article(network, "Fresh bread", None).await;
+            let name = network.name();
+            assert_eq!(
+                setup.error(&post, "failed").await,
+                format!(
+                    "{name} does not accept the {secret} any more. Replace it in the settings of Piggy."
+                )
+            );
+            let browser = setup.browser();
+            let data = browser.channel_data(&setup.channel).await;
+            assert_eq!(data["state"], "reconnect");
+            assert_eq!(network.published(&setup.fake), [""; 0]);
+        }
+    }
+}
+
+/// A backup does not have the id of the article, so only its title, text and time tell that it is there.
+#[tokio::test]
+async fn an_article_is_found_after_a_backup_is_restored() {
+    for network in NETWORKS {
+        let setup = network.setup().await;
+        let (text, at) = ("Fresh **bread**\n- and _rolls_", unix_now() + 2);
+        let post = setup.article(network, text, Some(at)).await;
+        let backup = setup.server.back_up().await;
+        setup.wait(&post, "published").await;
+        network.add(&setup.fake, "Our bread", "Something else");
+        let setup = setup.crash().await.restore(backup);
+        let browser = setup.browser();
+        let delivery = browser.outcome(&post, &setup.channel).await;
+        assert_eq!(network.published(&setup.fake), ["Our bread", "Our bread"]);
+        assert_eq!(delivery["state"], "published", "{delivery}");
+        assert_eq!(delivery["remote_id"], network.first_id());
+    }
+}
+
+/// Taking another article for this one would show the wrong link, and hide that this one is missing.
+#[tokio::test]
+async fn an_article_that_is_only_similar_is_not_taken_for_the_lost_one() {
+    let changes = ["", "title", "text", "beginning", "cover", "image"];
+    for (network, change) in NETWORKS
+        .into_iter()
+        .flat_map(|one| changes.map(|two| (one, two)))
+    {
+        let setup = network.setup().await;
+        let (post, mut request) = with_images(&setup).await;
+        request["at"] = (unix_now() + 2).into();
+        setup.article_with(request, network.settings()).await;
+        let backup = setup.server.back_up().await;
+        setup.wait(&post, "published").await;
+        {
+            let mut service = setup.fake.service();
+            let service = &mut *service;
+            let (title, text) = match network {
+                Devto => {
+                    let article = &mut service.devto.articles[0];
+                    if change == "cover" {
+                        article.fields["main_image"] = Value::Null;
+                    }
+                    (&mut article.title, &mut article.body)
+                }
+                WordPress => {
+                    let page = &mut service.wordpress.posts[0];
+                    if change == "cover" {
+                        page.cover = 0;
+                    }
+                    (&mut page.title, &mut page.content)
+                }
+            };
+            match change {
+                "title" => title.push('s'),
+                "text" => text.push_str("\n\nMore"),
+                "beginning" => text.insert_str(0, "More\n\n"),
+                "image" => {
+                    let image = text.rfind(if network == Devto { "![" } else { "<figure" });
+                    text.truncate(image.unwrap());
+                }
+                _ => {}
+            }
+        }
+        let setup = setup.crash().await.restore(backup);
+        let delivery = setup.browser().outcome(&post, &setup.channel).await;
+        let state = if change.is_empty() {
+            "published"
+        } else {
+            "unknown"
+        };
+        assert_eq!(delivery["state"], state, "{network:?} {change}: {delivery}");
+    }
+}
+
+#[tokio::test]
+async fn an_upload_that_fails_says_why() {
+    let large = "An image or video of this post is larger than this site takes. The web server of the site has a limit for uploads.";
+    let error = |status, code, message: &str| {
+        Reaction::Answer(status, &[], wordpress::problem_json(status, code, message))
+    };
+    let limit =
+        "The uploaded file exceeds the <code>upload_max_filesize</code> directive in php.ini.";
+    for (reaction, reason) in [
+        (Reaction::Answer(413, &[], json!("<html>")), large),
+        (
+            error(400, "rest_upload_no_data", "No data supplied."),
+            large,
+        ),
+        (
+            error(500, "rest_upload_unknown_error", limit),
+            "WordPress refused this: The uploaded file exceeds the upload_max_filesize directive in php.ini.",
+        ),
+    ] {
+        let setup = WordPress.setup().await;
+        setup.fake.next("POST /wp/v2/media", reaction);
+        let (post, request) = with_images(&setup).await;
+        setup.article_with(request, WordPress.settings()).await;
+        assert_eq!(setup.error(&post, "failed").await, reason);
+        assert_eq!(WordPress.count(&setup.fake), 0);
+    }
+
+    // The site has the file, and could not make smaller images of it.
+    let setup = WordPress.setup().await;
+    let headers = &[("x-wp-upload-attachment-id", "42")];
+    let broken = Reaction::Answer(500, headers, json!("<html>"));
+    setup.fake.service().wordpress.files.push(42);
+    setup.fake.next("POST /wp/v2/media", broken);
+    let (post, request) = with_images(&setup).await;
+    setup.article_with(request, WordPress.settings()).await;
+    setup.wait(&post, "published").await;
+    assert_eq!(setup.fake.service().wordpress.posts[0].cover, 42);
+    assert_eq!(setup.fake.count("POST /wp/v2/media"), 3);
+}
+
+/// Dev.to takes only a few images in an hour.
+#[tokio::test]
+async fn a_retry_does_not_upload_the_images_again() {
+    for (network, upload) in [
+        (Devto, "POST /api/images"),
+        (WordPress, "POST /wp/v2/media"),
+    ] {
+        let setup = network.setup().await;
+        setup.fake.next(network.publish(), network.error(422, "No"));
+        let (post, request) = with_images(&setup).await;
+        setup
+            .article_with(request.clone(), network.settings())
+            .await;
+        setup.wait(&post, "failed").await;
+        setup
+            .article_with(with_id(request), network.settings())
+            .await;
+        setup.wait(&post, "published").await;
+        assert_eq!(setup.fake.count(upload), 3);
+    }
+}
+
+#[tokio::test]
+async fn a_file_that_was_deleted_from_a_site_is_uploaded_again() {
+    let setup = WordPress.setup().await;
+    let refusal = WordPress.error(403, "No");
+    setup.fake.next(WordPress.publish(), refusal);
+    let (post, request) = with_images(&setup).await;
+    setup
+        .article_with(request.clone(), WordPress.settings())
+        .await;
+    setup.wait(&post, "failed").await;
+    setup.fake.service().wordpress.files.retain(|id| *id == 2);
+    setup.fake.take();
+    setup
+        .article_with(with_id(request), WordPress.settings())
+        .await;
+    setup.wait(&post, "published").await;
+    assert_eq!(setup.fake.count("POST /wp/v2/media"), 2);
+    // One question is enough for all of them.
+    assert_eq!(setup.fake.count("GET /wp/v2/media"), 1);
+    let service = setup.fake.service();
+    let page = &service.wordpress.posts[0];
+    assert_eq!(page.cover, 4);
+    for (id, is_there) in [(2, true), (3, false), (5, true)] {
+        let class = format!("wp-image-{id}\"");
+        assert_eq!(page.content.contains(&class), is_there, "{id}");
+    }
+}
+
+/// WordPress does not say that it leaves something out, so nobody would notice that it is missing.
+#[tokio::test]
+async fn a_cover_that_the_site_does_not_take_is_not_left_out() {
+    let setup = WordPress.setup().await;
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next(WordPress.draft(), Reaction::Wait(ready));
+    let (post, request) = with_images(&setup).await;
+    setup.article_with(request, WordPress.settings()).await;
+    setup.fake.until(WordPress.draft()).await;
+    setup.fake.service().wordpress.files.clear();
+    go_on.send(None).unwrap();
+    assert_eq!(
+        setup.error(&post, "failed").await,
+        "The site did not take the first image as the cover of the post. Publish it again, or remove the image."
+    );
+    assert_eq!(WordPress.published(&setup.fake), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_category_that_was_deleted_is_not_left_out() {
+    let setup = WordPress.setup().await;
+    let settings = json!({ "title": "Our bread", "categories": [4, 9] });
+    let post = setup.browser().draft("Hi", &[&setup.channel]).await;
+    let request = publish(&post, "Hi", None, &[&setup.channel]);
+    setup.article_with(request, settings).await;
+    assert_eq!(
+        setup.error(&post, "failed").await,
+        "A category of this post is not on the site any more. Choose the categories again."
+    );
+    assert_eq!(WordPress.published(&setup.fake), [""; 0]);
+
+    // The draft is there, and gets the other categories.
+    let request = publish(&post, "Hi", None, &[&setup.channel]);
+    let settings = json!({ "title": "Our bread", "categories": [4] });
+    setup.article_with(request, settings).await;
+    setup.wait(&post, "published").await;
+    assert_eq!(WordPress.count(&setup.fake), 1);
+}
+
+#[tokio::test]
+async fn a_site_with_plain_permalinks_works_too() {
+    let fake = Fake::start().await;
+    fake.service().wordpress.is_plain = true;
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let channel = browser.connect_wordpress(&fake, PASSWORD).await;
+    let _publisher = server.publisher();
+    let post = browser.draft("Fresh bread", &[&channel]).await;
+    let mut request = publish(&post, "Fresh bread", None, &[&channel]);
+    let settings = WordPress.settings();
+    let choice =
+        json!({ "type": "save_settings", "post": post, "channel": channel, "settings": settings });
+    browser.push(with_id(choice)).await;
+    request["deliveries"][0]["settings"] = settings;
+    browser.push(request).await;
+    browser.wait(&post, &channel, "published").await;
+    assert_eq!(WordPress.published(&fake), ["Our bread"]);
+}
+
+#[tokio::test]
+async fn the_categories_of_a_site_can_be_chosen() {
+    let setup = WordPress.setup().await;
+    let browser = setup.browser();
+    let look_up = async |channel: &str, tool: &str| {
+        let path = format!("/api/channels/{channel}/lookup");
+        let body = json!({ "tool": tool, "data": {} }).to_string();
+        browser.send(Method::POST, &path, body).await
+    };
+    let mut found = look_up(&setup.channel, "categories").await;
+    assert_eq!(
+        json_body(&mut found).await["output"],
+        json!([{ "id": 4, "name": "Bread & Rolls" }, { "id": 1, "name": "Uncategorized" }])
+    );
+    let response = look_up(&setup.channel, "tags").await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    setup
+        .fake
+        .next("GET /wp/v2/categories", WordPress.error(403, "No"));
+    let response = look_up(&setup.channel, "categories").await;
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(error(response).await, "WordPress refused this: No");
+    let toots = browser.connect_mastodon(&setup.fake, KEY).await;
+    let response = look_up(&toots, "categories").await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    browser.remove_account(&setup.channel).await;
+    let response = look_up(&setup.channel, "categories").await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn no_login_of_an_article_ever_leaves_the_server_again() {
+    let (log, _guard) = capture_log();
+    tracing::info!("the log works");
+    let compact = PASSWORD.replace(' ', "");
+    let basic = base64::Engine::encode(
+        &base64::prelude::BASE64_STANDARD,
+        format!("bakery:{compact}"),
+    );
+    // WordPress writes HTML, and what is left without its tags can be the password again.
+    let split = format!("{}<b></b>{}", &PASSWORD[..4], &PASSWORD[4..]);
+    let secrets = [KEY, PASSWORD, &compact, &basic];
+    for network in NETWORKS {
+        let setup = network.setup().await;
+        let browser = setup.browser();
+        let mut answers = Vec::new();
+        let form = match network {
+            Devto => json!({ "network": "devto", "key": KEY }),
+            WordPress => site(&setup.fake, PASSWORD),
+        };
+        // A server that repeats the login in its answers.
+        let said = match network {
+            Devto => KEY.to_owned(),
+            WordPress => [PASSWORD, &compact, &basic, &split].join(", "),
+        };
+        let message = format!("Not this: {said}");
+        for status in [200, 400, 401, 403, 429, 500] {
+            setup.fake.next("GET /", network.error(status, &message));
+            answers.push(browser.log_in(form.clone()).await);
+            setup.fake.service().reactions.clear();
+            let path = format!("/api/accounts/{}/refresh", setup.channel);
+            setup.fake.next("GET /", network.error(status, &message));
+            answers.push(browser.send(Method::POST, &path, Body::empty()).await);
+            setup.fake.service().reactions.clear();
+        }
+        for status in [400, 500] {
+            browser.log_in(form.clone()).await;
+            let error = network.error(status, &message);
+            setup.fake.next(network.draft(), error);
+            let post = setup.article(network, "Fresh bread", None).await;
+            let has_error = |delivery: &Value| !delivery["error"].is_null();
+            browser.wait_until(&post, &setup.channel, has_error).await;
+        }
+        let accounts = "/api/accounts";
+        answers.push(browser.send(Method::GET, accounts, Body::empty()).await);
+        let pull = "/api/sync/pull?since=0";
+        answers.push(browser.send(Method::GET, pull, Body::empty()).await);
+        for mut answer in answers {
+            let body = String::from_utf8(read_body(&mut answer).await.to_vec()).unwrap();
+            for secret in secrets {
+                assert!(!body.contains(secret), "{body}");
+            }
+        }
+    }
+    let log = String::from_utf8(lock(&log).clone()).unwrap();
+    assert!(log.contains("the log works"));
+    for secret in secrets {
+        assert!(!log.contains(secret), "{log}");
+    }
+}

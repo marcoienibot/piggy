@@ -72,7 +72,7 @@ pub struct Board {
     pub name: String,
 }
 
-/// Something that Postiz can look up for the settings, such as the flairs of a subreddit.
+/// Something that Postiz or the network can look up for the settings, such as the flairs of a subreddit.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Tool {
     pub name: String,
