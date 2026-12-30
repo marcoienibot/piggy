@@ -17,6 +17,7 @@ const LABELS: Record<string, string> = {
   madeForKids: "Made for kids",
   made_with_ai: "Made with AI",
   post_as_images_carousel: "Show the images as a carousel",
+  replies: "Who can reply",
   selfDeclaredMadeForKids: "Made for kids",
   sensitive: "Sensitive media",
   shouldShareToFeed: "Also show it in the feed",
@@ -48,6 +49,13 @@ const YOUTUBE_CATEGORIES: Record<string, string> = {
   29: "Nonprofits & Activism",
 };
 
+/** Who can reply on Bluesky. */
+const REPLIES: Record<string, string> = {
+  followers: "Your followers",
+  following: "People you follow",
+  mentioned: "People you mention",
+};
+
 const CHOICES: Record<string, string> = {
   DIRECT_POST: "Publish it",
   SELF_ONLY: "Only me",
@@ -59,10 +67,10 @@ const CHOICES: Record<string, string> = {
 
 /** "PUBLIC_TO_EVERYONE" and "regularVideo" are not for people. */
 export function readable(value: string, path: string) {
-  const known = path === "categoryId" ? YOUTUBE_CATEGORIES[value] : CHOICES[value];
+  const names = { categoryId: YOUTUBE_CATEGORIES, replies: REPLIES }[path] ?? CHOICES;
   const words = value
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .replaceAll("_", " ")
     .toLowerCase();
-  return known ?? words.replace(/^./, (first) => first.toUpperCase());
+  return names[value] ?? words.replace(/^./, (first) => first.toUpperCase());
 }

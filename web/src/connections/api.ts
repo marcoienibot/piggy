@@ -25,8 +25,10 @@ export interface Account {
   channel: string;
   /** Such as "mastodon". */
   network: string;
-  /** An address, if the network has more than one server. */
+  /** An address, if the user has to know the server. */
   server?: string;
+  /** The user name on Bluesky. */
+  handle?: string;
   /** The id of a channel or group on Telegram. */
   chat?: string;
   /** To a channel on Discord. */

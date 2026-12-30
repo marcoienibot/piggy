@@ -51,6 +51,22 @@ test("offers the boards of Buffer, and asks Postiz for its own", () => {
   expect(fields(inPostiz)[0]).toMatchObject({ path: "board", kind: "text" });
 });
 
+test("offers what a post on Bluesky can have, in words for people", () => {
+  const shown = fields({ service: "direct", platform: "bluesky" });
+  const labels = shown.map(({ label, options }) => [label, options?.map(({ label }) => label)]);
+  expect(labels).toEqual([
+    [
+      "Who can reply",
+      ["Everyone", "People you mention", "People you follow", "Your followers", "Nobody"],
+    ],
+    ["Content warning", ["Suggestive", "Nudity", "Adult", "Graphic media"]],
+  ]);
+  // The others keep their own words.
+  const inPostiz = fields({ service: "postiz", platform: "x" });
+  const replies = inPostiz.find(({ path }) => path === "who_can_reply_post");
+  expect(replies?.options?.map(({ label }) => label)).toContain("Following");
+});
+
 test("shows a setting only while it means something", () => {
   const google = (settings: Settings) =>
     pathsOf(fields({ platform: "googlebusiness" }, settings)).filter((path) =>

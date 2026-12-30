@@ -29,6 +29,16 @@ export const NETWORKS: [Network, ...Network[]] = [
     Steps: MastodonSteps,
   },
   {
+    id: "bluesky",
+    name: "Bluesky",
+    secret: "app password",
+    fields: [
+      { name: "handle", label: "Handle", kind: "text", placeholder: "name.bsky.social" },
+      { name: "password", label: "App password", kind: "secret" },
+    ],
+    Steps: BlueskySteps,
+  },
+  {
     id: "telegram",
     name: "Telegram",
     secret: "token",
@@ -115,6 +125,27 @@ function MastodonSteps({ values }: { values: Values }) {
         <code>read:accounts</code> instead of <code>profile</code>.
       </li>
       <li>Submit it, open the new application, and copy “Your access token”.</li>
+    </ol>
+  );
+}
+
+function BlueskySteps() {
+  return (
+    <ol className="steps">
+      <li>
+        In Bluesky, open Settings, then Privacy and security, then App passwords.{" "}
+        <a href="https://bsky.app/settings/app-passwords" target="_blank" rel="noreferrer">
+          Open that page
+        </a>
+      </li>
+      <li>
+        Choose Add App Password, and enter a name such as “Piggy”. Leave the access to your direct
+        messages off.
+      </li>
+      <li>
+        Copy the app password, which Bluesky shows only once. Never enter the password of your
+        account here.
+      </li>
     </ol>
   );
 }
