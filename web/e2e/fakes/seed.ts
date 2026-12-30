@@ -1,4 +1,5 @@
 import { type BufferChannel, FakeBuffer } from "./buffer.ts";
+import { FakeMastodon } from "./mastodon.ts";
 import { FakePostiz, type PostizChannel, type PostizTool } from "./postiz.ts";
 
 const BUFFER_CHANNELS: BufferChannel[] = [
@@ -181,11 +182,32 @@ const POSTIZ_CHANNELS: PostizChannel[] = [
   },
 ];
 
-/** Both services with a few channels, for the tests and for trying things out. */
-export async function startFakes(ports: { buffer?: number; postiz?: number } = {}) {
-  const [buffer, postiz] = [new FakeBuffer(), new FakePostiz()];
+const MASTODON_SCOPES = ["profile", "read:statuses", "write:statuses", "write:media"];
+
+/** Buffer and Postiz with a few channels, and a Mastodon with two accounts, for the tests and for trying things out. */
+export async function startFakes(
+  ports: { buffer?: number; postiz?: number; mastodon?: number } = {},
+) {
+  const fakes = {
+    buffer: new FakeBuffer(),
+    postiz: new FakePostiz(),
+    mastodon: new FakeMastodon(),
+  };
+  const { buffer, postiz, mastodon } = fakes;
   buffer.channels = BUFFER_CHANNELS.map((channel) => ({ ...channel }));
   postiz.channels = POSTIZ_CHANNELS.map((channel) => ({ ...channel }));
-  await Promise.all([buffer.start(ports.buffer), postiz.start(ports.postiz)]);
-  return { buffer, postiz };
+  mastodon.accounts = [
+    { id: "101", username: "acme", display_name: "Acme" },
+    { id: "102", username: "bakery", display_name: "The Bakery" },
+  ];
+  for (const { id, username } of mastodon.accounts) {
+    const token = { account: id, application: "Piggy", scopes: MASTODON_SCOPES };
+    mastodon.tokens.set(`${username}-token`, token);
+  }
+  await Promise.all([
+    buffer.start(ports.buffer),
+    postiz.start(ports.postiz),
+    mastodon.start(ports.mastodon),
+  ]);
+  return fakes;
 }

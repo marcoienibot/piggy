@@ -1,9 +1,12 @@
-import { test as base, expect } from "vitest";
+import { test as base } from "vitest";
 import type { BufferPost } from "./fakes/buffer";
 import { expectSoon } from "./harness";
 import { channel, draft, expectStates, inAnHour, publishAll, World } from "./world";
 
-/** These wait for the server, so they run at the same time, each in a world of its own. */
+/**
+ * These wait for the server, so they run at the same time, each in a world of its own. Each one needs its own `expect`
+ * too, because the global one only knows the test that started last.
+ */
 const test = base.extend<{ world: World }>({
   // biome-ignore lint/correctness/noEmptyPattern: Vitest reads the names of the fixtures from here
   world: async ({}, use) => {
@@ -19,7 +22,7 @@ const LOOK_UP_MS = 60_000;
 for (const service of ["buffer", "postiz"] as const) {
   test.concurrent(
     `a post that ${service} accepted without an answer is found and not sent again`,
-    async ({ world }) => {
+    async ({ world, expect }) => {
       const phone = await world.connected();
       const platform = service === "buffer" ? "twitter" : "mastodon";
       const target = await channel(phone, service, platform);
@@ -37,8 +40,26 @@ for (const service of ["buffer", "postiz"] as const) {
 }
 
 test.concurrent(
+  "a post that Mastodon published without an answer is found and not sent again",
+  async ({ world, expect }) => {
+    const phone = await world.device();
+    const mastodon = await world.account(phone);
+    world.mastodon.trouble = "drop-after";
+    const id = await draft(phone, "Did it arrive?", [[mastodon]]);
+    await publishAll(phone, id, null, [mastodon]);
+    await expectStates(phone, id, "unknown");
+    await expect
+      .poll(async () => (await phone.deliveries(id))[0]?.state, { timeout: LOOK_UP_MS })
+      .toBe("published");
+    expect((await phone.deliveries(id))[0]?.url).toBe("https://mastodon.example/@acme/1");
+    expect(world.mastodon.count("POST /api/v1/statuses")).toBe(1);
+  },
+  LOOK_UP_MS + 20_000,
+);
+
+test.concurrent(
   "a post is found no matter how many came after it",
-  async ({ world }) => {
+  async ({ world, expect }) => {
     const { buffer } = world;
     const phone = await world.connected();
     const x = await channel(phone, "buffer", "twitter");
@@ -62,7 +83,7 @@ test.concurrent(
 
 test.concurrent(
   "a post that did not arrive can be published again",
-  async ({ world }) => {
+  async ({ world, expect }) => {
     const phone = await world.connected();
     const x = await channel(phone, "buffer", "twitter");
     world.buffer.trouble = "crash";
@@ -81,7 +102,7 @@ test.concurrent(
 
 test.concurrent(
   "a lost answer followed by a restored backup does not publish twice",
-  async ({ world }) => {
+  async ({ world, expect }) => {
     const { server, buffer } = world;
     const phone = await world.connected();
     const x = await channel(phone, "buffer", "twitter");
@@ -109,7 +130,7 @@ test.concurrent(
 
 test.concurrent(
   "a server that is killed while it publishes does not publish again",
-  async ({ world }) => {
+  async ({ world, expect }) => {
     const { server, buffer } = world;
     const phone = await world.connected();
     const x = await channel(phone, "buffer", "twitter");

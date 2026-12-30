@@ -1,38 +1,41 @@
 import { check, clean, find, form, isOffered } from "piggy-rules";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import type { NamedChannel } from "../src/channels/useChannels";
 import { deliveryFor, outgoing } from "../src/publish/content";
 import { progressOf } from "../src/publish/progress";
 import { now } from "../src/publish/time";
 import { loadMediaOf } from "../src/publish/usePublishing";
-import type { Delivery, Post, Settings } from "../src/sync/db";
+import { type Delivery, getRow, type Post, type Settings, view } from "../src/sync/db";
 import { newId } from "../src/sync/ids";
-import { addChannel, publish, unschedule } from "../src/sync/mutations";
+import { addChannel, publish, savePost, unschedule } from "../src/sync/mutations";
 import type { FakeBuffer } from "./fakes/buffer";
+import type { FakeMastodon } from "./fakes/mastodon";
 import type { FakePostiz } from "./fakes/postiz";
 import { startFakes } from "./fakes/seed";
 import { Device, expectSoon, TestServer } from "./harness";
 
-/** Piggy with a Buffer and a Postiz that only exist here. */
+/** Piggy with a Buffer, a Postiz and a Mastodon that only exist here. */
 export class World {
   readonly server: TestServer;
   readonly buffer: FakeBuffer;
   readonly postiz: FakePostiz;
+  readonly mastodon: FakeMastodon;
   readonly #devices: Device[] = [];
 
-  private constructor(server: TestServer, buffer: FakeBuffer, postiz: FakePostiz) {
+  private constructor(server: TestServer, fakes: Awaited<ReturnType<typeof startFakes>>) {
     this.server = server;
-    this.buffer = buffer;
-    this.postiz = postiz;
+    this.buffer = fakes.buffer;
+    this.postiz = fakes.postiz;
+    this.mastodon = fakes.mastodon;
   }
 
   static async start() {
-    const { buffer, postiz } = await startFakes();
+    const fakes = await startFakes();
     const server = await TestServer.start({
-      PIGGY_BUFFER_API: buffer.url,
-      PIGGY_BUFFER_UPLOADS: buffer.url,
+      PIGGY_BUFFER_API: fakes.buffer.url,
+      PIGGY_BUFFER_UPLOADS: fakes.buffer.url,
     });
-    return new World(server, buffer, postiz);
+    return new World(server, fakes);
   }
 
   async stop() {
@@ -41,13 +44,26 @@ export class World {
       await device.db.delete();
     }
     await this.server.stop();
-    await Promise.all([this.buffer.stop(), this.postiz.stop()]);
+    await Promise.all([this.buffer.stop(), this.postiz.stop(), this.mastodon.stop()]);
   }
 
   async device() {
     const device = await Device.signedIn(this.server);
     this.#devices.push(device);
     return device;
+  }
+
+  /** Connects an account of the Mastodon, which needs no service. */
+  async account(device: Device, token = "acme-token"): Promise<NamedChannel> {
+    const form = { network: "mastodon", server: this.mastodon.url, token };
+    const { channel } = await device.call("POST", "/api/accounts", form);
+    return vi.waitFor(async () => {
+      const found = (await device.channels()).find(({ id }) => id === channel);
+      if (!found) {
+        throw new Error("The channel of the account did not arrive.");
+      }
+      return found;
+    }, 5_000);
   }
 
   /** A device that knows all channels of both services. */
@@ -82,6 +98,22 @@ export async function draft(device: Device, text: string, channels: [NamedChanne
     await addChannel(device.db, id, channel, settings);
   }
   return id;
+}
+
+export const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+/** Adds an image to a post, like the composer does. */
+export async function attach({ db }: Device, post: string) {
+  const media = newId();
+  const file = new File([PNG], "pig.png", { type: "image/png" });
+  await db.blobs.put({ id: media, blob: file, name: file.name });
+  const segments = view(await getRow(db, "post", post))?.segments ?? [];
+  const withImage = segments.map((segment) => ({ ...segment, media_ids: [media] }));
+  await savePost(db, post, segments, withImage);
+  return media;
 }
 
 /** Publishes what the device has now, the way the page does. */

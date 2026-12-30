@@ -1,12 +1,21 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { now } from "../src/publish/time";
 import { type Delivery, getRow, view } from "../src/sync/db";
-import { newId } from "../src/sync/ids";
-import { saveAltText, savePost } from "../src/sync/mutations";
+import { saveAltText } from "../src/sync/mutations";
 import { claude, says } from "./fakes/claude";
 import type { Failure } from "./fakes/postiz";
 import { type Device, expectSoon } from "./harness";
-import { channel, draft, expectStates, inAnHour, publishAll, takeBack, World } from "./world";
+import {
+  attach,
+  channel,
+  draft,
+  expectStates,
+  inAnHour,
+  PNG,
+  publishAll,
+  takeBack,
+  World,
+} from "./world";
 
 let world: World;
 
@@ -14,22 +23,6 @@ beforeEach(async () => {
   world = await World.start();
 });
 afterEach(() => world.stop());
-
-const PNG = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-  "base64",
-);
-
-/** Adds an image to a post, like the composer does. */
-async function attach({ db }: Device, post: string) {
-  const media = newId();
-  const file = new File([PNG], "pig.png", { type: "image/png" });
-  await db.blobs.put({ id: media, blob: file, name: file.name });
-  const segments = view(await getRow(db, "post", post))?.segments ?? [];
-  const withImage = segments.map((segment) => ({ ...segment, media_ids: [media] }));
-  await savePost(db, post, segments, withImage);
-  return media;
-}
 
 test("a post with an image goes out through both services", async () => {
   const phone = await world.connected();
