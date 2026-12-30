@@ -99,7 +99,7 @@ pub async fn connect(
 }
 
 /// `PUT /api/accounts/{channel id}`: replaces the login of an account. One of another account changes nothing: posts
-/// could be waiting for that one, and would go out.
+/// could be waiting for that one, and would go out. The same is true for one that was removed in the meantime.
 pub async fn replace(
     State(app): State<Arc<App>>,
     id: Result<Path<Id>, PathRejection>,
@@ -122,15 +122,20 @@ async fn log_in(app: &App, form: Form, expected: Option<Id>) -> Result<Json<Acco
             "This belongs to another account, {whose}. Nothing was changed."
         )));
     }
-    app.write(move |conn| {
+    let write = move |conn: &Connection| {
+        if expected.is_some() && self::login(conn, id)?.is_none() {
+            return Ok(false);
+        }
         channel::store(conn, stored)?;
         conn.execute(
             "INSERT OR REPLACE INTO account (channel_id, login, checked_at) VALUES (?1, ?2, ?3)",
             (id, db::Json(login), unix_now()),
         )?;
-        Ok(())
-    })
-    .await?;
+        Ok(true)
+    };
+    if !app.write(write).await? {
+        return Err(not_connected());
+    }
     app.publisher.wake();
     answer(app, id).await
 }

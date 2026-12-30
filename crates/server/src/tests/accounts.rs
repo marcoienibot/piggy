@@ -254,6 +254,29 @@ async fn a_login_is_not_replaced_by_that_of_another_account() {
 }
 
 #[tokio::test]
+async fn a_new_login_does_not_bring_back_an_account_that_was_removed() {
+    let fake = Fake::start().await;
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let channel = browser.connect_mastodon(&fake, KEY).await;
+    let (go_on, ready) = oneshot::channel();
+    fake.next("GET /api/v2/instance", Reaction::Wait(ready));
+    let remove = async {
+        fake.until("GET /api/v2/instance").await;
+        browser.remove_account(&channel).await;
+        go_on.send(None).unwrap();
+    };
+    let replace = browser.replace_login(&channel, fake.url.as_str(), NEW_KEY);
+    let (response, ()) = tokio::join!(replace, remove);
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(error(response).await, "This account is not connected.");
+    assert_eq!(browser.accounts().await, json!([]));
+    assert_eq!(browser.channel_data(&channel).await["state"], "gone");
+    // Adding it does.
+    assert_eq!(browser.connect_mastodon(&fake, NEW_KEY).await, channel);
+}
+
+#[tokio::test]
 async fn an_account_whose_login_stops_working_has_to_be_connected_again() {
     let fake = Fake::start().await;
     let server = Server::new();
