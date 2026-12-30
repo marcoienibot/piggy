@@ -22,8 +22,8 @@ any warranty or takes any liability for it.
   [terms for bot developers](https://telegram.org/tos/bot-developers), also if the bot only publishes for them.
 - **Keep the token secret** (4.5). What somebody else does with it counts as done by you. If it got out, `/token` in
   @BotFather replaces it.
-- **No spam, and no way around the limits** (5.2). Piggy sends only what you publish, about one message per second, and waits
-  when Telegram says so.
+- **No spam, and no way around the limits** (5.2). Piggy sends only what you publish, leaves a second between the posts of a
+  thread, and waits when Telegram says so.
 - **A bot needs a privacy policy** (4). Without one of your own, the standard one of Telegram applies. Piggy stores nothing
   about the people in your channels and groups. When it looks for the chats of your bot, it only shows their names to you.
 
