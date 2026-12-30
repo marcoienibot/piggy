@@ -105,7 +105,10 @@ export function isOverdue({ state, due_at, requested_at }: Progress, now: number
   return state === "scheduled" && now >= (due_at ?? requested_at) + 3600;
 }
 
-/** Piggy publishes this itself, up to 15 minutes late. So it was not running, or this browser has not heard of it. */
+/**
+ * Piggy publishes this itself, and starts at most 15 minutes late. So it was not running, or it is still uploading, which
+ * can take until an hour after the time, or this browser has not heard of it yet.
+ */
 export function isMissed(progress: Progress, { service }: Pick<Channel, "service">, now: number) {
   const { state, due_at, requested_at } = progress;
   const isHere = state === "pending" || state === "submitting";

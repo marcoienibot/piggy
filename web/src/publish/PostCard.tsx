@@ -69,7 +69,7 @@ function groupByFate(
   const groups = new Map<string, [Progress, ...Progress[]]>();
   for (const one of progress) {
     const channel = channelOf(channels, one.channel);
-    const fate = [describe(one, channel, now), obstacleTo(one, channel)];
+    const fate = [describe(one, channel, now), toneOf(one, channel, now), obstacleTo(one, channel)];
     const key = JSON.stringify([fate, one.error, one.retry_at, one.url]);
     const group = groups.get(key);
     if (group) {

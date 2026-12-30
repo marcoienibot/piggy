@@ -15,8 +15,8 @@ What it does so far:
 - **Choose channels** and see for each one how much room is left, what does not fit and what is missing.
   A channel can have a text and settings of its own.
 - **Publish** now or later, to your own accounts without any other service. Piggy shows what became of a post on
-  every channel, does not send it again when an answer gets lost, and asks you before it publishes something more than 15
-  minutes late.
+  every channel, does not send it again when an answer gets lost, and asks you before it starts to publish something
+  more than 15 minutes late.
 - **Let AI agents write drafts**, such as Claude Code and Codex, through [MCP](docs/MCP.md). You edit and publish
   them: an agent cannot publish anything.
 

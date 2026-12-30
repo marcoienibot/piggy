@@ -23,8 +23,9 @@ const account: Account = {
   error: null,
 };
 
-/** What the server has. */
+/** What the server has, and how it answers a request for that. */
 let stored: Account[];
+let list: () => Response | Promise<Response>;
 
 /** Requests that change something, and the answer to the next one. */
 const requests: [string, unknown][] = [];
@@ -40,7 +41,7 @@ function openSettings(known: Account[]) {
       return session("signed_in");
     }
     if (init.method === "GET") {
-      return Response.json(stored);
+      return list();
     }
     requests.push([`${init.method} ${path}`, init.body && JSON.parse(String(init.body))]);
     return answer();
@@ -63,6 +64,7 @@ beforeEach(() => {
   rememberSignedIn();
   requests.length = 0;
   answer = () => Response.json(account);
+  list = () => Response.json(stored);
 });
 afterEach(closeBrowser);
 
@@ -87,6 +89,7 @@ test("adds an account, and explains why a token does not work", async () => {
   await accounts.findByText("Mastodon does not accept this.");
 
   answer = () => Response.json(account);
+  stored = [account];
   await userEvent.clear(token);
   await userEvent.type(token, "right");
   await userEvent.click(accounts.getByRole("button", { name: "Connect" }));
@@ -100,7 +103,6 @@ test("adds an account, and explains why a token does not work", async () => {
   ]);
 
   // Sync brings its name.
-  stored = [account];
   await act(() => receive("channel", BAKERY, account.channel));
   await panel("Mastodon (The Bakery)");
 });
@@ -130,7 +132,8 @@ test("shows whose account it is, where, and whether it works", async () => {
   shown.getByText("Connected to example.social.");
   shown.getByText(/^It works\. Last checked .*2023/);
 
-  answer = () => Response.json({ ...account, error: "Mastodon cannot be reached." });
+  stored = [{ ...account, error: "Mastodon cannot be reached." }];
+  answer = () => Response.json(stored[0]);
   await userEvent.click(shown.getByRole("button", { name: "Test and refresh" }));
   const status = shown.getByRole("status");
   await expect.poll(() => status.textContent).toMatch(/^Mastodon cannot be reached\. Last checked/);
@@ -156,6 +159,62 @@ test("follows what another device adds and removes", async () => {
   const isShown = () => screen.queryByRole("region", { name: "Mastodon (The Bakery)" }) !== null;
   await expect.poll(isShown).toBe(false);
   await panel("Mastodon (Cafe)");
+});
+
+test.each(["here", "on another device"])(
+  "an older list does not bring back an account that was removed %s",
+  async (place) => {
+    const shown = await openBakery();
+    await shown.findByText(/^It works/);
+    // The server answers slowly, with what it had before.
+    let finish: ((response: Response) => void) | undefined;
+    list = () => new Promise((resolve) => (finish = resolve));
+    await act(() => receive("channel", { ...BAKERY, name: "Cafe" }));
+    await expect.poll(() => finish).toBeDefined();
+
+    list = () => Response.json([]);
+    if (place === "here") {
+      answer = () => new Response(null, { status: 204 });
+      await userEvent.click(shown.getByRole("button", { name: "Remove" }));
+      const name = "Remove Mastodon (The Bakery)";
+      await userEvent.click(await shown.findByRole("button", { name }));
+    } else {
+      await act(() => receive("channel", { ...BAKERY, state: "gone" }, account.channel));
+    }
+    const isShown = () => screen.queryByRole("region", { name: "Mastodon (The Bakery)" }) !== null;
+    await expect.poll(isShown).toBe(false);
+    await act(async () => finish?.(Response.json([account])));
+    expect(isShown()).toBe(false);
+  },
+);
+
+test("does not say that a removed account works if the list cannot be loaded", async () => {
+  const shown = await openBakery();
+  await shown.findByText(/^It works/);
+  list = () => Response.json({ error: "Something went wrong." }, { status: 500 });
+  await act(() => receive("channel", { ...BAKERY, state: "gone" }, account.channel));
+  await shown.findByText("This account is not connected any more.");
+  expect(shown.queryByText(/^It works|^Connected/)).toBeNull();
+  const accounts = await panel("Accounts");
+  await accounts.findByText("Something went wrong.");
+
+  list = () => Response.json([]);
+  await userEvent.click(accounts.getByRole("button", { name: "Try again" }));
+  const isShown = () => screen.queryByRole("region", { name: "Mastodon (The Bakery)" }) !== null;
+  await expect.poll(isShown).toBe(false);
+  expect(accounts.queryByText("Something went wrong.")).toBeNull();
+});
+
+test("notices that another device has replaced a token", async () => {
+  const error = "Mastodon does not accept the access token any more.";
+  const shown = await openBakery({ ...account, error });
+  await act(() =>
+    receive("channel", { ...BAKERY, state: "reconnect", note: error }, account.channel),
+  );
+  await shown.findByText(/^Mastodon does not accept/);
+  stored = [account];
+  await act(() => receive("channel", BAKERY, account.channel));
+  await shown.findByText(/^It works/);
 });
 
 test("says why the accounts cannot be shown, and tries again", async () => {
@@ -221,6 +280,7 @@ test("warns about the posts that wait for an account before it is removed", asyn
 
   await userEvent.click(shown.getByRole("button", { name: "Remove" }));
   answer = () => new Response(null, { status: 204 });
+  stored = [];
   await userEvent.click(shown.getByRole("button", { name: "Remove Mastodon (The Bakery)" }));
   await expect.poll(() => document.activeElement?.textContent).toBe("Accounts");
   expect(screen.queryByRole("region", { name: "Mastodon (The Bakery)" })).toBeNull();

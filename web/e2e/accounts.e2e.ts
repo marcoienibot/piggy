@@ -66,19 +66,31 @@ test("a post with an image goes out on Mastodon and through Buffer at once", asy
   expect(url).toBe("https://mastodon.example/@acme/1");
 });
 
-test("a video goes out once the server has converted it, and links are short", async () => {
+test("a video goes out once the server has converted it", async () => {
   const phone = await world.device();
   const mastodon = await world.account(phone);
-  const text = `Look, @bakery@${"long.".repeat(20)}example: https://example.com/${"a".repeat(400)}`;
-  const id = await draft(phone, text, [[mastodon]]);
+  const id = await draft(phone, "Look", [[mastodon]]);
   await attach(phone, id, "video/mp4");
   await publishAll(phone, id, null, [mastodon]);
   // Piggy asks for the video every three seconds.
   await expect
     .poll(async () => (await phone.deliveries(id))[0]?.state, { timeout: 15_000 })
     .toBe("published");
-  expect(world.mastodon.toots).toMatchObject([{ text, files: [{ mime: "video/mp4" }] }]);
+  expect(world.mastodon.toots).toMatchObject([{ files: [{ mime: "video/mp4" }] }]);
   expect(world.mastodon.count("GET /api/v1/media/")).toBe(2);
+});
+
+test("a link counts as 23 characters, and a mention without its server", async () => {
+  const phone = await world.device();
+  const mastodon = await world.account(phone);
+  // Both have exactly the 500 characters that fit.
+  const link = `${"a".repeat(476)} https://example.com/${"long/".repeat(20)}`;
+  const mention = `${"a".repeat(492)} @bakery@${"long.".repeat(20)}example`;
+  const id = await draft(phone, link, [[mastodon]]);
+  await phone.write(id, link, mention);
+  await publishAll(phone, id, null, [mastodon]);
+  await expectStates(phone, id, "published");
+  expect(texts()).toEqual([link, mention]);
 });
 
 test("the posts of a thread answer each other", async () => {

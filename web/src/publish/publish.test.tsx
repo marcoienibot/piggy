@@ -620,7 +620,7 @@ test("Piggy has to be running when it publishes a post itself", async () => {
   expect(screen.queryByText(/has to be running/)).toBeNull();
   await userEvent.click(await screen.findByRole("radio", { name: "Later" }));
   await screen.findByText(
-    "Piggy publishes to Mastodon by itself, so it has to be running at that time.",
+    "Piggy publishes to Mastodon (Bakery) by itself, so it has to be running at that time.",
   );
   await userEvent.click(screen.getByRole("checkbox", { name: "Mastodon Bakery" }));
   await vi.waitFor(() => expect(screen.queryByText(/has to be running/)).toBeNull());
@@ -634,7 +634,7 @@ test("says offline how late a post can still go out", async () => {
   expect(await hint()).toMatch(/If that is more than 15 minutes from now, it asks you again\.$/);
   await userEvent.click(screen.getByRole("radio", { name: "Later" }));
   expect(await hint()).toMatch(
-    /If that is after the time you chose, it asks you again\. Only on Mastodon, it still goes out up to 15 minutes late\.$/,
+    /If that is after the time you chose, it asks you again\. Only on Mastodon \(Bakery\), it still goes out up to 15 minutes late\.$/,
   );
   await userEvent.click(screen.getByRole("checkbox", { name: "X Acme" }));
   await expect
@@ -643,6 +643,16 @@ test("says offline how late a post can still go out", async () => {
   await userEvent.click(screen.getByRole("checkbox", { name: "X Acme" }));
   await userEvent.click(screen.getByRole("checkbox", { name: "Mastodon Bakery" }));
   await expect.poll(hint).toMatch(/If that is after the time you chose, it asks you again\.$/);
+});
+
+test("says which one of two Mastodon accounts can go out late", async () => {
+  fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+  await open("Hello", MASTODON, { ...MASTODON, service: "postiz", name: "Cafe" });
+  await userEvent.click(await screen.findByRole("radio", { name: "Later" }));
+  await screen.findByText(/^Piggy publishes to Mastodon \(Bakery\) by itself, so/);
+  await screen.findByText(
+    /Only on Mastodon \(Bakery\), it still goes out up to 15 minutes late\.$/,
+  );
 });
 
 test("says when Piggy tries again to publish, and still takes the post back", async () => {
@@ -739,6 +749,18 @@ test("only the account that does not work keeps a post back", async () => {
   expect(bakery).toMatch(/^Mastodon \(Bakery\)/);
   expect(bakery).not.toContain("does not go out");
   expect(other).toMatch(/^Mastodon \(Cafe\).*does not go out/);
+});
+
+test("what Piggy did not publish stays red next to what a service is late with", async () => {
+  const { id, channels } = await open("Hello", X, MASTODON);
+  const due_at = now() - 7200;
+  for (const [index, state] of (["scheduled", "pending"] as const).entries()) {
+    const late = deliveryLike({ post: id, channel: channels[index], state, due_at });
+    await act(() => receive("delivery", late));
+  }
+  await userEvent.click(await screen.findByRole("link", { name: "Scheduled" }));
+  await screen.findByText(/^X \(Acme\): Should have gone out/, { selector: ".status.busy" });
+  screen.getByText(/^Mastodon \(Bakery\): Should have gone out/, { selector: ".status.bad" });
 });
 
 test("a thread that stopped in the middle is only published in part", async () => {

@@ -16,7 +16,7 @@ interface Section {
 const SECTIONS: Section[] = [
   {
     title: "Needs attention",
-    hint: "Piggy does not publish these unless you do something. Open one to decide.",
+    hint: "There is a problem with these. Open one to decide.",
     belongs: (progress, channel) =>
       progress.state === "failed" ||
       progress.state === "unknown" ||

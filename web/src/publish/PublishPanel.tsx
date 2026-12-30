@@ -51,7 +51,8 @@ export function PublishPanel(props: Props) {
   const isReminder = targets.every(({ outgoing }) => outgoing.reminder);
   // Piggy keeps these until their time, and still publishes them a bit later.
   const kept = channels.filter(({ service }) => service === "direct");
-  const itself = listed([...new Set(kept.map((one) => one.platformName))]);
+  // The names of the accounts, because another one on the same network can be with Buffer or Postiz.
+  const itself = listed(kept.map(({ label }) => label));
   const isMixed = isLater && kept.length > 0 && kept.length < channels.length;
   const limit = kept.length === channels.length ? "more than 15 minutes after" : "after";
   const deadline = isLater ? `${limit} the time you chose` : "more than 15 minutes from now";

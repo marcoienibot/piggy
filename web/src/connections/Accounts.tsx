@@ -25,29 +25,44 @@ export function Accounts() {
   const heading = useRef<HTMLHeadingElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
 
+  // Answers can overtake each other, and only the one to the latest request counts.
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    latest.current += 1;
+    const request = latest.current;
     setError("");
     try {
-      setAccounts(await getAccounts());
+      const accounts = await getAccounts();
+      if (request === latest.current) {
+        setAccounts(accounts);
+      }
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
+      if (request === latest.current) {
+        setError(error instanceof Error ? error.message : String(error));
+      }
     }
   }, []);
-  // Another device can add and remove accounts too, and sync brings only their channels.
-  const connected =
+  // Another device can change accounts too, and sync brings only their channels.
+  const states =
     channels &&
     [...channels.values()]
-      .filter(({ service, state }) => service === "direct" && state !== "gone")
-      .map(({ id }) => id)
+      .filter(({ service }) => service === "direct")
+      .map(({ id, state }) => `${id} ${state}`)
       .join();
   useEffect(() => {
-    if (connected !== undefined) {
+    if (states !== undefined) {
       load();
     }
-  }, [load, connected]);
+  }, [load, states]);
+
+  /** What was asked before does not know of this change. */
+  function change(update: (accounts: Account[]) => Account[]) {
+    setAccounts((accounts = []) => update(accounts));
+    load();
+  }
 
   function store(account: Account) {
-    setAccounts((accounts = []) => {
+    change((accounts) => {
       const index = accounts.findIndex(({ channel }) => channel === account.channel);
       return index < 0 ? [...accounts, account] : accounts.with(index, account);
     });
@@ -85,16 +100,14 @@ export function Accounts() {
               channel={channels?.get(account.channel)}
               onChange={store}
               onRemoved={() => {
-                setAccounts((accounts) =>
-                  accounts?.filter(({ channel }) => channel !== account.channel),
-                );
+                change((accounts) => accounts.filter(({ channel }) => channel !== account.channel));
                 heading.current?.focus();
               }}
             />
           ))}
         </div>
       )}
-      {!accounts && <Loading error={error} onRetry={load} />}
+      {(!accounts || error) && <Loading error={error} onRetry={load} />}
       {accounts && !isAdding && (
         <button type="button" ref={addButton} className="button" onClick={() => setIsAdding(true)}>
           Add an account
@@ -171,35 +184,39 @@ function AccountItem(props: {
       <h3 ref={heading} id={headingId(account)} tabIndex={-1}>
         {channel ? <ChannelName channel={channel} /> : name}
       </h3>
-      <Connected
-        name={name}
-        secret={secret}
-        where={account.server ? new URL(account.server).host : ""}
-        checkedAt={account.checked_at}
-        problem={problem}
-        heading={heading}
-        countPosts={() => countWaitingPosts(account.channel)}
-        removal={(waiting) => <Removal {...{ name, secret, waiting }} />}
-        form={
-          network &&
-          ((close) => (
-            <LoginForm
-              login={network}
-              known={account}
-              onSubmit={async (values) => {
-                onChange(await replaceLogin(account, values));
-                close();
-              }}
-              onCancel={close}
-            />
-          ))
-        }
-        onRefresh={async () => onChange(await refreshAccount(account.channel))}
-        onRemove={async () => {
-          await disconnectAccount(account.channel);
-          onRemoved();
-        }}
-      />
+      {channel?.state === "gone" ? (
+        <p className="error">This account is not connected any more.</p>
+      ) : (
+        <Connected
+          name={name}
+          secret={secret}
+          where={account.server ? new URL(account.server).host : ""}
+          checkedAt={account.checked_at}
+          problem={problem}
+          heading={heading}
+          countPosts={() => countWaitingPosts(account.channel)}
+          removal={(waiting) => <Removal {...{ name, secret, waiting }} />}
+          form={
+            network &&
+            ((close) => (
+              <LoginForm
+                login={network}
+                known={account}
+                onSubmit={async (values) => {
+                  onChange(await replaceLogin(account, values));
+                  close();
+                }}
+                onCancel={close}
+              />
+            ))
+          }
+          onRefresh={async () => onChange(await refreshAccount(account.channel))}
+          onRemove={async () => {
+            await disconnectAccount(account.channel);
+            onRemoved();
+          }}
+        />
+      )}
     </section>
   );
 }
