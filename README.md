@@ -3,8 +3,8 @@
 # Piggy
 
 Piggy is a self-hosted web app for writing a post once and publishing it to many social networks. It
-publishes to Mastodon, Telegram and Discord by itself. For others, such as X, LinkedIn and Instagram, you can connect
-[Buffer](https://buffer.com) or [Postiz](https://postiz.com). Piggy is made for one person, runs as a single
+publishes to Mastodon, Bluesky, Telegram and Discord by itself. For others, such as X, LinkedIn and Instagram, you can
+connect [Buffer](https://buffer.com) or [Postiz](https://postiz.com). Piggy is made for one person, runs as a single
 small binary, and installs on your phone and your computer.
 
 What it does so far:
@@ -56,6 +56,8 @@ Piggy publishes to these by itself. Add them under "Accounts" in the settings of
 
 - **Mastodon**: the address of your server, and an access token. You get one on your server under Preferences →
   Development → New application, with the scopes `profile`, `read:statuses`, `write:statuses` and `write:media`.
+- **Bluesky**: your handle, and an [app password](https://bsky.app/settings/app-passwords). You get one under Settings →
+  Privacy and security → App passwords. Piggy does not take the password of your account.
 - **Telegram**: the token of a bot, which [@BotFather](https://t.me/BotFather) gives you for `/newbot`, and the channel or
   group. Make the bot an administrator of the channel who can post messages, or add it to the group. Telegram does not let
   a bot look for what it has published. So if an answer gets lost, Piggy asks you whether the post is there.
@@ -74,7 +76,7 @@ both:
   can also send a reminder to your phone instead of publishing.
 - **Postiz**: the address of your server, and the key from Settings → Developers there.
 
-The tokens and keys stay on your server, and no browser gets them back. When you add an account to Buffer or
+The tokens, app passwords and keys stay on your server, and no browser gets them back. When you add an account to Buffer or
 Postiz, use “Test and refresh” in the settings to see it in Piggy.
 
 ## AI
@@ -105,8 +107,8 @@ cargo run -- --data-dir dev-data --public-url http://localhost:5173
 cd web && npm ci && npm run dev
 ```
 
-You need no account to try publishing. This starts a Mastodon, a Telegram, a Discord, a Buffer and a Postiz that
-only exist on your computer, prints how to use them, and lets you make them fail:
+You need no account to try publishing. This starts a Mastodon, a Bluesky, a Telegram, a Discord, a Buffer and a Postiz
+that only exist on your computer, prints how to use them, and lets you make them fail:
 
 ```sh
 node web/e2e/fakes/run.ts

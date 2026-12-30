@@ -186,13 +186,15 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   due. If it is not there, the post waits for its time.
 - While one is waiting, Piggy sleeps for at most a minute, because its timers stand still while the computer sleeps.
 - If it is late, it still goes out up to 15 minutes after its time, or after `requested_at` if it is for now. Later than
-  that it is `failed`. Only the start has to be in time: after a long upload, it still goes out up to an hour late. On
-  Telegram and Discord, the upload is a part of the request that publishes. So it ends by then, and no post of a thread
-  starts later.
-- If a part of a post could be out before the network refuses the rest, Piggy asks it first whether the login works and may
-  send everything. That is so for an album and for a thread with files on Telegram, and for every post on Discord, where
-  Piggy could not look for it without the right to read the channel. The post is still `pending` then. Before each request
-  that publishes, Piggy looks whether the account still has the same login.
+  that it is `failed`. Only the start has to be in time: after a long upload, it still goes out up to an hour late. The
+  upload ends by then. On Telegram and Discord, it is a part of the request that publishes, so no post of a thread starts
+  later.
+- After the upload, while the post is still `pending`, Piggy asks the network what else it has to know. On Bluesky, that is
+  who the accounts are that the post mentions, and whether the session works. If not, Piggy gets another one. If a part of a
+  post could be out before the network refuses the rest, Piggy asks whether the login works and may send everything. That is
+  so for an album and for a thread with files on Telegram, and for every post on Discord, where Piggy could not look for it
+  without the right to read the channel. Before each request that publishes, Piggy looks whether the account still has the
+  same login.
 - If the network certainly did not publish it, and the reason passes, it is `pending` again. `error` says why, and
   `check_at` is a minute later, or when the limit of the network ends. If that is too late, it is `failed`. A retry
   uploads the files again.
@@ -200,24 +202,38 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   the posts of the account. If it is there, with the same content warning and as many files, it is `published`. If another
   application has written that one, the user has to look, because they can have connected the account with a new one since.
   While another post is going out on the account, the two can be mixed up, so Piggy looks again a minute later.
-- On Discord, Piggy looks among the messages that the bot wrote in the channel at that time. It never takes one for
-  this post whose files have other names. If too many others are there, it stops after 1,000 messages, and the user has to
-  look.
+- On Bluesky, Piggy chooses the key of each post, made from the id of the `post` and the place in the thread. So it is the
+  same for every attempt, from every device, and after a backup was restored. Piggy asks for exactly these, and compares
+  nothing: at once if the answer got lost, and later if that does not work either. It does not wait for another post that is
+  going out on the account. A thread goes out as a whole. If one of its posts is there, it is `published` with all `parts`,
+  and only if the server says that none of them exists, it is `failed`. An answer to the post itself only counts if it names
+  all of these keys, or if it is an error in the way that Bluesky writes them. Everything else is `unknown`.
+- Bluesky refuses a second post with the same key whatever is in it. So only one version of a post can ever be online, also
+  if an earlier one arrives after Piggy has looked for it, or if Piggy has forgotten that one. Each post says in the digits
+  after its milliseconds which version it is. If the one in `doubt` is there, the delivery is about that one again, and
+  `error` says so. If it is another one, only the user can tell which, and `url` is where to look. If they say that it was
+  published, `error` says that it is not the version that they see.
+- If the session on Bluesky ends right before the post goes out, the delivery is `pending` again. Piggy only needs the app
+  password when a session cannot be renewed. If it logs in with that and gets no answer, `check_at` is 5 minutes later,
+  because Bluesky counts the logins.
 - Telegram does not let Piggy look for posts. There, an `unknown` post has no `check_at`: only the user can find out, and
   answers with `resolve_delivery`. If they say that it is not there, a retry sends it at once. They are asked once: their
   answer clears the `doubt` about the attempt, and a check does not change the question. In all cases below in which Piggy
   would look for a post, it is `unknown` in this way, too.
+- On Discord, Piggy looks among the messages that the bot wrote in the channel at that time. It never takes one for
+  this post whose files have other names. If too many others are there, it stops after 1,000 messages, and the user has to
+  look.
 - Only two things say that Telegram or Discord certainly published nothing: an error that they explain themselves, and a
   connection that ended before Piggy had read the last byte of the files. Their servers begin when they have the whole
   request. For an album on Telegram, the errors do not say that, because they are the same if some of the messages are out.
 - A group on Telegram gets another id when it becomes a supergroup. Its channel keeps the first one in `remote_id`, and the
   database has the other one next to it, so the channel stays the same with both.
-- The posts of a thread go out one by one, and `parts` has those that are out. If one fails, or if the account
+- Elsewhere, the posts of a thread go out one by one, and `parts` has those that are out. If one fails, or if the account
   was removed or connected again in the meantime, the thread is `published`, and `error` says how much of it is missing. If
   the network only wants Piggy to wait, the thread waits up to a minute, or until Piggy is stopped. If nobody knows
   whether the next one arrived, Piggy looks for that one, also while no browser is open. It never sends the rest by
   itself.
-- The network knows a post by the `key` and its place in the thread. The key is the id of the `publish`. A retry with the
+- Mastodon knows a post by the `key` and its place in the thread. The key is the id of the `publish`. A retry with the
   same content keeps it, so if the first attempt was only slow, the network answers with that one. If the user has deleted
   that one there, the retry is `failed`, and `error` says so.
 - A removed account loses its login. Its posts stay `pending`, and are `failed` when they are due, unless the account is

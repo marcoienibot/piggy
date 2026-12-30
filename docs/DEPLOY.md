@@ -1,7 +1,8 @@
 # Run Piggy on a server
 
 This guide is for a Linux server with systemd, such as Debian or Ubuntu. Piggy itself needs very little: about 15 MB of
-memory, one file for the program and one directory for the data. The AI features need more, see
+memory, one file for the program and one directory for the data. To make a photo small enough for Bluesky, it needs
+80 MB for a second or two, and up to 350 MB for the largest ones. The AI features need more, see
 [step 5](#5-sign-in-to-claude-or-codex).
 
 You need a domain name that points to the server, because browsers want HTTPS for an app that works offline. It can
@@ -166,7 +167,8 @@ Piggy publishes it after the start, unless that is more than 15 minutes later, a
 and Postiz have theirs already. Do not copy the files while Piggy runs. The latest changes are in another file than the
 database, and images can come and go in between.
 
-**Keep backups as safe as a password.** They contain the access tokens of your accounts, and the keys of Buffer and Postiz.
+**Keep backups as safe as a password.** They contain the access tokens and app passwords of your accounts, and the
+keys of Buffer and Postiz.
 
 ### Restore
 
@@ -194,8 +196,8 @@ and tokens that you revoked after the backup would work again. Now, in this orde
 2. **Look at your accounts, Buffer and Postiz before you publish something from after the backup again.** Piggy never
    publishes a post twice that it knows about. But if no browser remembers that a post went out, it looks like a draft
    again. [SYNC.md](SYNC.md#publishing) has the details.
-3. **Create new tokens** for your agents. The password of Piggy, the access tokens of your accounts, and the keys of
-   Buffer and Postiz are those of the backup too. Add the accounts again that you added since.
+3. **Create new tokens** for your agents. The password of Piggy, the logins of your accounts, and the keys of Buffer
+   and Postiz are those of the backup too. Add the accounts again that you added since.
 4. **Look for missing pictures and videos.** A browser only brings back the files that it has shown. The others are
    still in `media` in the old data, without a file extension. Copy them, add the right one, such as `.jpg`, and add
    them to the post again.

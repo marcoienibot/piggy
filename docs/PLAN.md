@@ -1,6 +1,6 @@
 # Piggy: plan
 
-Piggy is a self-hosted, local-first web app for writing a post once and publishing it to many social networks. It publishes through **Buffer** (GraphQL API) and a **self-hosted Postiz** (REST API), and to some networks **by itself**, with an account of the user there. So far these are Mastodon, Telegram and Discord, and [more are to follow](#pull-requests). Buffer and Postiz are optional.
+Piggy is a self-hosted, local-first web app for writing a post once and publishing it to many social networks. It publishes through **Buffer** (GraphQL API) and a **self-hosted Postiz** (REST API), and to some networks **by itself**, with an account of the user there. So far these are Mastodon, Bluesky, Telegram and Discord, and [more are to follow](#pull-requests). Buffer and Postiz are optional.
 
 ## Decisions
 
@@ -27,10 +27,11 @@ Measured with a release build:
 | With an open browser | 11 MB | 2 MB more |
 | After 100 calls of an agent | 13 MB | 15.3 MB |
 | CPU in 30 s with an open browser and nothing to do | less than 0.01 s | |
-| Program file | 12.2 MB, 2.4 MB of it for MCP | 14.7 MB |
+| Program file | 12.2 MB, 2.4 MB of it for MCP | 16.6 MB |
 
-Hashing a password takes 19 MB for a moment. glibc keeps them, so Piggy asks it to give them back. On macOS there is no
-such call that works, but the system takes the memory when another program needs it.
+Hashing a password takes 19 MB for a moment, and a large photo more. glibc keeps such blocks for the next time, so Piggy
+tells it to give them back at once. On macOS there is no such call that works, but the system takes the memory when another
+program needs it.
 
 ## Layout
 
@@ -95,7 +96,7 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - While a post is waiting, Piggy looks at the clock once a minute, because its timers stand still while the computer sleeps. Otherwise it has no timer.
 - If Piggy was down, or the network cannot be reached, says that it is too much, or has a problem before the request that publishes, Piggy tries again until 15 minutes after the chosen time. Nobody watches a scheduled post, and nothing was published. After that, it asks the user. An upload that has started in time can take until an hour after it.
 - What names a post at the network comes from the id of the `publish` and the place in the thread, never from chance or from the text. A retry with the same content keeps the id of the first `publish`: if that attempt was only slow, the network answers with it instead of publishing the same twice. Browsers know the id too, so a restored backup uses the same names.
-- The posts of a thread go out one by one, and Piggy stores each one. If one fails, or the account is removed or connected again in between, the rest is not sent later: the thread is `published`, and `error` says what is missing.
+- The posts of a thread go out one by one, except on Bluesky, and Piggy stores each one. If one fails, or the account is removed or connected again in between, the rest is not sent later: the thread is `published`, and `error` says what is missing.
 - Files are uploaded for each post, because a network does not always let two posts share them.
 - Not every network lets Piggy look for a post. There, nothing is sent again unless the network certainly did not take it. In every other case Piggy asks the user at once and only once, with a link to the place if it knows one.
 
@@ -105,6 +106,17 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - `Idempotency-Key` keeps a server from publishing the same post again within an hour. Piggy does not rely on it: it looks for a post among the last 40 of the account, by its original text, its content warning and the number of its files. If another application has written a post like that, the user has to look: the account can have been connected again with another one. If the user has deleted the post, a server refuses it for the rest of the hour, and Piggy says so.
 - A server can answer as if it had published a post that it takes for spam. So Piggy asks for each post once more after it published it. Only the same answer twice says that the post is not there. If that stays unclear, Piggy goes on with a thread, because the next post is a reply, and a server refuses a reply to a post that it does not have. After the last post, Piggy looks for it.
 - With a content warning, every post needs text, because Mastodon would show the warning as the text. An alt text can have 1,500 characters, because servers before version 4.4 do not take more.
+
+**Bluesky** (docs at <https://atproto.com/specs/xrpc> and <https://bsky.network/docs/about-bluesky-content/post-richtext>)
+- The user enters a handle and an app password. Piggy refuses anything that does not look like an app password, so the password of the account never leaves it. The server of the account comes from its handle, over its DID, which stays the same when the account gets another handle or another server.
+- Logging in is only allowed a few times a day. So Piggy exchanges the app password for a session once, stores it with the login, and renews it when the server says that it is over. That is a 400, not a 401. A session gives the next one only once, so for each account only one request at a time renews it. If that fails, Piggy uses the app password again.
+- A post or a whole thread is one `applyWrites`, which the server does as a whole or not at all. Piggy chooses the key of each post and works out its hash, because the next post of a thread has to name both. The key comes from the id that the post has in Piggy, so a post can only be online once, whatever Piggy has forgotten. It also shows when somebody began to write the post. If there is a post with a key already, nothing is written, and the server only says that it has a problem. So after an answer like that, Piggy looks for the keys before it says anything.
+- Bluesky does not look for links, mentions and hashtags in a text. Piggy finds them, says where they are, in bytes, and makes long links shorter, like the app does. A mention of a handle that nobody has stays text.
+- Everybody can load the original file of a picture. So Piggy takes out what the camera has written into it, such as the place. Only the colors stay. More than four pictures go out as a gallery, which older apps do not show.
+- Bluesky takes pictures of up to 2 MB, and does not look at how the camera was held. So Piggy turns a photo that lies on its side, and makes a picture that is too large smaller. The result has at most 4,000 pixels on its longer side, and is a JPEG file, or a PNG file if a part of it is transparent. All other pictures go out with the same pixels. The colors of a picture that was made for printing (CMYK) can shift, because the result is always red, green and blue. The one in the media library never changes, and the other networks get that one.
+- Piggy does this when the post goes out, for one picture at a time. A photo with 12 megapixels needs 80 MB of memory for one or two seconds, one with 64 megapixels 260 MB, and the largest PNG and WebP files up to 350 MB. So the limits are 50 MB and 64 megapixels, and Piggy says so before it publishes. A progressive JPEG file, a WebP file and a picture with 16 bits for each color need more memory for each pixel, and have about 28, 42 and 21 megapixels at most. An animated picture would become a still one, so Piggy refuses it if it has more than 2 MB. It only says these two things when the post goes out.
+- A video goes to a service of its own, with a token that only allows this. The upload may take 40 minutes, and then Piggy asks every three seconds whether the video is converted, for ten minutes at most, because the token does not work much longer. Piggy takes the place out of a video too, where phones and cameras write it (`udta` and `meta` in `moov`). It does not look for one in the pictures and sounds, or in a track of its own, as some action cameras and drones write it.
+- Left out: a preview for a link. The app loads the page for it, and Piggy would have to get pages from any address.
 
 **Telegram** (Bot API, docs at <https://core.telegram.org/bots/api>)
 - The user creates a bot with @BotFather, and adds it to a channel or a group. The login is the token of the bot and one chat, so each chat is a channel of its own. A private chat has no name to enter. So Piggy can ask Telegram what happened to the bot in the last 24 hours (`getUpdates`), and shows the chats. Telegram gives at most the 100 oldest updates, so a chat can be missing, and Piggy says so. The user can also enter a link. Piggy stores nothing of that, and the updates stay there for other programs.
@@ -147,7 +159,7 @@ Everything Buffer, Postiz or Piggy itself can publish to. A limit belongs to a (
 
 - **Buffer**: Instagram, Threads, LinkedIn, X, Facebook, Google Business Profile, Mastodon, YouTube, Pinterest, Bluesky, TikTok, Substack.
 - **Postiz**: X, LinkedIn, LinkedIn Page, Reddit, Instagram, Instagram Standalone, Facebook Page, Threads, YouTube, Google My Business, TikTok, TikTok Business, Pinterest, Dribbble, Discord, Slack, Kick, Twitch, Mastodon, Bluesky, Lemmy, Farcaster, Telegram, Nostr, VK, Medium, Dev.to, Hashnode, WordPress, Listmonk, Moltbook, Whop, Skool, MeWe, Tumblr.
-- **Direct accounts**: Mastodon, Telegram and Discord. Bluesky, Dev.to and WordPress (a site of the user) are next.
+- **Direct accounts**: Mastodon, Bluesky, Telegram and Discord. Dev.to and WordPress (a site of the user) are next.
 
 Left out as direct accounts. Buffer or Postiz can still publish to most of them:
 
@@ -187,7 +199,7 @@ Counting differs per network (UTF-16 units, code points, graphemes, X's weighted
 - The model returns the whole new text. Piggy computes the edits itself, so offsets cannot be wrong, and groups them, so that one correction is one decision. Links, mentions, hashtags and line breaks change as a whole or not at all. The user accepts or rejects each edit, or all of them. If the text changed in the meantime, the edits move with it, and those whose words changed are dropped.
 - The buttons work on the text of the open tab, and an accepted edit is saved like typing there. So in the tab of a channel only that channel gets it.
 - "Shorten to fit" knows the limit of the open tab, and in the tab "All" the tightest one of the channels that use the shared text. Models count characters and platforms do not, because of links and emoji for example, so the limit is converted for this text. The answer is counted by `crates/rules`, and the user sees if it is still too long, also before they accept it.
-- Alt text: when an image arrives on the server without one and the setting is on, the server describes it. The CLI gets the original file and scales it down itself, so Piggy never decodes an image. Images over 50 MB or 64 megapixels are left out, because the CLI needs up to 10 bytes of memory per pixel. What the user writes always wins. AI alt text is marked so the user can check it, and can be written again.
+- Alt text: when an image arrives on the server without one and the setting is on, the server describes it. The CLI gets the original file and scales it down itself, so Piggy does not decode it. Images over 50 MB or 64 megapixels are left out, because the CLI needs up to 10 bytes of memory per pixel. What the user writes always wins. AI alt text is marked so the user can check it, and can be written again.
 - A post never waits for the AI, and its alt texts never change once the user has pressed the button. [SYNC.md](SYNC.md#media) says how. Next to the button, Piggy says if the AI is not done yet.
 
 ## MCP server
