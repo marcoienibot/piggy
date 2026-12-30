@@ -270,7 +270,8 @@ const MASTODON_FILES: &[FileType] = &[
 ];
 
 /// The docs allow 50 MB for a file, but Telegram takes no more than that for the whole request, with all files of a post
-/// and everything else in it. <https://github.com/tdlib/telegram-bot-api/issues/720>
+/// and everything else in it. Somebody has measured that:
+/// <https://github.com/yuldashevsardor/telegram-bot/blob/HEAD/docs/architecture/real-bot-load-test.md>
 const TELEGRAM_BYTES: u64 = 49 * MB;
 
 /// <https://core.telegram.org/bots/api#sending-files>. The docs do not say which images Telegram takes, so these are
