@@ -194,6 +194,9 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   the posts of the account. If it is there, with the same content warning and as many files, it is `published`. If another
   application has written that one, the user has to look, because they can have connected the account with a new one since.
   While another post is going out on the account, the two can be mixed up, so Piggy looks again a minute later.
+- Telegram does not let Piggy look for posts. There, an `unknown` post has no `check_at`: only the user can find out, and
+  answers with `resolve_delivery`. If they say that it is not there, a retry sends it at once. In all cases below in which
+  Piggy would look for a post, it is `unknown` in this way, too.
 - The posts of a thread go out one by one, and `parts` has those that are out. If one fails, or if the account
   was removed or connected again in the meantime, the thread is `published`, and `error` says how much of it is missing. If
   nobody knows whether the next one arrived, Piggy looks for that one, also while no browser is open. It never sends the
@@ -213,7 +216,8 @@ After a backup was restored, two things keep Piggy from publishing something twi
   its way becomes `unknown`, and Piggy looks for it. If the server has another delivery there that is on its way itself,
   that one stays, and Piggy looks for the lost one before it sends anything there again.
 - A `publish` that is `resent` and that the server does not remember is only sent after a look whether it is there
-  already.
+  already. If Piggy cannot look there, it asks the user, unless the user pressed the button after the server had started.
+  Then no earlier server can have had it.
 
 Nobody but Piggy has a post that a direct account is to get later, so no service can say that the user has taken it back
 since. So for direct accounts, a browser also sends deliveries that are `failed` or `canceled`, and the latest that anybody

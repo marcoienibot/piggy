@@ -3,7 +3,7 @@
 # Piggy
 
 Piggy is a self-hosted web app for writing a post once and publishing it to many social networks. It
-publishes to Mastodon by itself. For others, such as X, LinkedIn and Instagram, you can connect
+publishes to Mastodon and Telegram by itself. For others, such as X, LinkedIn and Instagram, you can connect
 [Buffer](https://buffer.com) or [Postiz](https://postiz.com). Piggy is made for one person, runs as a single
 small binary, and installs on your phone and your computer.
 
@@ -56,6 +56,9 @@ Piggy publishes to these by itself. Add them under "Accounts" in the settings of
 
 - **Mastodon**: the address of your server, and an access token. You get one on your server under Preferences →
   Development → New application, with the scopes `profile`, `read:statuses`, `write:statuses` and `write:media`.
+- **Telegram**: the token of a bot, which [@BotFather](https://t.me/BotFather) gives you for `/newbot`, and the channel or
+  group. Make the bot an administrator of the channel who can post messages, or add it to the group. Telegram does not let
+  a bot look for what it has published. So if an answer gets lost, Piggy asks you whether the post is there.
 
 Piggy keeps a post for later until its time, so it has to be running then.
 
@@ -98,8 +101,8 @@ cargo run -- --data-dir dev-data --public-url http://localhost:5173
 cd web && npm ci && npm run dev
 ```
 
-You need no account to try publishing. This starts a Mastodon, a Buffer and a Postiz that only exist on your
-computer, prints how to use them, and lets you make them fail:
+You need no account to try publishing. This starts a Mastodon, a Telegram, a Buffer and a Postiz that only exist on
+your computer, prints how to use them, and lets you make them fail:
 
 ```sh
 node web/e2e/fakes/run.ts

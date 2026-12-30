@@ -1,12 +1,12 @@
 # Terms of service
 
-What the terms of the other services mean for you and for Piggy. Checked on 29 December 2026, and Mastodon a day later.
+What the terms of the other services mean for you and for Piggy. Checked on 29 December 2026, Mastodon and Telegram a day later.
 This is a careful reading, not legal advice, and terms change: the links go to the originals.
 
 Piggy is made for **one person who uses their own accounts**. All of this holds only as long as that is true.
 
-Piggy is not made, checked or endorsed by Mastodon, Buffer, Postiz, Anthropic or OpenAI, and none of them gives any
-warranty or takes any liability for it.
+Piggy is not made, checked or endorsed by Mastodon, Telegram, Buffer, Postiz, Anthropic or OpenAI, and none of them gives
+any warranty or takes any liability for it.
 
 ## Mastodon
 
@@ -15,6 +15,17 @@ warranty or takes any liability for it.
 - **Say so if an AI wrote it.** The rules of [mastodon.social](https://mastodon.social/about) want that "use of generative AI
   must be disclosed", and that accounts do not "solely post AI-generated content". Other servers can be stricter. Piggy
   adds no such note. If its AI buttons or an agent helped you with a post, you have to say so in it yourself.
+
+## Telegram
+
+- **You are the developer of your bot.** Whoever creates a bot accepts the
+  [terms for bot developers](https://telegram.org/tos/bot-developers), also if the bot only publishes for them.
+- **Keep the token secret** (4.5). What somebody else does with it counts as done by you. If it got out, `/token` in
+  @BotFather replaces it.
+- **No spam, and no way around the limits** (5.2). Piggy sends only what you publish, about one message per second, and waits
+  when Telegram says so.
+- **A bot needs a privacy policy** (4). Without one of your own, the standard one of Telegram applies. Piggy stores nothing
+  about the people in your channels and groups. When it looks for the chats of your bot, it only shows their names to you.
 
 ## Buffer
 
