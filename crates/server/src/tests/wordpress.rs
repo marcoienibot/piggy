@@ -9,7 +9,7 @@ use axum::{
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::{Value, json};
 
-use super::fake::json_answer;
+use super::fake::{FormFile, json_answer};
 use crate::time::{to_iso, unix_now};
 
 /// As WordPress shows it.
@@ -53,7 +53,7 @@ pub struct WordPress {
     pub categories: Vec<(u64, &'static str)>,
     /// The ids of those that are there.
     pub files: Vec<u64>,
-    uploads: u64,
+    pub uploads: Vec<FormFile>,
 }
 
 impl Default for WordPress {
@@ -69,7 +69,7 @@ impl Default for WordPress {
             capabilities: json!({ "edit_posts": true, "publish_posts": true, "upload_files": true }),
             categories: vec![(4, "Bread &amp; Rolls"), (1, "Uncategorized")],
             files: Vec::new(),
-            uploads: 0,
+            uploads: Vec::new(),
         }
     }
 }
@@ -162,8 +162,9 @@ impl WordPress {
         path: &str,
         query: &HashMap<String, String>,
         headers: &HeaderMap,
-        json: &Value,
+        body: &[u8],
     ) -> Response<Body> {
+        let json: &Value = &serde_json::from_slice(body).unwrap_or_default();
         let login = headers
             .get("authorization")
             .and_then(|key| key.to_str().ok()?.strip_prefix("Basic "))
@@ -243,9 +244,10 @@ impl WordPress {
                 return json_answer(201, &json!({ "id": self.tags.len(), "name": name }));
             }
             ("POST", ["media"]) => {
-                self.uploads += 1;
-                self.files.push(self.uploads);
-                return json_answer(201, &file(self.uploads));
+                self.uploads.push(FormFile::read(body));
+                let id = self.uploads.len() as u64;
+                self.files.push(id);
+                return json_answer(201, &file(id));
             }
             ("GET", ["media"]) => {
                 let wanted = query["include"].split(',').map(|id| id.parse().unwrap());

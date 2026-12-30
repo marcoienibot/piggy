@@ -1,15 +1,19 @@
 //! Articles on Dev.to and in WordPress: a draft comes first, and then it is published by its id. Both networks are fake
 //! ones here.
 
+use std::io::Cursor;
+
+use image::{ImageFormat, RgbImage};
 use tokio::sync::oneshot;
 
 use super::{
+    bluesky_posts::{IMAGE_END, IMAGE_START, NOTE, TURNED},
     connections::capture_log,
     devto::Article,
     direct::Setup,
-    fake::{Fake, KEY, NEW_KEY, Reaction, works},
+    fake::{Fake, FormFile, KEY, NEW_KEY, Reaction, works},
     mastodon::OTHER_KEY,
-    media::{upload, upload_png},
+    media::{MP4, upload},
     publishing::{later, publish},
     sync::{Browser, id, save, segment, with_id},
     wordpress::{self, NEW_PASSWORD, OTHER_PASSWORD, PASSWORD, Page},
@@ -422,7 +426,7 @@ async fn with_images(setup: &Setup) -> (String, Value) {
     let browser = setup.browser();
     let images = [id(), id(), id()];
     for image in &images {
-        upload_png(&browser, image).await;
+        upload(&browser, image, [IMAGE_START, IMAGE_END].concat()).await;
     }
     let post = browser.draft("Look", &[&setup.channel]).await;
     let with_media = json!({ "id": post, "text": "**Look**\nhere", "media_ids": images });
@@ -576,6 +580,112 @@ async fn what_looks_like_html_reaches_a_site_as_it_was_written() {
         "<p>An <code>Option&lt;T&gt;</code> &amp; a Vec&lt;String&gt;</p>\n<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>\n"
     );
     assert_eq!(service.wordpress.tags, ["Bread", "Vec&lt;T&gt;", "R&amp;D"]);
+}
+
+#[tokio::test]
+async fn a_file_does_not_say_where_it_was_made() {
+    let png = |note: &[u8]| [IMAGE_START, note, IMAGE_END].concat();
+    let mut photo = Cursor::new(Vec::new());
+    RgbImage::new(48, 32)
+        .write_to(&mut photo, ImageFormat::WebP)
+        .unwrap();
+    let mut photo = photo.into_inner();
+    photo.extend([b"EXIF\x1A\0\0\0", TURNED].concat());
+    let length = photo.len() as u32 - 8;
+    photo[4..8].copy_from_slice(&length.to_le_bytes());
+    let video = |note: &[u8]| [&MP4[..24], b"\0\0\0\x18moov\0\0\0\x10", note].concat();
+    let gif = [&b"GIF89a"[..], &[0; 20]].concat();
+    let webm = b"\x1A\x45\xDF\xA3\x9F\x42\x86\x81\x01\x42\x82\x84webm".to_vec();
+    for (file, mime, sent) in [
+        (png(NOTE), "image/png", Some(png(b""))),
+        // It has to be drawn again to be upright.
+        (photo, "image/jpeg", None),
+        (gif.clone(), "image/gif", Some(gif)),
+        (
+            video(b"udta+48.1351"),
+            "video/mp4",
+            Some(video(b"free\0\0\0\0\0\0\0\0")),
+        ),
+        (webm.clone(), "video/webm", Some(webm)),
+    ] {
+        for network in NETWORKS {
+            if network == Devto && mime.starts_with("video/") {
+                continue;
+            }
+            let setup = network.setup().await;
+            let (browser, id) = (setup.browser(), id());
+            upload(&browser, &id, file.clone()).await;
+            let (post, request) = browser.draft_with(&id, "", &[&setup.channel]).await;
+            setup.article_with(request, network.settings()).await;
+            assert_eq!(setup.error(&post, "published").await, Value::Null);
+            let service = setup.fake.service();
+            let uploads = match network {
+                Devto => &service.devto.images,
+                WordPress => &service.wordpress.uploads,
+            };
+            let [
+                FormFile {
+                    name,
+                    mime: sent_mime,
+                    bytes,
+                },
+            ] = &uploads[..]
+            else {
+                panic!("one file");
+            };
+            assert_eq!(sent_mime, mime, "{network:?}");
+            let extension = mime.rsplit('/').next().unwrap().replace("jpeg", "jpg");
+            assert_eq!(*name, format!("{id}.{extension}"));
+            match &sent {
+                Some(sent) => assert!(bytes == sent, "{network:?} {mime}"),
+                None => {
+                    let size = imagesize::blob_size(bytes).unwrap();
+                    assert_eq!((size.width, size.height), (32, 48));
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_image_that_is_too_large_for_devto_becomes_smaller() {
+    let image = |width| {
+        let mut bytes = Cursor::new(Vec::new());
+        let image = RgbImage::new(width, 40);
+        image.write_to(&mut bytes, ImageFormat::Png).unwrap();
+        bytes.into_inner()
+    };
+    for (network, width, sent) in [
+        (Devto, 4_096, 4_096),
+        (Devto, 4_097, 4_000),
+        (WordPress, 5_000, 5_000),
+    ] {
+        let setup = network.setup().await;
+        let (browser, id) = (setup.browser(), id());
+        upload(&browser, &id, image(width)).await;
+        let (post, request) = browser.draft_with(&id, "", &[&setup.channel]).await;
+        setup.article_with(request, network.settings()).await;
+        assert_eq!(setup.error(&post, "published").await, Value::Null);
+        let service = setup.fake.service();
+        let file = match network {
+            Devto => &service.devto.images[0],
+            WordPress => &service.wordpress.uploads[0],
+        };
+        assert_eq!(imagesize::blob_size(&file.bytes).unwrap().width, sent);
+    }
+
+    let setup = Devto.setup().await;
+    let (browser, id) = (setup.browser(), id());
+    let mut animation = image(4_097);
+    let frames = b"\0\0\0\x08acTL\0\0\0\x02\0\0\0\0\0\0\0\0";
+    animation.splice(33..33, *frames);
+    upload(&browser, &id, animation).await;
+    let (post, request) = browser.draft_with(&id, "", &[&setup.channel]).await;
+    setup.article_with(request, Devto.settings()).await;
+    assert_eq!(
+        setup.error(&post, "failed").await,
+        "An animated image of this post has too many pixels for Dev.to, and Piggy would make a still picture of it. Make it smaller yourself, and replace it."
+    );
 }
 
 #[tokio::test]

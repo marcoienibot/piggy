@@ -244,6 +244,38 @@ pub fn json_answer(status: u16, json: &Value) -> Response<Body> {
         .unwrap()
 }
 
+/// A file in a form.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FormFile {
+    pub name: String,
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
+impl FormFile {
+    /// The first part of a form.
+    pub fn read(body: &[u8]) -> Self {
+        let find = |bytes: &[u8], end: &[u8]| {
+            let mut places = bytes.windows(end.len());
+            places.position(|place| place == end).unwrap()
+        };
+        let boundary = &body[..find(body, b"\r\n")];
+        let head_length = find(body, b"\r\n\r\n");
+        let head = str::from_utf8(&body[..head_length]).unwrap();
+        let content = &body[head_length + 4..];
+        let end = find(content, &[b"\r\n", boundary].concat());
+        let after = |name: &str| {
+            let (_, rest) = head.split_once(name).unwrap();
+            rest.split(['"', '\r']).next().unwrap().to_owned()
+        };
+        Self {
+            name: after("filename=\""),
+            mime: after("Content-Type: "),
+            bytes: content[..end].to_vec(),
+        }
+    }
+}
+
 async fn answer(
     State(service): State<Arc<Mutex<Service>>>,
     Query(query): Query<HashMap<String, String>>,
@@ -372,11 +404,11 @@ async fn answer(
             let bluesky = &mut service.bluesky;
             bluesky.answer(key, &method, path, &query, &headers, &body)
         } else if is_devto {
-            service.devto.answer(&method, path, &query, &headers, &json)
+            service.devto.answer(&method, path, &query, &headers, &body)
         } else if route.is_some() {
             service
                 .wordpress
-                .answer(&method, path, &query, &headers, &json)
+                .answer(&method, path, &query, &headers, &body)
         } else if let Some(name) = operation {
             json_answer(200, &service.buffer(name, &json))
         } else {

@@ -9,7 +9,7 @@ use axum::{
 use serde_json::{Value, json};
 
 use super::{
-    fake::{KEY, NEW_KEY, json_answer},
+    fake::{FormFile, KEY, NEW_KEY, json_answer},
     mastodon::OTHER_KEY,
 };
 use crate::time::{to_iso, unix_now};
@@ -29,7 +29,7 @@ pub struct Article {
 #[derive(Default)]
 pub struct Devto {
     pub articles: Vec<Article>,
-    images: usize,
+    pub images: Vec<FormFile>,
 }
 
 impl Article {
@@ -93,8 +93,9 @@ impl Devto {
         path: &str,
         query: &HashMap<String, String>,
         headers: &HeaderMap,
-        json: &Value,
+        body: &[u8],
     ) -> Response<Body> {
+        let json: Value = serde_json::from_slice(body).unwrap_or_default();
         assert_eq!(headers["accept"], "application/vnd.forem.api-v1+json");
         let user = match headers.get("api-key").and_then(|key| key.to_str().ok()) {
             Some(KEY | NEW_KEY) => 7,
@@ -108,8 +109,13 @@ impl Devto {
                 _ => json!({ "id": 8, "username": "cafe", "name": "" }),
             },
             ("POST", ["images"]) => {
-                self.images += 1;
-                let url = format!("https://dev-to-uploads.example/{}.png", self.images);
+                let image = FormFile::read(body);
+                let size = imagesize::blob_size(&image.bytes).unwrap();
+                if size.width.max(size.height) > 4096 {
+                    return problem(422, "The image is larger than 4096x4096.");
+                }
+                self.images.push(image);
+                let url = format!("https://dev-to-uploads.example/{}.png", self.images.len());
                 return json_answer(201, &json!({ "url": url }));
             }
             ("GET", ["articles", "me", kind]) => {

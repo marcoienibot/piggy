@@ -12,13 +12,13 @@ use piggy_rules::Service;
 use reqwest::{
     Method, RequestBuilder, StatusCode,
     header::{CONTENT_TYPE, HeaderName},
-    multipart::{self, Part as FormPart},
+    multipart,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use url::Url;
 
-use super::{DAY, EARLY, LATE, Part, Posted, Posts};
+use super::{DAY, EARLY, LATE, Part, Posted, Posts, files};
 use crate::{
     channel::{Channel, Reminders, State, Stored, Tool},
     config,
@@ -26,7 +26,7 @@ use crate::{
     id::Id,
     services::{
         ApiKey, Cause, Failure, File, Look, Media, RemoteFile, Segment, Services, Submission,
-        Written, html, http,
+        Written, html, http, photo::Limits,
     },
     time::{from_iso, unix_now},
 };
@@ -37,6 +37,11 @@ const NAME: &str = "WordPress";
 const SECRET: &str = "application password";
 /// How many posts a site lists at most.
 const PAGE: usize = 100;
+/// Those of a site are up to its server.
+const NO_LIMITS: Limits = Limits {
+    bytes: usize::MAX,
+    side: u32::MAX,
+};
 /// Comes with an error if the site has a file, but could not make smaller images of it.
 const ATTACHMENT: HeaderName = HeaderName::from_static("x-wp-upload-attachment-id");
 /// Where the pages of WordPress itself start, in an address that a person copied.
@@ -313,14 +318,12 @@ impl WordPress<'_> {
 
     /// Adds a file to the media of the site.
     pub async fn upload(&self, file: &File) -> Result<RemoteFile, Failure> {
-        let body = http::read(file, 0, file.size).await?;
-        let part = FormPart::stream_with_length(body, file.size).file_name(file.name.clone());
-        let part = part.mime_str(&file.mime).map_err(|_| nonsense())?;
+        let (part, size) = files::part(self.services, file, NAME, NO_LIMITS).await?;
         let mut form = multipart::Form::new().part("file", part);
         if !file.alt_text.is_empty() {
             form = form.text("alt_text", file.alt_text.clone());
         }
-        let timeout = self.services.options.answer_timeout + http::upload_time(file.size);
+        let timeout = self.services.options.answer_timeout + http::upload_time(size);
         let url = self.address(&["media"]);
         let request = self.request(Method::POST, url).await?;
         let mut answer = self.fetch(request.timeout(timeout).multipart(form)).await?;

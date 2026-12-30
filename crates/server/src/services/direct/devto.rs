@@ -8,20 +8,20 @@ use piggy_rules::Service;
 use reqwest::{
     Method, RequestBuilder, StatusCode,
     header::{ACCEPT, CONTENT_TYPE, HeaderValue},
-    multipart::{self, Part as FormPart},
+    multipart,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use url::Url;
 
-use super::{DAY, EARLY, LATE, Part, Posted, Posts};
+use super::{DAY, EARLY, LATE, Part, Posted, Posts, files};
 use crate::{
     channel::{Channel, Reminders, State, Stored},
     delivery::{Attempt, Draft},
     id::Id,
     services::{
         ApiKey, Cause, Failure, File, Look, RemoteFile, Segment, Services, Submission, Written,
-        http,
+        http, photo::Limits,
     },
     time::{from_iso, unix_now},
 };
@@ -32,6 +32,13 @@ const NAME: &str = "Dev.to";
 const SECRET: &str = "API key";
 /// How many articles Piggy looks through. Dev.to gives up to 1000 at once, but all of them with their texts.
 const PAGE: usize = 300;
+
+/// <https://github.com/carrierwaveuploader/carrierwave-bombshelter> refuses images with a longer side. The other limit is
+/// that of the catalog, because an image can need more bytes after Piggy made it smaller.
+const IMAGE_LIMITS: Limits = Limits {
+    bytes: 25 * 1024 * 1024,
+    side: 4_096,
+};
 
 /// Only the slug of a draft has it.
 const DRAFT_SLUG: &str = "-temp-slug-";
@@ -147,11 +154,9 @@ impl Devto<'_> {
 
     /// Dev.to only takes 10 images in an hour, and every article can have them.
     pub async fn upload(&self, file: &File) -> Result<RemoteFile, Failure> {
-        let body = http::read(file, 0, file.size).await?;
-        let part = FormPart::stream_with_length(body, file.size).file_name(file.name.clone());
-        let part = part.mime_str(&file.mime).map_err(|_| nonsense())?;
+        let (part, size) = files::part(self.services, file, NAME, IMAGE_LIMITS).await?;
         let form = multipart::Form::new().part("image", part);
-        let timeout = self.services.options.answer_timeout + http::upload_time(file.size);
+        let timeout = self.services.options.answer_timeout + http::upload_time(size);
         let request = self
             .request(Method::POST, self.address(&["images"]))
             .await?;

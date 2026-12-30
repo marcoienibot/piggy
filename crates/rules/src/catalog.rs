@@ -332,6 +332,9 @@ const DISCORD_FILES: &[FileType] = &[FileType {
     max_bytes: 20 * MB,
 }];
 
+/// How many pixels Piggy draws again, where it takes out of an image what that says about the user.
+const MAX_PIXELS: Option<u64> = Some(64_000_000);
+
 /// <https://github.com/forem/forem/blob/main/app/uploaders/base_uploader.rb>
 const DEVTO_FILES: &[FileType] = &[FileType {
     mimes: &["image/jpeg", "image/png", "image/gif", "image/webp"],
@@ -340,17 +343,17 @@ const DEVTO_FILES: &[FileType] = &[FileType {
 
 /// What browsers can show, of <https://developer.wordpress.org/reference/functions/wp_get_mime_types/>. The limit
 /// is up to the server of the site, and nothing tells it before the upload. So this one is that of Piggy.
-const WORDPRESS_FILES: &[FileType] = &[FileType {
-    mimes: &[
-        "image/jpeg",
-        "image/png",
-        "image/gif",
-        "image/webp",
-        "video/mp4",
-        "video/webm",
-    ],
-    max_bytes: 1024 * MB,
-}];
+const WORDPRESS_FILES: &[FileType] = &[
+    FileType {
+        mimes: &["image/jpeg", "image/png", "image/gif", "image/webp"],
+        // Piggy has the whole image in memory to take out what it says about the user.
+        max_bytes: 50 * MB,
+    },
+    FileType {
+        mimes: &["video/mp4", "video/webm"],
+        max_bytes: 1024 * MB,
+    },
+];
 
 /// Piggy publishes to the network by itself.
 const fn direct(
@@ -1275,7 +1278,7 @@ pub static CATALOG: &[Rules] = &[
         media: &[(
             Always,
             MediaRule {
-                max_pixels: Some(64_000_000),
+                max_pixels: MAX_PIXELS,
                 ..UP_TO_10_IMAGES_OR_ONE_VIDEO
             },
         )],
@@ -1367,6 +1370,7 @@ pub static CATALOG: &[Rules] = &[
                 max_images: Some(10),
                 max_videos: Some(0),
                 max_documents: Some(0),
+                max_pixels: MAX_PIXELS,
                 ..ANY_MEDIA
             },
         )],
@@ -1395,6 +1399,7 @@ pub static CATALOG: &[Rules] = &[
             Always,
             MediaRule {
                 max_documents: Some(0),
+                max_pixels: MAX_PIXELS,
                 ..ANY_MEDIA
             },
         )],

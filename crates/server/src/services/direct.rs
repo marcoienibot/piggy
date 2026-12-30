@@ -4,6 +4,7 @@
 pub mod bluesky;
 pub mod devto;
 pub mod discord;
+mod files;
 pub mod mastodon;
 pub mod telegram;
 pub mod wordpress;

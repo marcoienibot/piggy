@@ -967,10 +967,10 @@ fn files_of_each_service() {
         20,
     )];
     let devto = [("image/jpeg image/png image/gif image/webp", 25)];
-    let wordpress = [(
-        "image/jpeg image/png image/gif image/webp video/mp4 video/webm",
-        1024,
-    )];
+    let wordpress = [
+        ("image/jpeg image/png image/gif image/webp", 50),
+        ("video/mp4 video/webm", 1024),
+    ];
     let channels = [
         ("buffer linkedin", &buffer[..], "image/bmp"),
         ("postiz slack", &postiz[..], "video/quicktime"),
@@ -1004,16 +1004,18 @@ fn files_of_each_service() {
         shot["segments"][0]["media"][0]["height"] = json!(height);
         assert_eq!(codes(&shot), expected, "{width}×{height}");
     }
-    let mut photo = post("direct bluesky");
-    photo["segments"][0]["media"] = files("i");
-    for (width, height, expected) in [
-        (8_000_u32, 8_000_u32, vec![]),
-        (8_001, 8_000, vec![Code::MediaDimensions]),
-        (u32::MAX, u32::MAX, vec![Code::MediaDimensions]),
-    ] {
-        photo["segments"][0]["media"][0]["width"] = json!(width);
-        photo["segments"][0]["media"][0]["height"] = json!(height);
-        assert_eq!(codes(&photo), expected, "{width}×{height}");
+    for channel in ["direct bluesky", "direct devto", "direct wordpress"] {
+        let mut photo = post(channel);
+        photo["segments"][0]["media"] = files("i");
+        for (width, height, expected) in [
+            (8_000_u32, 8_000_u32, vec![]),
+            (8_001, 8_000, vec![Code::MediaDimensions]),
+            (u32::MAX, u32::MAX, vec![Code::MediaDimensions]),
+        ] {
+            photo["segments"][0]["media"][0]["width"] = json!(width);
+            photo["segments"][0]["media"][0]["height"] = json!(height);
+            assert_eq!(codes(&photo), expected, "{channel} {width}×{height}");
+        }
     }
 
     let mut message = post("direct telegram");

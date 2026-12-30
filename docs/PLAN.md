@@ -143,11 +143,12 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 **Articles, on Dev.to and WordPress**
 - An article is a draft at the network first, which visitors do not see. Piggy stores its id before it publishes it, and publishes it by that id. Doing that twice changes nothing, so a retry cannot publish the same article twice, and a look for it is certain. A retry puts its own text into the draft that is there. Until then, Piggy keeps what is in the draft, because the user can publish it at the network.
 - Until it is published, the draft has a mark with the `key` of the delivery. So Piggy finds it again if the answer to the request that made it got lost.
+- Everybody can load the files of an article. So Piggy takes out of images and videos what it takes out of them for Bluesky, and draws a photo again if it lies on its side. That is why an image can have 50 MB (25 MB on Dev.to) and 64 megapixels here too. GIF and WebM files go out as they are, because cameras do not make them.
 - The first image is the cover, and the others come below the text. Piggy does not take over how much of an article AI wrote from the one before, because the user has to say that each time.
 - If publishing fails for good, the draft stays at the network. Piggy says so with a link, and the user can delete it there.
 
 **Dev.to** (docs at <https://developers.forem.com/api/v1>, and <https://github.com/forem/forem> for what they leave out)
-- It takes one change in a second, so Piggy waits a second before each one. It takes 10 images in an hour, so an article can have 10 at most.
+- It takes one change in a second, so Piggy waits a second before each one. It takes 10 images in an hour, so an article can have 10 at most. It refuses an image with a side of more than 4,096 pixels, so Piggy makes that smaller.
 - The mark is the title of the draft. Dev.to makes the address of an article from the title that it has when it is published.
 - Piggy looks for an article in one list, which has the drafts before the newest articles. It asks for 300, because every one of them comes with its text.
 - A text that starts with `---` has settings in it, which would count instead of those in Piggy. So the rules refuse it.
@@ -158,7 +159,7 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - WordPress takes HTML. Piggy makes it from the Markdown with `pulldown-cmark`. HTML in it stays the text that was typed, because an agent can have written it, and because `Vec<String>` is not a tag. The same goes for titles, excerpts and tags.
 - The mark is the slug of the draft. It also has the id of the user, because editors of a site see the drafts of each other. When Piggy publishes it, it empties the slug, and WordPress makes one from the title.
 - Tags are names, and Piggy creates those that the site does not have. Categories come from the site: `POST /api/channels/{id}/lookup` asks for the 100 that have the most posts.
-- A retry uses the files again that are still on the site.
+- A retry uses the files again that are still on the site. An article that the user edited in between gets its files again, because the alt text belongs to the file there. The first ones stay in the media library of the site.
 - WordPress leaves out a cover or a category that it does not have, and does not say so. So Piggy compares them with the answer.
 - An answer that is not from WordPress, for example from a firewall in front of it, never counts as a "no" to the request that publishes. A plugin can fail after the post is public, so Piggy also looks at the post after an error of WordPress.
 

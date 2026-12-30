@@ -43,6 +43,7 @@ const LIMIT_RESET: HeaderName = HeaderName::from_static("x-ratelimit-reset");
 const SLOWEST_UPLOAD: u64 = 50 * 1024;
 /// In characters, for an error of a service.
 const MAX_REASON: usize = 500;
+pub const NO_TYPE: &str = "An image or video of this post has no valid type.";
 
 #[derive(Default)]
 pub struct Http(OnceCell<Client>);
@@ -252,6 +253,14 @@ pub async fn with_changed_file(
     file: &File,
     change: impl Fn(u64, &mut [u8]) + Send + 'static,
 ) -> Result<RequestBuilder, Failure> {
+    let body = read_changed(file, change).await?;
+    Ok(request.header(CONTENT_LENGTH, file.size).body(body))
+}
+
+pub async fn read_changed(
+    file: &File,
+    change: impl Fn(u64, &mut [u8]) + Send + 'static,
+) -> Result<Body, Failure> {
     let mut at = 0;
     let bytes = stream(file, 0, file.size).await?;
     let bytes = bytes.map_ok(move |part| {
@@ -260,8 +269,7 @@ pub async fn with_changed_file(
         at += part.len() as u64;
         part
     });
-    let body = Body::wrap_stream(bytes);
-    Ok(request.header(CONTENT_LENGTH, file.size).body(body))
+    Ok(Body::wrap_stream(bytes))
 }
 
 async fn stream(
@@ -309,7 +317,7 @@ impl Unread {
         let part = FormPart::stream_with_length(Body::wrap_stream(bytes), file.size);
         part.file_name(file.name.clone())
             .mime_str(&file.mime)
-            .map_err(|_| Failure::refused("An image or video of this post has no valid type."))
+            .map_err(|_| Failure::refused(NO_TYPE))
     }
 
     /// What it means for the post that the request failed.

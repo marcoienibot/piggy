@@ -12,7 +12,7 @@ use image::{
     metadata::Orientation,
 };
 
-use super::{Clean, Kind, Photo, Problem};
+use super::{Clean, Kind, Limits as Most, Photo, Problem};
 
 /// The same number as in the catalog. Most phones take photos of up to 50 million.
 const MAX_PIXELS: u64 = 64_000_000;
@@ -23,14 +23,15 @@ const MAX_SIDE: u32 = 4_000;
 /// From 1 to 100. A photo looks better with fewer pixels than with a lower one.
 const QUALITY: u8 = 90;
 
-/// The image as a JPEG file, or as a PNG file if something of it is transparent, with at most `limit` bytes.
-pub fn redraw(clean: &Clean, limit: usize) -> Result<Photo, Problem> {
+/// The image as a JPEG file, or as a PNG file if something of it is transparent, within the limits of the network.
+pub fn redraw(clean: &Clean, most: Most) -> Result<Photo, Problem> {
+    let limit = most.bytes;
     let pixels = clean.width as u64 * clean.height as u64;
     if pixels > MAX_PIXELS {
         return Err(Problem::TooLarge);
     }
     let (mut image, colors) = decode(clean)?;
-    if let Some(small) = smaller(&image, MAX_SIDE) {
+    if let Some(small) = smaller(&image, MAX_SIDE.min(most.side)) {
         image = small;
     }
     let is_opaque = |image: &RgbaImage| image.pixels().all(|pixel| pixel[3] == 255);
@@ -213,7 +214,7 @@ mod tests {
 
     use super::*;
     use crate::services::photo::{
-        clean, prepare,
+        self, clean,
         tests::{chunk, described, exif},
     };
 
@@ -269,6 +270,11 @@ mod tests {
         one.iter()
             .zip(other)
             .all(|(one, other)| one.abs_diff(*other) < 12)
+    }
+
+    fn prepare(mime: &str, bytes: Vec<u8>, limit: usize) -> Result<Photo, Problem> {
+        let side = u32::MAX;
+        photo::prepare(mime, bytes, Most { bytes: limit, side })
     }
 
     #[test]
@@ -330,6 +336,22 @@ mod tests {
         let file = turned(file(noise(5_000, 50), Png), Png, 6);
         let photo = prepare("image/png", file, ENOUGH).unwrap();
         assert_eq!((photo.width, photo.height), (40, 4_000));
+    }
+
+    #[test]
+    fn a_side_that_is_too_long_becomes_shorter() {
+        let file = file(noise(300, 20), Png);
+        let with_side = |side| {
+            let most = Most {
+                bytes: ENOUGH,
+                side,
+            };
+            photo::prepare("image/png", file.clone(), most).unwrap()
+        };
+        assert_eq!(with_side(300).bytes, file);
+        let small = with_side(299);
+        assert_eq!((small.width, small.height), (299, 19));
+        read(&small);
     }
 
     #[test]

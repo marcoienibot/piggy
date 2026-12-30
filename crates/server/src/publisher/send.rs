@@ -397,7 +397,7 @@ async fn upload(
             let is_video = media.is_video();
             let local = File {
                 path: app.media.file(id),
-                name: format!("{id}.{}", media.extension()),
+                name: format!("{id}.{}", media::extension(&media.mime)),
                 size: media.size as u64,
                 mime: media.mime,
                 alt_text: alt_text.clone(),

@@ -13,6 +13,14 @@ pub struct Photo {
     pub height: usize,
 }
 
+/// What a network takes at most.
+#[derive(Clone, Copy)]
+pub struct Limits {
+    pub bytes: usize,
+    /// For the longer side, in pixels.
+    pub side: u32,
+}
+
 /// Why nobody gets an image.
 #[derive(Debug, PartialEq)]
 pub enum Problem {
@@ -45,17 +53,18 @@ enum Kind {
     Animated,
 }
 
-/// An image for a network that takes at most `limit` bytes, and shows photos as they are in the file, also if the camera
-/// was not held upright. If that is no problem, all of its pixels stay as they are.
-pub fn prepare(mime: &str, bytes: Vec<u8>, limit: usize) -> Result<Photo, Problem> {
+/// An image for a network that shows photos as they are in the file, also if the camera was not held upright. If that is
+/// no problem, and the image is within the limits, all of its pixels stay as they are.
+pub fn prepare(mime: &str, bytes: Vec<u8>, limits: Limits) -> Result<Photo, Problem> {
     let clean = clean(mime, &bytes).ok_or(Problem::Unreadable)?;
     drop(bytes);
-    let fits = clean.bytes.len() <= limit;
+    let side = clean.width.max(clean.height);
+    let fits = clean.bytes.len() <= limits.bytes && side <= limits.side as usize;
     match clean.kind {
         Kind::Animated if !fits => return Err(Problem::Animated),
         Kind::Animated => {}
         _ if fits && clean.turn == 1 => {}
-        _ => return redraw::redraw(&clean, limit),
+        _ => return redraw::redraw(&clean, limits),
     }
     Ok(Photo {
         mime: clean.mime,
