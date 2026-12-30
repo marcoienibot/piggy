@@ -3,6 +3,7 @@
 use tokio::sync::oneshot;
 
 use super::{
+    backups::sent,
     connections::capture_log,
     direct::Setup,
     fake::{Fake, KEY, Reaction, works},
@@ -895,6 +896,54 @@ async fn a_post_from_a_device_that_was_offline_goes_out() {
         };
         assert_eq!(setup.error(&post, state).await, error, "{now}");
     }
+}
+
+/// The browser got no answer to this, and then noticed that the server had lost something.
+#[tokio::test]
+async fn a_request_for_later_waits_for_its_time_after_a_backup_is_restored() {
+    let setup = Setup::telegram(NEWS).await;
+    let browser = setup.browser();
+    let restore = async |post: &str, at: i64| {
+        let request = publish(post, "Fresh bread", Some(at), &[&setup.channel]);
+        let mut lost = sent(&request, 1);
+        lost["state"] = json!("pending");
+        lost["check_at"] = json!(at);
+        browser.restore(&id(), lost, 0).await;
+        request
+    };
+    let time = later().unwrap();
+    let post = browser.draft("Fresh bread", &[&setup.channel]).await;
+    restore(&post, time).await;
+    let delivery = setup.wait(&post, "pending").await;
+    assert_eq!(
+        (&delivery["error"], &delivery["check_at"]),
+        (&Value::Null, &json!(time))
+    );
+    // It is the only one of the two that can go out.
+    let known = setup.publish("Fresh bread", later()).await;
+    let before = setup.wait(&known, "pending").await;
+    restore(&known, time + 60).await;
+    assert_eq!(setup.wait(&known, "pending").await, before);
+    // What the user took back stays so, but a later request counts.
+    browser.unschedule(&known, &setup.channel).await;
+    restore(&known, time + 60).await;
+    let is_new = |delivery: &Value| delivery["due_at"] == time + 60;
+    browser.wait_until(&known, &setup.channel, is_new).await;
+    browser.unschedule(&known, &setup.channel).await;
+    let canceled = setup.wait(&known, "canceled").await;
+    let mut same = canceled.clone();
+    same["state"] = json!("pending");
+    same["key"] = Value::Null;
+    browser.restore(&id(), same, 0).await;
+    assert_eq!(setup.wait(&known, "canceled").await, canceled);
+    // Only the clock of the server says whether it is time.
+    let late = browser.draft("Fresh bread", &[&setup.channel]).await;
+    restore(&late, unix_now() - 1).await;
+    let is_asked = |delivery: &Value| delivery["error"] == MAY_BE_THERE;
+    browser.wait_until(&late, &setup.channel, is_asked).await;
+    assert_eq!(setup.sent(), []);
+    setup.make_due().await;
+    setup.wait(&post, "published").await;
 }
 
 #[tokio::test]
