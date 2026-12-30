@@ -1,6 +1,6 @@
 # Piggy: plan
 
-Piggy is a self-hosted, local-first web app for writing a post once and publishing it to many social networks. It publishes through **Buffer** (GraphQL API) and a **self-hosted Postiz** (REST API), and to some networks **by itself**, with an account of the user there. So far that is Mastodon, and only the server can do it: the web app has no form to connect such an account yet, see [the pull requests](#pull-requests).
+Piggy is a self-hosted, local-first web app for writing a post once and publishing it to many social networks. It publishes through **Buffer** (GraphQL API) and a **self-hosted Postiz** (REST API), and to some networks **by itself**, with an account of the user there. So far that is Mastodon, and [more are to follow](#pull-requests). Buffer and Postiz are optional.
 
 ## Decisions
 

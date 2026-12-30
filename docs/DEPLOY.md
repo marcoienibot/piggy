@@ -79,7 +79,7 @@ server {
         proxy_pass http://127.0.0.1:4747;
         proxy_http_version 1.1;
         proxy_request_buffering off;
-        # Piggy waits up to 90 seconds for Buffer and Postiz.
+        # Piggy waits up to 90 seconds for the services and networks that it asks.
         proxy_read_timeout 100s;
     }
 }
@@ -90,11 +90,17 @@ with the header `X-Accel-Buffering`, so leave `proxy_ignore_headers` alone.
 
 Now open the address, enter the setup code, and choose a password.
 
-## 4. Connect Buffer or Postiz
+## 4. Connect your accounts
 
-Enter the keys in the settings of Piggy, see [the README](../README.md#connect-buffer-and-postiz).
+Add them in the settings of Piggy, see [the README](../README.md#connect-your-accounts).
 
-**Postiz on the same server** has [a guide of its own](https://docs.postiz.com/self-host/installation/docker-compose). It is
+**Keep Piggy running** if you schedule posts for these accounts. Nobody but Piggy has them until they are due. After a
+restart, or if the server was down, Piggy still publishes what is up to 15 minutes late. What is later than that does not
+go out, and Piggy asks you for a new time. Buffer and Postiz get a post as soon as you schedule it, so they do not need
+Piggy at that time.
+
+**Postiz on the same server** is an option for more networks. It has
+[a guide of its own](https://docs.postiz.com/self-host/installation/docker-compose), and is
 much larger than Piggy: it runs PostgreSQL, Redis and Temporal, and
 [needs](https://docs.postiz.com/self-host/installation/system-requirements) at least 2 vCPUs, 2 GB of RAM and 20 GB of
 disk, better 4 vCPUs and 8 GB. In Piggy, enter its local address, `http://localhost:4007` with the ports of that guide,
@@ -154,11 +160,12 @@ sudo sh -c 'umask 077; tar -C /var/lib/piggy -czf "/root/piggy-$(date +%F-%H%M).
 sudo systemctl start piggy
 ```
 
-This does no harm. Browsers go on offline for these seconds, and scheduled posts go out on time, because Buffer and Postiz
-have them already. Do not copy the files while Piggy runs. The latest changes are in another file than the database, and
-images can come and go in between.
+This does no harm. Browsers go on offline for these seconds. If a post for one of your own accounts is due just then,
+Piggy publishes it after the start, unless that is more than 15 minutes later. Buffer and Postiz have theirs already. Do
+not copy the files while Piggy runs. The latest changes are in another file than the database, and images can come and
+go in between.
 
-**Keep backups as safe as a password.** They contain the keys of Buffer and Postiz.
+**Keep backups as safe as a password.** They contain the access tokens of your accounts, and the keys of Buffer and Postiz.
 
 ### Restore
 
@@ -172,18 +179,21 @@ sudo systemctl start piggy
 ```
 
 The line with `sqlite3` signs out the [agents](MCP.md). Otherwise one of them could write before your browsers are back,
-and tokens that you revoked after the backup would work again. Now, in this order:
+and tokens that you revoked after the backup would work again.
+
+Piggy goes on at once with the posts that the backup has scheduled for your own accounts, also if you have taken one back
+since. It only learns that from a browser, and what you scheduled later too. So begin soon, in this order:
 
 1. **Open Piggy in every browser that you use**, before you write or publish anything. Browsers have a copy of the texts,
    and of what became of each post. They bring back what the backup does not know, also what you deleted since. Begin
    with the one that you used last. It can say "Saved on the server" before it has noticed the restore, so go on once
    another browser or a private window shows what you wrote after the backup. A browser that wrote something offline can
    otherwise hide from the others that there was a restore.
-2. **Look at Buffer and Postiz before you publish something from after the backup again.** Piggy never publishes a post
-   twice that it knows about. But if no browser remembers that a post went out, it looks like a draft again.
-   [SYNC.md](SYNC.md#publishing) has the details.
-3. **Create new tokens** for your agents. The password of Piggy, and the keys of Buffer and Postiz, are those of the
-   backup too.
+2. **Look at your accounts, Buffer and Postiz before you publish something from after the backup again.** Piggy never
+   publishes a post twice that it knows about. But if no browser remembers that a post went out, it looks like a draft
+   again. [SYNC.md](SYNC.md#publishing) has the details.
+3. **Create new tokens** for your agents. The password of Piggy, the access tokens of your accounts, and the keys of
+   Buffer and Postiz are those of the backup too. Add the accounts again that you added since.
 4. **Look for missing pictures and videos.** A browser only brings back the files that it has shown. The others are
    still in `media` in the old data, without a file extension. Copy them, add the right one, such as `.jpg`, and add
    them to the post again.
@@ -206,7 +216,8 @@ sudo systemctl daemon-reload
 sudo systemctl restart piggy
 ```
 
-Piggy updates its database at the start. An older version refuses to open it then, so going back needs the backup.
+The restart does no more harm than the one for [a backup](#backups). Piggy updates its database at the start. An older
+version refuses to open it then, so going back needs the backup.
 
 Where Piggy is still open, it offers to reload into the new version. Do that in every browser and on every phone before you
 go on: an older web app does not know what is new, such as the warning about drafts of agents.

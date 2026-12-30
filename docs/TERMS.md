@@ -1,12 +1,20 @@
 # Terms of service
 
-What the terms of the other services mean for you and for Piggy. Checked on 29 December 2026. This is a careful
-reading, not legal advice, and terms change: the links go to the originals.
+What the terms of the other services mean for you and for Piggy. Checked on 29 December 2026, and Mastodon a day later.
+This is a careful reading, not legal advice, and terms change: the links go to the originals.
 
 Piggy is made for **one person who uses their own accounts**. All of this holds only as long as that is true.
 
-Piggy is not made, checked or endorsed by Buffer, Postiz, Anthropic or OpenAI, and none of them gives any warranty
-or takes any liability for it.
+Piggy is not made, checked or endorsed by Mastodon, Buffer, Postiz, Anthropic or OpenAI, and none of them gives any
+warranty or takes any liability for it.
+
+## Mastodon
+
+- **Each server has its own rules**, and there are none for all of them. Yours are at `https://<your server>/about`. Piggy
+  uses the official API, with an application that you create in your own account.
+- **Say so if an AI wrote it.** The rules of [mastodon.social](https://mastodon.social/about) want that "use of generative AI
+  must be disclosed", and that accounts do not "solely post AI-generated content". Other servers can be stricter. Piggy
+  adds no such note. If its AI buttons or an agent helped you with a post, you have to say so in it yourself.
 
 ## Buffer
 

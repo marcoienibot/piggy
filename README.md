@@ -2,9 +2,10 @@
 
 # Piggy
 
-Piggy is a self-hosted web app for writing a post once and publishing it to many social networks,
-through [Buffer](https://buffer.com) and [Postiz](https://postiz.com). It is made for one person,
-runs as a single small binary, and installs on your phone and your computer.
+Piggy is a self-hosted web app for writing a post once and publishing it to many social networks. It
+publishes to Mastodon by itself. For others, such as X, LinkedIn and Instagram, you can connect
+[Buffer](https://buffer.com) or [Postiz](https://postiz.com). Piggy is made for one person, runs as a single
+small binary, and installs on your phone and your computer.
 
 What it does so far:
 
@@ -13,9 +14,8 @@ What it does so far:
   reject one by one, and images get alt texts. This uses your own Claude or ChatGPT plan.
 - **Choose channels** and see for each one how much room is left, what does not fit and what is missing.
   A channel can have a text and settings of its own.
-- **Publish** now or later. Piggy shows what became of a post on every channel, does not send it again when
-  an answer gets lost, and asks you before it publishes something late.
-
+- **Publish** now or later, to your own accounts without any other service. Piggy shows what became of a post on
+  every channel, does not send it again when an answer gets lost, and asks you before it publishes something late.
 - **Let AI agents write drafts**, such as Claude Code and Codex, through [MCP](docs/MCP.md). You edit and publish
   them: an agent cannot publish anything.
 
@@ -49,17 +49,25 @@ The public URL is the address you open in the browser. To use Piggy from another
 a reverse proxy with HTTPS and set the public URL to that address, see [docs/DEPLOY.md](docs/DEPLOY.md). `RUST_LOG` sets
 the log level.
 
-## Connect Buffer and Postiz
+## Connect your accounts
 
-Piggy publishes through one of them, or both. Open the settings of Piggy and enter:
+Piggy publishes to these by itself. Add them under "Accounts" in the settings of Piggy:
+
+- **Mastodon**: the address of your server, and an access token. You get one on your server under Preferences →
+  Development → New application, with the scopes `profile`, `read:statuses`, `write:statuses` and `write:media`.
+
+Piggy keeps a post for later until its time, so it has to be running then.
+
+**Buffer and Postiz are optional.** They are for the networks that Piggy cannot publish to by itself. Use one of them, or
+both:
 
 - **Buffer**: a key from its [API settings](https://publish.buffer.com/settings/api) with the permissions
   `account:read`, `posts:read`, `posts:write` and `assets:write`. For Instagram, TikTok and YouTube, Buffer
   can also send a reminder to your phone instead of publishing.
 - **Postiz**: the address of your server, and the key from Settings → Developers there.
 
-The keys stay on your server, and no browser gets them back. When you add an account to one of the
-services, use “Test and refresh” in the settings to see it in Piggy.
+The tokens and keys stay on your server, and no browser gets them back. When you add an account to Buffer or
+Postiz, use “Test and refresh” in the settings to see it in Piggy.
 
 ## AI
 
@@ -89,8 +97,8 @@ cargo run -- --data-dir dev-data --public-url http://localhost:5173
 cd web && npm ci && npm run dev
 ```
 
-You need no account to try publishing. This starts a Buffer and a Postiz that only exist on your computer,
-prints how to use them, and lets you make them fail:
+You need no account to try publishing. This starts a Mastodon, a Buffer and a Postiz that only exist on your
+computer, prints how to use them, and lets you make them fail:
 
 ```sh
 node web/e2e/fakes/run.ts
@@ -104,7 +112,7 @@ cd web && npm run format && npm run typecheck && npm test && npm run test:e2e
 ```
 
 `npm run test:e2e` runs the sync code of several browsers against the server in `target/debug` and the same
-fake services, so build the server first. The tests replace the AI programs with scripts and never use your
+fakes, so build the server first. The tests replace the AI programs with scripts and never use your
 plan. [docs/SYNC.md](docs/SYNC.md) explains how the two sides talk to each other.
 
 ## Platform rules
