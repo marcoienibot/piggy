@@ -17,7 +17,7 @@ export interface DiscordMessage {
   text: string;
   reply_to: string | null;
   flags: number;
-  files: { mime: string; description: string; content: Buffer }[];
+  files: { name: string; mime: string; description: string; content: Buffer }[];
 }
 
 /** What a message has, except its files. */
@@ -150,6 +150,7 @@ export class FakeDiscord extends Fake {
       flags: params.flags ?? 0,
       files: await Promise.all(
         files.map(async (file, index) => ({
+          name: params.attachments?.[index]?.filename ?? "",
           mime: file.type,
           description: params.attachments?.[index]?.description ?? "",
           content: Buffer.from(await file.arrayBuffer()),
@@ -189,8 +190,9 @@ export class FakeDiscord extends Fake {
       content: text,
       flags,
       type: reply_to ? 19 : 0,
-      attachments: files.map(({ mime, description, content }, index) => ({
+      attachments: files.map(({ name, mime, description, content }, index) => ({
         id: String(index),
+        filename: name,
         content_type: mime,
         description,
         size: content.length,

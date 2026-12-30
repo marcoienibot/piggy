@@ -42,8 +42,8 @@ pub struct Message {
     /// The id of a user.
     pub author: String,
     pub text: String,
-    /// The type and the size of each file.
-    pub files: Vec<(String, usize)>,
+    /// The name, the type and the size of each file.
+    pub files: Vec<(String, String, usize)>,
     pub reply_to: Option<String>,
 }
 
@@ -242,11 +242,12 @@ impl Discord {
             let reason = "Maximum number of attachments in a message reached (10)";
             return refused(400, 30015, reason);
         }
-        let described = fields["attachments"]
-            .as_array()
-            .map_or(0, |files| files.len());
-        assert_eq!(described, files.len());
-        let files = (0..files.len()).map(|index| files[&format!("files[{index}]")].clone());
+        let described = fields["attachments"].as_array().map_or(&[][..], |all| all);
+        assert_eq!(described.len(), files.len());
+        let files = described.iter().enumerate().map(|(index, file)| {
+            let (mime, size) = files[&format!("files[{index}]")].clone();
+            (file["filename"].as_str().unwrap().to_owned(), mime, size)
+        });
         let files = files.collect();
         let reply_to = fields["message_reference"]["message_id"].as_str();
         if let Some(before) = reply_to {
@@ -301,8 +302,8 @@ impl Message {
     /// nonces, so this one has none.
     fn to_json(&self) -> Value {
         let files = self.files.iter().enumerate();
-        let files = files.map(|(index, (mime, size))| {
-            json!({ "id": index.to_string(), "content_type": mime, "size": size })
+        let files = files.map(|(index, (name, mime, size))| {
+            json!({ "id": index.to_string(), "filename": name, "content_type": mime, "size": size })
         });
         let mut message = json!({
             "id": self.id, "channel_id": self.channel, "content": self.text, "timestamp": to_iso(unix_now()),

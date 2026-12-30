@@ -208,13 +208,18 @@ struct Message {
     #[serde(default)]
     content: String,
     #[serde(default)]
-    attachments: Vec<Value>,
+    attachments: Vec<Attachment>,
     message_reference: Option<Reference>,
 }
 
 #[derive(Deserialize)]
 struct Author {
     id: String,
+}
+
+#[derive(Deserialize)]
+struct Attachment {
+    filename: String,
 }
 
 #[derive(Deserialize)]
@@ -507,7 +512,7 @@ impl<'a> Discord<'a> {
             for message in messages {
                 let can_be_own = matches!(message.kind, PLAIN_MESSAGE | REPLY);
                 if can_be_own && message.author.id == self.login.bot_id {
-                    posts.push(self.posted(message, time)?);
+                    posts.push(self.posted(message, attempt, time)?);
                 }
             }
             if at < time - FARTHEST {
@@ -525,14 +530,21 @@ impl<'a> Discord<'a> {
         })
     }
 
-    fn posted(&self, message: Message, time: i64) -> Result<Posted, Failure> {
+    fn posted(&self, message: Message, attempt: &Attempt, time: i64) -> Result<Posted, Failure> {
         let part = self.part(&message)?;
+        // The name of each file has its id in it, so Piggy knows the files of another post.
+        let segments = attempt.content.segments.iter();
+        let files: Vec<String> = segments
+            .flat_map(|segment| &segment.media)
+            .map(|media| media.id.to_string())
+            .collect();
+        let is_known = |file: &Attachment| files.iter().any(|id| file.filename.contains(id));
         Ok(Posted {
             same_time: (time - EARLY..=time + LATE).contains(&part.at),
             part,
             text: message.content,
             reply_to: message.message_reference.and_then(|to| to.message_id),
-            is_own: true,
+            is_own: message.attachments.iter().all(is_known),
             files: message.attachments.len(),
             warning: String::new(),
         })

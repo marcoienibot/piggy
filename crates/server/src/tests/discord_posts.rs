@@ -332,10 +332,8 @@ async fn a_text_goes_out_with_its_settings() {
 async fn images_and_videos_go_out_together_with_the_text() {
     let setup = Setup::discord().await;
     let [image, _, video] = setup.upload_files().await;
-    let (png, mp4) = (
-        ("image/png".to_owned(), PNG.len()),
-        ("video/mp4".to_owned(), MP4.len()),
-    );
+    let png = (format!("{image}.png"), "image/png".to_owned(), PNG.len());
+    let mp4 = (format!("{video}.mp4"), "video/mp4".to_owned(), MP4.len());
     let settings = json!({ "has_spoiler": true, "disable_notification": true });
     let files = [&*image, &*video];
     let post = setup.publish_files("Look", &files, settings).await;
@@ -785,6 +783,24 @@ async fn piggy_does_not_mix_up_a_post_with_news_about_its_bot() {
     setup.fake.next(POST, problem());
     let post = setup.publish("Fresh bread", None).await;
     assert_eq!(setup.error(&post, "failed").await, NOT_THERE);
+}
+
+/// The bot sent the same caption with another file at that time.
+#[tokio::test]
+async fn a_post_with_other_files_is_another_post() {
+    let setup = Setup::discord().await;
+    let [image, _, video] = setup.upload_files().await;
+    {
+        let discord = &mut setup.fake.service().discord;
+        discord.add("900", "Look", 0);
+        let file = (format!("{video}.mp4"), "video/mp4".to_owned(), MP4.len());
+        discord.messages[0].files = vec![file];
+    }
+    setup.fake.next(POST, problem());
+    let post = setup.publish_files("Look", &[&image], json!({})).await;
+    let delivery = setup.browser().outcome(&post, &setup.channel).await;
+    assert_eq!(delivery["state"], "unknown");
+    assert_eq!(delivery["error"], SIMILAR);
 }
 
 #[tokio::test]
