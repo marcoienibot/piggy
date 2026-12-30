@@ -210,9 +210,11 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   all of these keys, or if it is an error in the way that Bluesky writes them. Everything else is `unknown`.
 - Bluesky refuses a second post with the same key whatever is in it. So only one version of a post can ever be online, also
   if an earlier one arrives after Piggy has looked for it, or if Piggy has forgotten that one. Each post says in the digits
-  after its milliseconds which version it is. If the one in `doubt` is there, the delivery is about that one again, and
-  `error` says so. If it is another one, only the user can tell which, and `url` is where to look. If they say that it was
-  published, `error` says that it is not the version that they see.
+  after its milliseconds which version it is. If the one in `doubt` is there, or a part of it, the delivery is about that
+  one again, and `error` says so. If it is another one, only the user can tell which, and `url` is where to look. If they
+  say that it was published, `error` says that it is not the version that they see. If they want this one, they have to
+  delete all posts of the other one there first. Who could reply to those stays on Bluesky, and changes together with the
+  posts of the next version.
 - If the session on Bluesky ends right before the post goes out, the delivery is `pending` again. Piggy only needs the app
   password when a session cannot be renewed. If it logs in with that and gets no answer, `check_at` is 5 minutes later,
   because Bluesky counts the logins.

@@ -21,6 +21,8 @@ pub const TOKEN: &str = "token-that-nobody-may-see";
 pub const BAKERY: &str = "did:plc:bakery";
 pub const CAFE: &str = "did:plc:cafe";
 const POST: &str = "app.bsky.feed.post";
+/// Who can reply.
+pub const REPLIES: &str = "app.bsky.feed.threadgate";
 /// The most that this takes for an image, in bytes.
 const MAX_IMAGE: usize = 2_000_000;
 
@@ -317,32 +319,37 @@ impl Bluesky {
     /// All of them or none.
     pub fn write(&mut self, account: &str, body: &Value) -> Response<Body> {
         assert_eq!(body["repo"], account);
-        let writes = body["writes"].as_array().unwrap();
-        let mut records = Vec::new();
-        for write in writes {
-            assert_eq!(write["$type"], "com.atproto.repo.applyWrites#create");
-            let (record, collection) = (&write["value"], write["collection"].as_str().unwrap());
-            assert_eq!(record["$type"], collection);
+        let mut records = self.records.clone();
+        let mut results = Vec::new();
+        for write in body["writes"].as_array().unwrap() {
+            let (action, collection) = (&write["$type"], write["collection"].as_str().unwrap());
             let key = write["rkey"].as_str().unwrap();
             assert_eq!(key.len(), 13);
-            if collection == POST
-                && let Some(problem) = self.problem(record)
-            {
-                return problem;
+            let address = format!("at://{account}/{collection}/{key}");
+            let is_new = action == "com.atproto.repo.applyWrites#create";
+            let result = format!("{}Result", action.as_str().unwrap());
+            let before = if action == "com.atproto.repo.applyWrites#delete" {
+                results.push(json!({ "$type": result }));
+                records.remove(&address)
+            } else {
+                assert!(is_new || action == "com.atproto.repo.applyWrites#update");
+                let record = &write["value"];
+                assert_eq!(record["$type"], collection);
+                if collection == POST
+                    && let Some(problem) = self.problem(record)
+                {
+                    return problem;
+                }
+                results.push(json!({ "$type": result, "uri": address }));
+                records.insert(address, record.clone())
+            };
+            if before.is_some() == is_new {
+                // That is really all that the server says.
+                return refusal(500, "InternalServerError", "Internal Server Error");
             }
-            records.push((format!("at://{account}/{collection}/{key}"), record.clone()));
         }
-        // That is really all that the server says.
-        let is_there = |(address, _): &(String, Value)| self.records.contains_key(address);
-        if records.iter().any(is_there) {
-            return refusal(500, "InternalServerError", "Internal Server Error");
-        }
-        let results = records.iter().map(|(address, _)| {
-            json!({ "$type": "com.atproto.repo.applyWrites#createResult", "uri": address })
-        });
-        let answer = json!({ "commit": {}, "results": results.collect::<Vec<_>>() });
-        self.records.extend(records);
-        json_answer(200, &answer)
+        self.records = records;
+        json_answer(200, &json!({ "commit": {}, "results": results }))
     }
 
     fn problem(&self, post: &Value) -> Option<Response<Body>> {

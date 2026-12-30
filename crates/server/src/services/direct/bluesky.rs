@@ -485,7 +485,7 @@ impl<'a> Bluesky<'a> {
     }
 
     /// Finds the accounts that the post mentions. Then it makes sure that the session works, and that the account is
-    /// still on that server, so that [`Bluesky::create`] is a single request.
+    /// still on that server, so that [`Bluesky::create`] does not have to wait for another session.
     pub async fn prepare(&self, segments: &[Segment]) -> Result<(), Failure> {
         for segment in segments {
             for facet in rich_text(segment.text.trim()).facets {
@@ -501,15 +501,16 @@ impl<'a> Bluesky<'a> {
         Ok(())
     }
 
-    /// Publishes a whole thread at once. Either all of its posts are there after that, or none.
+    /// Publishes a whole thread at once. Either all of its posts are there after that, or nothing has changed.
     pub async fn create(
         &self,
         submission: &Submission,
         may_go: impl Future<Output = Result<(), Failure>>,
     ) -> Result<Vec<Part>, Failure> {
         let keys = record::keys(submission.post, submission.segments.len());
+        let has_rule = self.has_rule(&keys).await?;
         let now = unix_now_ms();
-        let writes = self.writes(submission, &keys, now)?;
+        let writes = self.writes(submission, &keys, now, has_rule)?;
         let account = self.login().account;
         let body = json!({ "repo": account, "validate": true, "writes": writes });
         let body = Some(("application/json", body.to_string().into()));
@@ -534,13 +535,24 @@ impl<'a> Bluesky<'a> {
             Err(failure) if failure.cause == Cause::Unclear => failure,
             Err(failure) => return Err(failure),
         };
-        // The same answer comes if an earlier attempt with these keys arrived. Another version of the post is not this
-        // one, so the look for this one goes on from there.
-        let look = self.look(&keys, &submission.settings, submission.version);
-        match look.await {
+        // The same answer comes if an earlier attempt with these keys arrived.
+        match self.look(&keys, submission.version).await {
             Ok(Look::Keyed(parts)) if !parts.is_empty() => Ok(parts),
             _ => Err(failure),
         }
+    }
+
+    /// Whether there is a choice of who can reply already. The app of Bluesky deletes a post without it, so it can be from
+    /// another version, and would count for this one too.
+    async fn has_rule(&self, keys: &[String]) -> Result<bool, Failure> {
+        let first = keys.first().ok_or_else(nonsense)?;
+        let rule = self.record(REPLIES, first).await;
+        rule.map(|rule| rule.is_some())
+            .map_err(|failure| match failure.cause {
+                // Nothing was sent yet.
+                Cause::Unclear => Failure::new(Cause::Unreachable, failure.message),
+                _ => failure,
+            })
     }
 
     /// Whether the server says that it has written exactly this.
@@ -553,26 +565,28 @@ impl<'a> Bluesky<'a> {
         };
         let is_one = |(result, write): (&Value, &Value)| {
             let written = result["uri"].as_str();
-            written.is_some() && written == name(write).as_deref()
+            // What is deleted has no address.
+            write["value"].is_null() || (written.is_some() && written == name(write).as_deref())
         };
         answer["results"].as_array().is_some_and(|results| {
             results.len() == writes.len() && results.iter().zip(writes).all(is_one)
         })
     }
 
-    /// The posts, and who can reply to them.
+    /// The posts, and who can reply to them. `has_rule` if the server knows that from another version.
     fn writes(
         &self,
         submission: &Submission,
         keys: &[String],
         now: i64,
+        has_rule: bool,
     ) -> Result<Vec<Value>, Failure> {
         let account = self.login().account;
-        let write = |collection: &str, key: &str, mut record: Value| {
+        let write = |action: &str, collection: &str, key: &str, mut record: Value| {
             record["$type"] = collection.into();
             json!({
-                "$type": "com.atproto.repo.applyWrites#create", "collection": collection,
-                "rkey": key, "value": record,
+                "$type": format!("com.atproto.repo.applyWrites#{action}"),
+                "collection": collection, "rkey": key, "value": record,
             })
         };
         let choice = |name: &str| submission.settings.get(name).and_then(Value::as_str);
@@ -624,7 +638,7 @@ impl<'a> Bluesky<'a> {
             if let Some((root, parent)) = &thread {
                 post["reply"] = json!({ "root": root, "parent": parent });
             }
-            let write = write(POST, key, post);
+            let write = write("create", POST, key, post);
             let hash = record::cid(&write["value"]).ok_or_else(nonsense)?;
             let link = json!({ "uri": uri(&account, POST, key), "cid": hash });
             let root = thread.map_or_else(|| link.clone(), |(root, _)| root);
@@ -637,7 +651,12 @@ impl<'a> Bluesky<'a> {
                 "post": uri(&account, POST, first), "allow": allowed,
                 "createdAt": written_at(now, submission.version),
             });
-            writes.push(write(REPLIES, first, gate));
+            let action = if has_rule { "update" } else { "create" };
+            writes.push(write(action, REPLIES, first, gate));
+        } else if has_rule {
+            writes.push(json!({
+                "$type": "com.atproto.repo.applyWrites#delete", "collection": REPLIES, "rkey": first,
+            }));
         }
         Ok(writes)
     }
@@ -646,22 +665,13 @@ impl<'a> Bluesky<'a> {
     pub async fn find(&self, post: Id, attempt: &Attempt) -> Result<Look, Failure> {
         let content = &attempt.content;
         let keys = record::keys(post, content.segments.len());
-        self.look(&keys, &content.settings, content.version()).await
+        self.look(&keys, content.version()).await
     }
 
     /// Bluesky took all of them or none. So one is enough, because the user can delete the others.
-    async fn look(
-        &self,
-        keys: &[String],
-        settings: &Map<String, Value>,
-        version: u32,
-    ) -> Result<Look, Failure> {
-        let mut records: Vec<_> = keys.iter().map(|key| (POST, key)).collect();
-        // Who can reply can be left without the posts. As long as it is there, Bluesky takes no other thread.
-        let rule = keys.first().filter(|_| allowed(settings).is_some());
-        records.extend(rule.map(|key| (REPLIES, key)));
-        for (collection, key) in records {
-            if let Some(record) = self.record(collection, key).await? {
+    async fn look(&self, keys: &[String], version: u32) -> Result<Look, Failure> {
+        for key in keys {
+            if let Some(record) = self.record(POST, key).await? {
                 let time = record["createdAt"].as_str().unwrap_or_default();
                 if !time.ends_with(&mark(version)) {
                     return Ok(Look::Other(self.address(key)));

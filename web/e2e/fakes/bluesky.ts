@@ -34,7 +34,8 @@ interface Write {
   $type: string;
   collection: string;
   rkey: string;
-  value: JsonObject;
+  /** Missing if the record goes away. */
+  value?: JsonObject;
 }
 
 interface Embed {
@@ -236,9 +237,19 @@ export class FakeBluesky extends Fake {
     }
     const { repo, writes } = form;
     const added = new Map<string, JsonObject>();
+    const deleted = new Set<string>();
+    // Creates what is not there, and changes or deletes what is.
+    let fits = true;
     for (const { $type, collection, rkey, value } of writes) {
+      const uri = `at://${did}/${collection}/${rkey}`;
+      const action = $type.replace("com.atproto.repo.applyWrites#", "");
+      fits &&= this.records.has(uri) === (action !== "create");
+      if (!value && action === "delete" && repo === did) {
+        deleted.add(uri);
+        continue;
+      }
       const problem =
-        repo !== did || $type !== "com.atproto.repo.applyWrites#create"
+        repo !== did || !value || !["create", "update"].includes(action)
           ? "Invalid write"
           : !TID.test(rkey)
             ? "Invalid record key"
@@ -250,20 +261,26 @@ export class FakeBluesky extends Fake {
       if (problem) {
         return refusal(400, "InvalidRequest", `Invalid ${collection} record: ${problem}`);
       }
-      added.set(`at://${did}/${collection}/${rkey}`, value);
+      added.set(uri, value as JsonObject);
     }
-    if ([...added.keys()].some((uri) => this.records.has(uri))) {
+    if (!fits) {
       return refusal(500, "InternalServerError", "Internal Server Error");
     }
     for (const [uri, value] of added) {
       this.records.set(uri, value);
     }
+    for (const uri of deleted) {
+      this.records.delete(uri);
+    }
     this.loseAnswer(trouble);
-    const results = [...added].map(([uri, value]) => ({
-      $type: "com.atproto.repo.applyWrites#createResult",
-      uri,
-      cid: cidOf(value),
-      validationStatus: "valid",
+    const results = writes.map(({ $type, collection, rkey, value }) => ({
+      $type: `${$type}Result`,
+      // What is deleted has no address.
+      ...(value && {
+        uri: `at://${did}/${collection}/${rkey}`,
+        cid: cidOf(value),
+        validationStatus: "valid",
+      }),
     }));
     return { body: { commit: { cid: cidOf({}), rev: "3n5v4mr462222" }, results } };
   }

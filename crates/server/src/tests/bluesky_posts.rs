@@ -1,13 +1,13 @@
 //! Accounts on Bluesky, and the posts that Piggy publishes on them. It is a fake one here.
 
-use std::{collections::BTreeMap, io::Cursor};
+use std::io::Cursor;
 
 use image::{ImageFormat, Rgb, RgbImage};
 use tokio::{sync::oneshot, time};
 
 use super::{
     backups::sent,
-    bluesky::{BAKERY, NEW_PASSWORD, OTHER_PASSWORD, PASSWORD, TOKEN},
+    bluesky::{BAKERY, NEW_PASSWORD, OTHER_PASSWORD, PASSWORD, REPLIES, TOKEN},
     connections::capture_log,
     direct::{NOWHERE, Setup},
     fake::{Fake, Reaction},
@@ -25,6 +25,8 @@ const LOG_IN: &str = "POST /xrpc/com.atproto.server.createSession";
 const REFRESH: &str = "POST /xrpc/com.atproto.server.refreshSession";
 const ME: &str = "GET /xrpc/com.atproto.server.getSession";
 const RECORD: &str = "GET /xrpc/com.atproto.repo.getRecord";
+/// Whether there is a choice of who can reply.
+const RULE: &str = "GET app.bsky.feed.threadgate";
 const UPLOAD: &str = "POST /xrpc/com.atproto.repo.uploadBlob";
 const STATUS: &str = "GET /xrpc/app.bsky.video.getJobStatus";
 const POST: &str = "POST /xrpc/com.atproto.repo.applyWrites";
@@ -45,6 +47,11 @@ const TURNED: &[u8] = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\
 
 fn problem() -> Reaction {
     Reaction::Answer(503, &[], json!({}))
+}
+
+fn could_not_look(delivery: &Value) -> bool {
+    let error = delivery["error"].as_str().unwrap_or_default();
+    error.contains("could not look for it")
 }
 
 fn image() -> Vec<u8> {
@@ -98,6 +105,22 @@ impl Setup {
         let mut requests = service.requests.iter().filter(|r| r.name == POST);
         let request = requests.nth(index).unwrap().json.clone();
         service.bluesky.write(BAKERY, &request).status() == StatusCode::OK
+    }
+
+    /// Deletes posts like the app of Bluesky does it, which leaves who can reply to them.
+    fn delete(&self, texts: &[&str]) {
+        let is_left = |record: &Value| !texts.iter().any(|text| record["text"] == *text);
+        let mut service = self.fake.service();
+        let records = &mut service.bluesky.records;
+        records.retain(|_, record| is_left(record));
+    }
+
+    /// Who can reply, for each thread where not everyone can.
+    fn rules(&self) -> Vec<Value> {
+        let service = self.fake.service();
+        let records = service.bluesky.records.iter();
+        let rules = records.filter(|(address, _)| address.contains(REPLIES));
+        rules.map(|(_, rule)| rule["allow"].clone()).collect()
     }
 
     /// Lets the next look find nothing, whatever is there.
@@ -255,7 +278,7 @@ async fn a_post_on_bluesky_has_links_images_and_settings() {
         format!("https://bsky.app/profile/{BAKERY}/post/{}", key(address))
     );
     assert!((unix_now() - delivery["published_at"].as_i64().unwrap()).abs() < 5);
-    assert_eq!(fake.take(), [ME, UPLOAD, RESOLVE, RESOLVE, ME, POST]);
+    assert_eq!(fake.take(), [ME, UPLOAD, RESOLVE, RESOLVE, ME, RULE, POST]);
 
     let service = fake.service();
     let records = &service.bluesky.records;
@@ -321,7 +344,7 @@ async fn an_account_that_is_mentioned_often_is_looked_up_once() {
     let both = "@cafe.example.com and @nobody.example.com";
     let post = setup.publish_thread(&[both, both]).await;
     assert_eq!(setup.error(&post, "published").await, Value::Null);
-    assert_eq!(setup.fake.take(), [RESOLVE, RESOLVE, ME, POST]);
+    assert_eq!(setup.fake.take(), [RESOLVE, RESOLVE, ME, RULE, POST]);
     let mentions = |post: &Value| post["facets"].as_array().unwrap().len();
     assert!(setup.posts().iter().all(|post| mentions(post) == 1));
 }
@@ -453,7 +476,7 @@ async fn a_video_goes_through_the_video_service() {
     let access = "GET /xrpc/com.atproto.server.getServiceAuth";
     assert_eq!(
         fake.take(),
-        [ME, access, VIDEO, STATUS, STATUS, STATUS, ME, POST]
+        [ME, access, VIDEO, STATUS, STATUS, STATUS, ME, RULE, POST]
     );
     let hash = json!({ "$link": "bafkreia" });
     assert_eq!(
@@ -559,20 +582,23 @@ async fn a_session_is_renewed_and_kept() {
     setup.fake.service().bluesky.expire();
     let post = setup.publish("Fresh bread", None).await;
     assert_eq!(setup.error(&post, "published").await, Value::Null);
-    assert_eq!(setup.fake.take(), [ME, REFRESH, ME, POST]);
+    assert_eq!(setup.fake.take(), [ME, REFRESH, ME, RULE, POST]);
     assert_eq!(setup.out(), ["Fresh bread"]);
 
     // The old one would not work any more, so it matters that Piggy stored the new one.
     let setup = setup.crash().await.start();
     let post = setup.publish("Fresh cake", None).await;
     setup.wait(&post, "published").await;
-    assert_eq!(setup.fake.take(), [ME, POST]);
+    assert_eq!(setup.fake.take(), [ME, RULE, POST]);
 
     // Nobody used it for a long time.
     setup.fake.service().bluesky.forget_sessions();
     let post = setup.publish("Fresh rolls", None).await;
     assert_eq!(setup.error(&post, "published").await, Value::Null);
-    assert_eq!(setup.fake.take(), [ME, REFRESH, DOCUMENT, LOG_IN, ME, POST]);
+    assert_eq!(
+        setup.fake.take(),
+        [ME, REFRESH, DOCUMENT, LOG_IN, ME, RULE, POST]
+    );
 }
 
 /// The DID is always there. A handle is a domain, which can have its bad days.
@@ -624,7 +650,7 @@ async fn an_account_that_is_connected_again_has_the_new_session() {
     assert_eq!(accounts[0]["handle"], "rolls.example.com");
     let post = setup.publish("Fresh bread", None).await;
     setup.wait(&post, "published").await;
-    assert_eq!(setup.fake.take(), [ME, POST]);
+    assert_eq!(setup.fake.take(), [ME, RULE, POST]);
 }
 
 /// Bluesky counts the logins, and takes only a few of them.
@@ -671,7 +697,7 @@ async fn a_session_that_ends_at_the_last_moment_does_not_stop_a_post() {
         setup.fake.next(POST, over);
         let post = setup.publish("Fresh bread", None).await;
         assert_eq!(setup.error(&post, "published").await, Value::Null);
-        assert_eq!(setup.fake.take(), [ME, POST, ME, POST]);
+        assert_eq!(setup.fake.take(), [ME, RULE, POST, ME, RULE, POST]);
         assert_eq!(setup.out(), ["Fresh bread"]);
     }
 }
@@ -770,10 +796,10 @@ async fn piggy_follows_an_account_to_another_server() {
     let post = setup.publish("Fresh bread", None).await;
     assert_eq!(setup.error(&post, "published").await, Value::Null);
     // From now on, it goes there at once.
-    assert_eq!(setup.fake.take(), [DOCUMENT, ME, POST]);
+    assert_eq!(setup.fake.take(), [DOCUMENT, ME, RULE, POST]);
     let post = setup.publish("Fresh cake", None).await;
     setup.wait(&post, "published").await;
-    assert_eq!(setup.fake.take(), [ME, POST]);
+    assert_eq!(setup.fake.take(), [ME, RULE, POST]);
 
     // Its old server is still there, and says that it is gone.
     let gone = json!({ "handle": HANDLE, "active": false, "status": "deactivated" });
@@ -803,7 +829,7 @@ async fn piggy_leaves_a_server_that_refuses_an_account() {
     setup.server.move_account(&old).await;
     let post = setup.publish("Fresh bread", None).await;
     assert_eq!(setup.error(&post, "published").await, Value::Null);
-    assert_eq!(setup.fake.take(), [ME, DOCUMENT, ME, POST]);
+    assert_eq!(setup.fake.take(), [ME, DOCUMENT, ME, RULE, POST]);
 
     // A post can be all that Piggy wants to know.
     setup.fake.next(POST, problem());
@@ -814,7 +840,7 @@ async fn piggy_leaves_a_server_that_refuses_an_account() {
     move_from(1);
     go_on.send(None).unwrap();
     assert_eq!(setup.error(&post, "failed").await, NOT_THERE);
-    let looks = [ME, POST, RECORD, DOCUMENT, RECORD, RECORD];
+    let looks = [ME, RULE, POST, RECORD, DOCUMENT, RECORD, RECORD];
     assert_eq!(setup.fake.take(), looks);
 
     // An account that was not moved is refused at once.
@@ -870,6 +896,8 @@ async fn a_problem_before_the_post_does_not_stop_it() {
     for (request, reaction) in [
         (RESOLVE, problem()),
         (RESOLVE, Reaction::Lost),
+        (RULE, problem()),
+        (RULE, Reaction::Lost),
         (REFRESH, problem()),
         (
             REFRESH,
@@ -884,7 +912,7 @@ async fn a_problem_before_the_post_does_not_stop_it() {
         let post = setup.publish("Hello @cafe.example.com", None).await;
         assert_eq!(setup.error(&post, "published").await, Value::Null);
     }
-    assert_eq!(setup.out().len(), 4);
+    assert_eq!(setup.out().len(), 6);
     let is_mention = |post: &Value| post["facets"].as_array().unwrap().len() == 1;
     assert!(setup.posts().iter().all(is_mention));
 }
@@ -939,11 +967,7 @@ async fn a_post_that_is_certainly_not_there_was_not_published() {
         setup.fake.next(RECORD, reaction);
         let post = setup.publish("Fresh bread", None).await;
         let (browser, channel) = (setup.browser(), &setup.channel);
-        let has_looked = |delivery: &Value| {
-            let error = delivery["error"].as_str().unwrap_or_default();
-            error.contains("could not look for it")
-        };
-        let delivery = browser.wait_until(&post, channel, has_looked).await;
+        let delivery = browser.wait_until(&post, channel, could_not_look).await;
         assert_eq!(delivery["state"], "unknown");
         let sql = "UPDATE delivery SET check_at = unixepoch() WHERE state = 'unknown' RETURNING 1";
         setup.server.sql(sql).await;
@@ -987,7 +1011,8 @@ async fn an_answer_that_makes_no_sense_says_nothing_about_the_post() {
         setup.fake.next(RECORD, problem());
         let post = setup.publish("Fresh bread", None).await;
         assert_eq!(setup.error(&post, "failed").await, NOT_THERE, "{body}");
-        assert_eq!(setup.fake.take(), [ME, POST, RECORD, RECORD], "{body}");
+        let all = [ME, RULE, POST, RECORD, RECORD];
+        assert_eq!(setup.fake.take(), all, "{body}");
     }
     assert_eq!(setup.out(), [""; 0]);
 
@@ -1002,8 +1027,11 @@ async fn an_answer_that_makes_no_sense_says_nothing_about_the_post() {
 /// The user, or another program, deleted a part of the thread before Piggy looked.
 #[tokio::test]
 async fn one_post_of_a_thread_shows_that_all_of_them_arrived() {
-    // Who can reply is a record of its own, which is enough too.
-    for deleted in [&["One"][..], &["One", "Two", "Three"]] {
+    // Who can reply is a record of its own, and says nothing about them.
+    for (deleted, state) in [
+        (&["One"][..], "published"),
+        (&["One", "Two", "Three"], "failed"),
+    ] {
         let setup = Setup::bluesky().await;
         setup.fake.next(POST, Reaction::Lost);
         let (go_on, ready) = oneshot::channel();
@@ -1013,15 +1041,91 @@ async fn one_post_of_a_thread_shows_that_all_of_them_arrived() {
         let post = setup.publish_with(texts, settings).await;
         setup.fake.until(RECORD).await;
         assert_eq!(setup.out(), *texts);
-        let is_left = |record: &Value| !deleted.iter().any(|text| record["text"] == *text);
-        let delete = |records: &mut BTreeMap<String, Value>| {
-            records.retain(|_, record| is_left(record));
-        };
-        delete(&mut setup.fake.service().bluesky.records);
+        setup.delete(deleted);
         go_on.send(None).unwrap();
-        let delivery = setup.wait(&post, "published").await;
-        assert_eq!(delivery["parts"].as_array().unwrap().len(), 3);
+        let delivery = setup.wait(&post, state).await;
+        let parts = delivery["parts"].as_array().unwrap().len();
+        assert_eq!(parts, if state == "published" { 3 } else { 0 });
+        assert_eq!(setup.rules().len(), 1);
         assert_eq!(setup.fake.count(POST), 1);
+    }
+}
+
+/// It stays on Bluesky, under the key that the next version has too.
+#[tokio::test]
+async fn who_can_reply_to_a_deleted_post_does_not_count_for_the_next_version() {
+    let followers = json!([{ "$type": "app.bsky.feed.threadgate#followerRule" }]);
+    for (rule, rules) in [
+        ("everyone", vec![]),
+        ("followers", vec![followers]),
+        ("nobody", vec![json!([])]),
+    ] {
+        for is_restored in [false, true] {
+            let mut setup = Setup::bluesky().await;
+            let post = setup.browser().draft("", &[&setup.channel]).await;
+            let mut before = vec![segment(&post, "")];
+            let backup = setup.server.back_up().await;
+            if !is_restored {
+                setup.fake.next(POST, Reaction::Lost);
+                (0..2).for_each(|_| setup.fake.next(RECORD, problem()));
+            }
+            let nobody = json!({ "replies": "nobody" });
+            let old = setup
+                .publish_version(&post, &before, &["Meet at 5"], nobody)
+                .await;
+            if is_restored {
+                setup.wait(&post, "published").await;
+                setup.delete(&["Meet at 5"]);
+                setup = setup.crash().await.restore(backup);
+            } else {
+                let (browser, channel) = (setup.browser(), &setup.channel);
+                browser.wait_until(&post, channel, could_not_look).await;
+                setup.delete(&["Meet at 5"]);
+                browser.resolve(&post, channel, false).await;
+                setup.wait(&post, "failed").await;
+                before = old;
+            }
+            let settings = json!({ "replies": rule });
+            setup
+                .publish_version(&post, &before, &["Meet at 6"], settings)
+                .await;
+            let delivery = setup.browser().outcome(&post, &setup.channel).await;
+            let case = format!("{rule} {is_restored} {delivery}");
+            assert_eq!(delivery["state"], "published", "{case}");
+            assert_eq!(delivery["error"], Value::Null, "{case}");
+            assert_eq!(setup.out(), ["Meet at 6"], "{case}");
+            assert_eq!(setup.rules(), rules, "{case}");
+            // The answer was clear enough.
+            assert_eq!(setup.fake.take().last().unwrap(), POST, "{case}");
+        }
+    }
+}
+
+/// The posts and who can reply to them change together, or not at all.
+#[tokio::test]
+async fn a_version_that_bluesky_refuses_does_not_change_who_can_reply() {
+    for (rule, action) in [("everyone", "delete"), ("followers", "update")] {
+        let setup = Setup::bluesky().await;
+        let post = setup.browser().draft("", &[&setup.channel]).await;
+        let draft = [segment(&post, "")];
+        let backup = setup.server.back_up().await;
+        let nobody = json!({ "replies": "nobody" });
+        setup
+            .publish_version(&post, &draft, &["Meet at 5"], nobody)
+            .await;
+        setup.wait(&post, "published").await;
+        let setup = setup.crash().await.restore(backup);
+        let settings = json!({ "replies": rule });
+        setup
+            .publish_version(&post, &draft, &["Meet at 6"], settings)
+            .await;
+        let delivery = setup.browser().outcome(&post, &setup.channel).await;
+        assert_eq!(delivery["error"], OTHER_VERSION);
+        let request = setup.fake.last(POST);
+        let action = format!("com.atproto.repo.applyWrites#{action}");
+        assert_eq!(request["writes"][1]["$type"], action);
+        assert_eq!(setup.out(), ["Meet at 5"]);
+        assert_eq!(setup.rules(), [json!([])]);
     }
 }
 
@@ -1097,8 +1201,6 @@ async fn a_post_and_its_edited_retry_are_not_both_online() {
             }
             if arrival == "after" {
                 (0..old.len()).for_each(|_| setup.hide_next());
-                // Who can reply.
-                setup.hide_next();
             }
             let rule = new_rule.clone();
             setup.publish_version(&post, &before, new, rule).await;

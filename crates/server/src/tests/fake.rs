@@ -22,7 +22,12 @@ use serde_json::{Value, json};
 use tokio::{net::TcpListener, sync::oneshot, time::timeout};
 use url::Url;
 
-use super::{bluesky::Bluesky, discord::Discord, mastodon::Mastodon, telegram::Telegram};
+use super::{
+    bluesky::{Bluesky, REPLIES},
+    discord::Discord,
+    mastodon::Mastodon,
+    telegram::Telegram,
+};
 use crate::{
     auth::lock,
     services,
@@ -279,9 +284,13 @@ async fn answer(
         let name = query.split_whitespace().nth(1)?;
         name.split('(').next()
     });
-    let name = known_name
+    let mut name = known_name
         .or(operation.map(Into::into))
         .unwrap_or_else(|| format!("{method} {path}"));
+    // Piggy asks for records of two kinds before and after a post, and tests have to tell them apart.
+    if query.get("collection").is_some_and(|name| name == REPLIES) {
+        name = format!("{method} {REPLIES}");
+    }
     let mut reaction = {
         let mut service = lock(&service);
         service.requests.push(Received {
