@@ -450,11 +450,13 @@ impl<'a> Discord<'a> {
         if message.channel_id != self.login.channel {
             return Err(nonsense());
         }
+        let is_last = index + 1 == submission.segments.len();
         match self.is_deleted(&message.id).await {
-            Ok(false) => Ok(Created::Out(self.part(&message)?, None)),
             Ok(true) => Err(Failure::refused(DELETED)),
-            // Whatever went wrong with the question says nothing about the post.
-            Err(failure) => Err(Failure::unclear(failure.message)),
+            // Whatever went wrong with the question says nothing about the post. If another one follows, it is an answer to
+            // this one, and Discord refuses it if this one is not there.
+            Err(failure) if is_last => Err(Failure::unclear(failure.message)),
+            _ => Ok(Created::Out(self.part(&message)?, None)),
         }
     }
 

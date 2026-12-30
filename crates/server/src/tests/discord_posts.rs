@@ -771,6 +771,36 @@ async fn piggy_makes_sure_that_a_message_is_there() {
 }
 
 #[tokio::test]
+async fn a_thread_goes_on_if_piggy_cannot_ask_for_a_message() {
+    for is_there in [true, false] {
+        let setup = Setup::discord().await;
+        let (go_on, ready) = oneshot::channel();
+        for reaction in [works(), problem(), Reaction::Wait(ready)] {
+            setup.fake.next(LOOK, reaction);
+        }
+        let post = setup.publish_thread(&["One", "Two", "Three"]).await;
+        while setup.fake.count(LOOK) < 3 {
+            tokio::task::yield_now().await;
+        }
+        if !is_there {
+            setup.fake.service().discord.messages.pop();
+        }
+        go_on.send(Some(problem())).unwrap();
+        let delivery = setup.wait(&post, "published").await;
+        let (error, texts) = if is_there {
+            (Value::Null, vec!["One", "Two", "Three"])
+        } else {
+            let error = "The thread stopped after 2 of its 3 posts, and the rest is missing. Discord refused this: Invalid Form Body. Unknown message.";
+            (json!(error), vec!["One"])
+        };
+        assert_eq!(delivery["error"], error);
+        assert_eq!(setup.message_texts(), texts);
+        // Piggy did not have to look for one of them.
+        assert_eq!(setup.fake.count(LIST), setup.fake.count(LOOK));
+    }
+}
+
+#[tokio::test]
 async fn without_the_history_piggy_does_not_say_that_nothing_is_there() {
     let setup = Setup::discord().await;
     let browser = setup.browser();
