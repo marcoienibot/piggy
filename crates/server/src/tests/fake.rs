@@ -5,13 +5,14 @@ use std::{
     collections::HashMap,
     future::pending,
     io,
+    panic::resume_unwind,
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
 
 use axum::{
     Router,
-    body::{Body, Bytes},
+    body::{Body, Bytes, to_bytes},
     extract::{Query, State},
     http::{HeaderMap, Method, Response, StatusCode, Uri},
     response::{IntoResponse, Redirect},
@@ -50,6 +51,8 @@ pub enum Reaction {
     Lost,
     /// It works, but Piggy never gets an answer.
     Silent,
+    /// The connection ends in the middle of the request. Only for Telegram, which does nothing before it has all of it.
+    Cut,
     /// Something happens once the test says so: `None` if it just works then.
     Wait(oneshot::Receiver<Option<Reaction>>),
 }
@@ -230,14 +233,35 @@ async fn answer(
     method: Method,
     uri: Uri,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Response<Body> {
-    let json: Value = serde_json::from_slice(&body).unwrap_or_default();
     let path = uri.path().trim_start_matches("/api/public/v1");
     // The token is a part of the path.
     let bot = path
         .strip_prefix("/bot")
         .and_then(|bot| bot.split_once('/'));
+    if let Some((_, action)) = bot {
+        let name = format!("{method} {action}");
+        let mut service = lock(&service);
+        let mut reactions = service.reactions.iter();
+        let is_cut = |(expected, reaction): &(&str, Reaction)| {
+            *expected == name && matches!(reaction, Reaction::Cut)
+        };
+        if let Some(index) = reactions.position(is_cut) {
+            service.reactions.remove(index);
+            service.requests.push(Received {
+                name,
+                headers,
+                json: Value::Null,
+                body: Bytes::new(),
+            });
+            drop(service);
+            // Ends the task of the connection, without a message.
+            resume_unwind(Box::new("cut"));
+        }
+    }
+    let body = to_bytes(body, usize::MAX).await.unwrap();
+    let json: Value = serde_json::from_slice(&body).unwrap_or_default();
     // Such as `mutation CreatePost($input …`.
     let operation = json["query"].as_str().and_then(|query| {
         let name = query.split_whitespace().nth(1)?;

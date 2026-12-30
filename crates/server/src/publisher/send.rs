@@ -71,6 +71,7 @@ pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
             settings: delivery.content.settings.clone(),
             reminder: delivery.reminder,
             due_at: delivery.due_at,
+            until: delivery.due_at.unwrap_or(delivery.requested_at) + OVERDUE,
             parts: Vec::new(),
         };
         if !claim(app, id, &delivery, service, login.clone()).await? {

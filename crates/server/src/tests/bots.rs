@@ -630,6 +630,38 @@ async fn the_user_is_asked_once_about_an_attempt() {
     assert_eq!(setup.server.sql(failed).await, 1);
 }
 
+/// Telegram cannot have published anything before it has the whole request.
+#[tokio::test]
+async fn an_upload_that_is_cut_off_is_tried_again() {
+    let setup = Setup::telegram(BAKERS).await;
+    let [image, ..] = setup.upload_files().await;
+    let video = id();
+    // More than the connection can hold until somebody reads it.
+    let mut file = MP4.to_vec();
+    file.resize(20_000_000, 0);
+    let response = upload(&setup.browser(), &video, file).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    for (method, files) in [
+        ("POST sendVideo", &[&*video][..]),
+        (ALBUM, &[&*image, &*video]),
+    ] {
+        let before = setup.sent().len();
+        setup.fake.next(method, Reaction::Cut);
+        let post = setup.publish_files("Look", files, json!({})).await;
+        let waits = |delivery: &Value| delivery["error"] != Value::Null;
+        let browser = setup.browser();
+        let delivery = browser.wait_until(&post, &setup.channel, waits).await;
+        assert_eq!(delivery["state"], "pending");
+        assert_eq!(
+            delivery["error"],
+            "The connection to Telegram was interrupted. Piggy tries again."
+        );
+        setup.wait(&post, "published").await;
+        assert_eq!(setup.fake.count(method), 2);
+        assert_eq!(setup.sent().len(), before + files.len());
+    }
+}
+
 #[tokio::test]
 async fn a_crash_while_a_post_is_sent_leaves_it_to_the_user() {
     for has_arrived in [true, false] {

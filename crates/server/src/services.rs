@@ -236,6 +236,8 @@ pub struct Submission {
     pub reminder: bool,
     /// `None` to publish now.
     pub due_at: Option<i64>,
+    /// Nobody wants it any more after this.
+    pub until: i64,
     /// What a network has published of it, by the ids that it gave.
     pub parts: Vec<String>,
 }

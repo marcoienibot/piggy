@@ -6,6 +6,8 @@ use std::{
     time::Duration,
 };
 
+use axum::body::Bytes;
+use futures_util::Stream;
 use reqwest::{
     Body, Client, Method, RequestBuilder, Response, StatusCode,
     header::{
@@ -234,6 +236,14 @@ pub async fn with_file(
 }
 
 pub async fn read(file: &File, offset: u64, length: u64) -> Result<Body, Failure> {
+    stream(file, offset, length).await.map(Body::wrap_stream)
+}
+
+pub async fn stream(
+    file: &File,
+    offset: u64,
+    length: u64,
+) -> Result<impl Stream<Item = io::Result<Bytes>> + Send + 'static, Failure> {
     let open = async || {
         let mut open = tokio::fs::File::open(&file.path).await?;
         open.seek(SeekFrom::Start(offset)).await?;
@@ -243,7 +253,7 @@ pub async fn read(file: &File, offset: u64, length: u64) -> Result<Body, Failure
         tracing::error!("cannot read {}: {error}", file.path.display());
         Failure::refused("An image or video of this post cannot be read on the server.")
     })?;
-    Ok(Body::wrap_stream(ReaderStream::new(open.take(length))))
+    Ok(ReaderStream::new(open.take(length)))
 }
 
 /// How long it may take to send this many bytes.

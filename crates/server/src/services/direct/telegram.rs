@@ -4,13 +4,22 @@
 //! sent again unless Telegram certainly did not take it. Without a clear answer, the user has to look.
 //!
 //! The docs do not say when it is certain, but the source does: <https://github.com/tdlib/telegram-bot-api>. The server
-//! explains every error (`JsonQueryError`).
+//! begins with a request when it has all of it (`HttpConnectionBase::loop`), and explains every error (`JsonQueryError`).
 //!
 //! The token is a part of every address. So no address may get into an error or a log.
 
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+
+use futures_util::TryStreamExt;
 use piggy_rules::Service;
 use reqwest::{
-    Method, RequestBuilder, StatusCode,
+    Body, Method, RequestBuilder, StatusCode,
     header::CONTENT_TYPE,
     multipart::{self, Part as FormPart},
 };
@@ -367,10 +376,12 @@ impl Telegram<'_> {
         let mut has_moved = false;
         loop {
             body.insert("chat_id".into(), chat.into());
+            let is_sent = Arc::new(AtomicBool::new(files.is_empty()));
             let request = if files.is_empty() {
                 self.question(method, body.clone()).await?
             } else {
-                self.form(method, body.clone(), files).await?
+                self.form(method, body.clone(), files, submission.until, &is_sent)
+                    .await?
             };
             let answer = self.send(request).await;
             match answer.and_then(|answer| check(&answer, files.len() > 1)) {
@@ -382,6 +393,11 @@ impl Telegram<'_> {
                     chat = id;
                 }
                 Ok(Reply::Moved(_)) => return Err(nonsense()),
+                Err(failure)
+                    if failure.cause == Cause::Unclear && !is_sent.load(Ordering::Relaxed) =>
+                {
+                    return Err(Failure::new(Cause::Unreachable, failure.message));
+                }
                 Err(failure) => return Err(failure),
             }
         }
@@ -442,12 +458,15 @@ impl Telegram<'_> {
         Ok(request.timeout(self.services.options.answer_timeout))
     }
 
-    /// A request with files.
+    /// A request with files. It does not take longer than `until`, and `is_sent` tells whether Telegram can have all of
+    /// it.
     async fn form(
         &self,
         method: &str,
         body: Map<String, Value>,
         files: &[Media],
+        until: i64,
+        is_sent: &Arc<AtomicBool>,
     ) -> Result<RequestBuilder, Failure> {
         let mut form = multipart::Form::new();
         for (name, value) in body {
@@ -457,10 +476,21 @@ impl Telegram<'_> {
             };
             form = form.text(name, text);
         }
+        let size: u64 = files.iter().map(|media| media.local.size).sum();
+        let left = Arc::new(AtomicU64::new(size));
+        is_sent.store(size == 0, Ordering::Relaxed);
         for (index, media) in files.iter().enumerate() {
             let file = &media.local;
-            let bytes = http::read(file, 0, file.size).await?;
-            let part = FormPart::stream_with_length(bytes, file.size).file_name(file.name.clone());
+            let (left, is_sent) = (left.clone(), is_sent.clone());
+            let bytes = http::stream(file, 0, file.size).await?;
+            let bytes = bytes.inspect_ok(move |bytes| {
+                let read = bytes.len() as u64;
+                if left.fetch_sub(read, Ordering::Relaxed) == read {
+                    is_sent.store(true, Ordering::Relaxed);
+                }
+            });
+            let part = FormPart::stream_with_length(Body::wrap_stream(bytes), file.size);
+            let part = part.file_name(file.name.clone());
             let part = part.mime_str(&file.mime).map_err(|_| nonsense())?;
             let name = match files {
                 [_] => kind(media).to_owned(),
@@ -468,8 +498,8 @@ impl Telegram<'_> {
             };
             form = form.part(name, part);
         }
-        let size = files.iter().map(|media| media.local.size).sum();
-        let timeout = self.services.options.answer_timeout + http::upload_time(size);
+        let left = Duration::from_secs((until - unix_now()).max(0) as u64);
+        let timeout = time_for(size, left, self.services.options.answer_timeout);
         let request = self.request(method).await?;
         Ok(request.timeout(timeout).multipart(form))
     }
@@ -480,6 +510,11 @@ impl Telegram<'_> {
         let secret = ApiKey(secret.unwrap_or_default().to_owned());
         http::exchange(NAME, &secret, request).await
     }
+}
+
+/// How long an upload of this size and its answer may take, if nobody wants the post any more when no time is `left`.
+fn time_for(size: u64, left: Duration, answer: Duration) -> Duration {
+    (answer + http::upload_time(size)).min(left.max(answer))
 }
 
 fn fields(body: Value) -> Map<String, Value> {
@@ -744,6 +779,17 @@ mod tests {
         ] {
             assert_eq!(chat_of(text), chat.map(str::to_owned), "{text}");
         }
+    }
+
+    #[test]
+    fn an_upload_ends_when_nobody_wants_the_post_any_more() {
+        let [answer, short, hour] = [60, 100, 3_600].map(Duration::from_secs);
+        assert_eq!(time_for(0, hour, answer), answer);
+        assert_eq!(time_for(50 * 1024 * 40, hour, answer), short);
+        // Ten large videos.
+        assert_eq!(time_for(500 * 1024 * 1024, hour, answer), hour);
+        assert_eq!(time_for(500 * 1024 * 1024, short, answer), short);
+        assert_eq!(time_for(1, Duration::ZERO, answer), answer);
     }
 
     #[test]

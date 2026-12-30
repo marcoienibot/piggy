@@ -778,6 +778,7 @@ mod tests {
             settings: settings.as_object().unwrap().clone(),
             reminder: true,
             due_at: Some(1_900_000_000),
+            until: 1_900_003_600,
             parts: Vec::new(),
         };
         let first = json!([
