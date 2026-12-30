@@ -10,7 +10,7 @@ use super::{
     bluesky::{BAKERY, NEW_PASSWORD, OTHER_PASSWORD, PASSWORD, REPLIES, TOKEN},
     connections::capture_log,
     direct::{NOWHERE, Setup},
-    fake::{Fake, Reaction},
+    fake::{Fake, Reaction, works},
     media::{MP4, upload},
     publishing::{later, publish},
     sync::{Browser, id, save, segment, with_id},
@@ -121,6 +121,26 @@ impl Setup {
         let records = service.bluesky.records.iter();
         let rules = records.filter(|(address, _)| address.contains(REPLIES));
         rules.map(|(_, rule)| rule["allow"].clone()).collect()
+    }
+
+    /// Publishes two versions of a post, and the first one only arrives when Piggy sends the second one. `next` is what
+    /// happens when Piggy looks for them a second time. Returns the id of the post.
+    async fn publish_two(&self, old: &[&str], new: &[&str], next: Reaction) -> String {
+        let post = self.browser().draft("", &[&self.channel]).await;
+        self.fake.next(POST, problem());
+        let draft = [segment(&post, "")];
+        let before = self.publish_version(&post, &draft, old, json!({})).await;
+        assert_eq!(self.error(&post, "failed").await, NOT_THERE);
+        let (go_on, ready) = oneshot::channel();
+        self.fake.next(POST, Reaction::Wait(ready));
+        self.publish_version(&post, &before, new, json!({})).await;
+        self.wait(&post, "submitting").await;
+        assert!(self.arrive(0));
+        self.fake.next(RECORD, works());
+        self.fake.next(RECORD, next);
+        go_on.send(None).unwrap();
+        self.wait(&post, "unknown").await;
+        post
     }
 
     /// Lets the next look find nothing, whatever is there.
@@ -1201,6 +1221,9 @@ async fn a_post_and_its_edited_retry_are_not_both_online() {
             }
             if arrival == "after" {
                 (0..old.len()).for_each(|_| setup.hide_next());
+                if new.len() > old.len() {
+                    (0..new.len()).for_each(|_| setup.hide_next());
+                }
             }
             let rule = new_rule.clone();
             setup.publish_version(&post, &before, new, rule).await;
@@ -1277,6 +1300,21 @@ async fn other_version(is_wanted: bool) {
         assert_eq!(setup.error(&post, "published").await, Value::Null);
         assert_eq!(setup.out(), [text]);
     }
+}
+
+/// The user, or another program, deleted the beginning of the longer one before Piggy looked again.
+#[tokio::test]
+async fn piggy_looks_for_all_posts_of_both_versions() {
+    let setup = Setup::bluesky().await;
+    let (go_on, ready) = oneshot::channel();
+    let (old, new) = (&["One", "Two"], &["New"]);
+    let post = setup.publish_two(old, new, Reaction::Wait(ready)).await;
+    setup.delete(&["One"]);
+    go_on.send(None).unwrap();
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["error"], HAD_ARRIVED);
+    assert_eq!(delivery["parts"].as_array().unwrap().len(), 2);
+    assert_eq!(setup.out(), ["Two"]);
 }
 
 /// Piggy knows then that the first attempt has not arrived, although it still could.

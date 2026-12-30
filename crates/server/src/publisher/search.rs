@@ -40,7 +40,15 @@ pub async fn look(
     other: Option<&Content>,
 ) -> Result<(Look, bool), Failure> {
     let look = client.look(channel, post, attempt).await?;
-    let (Look::Other(_), Some(other)) = (&look, other) else {
+    let may_be_other = |other: &&Content| match &look {
+        Look::Other(_) => true,
+        // The user can have deleted the posts at its beginning.
+        Look::Keyed(parts) => {
+            parts.is_empty() && other.segments.len() > attempt.content.segments.len()
+        }
+        _ => false,
+    };
+    let Some(other) = other.filter(may_be_other) else {
         return Ok((look, false));
     };
     let content = other.clone();
