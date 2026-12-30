@@ -167,8 +167,7 @@ Piggy publishes it after the start, unless that is more than 15 minutes later, a
 and Postiz have theirs already. Do not copy the files while Piggy runs. The latest changes are in another file than the
 database, and images can come and go in between.
 
-**Keep backups as safe as a password.** They contain the access tokens and app passwords of your accounts, and the
-keys of Buffer and Postiz.
+**Keep backups as safe as a password.** They contain the logins of your accounts, and the keys of Buffer and Postiz.
 
 ### Restore
 

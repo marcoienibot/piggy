@@ -1,6 +1,6 @@
 # Piggy: plan
 
-Piggy is a self-hosted, local-first web app for writing a post once and publishing it to many social networks. It publishes through **Buffer** (GraphQL API) and a **self-hosted Postiz** (REST API), and to some networks **by itself**, with an account of the user there. So far these are Mastodon, Bluesky, Telegram and Discord, and [more are to follow](#pull-requests). Buffer and Postiz are optional.
+Piggy is a self-hosted, local-first web app for writing a post once and publishing it to many social networks. It publishes through **Buffer** (GraphQL API) and a **self-hosted Postiz** (REST API), and to some networks **by itself**, with an account of the user there. These are Mastodon, Bluesky, Telegram, Discord, Dev.to and WordPress. Buffer and Postiz are optional.
 
 ## Decisions
 
@@ -97,7 +97,7 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - If Piggy was down, or the network cannot be reached, says that it is too much, or has a problem before the request that publishes, Piggy tries again until 15 minutes after the chosen time. Nobody watches a scheduled post, and nothing was published. After that, it asks the user. An upload that has started in time can take until an hour after it.
 - What names a post at the network comes from the id of the `publish` and the place in the thread, never from chance or from the text. A retry with the same content keeps the id of the first `publish`: if that attempt was only slow, the network answers with it instead of publishing the same twice. Browsers know the id too, so a restored backup uses the same names. On Bluesky, the name comes from the id of the post instead, so all of its versions have the same.
 - The posts of a thread go out one by one, except on Bluesky, and Piggy stores each one. If one fails, or the account is removed or connected again in between, the rest is not sent later: the thread is `published`, and `error` says what is missing.
-- Files are uploaded for each post, because a network does not always let two posts share them.
+- Files are uploaded for each post, because a network does not always let two posts share them. Dev.to does, and only takes a few images in an hour, so there they are uploaded once.
 - Not every network lets Piggy look for a post. There, nothing is sent again unless the network certainly did not take it. In every other case Piggy asks the user at once and only once, with a link to the place if it knows one.
 
 **Mastodon** (docs at <https://docs.joinmastodon.org/client/intro/>)
@@ -140,6 +140,28 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - Discord formats Markdown. Piggy sends the text as it is, and says so in the settings of a post.
 - Mentions notify nobody (`allowed_mentions` is empty), because an AI agent can have written the text. A message in an announcement channel is not sent on to the servers that follow it. The user can do that on Discord.
 
+**Articles, on Dev.to and WordPress**
+- An article is a draft at the network first, which visitors do not see. Piggy stores its id before it publishes it, and publishes it by that id. Doing that twice changes nothing, so a retry cannot publish the same article twice, and a look for it is certain. A retry puts its own text into the draft that is there. Until then, Piggy keeps what is in the draft, because the user can publish it at the network.
+- Until it is published, the draft has a mark with the `key` of the delivery. So Piggy finds it again if the answer to the request that made it got lost.
+- The first image is the cover, and the others come below the text. Piggy does not take over how much of an article AI wrote from the one before, because the user has to say that each time.
+- If publishing fails for good, the draft stays at the network. Piggy says so with a link, and the user can delete it there.
+
+**Dev.to** (docs at <https://developers.forem.com/api/v1>, and <https://github.com/forem/forem> for what they leave out)
+- It takes one change in a second, so Piggy waits a second before each one. It takes 10 images in an hour, so an article can have 10 at most.
+- The mark is the title of the draft. Dev.to makes the address of an article from the title that it has when it is published.
+- Piggy looks for an article in one list, which has the drafts before the newest articles. It asks for 300, because every one of them comes with its text.
+- A text that starts with `---` has settings in it, which would count instead of those in Piggy. So the rules refuse it.
+- Dev.to wants to know how much of an article AI wrote, so the user has to choose it.
+
+**WordPress** (docs at <https://developer.wordpress.org/rest-api/>)
+- Only for sites that take an application password, over HTTPS. That is WordPress 5.6 or newer, unless a plugin or the server prevents it. Piggy asks the site where its API is, so it also works without pretty permalinks.
+- WordPress takes HTML. Piggy makes it from the Markdown with `pulldown-cmark`. HTML in it stays the text that was typed, because an agent can have written it, and because `Vec<String>` is not a tag. The same goes for titles, excerpts and tags.
+- The mark is the slug of the draft. It also has the id of the user, because editors of a site see the drafts of each other. When Piggy publishes it, it empties the slug, and WordPress makes one from the title.
+- Tags are names, and Piggy creates those that the site does not have. Categories come from the site: `POST /api/channels/{id}/lookup` asks for the 100 that have the most posts.
+- A retry uses the files again that are still on the site.
+- WordPress leaves out a cover or a category that it does not have, and does not say so. So Piggy compares them with the answer.
+- An answer that is not from WordPress, for example from a firewall in front of it, never counts as a "no" to the request that publishes. A plugin can fail after the post is public, so Piggy also looks at the post after an error of WordPress.
+
 **What it costs.** Measured with a fake Buffer:
 
 | | Requests to Buffer |
@@ -160,7 +182,7 @@ Everything Buffer, Postiz or Piggy itself can publish to. A limit belongs to a (
 
 - **Buffer**: Instagram, Threads, LinkedIn, X, Facebook, Google Business Profile, Mastodon, YouTube, Pinterest, Bluesky, TikTok, Substack.
 - **Postiz**: X, LinkedIn, LinkedIn Page, Reddit, Instagram, Instagram Standalone, Facebook Page, Threads, YouTube, Google My Business, TikTok, TikTok Business, Pinterest, Dribbble, Discord, Slack, Kick, Twitch, Mastodon, Bluesky, Lemmy, Farcaster, Telegram, Nostr, VK, Medium, Dev.to, Hashnode, WordPress, Listmonk, Moltbook, Whop, Skool, MeWe, Tumblr.
-- **Direct accounts**: Mastodon, Bluesky, Telegram and Discord. Dev.to and WordPress (a site of the user) are next.
+- **Direct accounts**: Mastodon, Bluesky, Telegram, Discord, Dev.to and WordPress (a site of the user).
 
 Left out as direct accounts. Buffer or Postiz can still publish to most of them:
 
