@@ -480,6 +480,47 @@ test("words that another device wrote replace what is in the field", async () =>
   await vi.waitFor(() => expect(tags.value).toBe("cows"));
 });
 
+test("an article has what its network wants to know, and goes out like that", async () => {
+  const site = channelLike({
+    service: "direct",
+    platform: "wordpress",
+    tools: [{ name: "categories", description: "", params: [] }],
+  });
+  fetchMock.mockImplementation(async (path) =>
+    path.endsWith("/lookup")
+      ? Response.json({ output: [{ id: 4, name: "Farm life" }] })
+      : session("signed_in"),
+  );
+  const { channels } = await open("Hello", site, channelLike({ ...MASTODON, platform: "devto" }));
+  await userEvent.click(await tab(/^WordPress/));
+  screen.getByText(/^The text is Markdown\. The first image is the cover/);
+  await userEvent.type(screen.getByLabelText("Title"), "Pigs");
+  await userEvent.type(screen.getByLabelText(/^Tags/), "pigs, happy cows");
+  await screen.findByRole("option", { name: "Farm life" });
+  await userEvent.selectOptions(screen.getByLabelText(/^Categories/), "Farm life");
+  await screen.findByRole("button", { name: "Remove Farm life" });
+
+  await userEvent.click(await tab(/^Dev\.to/));
+  screen.getByText(/^The text is Markdown\. The first image is the cover/);
+  await userEvent.type(screen.getByLabelText("Title"), "Pigs on Dev.to");
+  await userEvent.type(screen.getByLabelText(/^Tags/), "pigs");
+  // Everything is stored after this.
+  await inOrder(async () => {});
+  // Nobody can publish without an answer.
+  await userEvent.click(await button("Publish now on 2 channels"));
+  expect(await published()).toEqual([]);
+  await userEvent.selectOptions(screen.getByLabelText("How much of it AI wrote"), "Nothing");
+  await inOrder(async () => {});
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+  const [request] = await published();
+  const sent = request?.deliveries.map(({ channel, settings }) => [channel, settings]);
+  expect(Object.fromEntries(sent ?? [])).toEqual({
+    [channels[0] ?? ""]: { title: "Pigs", tags: ["pigs", "happy cows"], categories: [4] },
+    [channels[1] ?? ""]: { title: "Pigs on Dev.to", tags: ["pigs"], ai_disclosure_level: "no_ai" },
+  });
+});
+
 test("refuses a time that the clocks skip", async () => {
   vi.stubEnv("TZ", "Europe/Berlin");
   try {
@@ -871,6 +912,36 @@ test("says so when the draft is not what goes out", async () => {
   await screen.findByText("The draft was changed after this. The changes do not go out.");
   within(screen.getByRole("region", { name: "Text for X (Acme)" })).getByText("Before");
   within(screen.getByRole("region", { name: "The draft now, for X (Acme)" })).getByText("Hello");
+});
+
+test("shows the title of an article, also if only the title is different", async () => {
+  const { id, channels } = await open("Hello", { ...MASTODON, platform: "devto" }, X, LINKEDIN);
+  const { segments } = content("Hello");
+  for (const [index, settings] of [{ title: "Pigs" }, { title: "Cows" }, {}].entries()) {
+    const delivery = { post: id, channel: channels[index], content: { segments, settings } };
+    await act(() => receive("delivery", deliveryLike(delivery)));
+  }
+  const devto = await screen.findByRole("region", { name: "Text for Dev.to (Bakery)" });
+  within(devto).getByRole("heading", { name: "Pigs" });
+  const x = await screen.findByRole("region", { name: "Text for X (Acme)" });
+  within(x).getByRole("heading", { name: "Cows" });
+  const linkedin = await screen.findByRole("region", { name: "Text for LinkedIn (Acme Inc)" });
+  expect(within(linkedin).getAllByRole("heading")).toHaveLength(1);
+});
+
+test("says that a draft of an article is still at the network", async () => {
+  const { id, channels } = await open("Hello", { ...MASTODON, platform: "devto" });
+  const url = "https://dev.to/bakery/hello-temp-slug-1/edit";
+  const failed = deliveryLike({ post: id, channel: channels[0], state: "failed" });
+  const row = await act(() => receive("delivery", { ...failed, draft: { id: "1", url } }));
+  await screen.findByText(/^There is a draft of it on Dev.to, which becomes the post/);
+  expect(screen.getByRole("link", { name: "Open the draft" }).getAttribute("href")).toBe(url);
+
+  await act(() => receive("delivery", { ...failed, draft: { id: "1", url: null } }, row));
+  await vi.waitFor(() => expect(screen.queryByRole("link", { name: /draft/ })).toBeNull());
+  screen.getByText(/^There is a draft of it on Dev.to/);
+  await act(() => receive("delivery", failed, row));
+  await vi.waitFor(() => expect(screen.queryByText(/^There is a draft of it/)).toBeNull());
 });
 
 test("shows a change that arrived after the post was published", async () => {

@@ -5,7 +5,7 @@ export interface Option {
   label: string;
 }
 
-/** Where Postiz has the choices for a setting. */
+/** Where Postiz or the network has the choices for a setting. */
 export interface Lookup {
   tool: string;
   /** What the tool wants to know: its name for it, and the setting that has it. */
@@ -40,9 +40,15 @@ const LOOKUPS: Record<string, Record<string, Lookup>> = {
   listmonk: { list: { tool: "list" }, template: { tool: "templates" } },
 };
 
+/** The same for the networks that Piggy publishes to by itself. */
+const DIRECT_LOOKUPS: typeof LOOKUPS = {
+  wordpress: { categories: { tool: "categories", several: "ids" } },
+};
+
 /** `undefined` if there is nothing to choose from, so the user has to write it. */
 export function lookupFor(channel: Channel, setting: string): Lookup | undefined {
-  const lookup = channel.service === "postiz" ? LOOKUPS[channel.platform]?.[setting] : undefined;
+  const lookups = { buffer: {}, postiz: LOOKUPS, direct: DIRECT_LOOKUPS }[channel.service];
+  const lookup = (lookups as typeof LOOKUPS)[channel.platform]?.[setting];
   return lookup && hasTool(channel, lookup.tool) ? lookup : undefined;
 }
 

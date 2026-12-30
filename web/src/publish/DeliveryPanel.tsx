@@ -97,12 +97,23 @@ function DeliveryItem(props: ItemProps) {
 
 function Failed(props: ItemProps) {
   const { id, post, progress, channel, media, rules, now, isLocked } = props;
-  const { retry_at } = progress;
+  const { retry_at, draft } = progress;
   const canRetry = retry_at === null || retry_at <= now;
   // The server refuses a text that is not the one of the post any more.
   const isOld = rules && isChanged(rules, channel, post, media, progress);
   return (
     <>
+      {draft && (
+        <p className="muted">
+          There is a draft of it on {channel.platformName}, which becomes the post if you publish it
+          again here.{" "}
+          {draft.url && (
+            <a href={draft.url} target="_blank" rel="noreferrer">
+              Open the draft
+            </a>
+          )}
+        </p>
+      )}
       {!canRetry && <p className="muted">It can be tried again after {formatTime(retry_at)}.</p>}
       {isLocked && isOld && (
         <p className="muted">

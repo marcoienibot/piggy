@@ -19,7 +19,7 @@ interface Kept {
 const keyFor = (channel: string, tool: string, data: Record<string, string>) =>
   `lookup:${channel}:${tool}:${JSON.stringify(data)}`;
 
-/** Asks Postiz, and keeps the answer. */
+/** Asks Postiz or the network, and keeps the answer. */
 export async function ask(channel: string, tool: string, data: Record<string, string>) {
   const output = await lookUp(channel, tool, data);
   const kept: Kept = { output, at: Date.now() };
@@ -27,7 +27,7 @@ export async function ask(channel: string, tool: string, data: Record<string, st
   return output;
 }
 
-/** What Postiz offers. The last answer is kept, so that the choices are there offline, too. */
+/** What there is to choose from. The last answer is kept, so that the choices are there offline, too. */
 export function useLookup(channel: string, tool: string | undefined, data: Record<string, string>) {
   const [answer, setAnswer] = useState<Answer>({});
   const [attempt, setAttempt] = useState(0);

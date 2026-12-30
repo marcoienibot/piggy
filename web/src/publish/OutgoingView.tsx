@@ -12,17 +12,24 @@ export function OutgoingView({ progress, channels }: { progress: Progress[]; cha
         key={group[0].channel}
         name={`Text for ${names}`}
         title={groups.length > 1 ? names : undefined}
+        headline={titleOf(group[0])}
         segments={group[0].content.segments}
       />
     );
   });
 }
 
+/** Of an article or a video. */
+function titleOf({ content }: Progress) {
+  const { title } = content.settings;
+  return typeof title === "string" ? title : undefined;
+}
+
 /** The channels that get the same are shown once. */
 function groupByText(progress: Progress[]): [Progress, ...Progress[]][] {
   const groups = new Map<string, [Progress, ...Progress[]]>();
   for (const one of progress) {
-    const key = lookOf(one.content.segments);
+    const key = JSON.stringify([titleOf(one), lookOf(one.content.segments)]);
     const group = groups.get(key);
     if (group) {
       group.push(one);

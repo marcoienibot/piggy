@@ -56,7 +56,9 @@ export function fieldsFor(
     channel.service === "buffer" ? { linkAttachment, ...post.settings } : post.settings;
   const known = rules.form(forRules(channel, { ...post, settings }, media));
   const fields = known.flatMap(({ path, label, check, used, required }): Field[] => {
-    const isShown = used && rules.isOffered(path) && !isOfCommunity(path);
+    // The field of a list has its words already. The items of Postiz have fields of their own.
+    const isWord = channel.service === "direct" && /\.\d+$/.test(path);
+    const isShown = used && rules.isOffered(path) && !isOfCommunity(path) && !isWord;
     const kind = isShown && kindOf(channel, path, check, required);
     const field = {
       path,
@@ -198,6 +200,9 @@ const USUAL: Settings = {
   who_can_reply_post: "everyone",
 };
 
+/** A statement about one post, which has to be true each time. */
+const OF_ONE_POST = ["ai_disclosure_level"];
+
 /**
  * What a channel starts with: the choices of the last post there. Texts, links and dates belong to one
  * post, so they are not taken over.
@@ -209,7 +214,7 @@ export function initialSettings(rules: Rules | undefined, channel: NamedChannel)
   const post = { segments: [], settings: channel.defaults, reminder: false };
   const settings: Settings = {};
   for (const { path, kind, options } of fieldsFor(rules, channel, post, new Map())) {
-    if (path.includes(".")) {
+    if (path.includes(".") || OF_ONE_POST.includes(path)) {
       continue;
     }
     const last = channel.defaults[path];

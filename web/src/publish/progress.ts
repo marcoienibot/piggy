@@ -20,6 +20,8 @@ export interface Progress extends Asked {
   url: string | null;
   /** The posts of a thread that are out, if Piggy publishes them itself. */
   parts?: string[];
+  /** The network has a draft that becomes the post. */
+  draft?: Delivery["draft"];
   content: Content;
 }
 

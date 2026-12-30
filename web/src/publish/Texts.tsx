@@ -6,13 +6,16 @@ export function Texts(props: {
   name: string;
   title?: string;
   note?: string;
+  /** What the network shows above the text. */
+  headline?: string;
   segments: Content["segments"];
 }) {
-  const { name, title, note, segments } = props;
+  const { name, title, note, headline, segments } = props;
   return (
     <section className="panel" aria-label={name}>
       {title && <h2>{title}</h2>}
       {note && <p className="muted">{note}</p>}
+      {headline && <h3>{headline}</h3>}
       {segments.map(({ id, text, media }) => (
         <div key={id} className="outgoing">
           <p>{text}</p>

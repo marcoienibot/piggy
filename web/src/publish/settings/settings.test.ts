@@ -145,6 +145,55 @@ test("starts with the choices of the last post, and without its texts", () => {
   });
 });
 
+test("says for every article how much of it AI wrote", () => {
+  const devto = { service: "direct", platform: "devto" } as const;
+  const defaults = { title: "Old", tags: ["pigs"], ai_disclosure_level: "no_ai" };
+  expect(start({ ...devto, defaults })).toEqual({});
+  const known = fields(devto);
+  expect(pathsOf(known)).toEqual([
+    "title",
+    "tags",
+    "ai_disclosure_level",
+    "description",
+    "series",
+    "canonical",
+  ]);
+  expect(known.find(({ path }) => path === "ai_disclosure_level")).toMatchObject({
+    label: "How much of it AI wrote",
+    kind: "choice",
+    required: true,
+    options: [
+      { value: "no_ai", label: "Nothing" },
+      { value: "some_ai", label: "Some of it, or it helped" },
+      { value: "fully_autonomous", label: "All of it" },
+      { value: "not_disclosed", label: "I do not want to say" },
+    ],
+  });
+});
+
+test("offers the categories of a site, and takes the names of its tags", () => {
+  const site = { service: "direct", platform: "wordpress", tools: [tool("categories")] } as const;
+  const channel = { ...site, tools: [...site.tools] };
+  const known = fields(channel);
+  expect(known).toMatchObject([
+    { path: "title", kind: "text", required: true },
+    { path: "excerpt", kind: "text", required: false },
+    { path: "categories", kind: "tags", lookup: { tool: "categories", several: "ids" } },
+    { path: "tags", kind: "words" },
+  ]);
+  // Each of them has a rule, but no field of its own.
+  expect(fields(channel, { categories: [4], tags: ["pigs", "mud"] })).toEqual(known);
+  const defaults = { title: "Old", categories: [4], tags: ["pigs"] };
+  expect(start({ ...channel, defaults })).toEqual({ categories: [4] });
+});
+
+test("every item of a list in Postiz has a field", () => {
+  const site = { service: "postiz", platform: "wordpress" } as const;
+  const known = fields(site, { categories: [4, 5], tags: [6] });
+  const numbers = known.filter(({ kind }) => kind === "number");
+  expect(pathsOf(numbers)).toEqual(["categories.0", "categories.1", "tags.0"]);
+});
+
 test("chooses what almost everybody wants, but not who can see a video", () => {
   expect(start({ platform: "instagram" })).toEqual({ type: "post", shouldShareToFeed: true });
   expect(start({ platform: "youtube" })).not.toHaveProperty("privacy");
