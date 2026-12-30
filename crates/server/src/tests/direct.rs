@@ -184,6 +184,7 @@ impl Setup {
             server: self.server,
             cookie: self.cookie,
             channel: self.channel,
+            uptime: Duration::ZERO,
         }
     }
 }
@@ -192,6 +193,8 @@ impl Setup {
 pub struct Stopped {
     pub fake: Fake,
     pub server: Server,
+    /// How long it is supposed to have been running after the next start.
+    pub uptime: Duration,
     cookie: String,
     channel: String,
 }
@@ -208,6 +211,7 @@ impl Stopped {
 
     pub fn start(self) -> Setup {
         let server = self.server.restart_with(self.fake.options());
+        let server = server.since(self.uptime);
         Setup {
             publisher: server.publisher(),
             fake: self.fake,
@@ -220,6 +224,7 @@ impl Stopped {
     /// Starts again with an older database.
     pub fn restore(self, backup: PathBuf) -> Setup {
         let server = self.server.restore(backup, &self.fake);
+        let server = server.since(self.uptime);
         Setup {
             publisher: server.publisher(),
             fake: self.fake,

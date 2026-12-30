@@ -217,7 +217,10 @@ After a backup was restored, two things keep Piggy from publishing something twi
   that one stays, and Piggy looks for the lost one before it sends anything there again.
 - A `publish` that is `resent` and that the server does not remember is only sent after a look whether it is there
   already. If Piggy cannot look there, it asks the user, unless the user pressed the button after the server had started.
-  Then no earlier server can have had it.
+  Then no earlier server can have had it. To know that, the server compares how long it has been running with how long the
+  device had the request (`now` − `requested_at`), and adds five minutes for the way. It does not use its own clock. This
+  relies on two things: that no request is on its way for longer, and that nobody has set back the clock of the device by
+  more than that in between.
 
 Nobody but Piggy has a post that a direct account is to get later, so no service can say that the user has taken it back
 since. So for direct accounts, a browser also sends deliveries that are `failed` or `canceled`, and the latest that anybody

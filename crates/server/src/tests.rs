@@ -112,6 +112,14 @@ impl Server {
         Self::open(self.data_dir, ORIGIN, services, MAX_RUN)
     }
 
+    /// As if it had been started so long ago. Not once it publishes.
+    fn since(mut self, uptime: Duration) -> Self {
+        self.router = Router::new();
+        Arc::get_mut(&mut self.app).unwrap().started_at -= uptime;
+        self.router = http::router(self.app.clone());
+        self
+    }
+
     /// Runs the cleanup, as if the last one was long ago.
     async fn clean_up(&self) {
         *self.app.last_cleanup.lock().unwrap() = None;

@@ -814,8 +814,10 @@ async fn a_backup_publishes_nothing_twice() {
     browser.push(request.clone()).await;
     setup.wait(&post, "published").await;
 
-    // The browser got no answer to the request, and sends it again.
-    let setup = setup.crash().await.restore(backup);
+    // The browser got no answer to the request, and sends it again. That can take a while.
+    let mut stopped = setup.crash().await;
+    stopped.uptime = Duration::from_secs(100);
+    let setup = stopped.restore(backup);
     let browser = setup.browser();
     let texts = [segment(&post, "Fresh bread")];
     browser.push(save(&post, &[], &texts)).await;
@@ -823,9 +825,11 @@ async fn a_backup_publishes_nothing_twice() {
         "type": "save_channels", "post": post, "add": [&setup.channel], "remove": [],
     });
     browser.push(with_id(add)).await;
+    let now = request["requested_at"].clone();
     let mut again = request;
     again["resent"] = json!(true);
-    browser.push(again).await;
+    let body = json!({ "mutations": [again], "now": now }).to_string();
+    browser.send(Method::POST, "/api/sync/push", body).await;
     assert_eq!(setup.error(&post, "unknown").await, MAY_BE_THERE);
     assert_eq!(setup.sent_texts(), ["Fresh bread"]);
 }
@@ -833,28 +837,32 @@ async fn a_backup_publishes_nothing_twice() {
 #[tokio::test]
 async fn a_post_from_a_device_that_was_offline_goes_out() {
     let setup = Setup::telegram(NEWS).await;
+    // The database could be a backup, so what is from before the start may be there already.
+    let mut stopped = setup.crash().await;
+    stopped.uptime = Duration::from_secs(600);
+    let setup = stopped.start();
     let browser = setup.browser();
-    let push = async |requested_at: i64, now: i64| {
+    // The clock of the device is wrong, but that does not matter unless it was changed in the meantime.
+    for (requested_at, now, state) in [
+        (5_000, 5_000, "published"),
+        (5_000, 5_200, "published"),
+        (5_000, 5_290, "published"),
+        (5_000, 5_310, "unknown"),
+        (5_000, 5_700, "unknown"),
+        (5_001, 5_000, "unknown"),
+    ] {
         let post = browser.draft("Fresh bread", &[&setup.channel]).await;
         let mut request = publish(&post, "Fresh bread", None, &[&setup.channel]);
         request["resent"] = json!(true);
         request["requested_at"] = (requested_at * 1000).into();
         let body = json!({ "mutations": [request], "now": now * 1000 }).to_string();
         browser.send(Method::POST, "/api/sync/push", body).await;
-        post
-    };
-    // The server started in the same second or later, so its database could be a backup.
-    let start = unix_now();
-    let post = push(start - 10, start).await;
-    assert_eq!(setup.error(&post, "unknown").await, MAY_BE_THERE);
-
-    // A clock that is wrong does not matter, but one that was changed in the meantime does.
-    tokio::time::sleep(Duration::from_millis(1_100)).await;
-    let post = push(5_000, 5_000).await;
-    setup.wait(&post, "published").await;
-    let post = push(5_001, 5_000).await;
-    assert_eq!(setup.error(&post, "unknown").await, MAY_BE_THERE);
-    assert_eq!(setup.sent_texts(), ["Fresh bread"]);
+        let error = match state {
+            "published" => Value::Null,
+            _ => json!(MAY_BE_THERE),
+        };
+        assert_eq!(setup.error(&post, state).await, error, "{now}");
+    }
 }
 
 #[tokio::test]

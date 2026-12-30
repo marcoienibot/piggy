@@ -3,7 +3,10 @@
 //! Only `publisher.rs` talks to the services. The changes here are what the user asks for, and they
 //! work while a service cannot be reached.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use piggy_rules::{Report, Service, Severity};
 use rusqlite::{Connection, OptionalExtension};
@@ -26,6 +29,8 @@ use crate::{
 /// How old a "publish now" can get, in seconds. An offline device can send one much later. Piggy also publishes a
 /// scheduled post by itself up to this late.
 pub const MAX_AGE: i64 = 15 * 60;
+/// How long a request can be on its way to the server, in seconds. That is far more than a browser waits.
+const LONGEST_TRANSIT: i64 = 5 * 60;
 /// How long before its time a post cannot be stopped any more, in seconds.
 pub const UNSCHEDULE_MARGIN: i64 = 60;
 /// After this many seconds, a post that is still waiting is not about to go out.
@@ -609,8 +614,9 @@ pub fn publish(
         };
         let is_kept = outlet.is_direct() && publish.at.is_some();
         // The server may have lost with a backup that it sent this. If only the user can look for it, they are not asked
-        // about a device that was offline.
-        let is_new = push.now >= Some(publish.requested_at) && now - age > push.started_at;
+        // about a device that was offline. The clock of the server says nothing here, because it can be corrected.
+        let is_new = push.now >= Some(publish.requested_at)
+            && Duration::from_secs((age + LONGEST_TRANSIT) as u64) < push.uptime;
         let may_be_sent =
             push.resent && !(is_kept && publish.at > Some(now)) && (outlet.can_look() || !is_new);
         let state = match problem {
