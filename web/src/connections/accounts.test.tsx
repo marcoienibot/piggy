@@ -206,6 +206,74 @@ test("a new token for a chat does not need the chat again", async () => {
   expect(requests).toEqual([[`PUT /api/accounts/${chat.channel}`, login]]);
 });
 
+const TOWN = channelLike({
+  service: "direct",
+  platform: "discord",
+  name: "Acme #news",
+  handle: "Piggy",
+});
+
+const room: Account = {
+  channel: newId(),
+  network: "discord",
+  bot: "Piggy",
+  link: "https://discord.com/channels/100/200",
+  checked_at: 1_700_000_000,
+  error: null,
+};
+
+test("adds the bot to a server on Discord, and finds its channels", async () => {
+  openSettings([]);
+  const accounts = await panel("Accounts");
+  await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
+  await userEvent.click(accounts.getByRole("radio", { name: "Discord" }));
+  accounts.getByRole("link", { name: "make a new application" });
+  const token = accounts.getByLabelText("Token of the bot");
+  await userEvent.type(token, "secret");
+  const find = () => userEvent.click(accounts.getByRole("button", { name: "Find it" }));
+  const invitation = "https://discord.com/oauth2/authorize?client_id=1";
+  const found = (channels: object[], is_all = true) =>
+    Response.json({ channels, is_all, invitation });
+  answer = () => found([]);
+  await find();
+  await accounts.findByText(/^The bot cannot see a channel yet/);
+  const invite = accounts.getByRole("link", { name: "Add the bot to a server" });
+  expect(invite.getAttribute("href")).toBe(invitation);
+
+  const news = { link: room.link, name: "#news", server: "Acme" };
+  const other = { link: "https://discord.com/channels/101/201", name: "#news", server: "Bakers" };
+  answer = () => found([news, other], false);
+  await find();
+  await accounts.findByText(/^Found 2\. Piggy only looked at the first 20 servers/);
+  // The bot can still be missing on a server.
+  accounts.getByRole("link", { name: "Add the bot to a server" });
+  accounts.getByRole("radio", { name: "#news Bakers" });
+  await userEvent.click(accounts.getByRole("radio", { name: "#news Acme" }));
+  expect(accounts.getByLabelText<HTMLInputElement>("Link to the channel").value).toBe(room.link);
+  answer = () => Response.json(room);
+  stored = [room];
+  await userEvent.click(accounts.getByRole("button", { name: "Connect" }));
+  await accounts.findByText("Connected to the bot @Piggy.");
+  const search = "POST /api/accounts/discord/channels";
+  expect(requests).toEqual([
+    [search, { token: "secret" }],
+    [search, { token: "secret" }],
+    ["POST /api/accounts", { network: "discord", token: "secret", link: room.link }],
+  ]);
+});
+
+test("a new token for a channel on Discord does not need the link again", async () => {
+  await receive("channel", TOWN, room.channel);
+  openSettings([room]);
+  const shown = await panel("Discord (Acme #news)");
+  await userEvent.click(shown.getByRole("button", { name: "Replace the token" }));
+  answer = () => Response.json(room);
+  await userEvent.type(shown.getByLabelText("Token of the bot"), "new{Enter}");
+  await shown.findByRole("button", { name: "Replace the token" });
+  const login = { network: "discord", token: "new", link: room.link };
+  expect(requests).toEqual([[`PUT /api/accounts/${room.channel}`, login]]);
+});
+
 test("the network cannot be changed while the server tries the login", async () => {
   openSettings([]);
   const accounts = await panel("Accounts");

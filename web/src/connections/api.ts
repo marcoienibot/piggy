@@ -29,6 +29,8 @@ export interface Account {
   server?: string;
   /** The id of a channel or group on Telegram. */
   chat?: string;
+  /** To a channel on Discord. */
+  link?: string;
   /** The user name of the bot that writes there. */
   bot?: string;
   /** Unix seconds. */
@@ -93,6 +95,28 @@ export interface Chat {
 export async function findChats(token: string): Promise<{ chats: Chat[]; is_all: boolean }> {
   const answer = await call("POST", "/api/accounts/telegram/chats", { token });
   return answer as unknown as { chats: Chat[]; is_all: boolean };
+}
+
+/** A channel on Discord. */
+export interface DiscordChannel {
+  /** What the form takes. */
+  link: string;
+  /** Such as "#news". */
+  name: string;
+  server: string;
+}
+
+export interface DiscordChannels {
+  channels: DiscordChannel[];
+  is_all: boolean;
+  /** Where the user can add the bot to a server. */
+  invitation: string;
+}
+
+/** The channels that a bot can see. */
+export async function findDiscordChannels(token: string): Promise<DiscordChannels> {
+  const answer = await call("POST", "/api/accounts/discord/channels", { token });
+  return answer as unknown as DiscordChannels;
 }
 
 export async function refreshAccount(channel: string): Promise<Account> {

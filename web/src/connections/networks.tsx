@@ -1,4 +1,4 @@
-import { type Chat, findChats } from "./api";
+import { type Chat, findChats, findDiscordChannels } from "./api";
 import type { Choice } from "./Choices";
 import type { Login, Values } from "./LoginForm";
 
@@ -52,6 +52,37 @@ export const NETWORKS: [Network, ...Network[]] = [
       },
     ],
     Steps: TelegramSteps,
+  },
+  {
+    id: "discord",
+    name: "Discord",
+    secret: "token",
+    fields: [
+      { name: "token", label: "Token of the bot", kind: "secret" },
+      {
+        name: "link",
+        label: "Link to the channel",
+        kind: "text",
+        placeholder: "https://discord.com/channels/123/456",
+        search: {
+          label: "Find it",
+          nothing:
+            "The bot cannot see a channel yet. Add it to your server, and then look again. A private channel has to let the bot in, too.",
+          more: "Piggy only looked at the first 20 servers of the bot, so a channel can be missing. Then enter the link to it instead.",
+          find: async ({ token = "" }) => {
+            const { channels, is_all, invitation } = await findDiscordChannels(token);
+            return {
+              choices: channels.map(({ link, name, server }) => {
+                return { value: link, name, detail: server };
+              }),
+              isAll: is_all,
+              link: { label: "Add the bot to a server", address: invitation },
+            };
+          },
+        },
+      },
+    ],
+    Steps: DiscordSteps,
   },
 ];
 
@@ -107,6 +138,33 @@ function TelegramSteps() {
       <li>
         Enter the name of the channel or group, or the link to one of its posts. If it is private,
         let Piggy find it. That works for a day after you added the bot.
+      </li>
+    </ol>
+  );
+}
+
+function DiscordSteps() {
+  return (
+    <ol className="steps">
+      <li>
+        On Discord,{" "}
+        <a
+          href="https://discord.com/developers/applications?new_application=true"
+          target="_blank"
+          rel="noreferrer"
+        >
+          make a new application
+        </a>
+        . People see its name above your posts.
+      </li>
+      <li>Open its page “Bot”, choose “Reset Token”, and copy the token.</li>
+      <li>
+        Enter the token here, and choose “Find it”. Below that you get a link to add the bot to your
+        server, with only the permissions that it needs.
+      </li>
+      <li>
+        Look again after that, and choose the channel. For a private channel, first add the bot in
+        its settings, under Permissions.
       </li>
     </ol>
   );

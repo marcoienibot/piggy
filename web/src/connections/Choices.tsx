@@ -13,6 +13,8 @@ export interface Found {
   choices: Choice[];
   /** Whether there cannot be another one. */
   isAll: boolean;
+  /** Where the user can do something about it if theirs is missing. */
+  link?: { label: string; address: string };
 }
 
 /** How to find the values for a field. */
@@ -78,6 +80,13 @@ export function Choices(props: {
             ))}
           </div>
         </fieldset>
+      )}
+      {found?.link && (
+        <p>
+          <a href={found.link.address} target="_blank" rel="noreferrer">
+            {found.link.label}
+          </a>
+        </p>
       )}
     </>
   );
