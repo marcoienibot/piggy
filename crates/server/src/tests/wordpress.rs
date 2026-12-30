@@ -210,6 +210,8 @@ impl WordPress {
                 200,
                 &json!({
                     "name": "Tom&#039;s Bakery", "home": self.home,
+                    // It is in a directory of its own.
+                    "url": format!("{}/wp", self.home.trim_end_matches('/')),
                     "namespaces": ["oembed/1.0", "wp/v2"], "authentication": authentication,
                 }),
             );

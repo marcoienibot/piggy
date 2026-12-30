@@ -100,6 +100,7 @@ export class FakeWordPress extends Fake {
     return {
       name: this.name,
       home: "https://blog.example",
+      url: "https://blog.example",
       namespaces: ["oembed/1.0", "wp/v2"],
       authentication: { "application-passwords": { endpoints: { authorization } } },
     };

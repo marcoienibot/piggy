@@ -170,6 +170,8 @@ function Uncertain({ id, progress, channel, now }: ItemProps) {
   const action = useAction();
   const canLook = useCanLook(channel);
   const link = useLinkTo(channel);
+  // In WordPress, the user finds the draft at the same address whatever somebody made of it.
+  const page = channel.platform === "wordpress" && !progress.url && progress.draft?.url;
   const isDirect = channel.service === "direct";
   const service = SERVICE_NAMES[channel.service];
   const place = isDirect ? `on ${channel.platformName}` : `in ${service}`;
@@ -209,6 +211,11 @@ function Uncertain({ id, progress, channel, now }: ItemProps) {
       {link && (
         <a className="post-link" href={link} target="_blank" rel="noreferrer">
           Open {channel.name} on {channel.platformName}
+        </a>
+      )}
+      {page && (
+        <a className="post-link" href={page} target="_blank" rel="noreferrer">
+          Open it on {channel.platformName}
         </a>
       )}
       <AskAgain {...action} isUseful={canLook}>

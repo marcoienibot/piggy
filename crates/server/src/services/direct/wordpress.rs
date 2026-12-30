@@ -75,6 +75,8 @@ pub struct Login {
     is_plain: bool,
     /// What the site calls its own address. It tells sites apart, however the user wrote the address.
     site: String,
+    /// Where WordPress itself is, which can be in a directory of its own.
+    pages: Url,
     /// The id of the user there.
     user: u64,
     pub username: String,
@@ -95,6 +97,9 @@ struct Index {
     name: String,
     #[serde(default)]
     home: String,
+    /// The address of WordPress itself.
+    #[serde(default)]
+    url: String,
     namespaces: Vec<String>,
     /// An empty list if there is no way to log in.
     #[serde(default)]
@@ -155,8 +160,10 @@ pub async fn connect(services: &Services, form: Form) -> Result<(Login, Stored),
     }
     let password = form.password.trimmed();
     let password = password.ok_or_else(|| Failure::refused("Enter the application password."))?;
+    let server = front_page(server);
     let login = Login {
-        server: front_page(server),
+        pages: server.clone(),
+        server,
         is_plain: false,
         site: String::new(),
         user: 0,
@@ -174,6 +181,10 @@ pub async fn connect(services: &Services, form: Form) -> Result<(Login, Stored),
     })?;
     let home = Url::parse(&index.home).unwrap_or_else(|_| wordpress.login.server.clone());
     wordpress.login.site = without_scheme(&home);
+    let pages = Url::parse(&index.url).ok();
+    if let Some(pages) = pages.filter(|url| ["https", "http"].contains(&url.scheme())) {
+        wordpress.login.pages = pages;
+    }
     wordpress.login.user = me.id;
     let stored = wordpress.stored(&index, me);
     Ok((wordpress.login, stored))
@@ -256,7 +267,7 @@ impl WordPress<'_> {
     async fn index(&self) -> Result<Option<Index>, Failure> {
         let mut url = self.api(&[]);
         url.query_pairs_mut()
-            .append_pair("_fields", "name,home,namespaces,authentication");
+            .append_pair("_fields", "name,home,url,namespaces,authentication");
         // The address can be wrong, so nobody gets the password yet.
         let request = self
             .services
@@ -402,7 +413,7 @@ impl WordPress<'_> {
                     return Err(nonsense());
                 }
                 if changed.status != "trash" {
-                    return Ok(changed.written(&post));
+                    return Ok(self.written(&changed, &post));
                 }
             }
         }
@@ -413,7 +424,30 @@ impl WordPress<'_> {
         if created.status != "draft" {
             return Err(nonsense());
         }
-        Ok(created.written(&post))
+        Ok(self.written(&created, &post))
+    }
+
+    /// The post as a draft that should be like this.
+    fn written(&self, post: &Post, sent: &Value) -> Written {
+        Written {
+            draft: Draft {
+                id: post.id.to_string(),
+                url: self.edit_page(post),
+                content: None,
+            },
+            problem: post.lacks(sent).map(Failure::refused),
+        }
+    }
+
+    /// Where the user can change the post, whatever its status is. Its own address shows a draft only to those who are
+    /// logged in, and says "not found" to everybody else.
+    fn edit_page(&self, post: &Post) -> Option<String> {
+        let mut url = self.login.pages.clone();
+        let mut path = url.path_segments_mut().ok()?;
+        path.pop_if_empty().extend(["wp-admin", "post.php"]);
+        drop(path);
+        url.set_query(Some(&format!("post={}&action=edit", post.id)));
+        Some(url.into())
     }
 
     /// Everything of a post but its status and its slug. What is empty is there too, because a draft can have something
@@ -695,18 +729,6 @@ impl Post {
             // Nobody wants that one any more.
             "trash" => Look::Gone,
             _ => Look::Unsure(NOT_PUBLIC),
-        }
-    }
-
-    /// The post as a draft that should be like this.
-    fn written(&self, sent: &Value) -> Written {
-        Written {
-            draft: Draft {
-                id: self.id.to_string(),
-                url: self.url(),
-                content: None,
-            },
-            problem: self.lacks(sent).map(Failure::refused),
         }
     }
 

@@ -952,6 +952,23 @@ test("says that a draft of an article is still at the network", async () => {
   await vi.waitFor(() => expect(screen.queryByText("Taken back")).toBeNull());
 });
 
+test("leads to a post in WordPress that somebody made private there", async () => {
+  const { id, channels } = await open("Hello", { ...MASTODON, platform: "wordpress" });
+  const url = "https://blog.example/wp-admin/post.php?post=1&action=edit";
+  const unclear = deliveryLike({ post: id, channel: channels[0], state: "unknown" });
+  const row = await act(() => receive("delivery", { ...unclear, draft: { id: "1", url } }));
+  const link = await screen.findByRole("link", { name: "Open it on WordPress" });
+  expect(link.getAttribute("href")).toBe(url);
+
+  // Another version is online, and that is what the user has to look at.
+  const other = { ...unclear, url: "https://blog.example/hello/", draft: { id: "1", url } };
+  await act(() => receive("delivery", other, row));
+  await vi.waitFor(() => {
+    const links = screen.getAllByRole("link", { name: "Open it on WordPress" });
+    expect(links.map((one) => one.getAttribute("href"))).toEqual([other.url]);
+  });
+});
+
 test("shows a change that arrived after the post was published", async () => {
   const { id, channels } = await open("Hello", X);
   const [channel] = channels;

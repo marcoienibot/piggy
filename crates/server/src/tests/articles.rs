@@ -1404,7 +1404,7 @@ async fn a_draft_of_a_post_that_was_taken_back_is_not_forgotten() {
         assert_eq!(delivery["draft"]["id"], network.first_id());
         let url = match network {
             Devto => "https://dev.to/bakery/article-101-temp-slug-1234567/edit",
-            WordPress => "https://bakery.example/blog/?p=501",
+            WordPress => "https://bakery.example/blog/wp/wp-admin/post.php?post=501&action=edit",
         };
         assert_eq!(delivery["draft"]["url"], url);
         assert_eq!(network.published(&setup.fake), [""; 0]);
@@ -1441,6 +1441,10 @@ async fn a_post_that_somebody_changed_there_is_left_to_the_user() {
         assert_eq!(delivery["state"], "unknown");
         let error = delivery["error"].as_str().unwrap();
         assert!(error.starts_with(reason), "{error}");
+        if network == WordPress {
+            let page = "https://bakery.example/blog/wp/wp-admin/post.php?post=501&action=edit";
+            assert_eq!(delivery["draft"]["url"], page);
+        }
 
         // The user knows better, so Piggy does not find the same again.
         let browser = setup.browser();
