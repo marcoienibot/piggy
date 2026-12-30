@@ -932,13 +932,17 @@ fn choose_direct(known: &Delivery, lost: &Delivery, now: i64, is_applied: bool) 
         lost.state.is_live() && !(lost.state == State::Pending && lost.due_at > Some(now));
     // Both know the same request, but this browser saw more posts of the thread go out.
     let is_further = known.request == lost.request && lost.parts.len() > known.parts.len();
-    // The user made the known request after this one was over, or Piggy had a doubt.
-    let is_over = lost.progress() < known.progress() && lost.state != State::Published;
+    // The known request is a later one that is over. So this one only leaves a doubt, unless its posts are certainly
+    // out, or there is a doubt already and Piggy has to look for both.
+    let leaves_doubt = lost.progress() < known.progress()
+        && lost.state != State::Published
+        && lost.parts.is_empty()
+        && known.doubt.is_none();
     if !is_out && (is_further || (has_answer && lost.progress() > known.progress())) {
         Choice::Replace
     } else if is_applied || !may_be_out || known.request == lost.request {
         Choice::Keep
-    } else if known.state.is_live() || is_over {
+    } else if known.state.is_live() || leaves_doubt {
         Choice::Look
     } else {
         Choice::Replace

@@ -222,8 +222,9 @@ knows counts:
 - The delivery with the later `requested_at` replaces the other one. In the same second, the ids of the requests tell which
   one is later. If both are about the same request, `published` comes last, and `pending` first.
 - What is `submitting` or `published` on the server stays.
-- One with an earlier `requested_at` that may be out does not replace the other one either, unless it is `published`. Piggy
-  looks for it before it sends anything there again.
+- One with an earlier `requested_at` that may be out does not replace a `failed` or `canceled` one. It becomes the `doubt`,
+  so Piggy looks for it before it sends anything there again. But if some of its posts are certainly out, or there is
+  another `doubt` already, it replaces the other one, and Piggy looks at once.
 - If both are about the same request, the one with more `parts` counts.
 - A `publish` that no server has answered may never have arrived. So it does not replace what can still go out, and Piggy
   only looks for it.

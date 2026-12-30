@@ -1789,3 +1789,66 @@ async fn piggy_looks_again_soon_if_another_post_was_going_out() {
     let delivery = browser.wait_until(&post, &setup.channel, has_looked).await;
     assert!(delivery["check_at"].as_i64() <= Some(unix_now() + 60));
 }
+
+/// Both attempts may be out, so Piggy has to look for both.
+#[tokio::test]
+async fn an_older_attempt_is_not_forgotten_because_of_a_newer_one() {
+    let setup = Setup::new().await;
+    let browser = setup.browser();
+    let post = browser.draft("Fresh bread", &[&setup.channel]).await;
+    let backup = setup.server.back_up().await;
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next(POST, Reaction::Wait(ready));
+    browser.retry(&post, "Fresh bread", &setup.channel).await;
+    setup.fake.until(POST).await;
+    let (id, mut lost) = browser.rows("delivery").await.remove(0);
+    assert_eq!(lost["state"], "submitting");
+    go_on.send(None).unwrap();
+    setup.wait(&post, "published").await;
+    lost["requested_at"] = (unix_now() - 7200).into();
+    setup.fake.service().mastodon.toots[0].created_at -= 7200;
+    drop(browser);
+
+    let setup = setup.crash().await.restore(backup);
+    let browser = setup.browser();
+    let (old, new) = (segment(&post, "Fresh bread"), segment(&post, "Fresh cake"));
+    browser.push(save(&post, &[old], &[new])).await;
+    setup.fake.next(POST, problem());
+    browser.retry(&post, "Fresh cake", &setup.channel).await;
+    let failed = setup.wait(&post, "failed").await;
+    assert!(!failed["doubt"].is_null());
+    browser.restore(&id, lost, 0).await;
+    setup.wait(&post, "published").await;
+    assert_eq!(setup.texts(), ["Fresh bread"]);
+}
+
+#[tokio::test]
+async fn a_thread_that_has_begun_is_published_although_it_was_canceled_later() {
+    let setup = Setup::new().await;
+    let backup = setup.server.back_up().await;
+    let (_never, ready) = oneshot::channel();
+    setup.fake.next(POST, works());
+    setup.fake.next(POST, Reaction::Wait(ready));
+    let post = setup.publish_thread(&["One", "Two"]).await;
+    let browser = setup.browser();
+    let has_begun = |delivery: &Value| delivery["parts"] == json!(["toot-1"]);
+    browser.wait_until(&post, &setup.channel, has_begun).await;
+    let (id, begun) = browser.rows("delivery").await.remove(0);
+    drop(browser);
+
+    let setup = setup.crash().await.restore(backup);
+    let browser = setup.browser();
+    let mut canceled = begun.clone();
+    canceled["request"] = self::id().into();
+    canceled["key"] = canceled["request"].clone();
+    canceled["requested_at"] = (begun["requested_at"].as_i64().unwrap() + 60).into();
+    canceled["state"] = "canceled".into();
+    canceled["parts"] = json!([]);
+    for field in ["remote_id", "url", "published_at"] {
+        canceled[field] = Value::Null;
+    }
+    browser.restore(&id, canceled, 0).await;
+    browser.restore(&id, begun, 0).await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["parts"], json!(["toot-1"]));
+}
