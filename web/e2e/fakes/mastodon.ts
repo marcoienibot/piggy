@@ -31,6 +31,8 @@ interface MastodonFile {
   content: Buffer;
   mime: string;
   description: string;
+  /** Still being converted. */
+  isProcessing: boolean;
 }
 
 /** The part of the form for a new post that Piggy uses. */
@@ -48,6 +50,8 @@ const READ_POSTS = ["read:statuses", "read"];
 const WRITE_POSTS = ["write:statuses", "write"];
 const WRITE_FILES = ["write:media", "write"];
 
+const CHARACTERS_PER_LINK = 23;
+
 /** A Mastodon server, as its docs describe it: https://docs.joinmastodon.org/client/intro/. */
 export class FakeMastodon extends Fake {
   tokens = new Map<string, MastodonToken>();
@@ -62,9 +66,12 @@ export class FakeMastodon extends Fake {
 
   protected async handle(request: Request): Promise<Answer> {
     const { method, url, headers, body } = request;
-    const [version, resource, id = "", more] = url.pathname.replace(/^\/api\//, "").split("/");
-    const name = `${method} ${version}/${resource}`;
-    if (name === "GET v2/instance") {
+    // An id is a number here, or a UUID.
+    const isId = (part: string) => /^\d+$|-/.test(part);
+    const parts = url.pathname.split("/");
+    const id = parts.find(isId) ?? "";
+    const name = `${method} ${parts.map((part) => (isId(part) ? ":id" : part)).join("/")}`;
+    if (name === "GET /api/v2/instance") {
       return { body: this.#instance(url) };
     }
     const token = this.tokens.get(headers.authorization?.replace("Bearer ", "") ?? "");
@@ -76,22 +83,26 @@ export class FakeMastodon extends Fake {
         ? answer()
         : refusal(403, "This action is outside the authorized scopes");
     switch (name) {
-      case "GET v1/apps":
+      case "GET /api/v1/apps/verify_credentials":
         return { body: { name: token.application, website: null, scopes: token.scopes } };
-      case "GET v1/accounts":
-        return id === "verify_credentials"
-          ? may(PROFILE, () => ({ body: this.accounts.find(({ id }) => id === token.account) }))
-          : may(READ_POSTS, () => this.#list(id, token, url.searchParams));
-      case "POST v2/media":
+      case "GET /api/v1/accounts/verify_credentials":
+        return may(PROFILE, () => ({ body: this.accounts.find(({ id }) => id === token.account) }));
+      case "GET /api/v1/accounts/:id/statuses":
+        return may(READ_POSTS, () => this.#list(id, token, url.searchParams));
+      case "POST /api/v2/media":
         return may(WRITE_FILES, () => this.#upload(request));
-      case "GET v1/media":
-        return this.#files.has(id) ? { body: { id } } : notFound();
-      case "POST v1/statuses":
-        return may(WRITE_POSTS, () =>
-          this.#create(token, String(headers["idempotency-key"]), JSON.parse(body.toString())),
+      case "GET /api/v1/media/:id":
+        return may(WRITE_FILES, () => this.#fileState(id));
+      case "POST /api/v1/statuses": {
+        const key = headers["idempotency-key"] as string | undefined;
+        return may(WRITE_POSTS, () => this.#create(token, key, JSON.parse(body.toString())));
+      }
+      case "GET /api/v1/statuses/:id":
+        return may(READ_POSTS, () => this.#read(id, (toot) => this.#status(toot, token)));
+      case "GET /api/v1/statuses/:id/source":
+        return may(READ_POSTS, () =>
+          this.#read(id, ({ text, warning }) => ({ id, text, spoiler_text: warning })),
         );
-      case "GET v1/statuses":
-        return may(READ_POSTS, () => this.#read(id, token, more));
       default:
         return notFound();
     }
@@ -101,7 +112,7 @@ export class FakeMastodon extends Fake {
     const statuses = {
       max_characters: this.maxCharacters,
       max_media_attachments: 4,
-      characters_reserved_per_url: 23,
+      characters_reserved_per_url: CHARACTERS_PER_LINK,
     };
     return { domain: hostname, version: "5.0.4", configuration: { statuses } };
   }
@@ -118,11 +129,24 @@ export class FakeMastodon extends Fake {
     const id = randomUUID();
     const content = Buffer.from(await file.arrayBuffer());
     const description = String(form.get("description") ?? "");
-    this.#files.set(id, { id, content, mime: file.type, description });
-    return { body: { id, type: file.type.split("/")[0], description } };
+    const isProcessing = file.type.startsWith("video/");
+    this.#files.set(id, { id, content, mime: file.type, description, isProcessing });
+    const answer = { id, type: file.type.split("/")[0], description };
+    return { status: isProcessing ? 202 : 200, body: answer };
   }
 
-  #create(token: MastodonToken, key: string, form: StatusForm): Answer {
+  /** Converting a video takes until somebody has asked for it once. */
+  #fileState(id: string): Answer {
+    const file = this.#files.get(id);
+    if (!file) {
+      return notFound();
+    }
+    const status = file.isProcessing ? 206 : 200;
+    file.isProcessing = false;
+    return { status, body: { id } };
+  }
+
+  #create(token: MastodonToken, key: string | undefined, form: StatusForm): Answer {
     const trouble = this.takeTrouble();
     if (trouble === "limit") {
       return tooManyRequests();
@@ -134,7 +158,7 @@ export class FakeMastodon extends Fake {
       return refusal(422, "Validation failed: Text is not what this server wants to have");
     }
     const { account, application } = token;
-    const before = this.#keys.get(`${account} ${key}`);
+    const before = key && this.#keys.get(`${account} ${key}`);
     if (before) {
       const toot = this.toots.find(({ id }) => id === before);
       return toot ? { body: this.#status(toot, token) } : notFound();
@@ -164,16 +188,25 @@ export class FakeMastodon extends Fake {
       this.#files.delete(id);
     }
     this.toots.push(toot);
-    this.#keys.set(`${account} ${key}`, toot.id);
+    if (key) {
+      this.#keys.set(`${account} ${key}`, toot.id);
+    }
     this.loseAnswer(trouble);
     return { body: this.#status(toot, token) };
   }
 
   /** The checks that Piggy should have done before. */
   #problemWith(text: string, warning: string, files: (MastodonFile | undefined)[]) {
-    const length = [...new Intl.Segmenter().segment(warning + text)].length;
+    // Every link counts as much, and mentions count without their server.
+    const counted = text
+      .replaceAll(/https?:\/\/\S+/g, "x".repeat(CHARACTERS_PER_LINK))
+      .replaceAll(/(@\w+)@[\w.-]*\w/g, "$1");
+    const length = [...new Intl.Segmenter().segment(warning + counted)].length;
     if (files.includes(undefined)) {
       return "The media could not be found";
+    }
+    if (files.some((file) => file?.isProcessing)) {
+      return "Cannot attach files that have not finished processing";
     }
     if (
       files.length > 4 ||
@@ -196,13 +229,9 @@ export class FakeMastodon extends Fake {
     return { body: latest.map((toot) => this.#status(toot, token)) };
   }
 
-  #read(id: string, token: MastodonToken, more?: string): Answer {
+  #read(id: string, answer: (toot: Toot) => object): Answer {
     const toot = this.toots.find((toot) => toot.id === id);
-    if (!toot) {
-      return notFound();
-    }
-    const source = { id, text: toot.text, spoiler_text: toot.warning };
-    return { body: more === "source" ? source : this.#status(toot, token) };
+    return toot ? { body: answer(toot) } : notFound();
   }
 
   #status(toot: Toot, token: MastodonToken) {

@@ -66,6 +66,21 @@ test("a post with an image goes out on Mastodon and through Buffer at once", asy
   expect(url).toBe("https://mastodon.example/@acme/1");
 });
 
+test("a video goes out once the server has converted it, and links are short", async () => {
+  const phone = await world.device();
+  const mastodon = await world.account(phone);
+  const text = `Look, @bakery@${"long.".repeat(20)}example: https://example.com/${"a".repeat(400)}`;
+  const id = await draft(phone, text, [[mastodon]]);
+  await attach(phone, id, "video/mp4");
+  await publishAll(phone, id, null, [mastodon]);
+  // Piggy asks for the video every three seconds.
+  await expect
+    .poll(async () => (await phone.deliveries(id))[0]?.state, { timeout: 15_000 })
+    .toBe("published");
+  expect(world.mastodon.toots).toMatchObject([{ text, files: [{ mime: "video/mp4" }] }]);
+  expect(world.mastodon.count("GET /api/v1/media/")).toBe(2);
+});
+
 test("the posts of a thread answer each other", async () => {
   const phone = await world.device();
   const mastodon = await world.account(phone);

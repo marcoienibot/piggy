@@ -105,10 +105,13 @@ export const PNG = Buffer.from(
   "base64",
 );
 
-/** Adds an image to a post, like the composer does. */
-export async function attach({ db }: Device, post: string) {
+/** As much of a video as Piggy looks at. */
+export const MP4 = Buffer.from("\0\0\0\x20ftypisom\0\0\x02\0isomiso2avc1mp41", "latin1");
+
+/** Adds an image or a video to a post, like the composer does. */
+export async function attach({ db }: Device, post: string, type = "image/png") {
   const media = newId();
-  const file = new File([PNG], "pig.png", { type: "image/png" });
+  const file = new File([type === "image/png" ? PNG : MP4], "pig", { type });
   await db.blobs.put({ id: media, blob: file, name: file.name });
   const segments = view(await getRow(db, "post", post))?.segments ?? [];
   const withImage = segments.map((segment) => ({ ...segment, media_ids: [media] }));
