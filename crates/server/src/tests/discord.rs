@@ -36,6 +36,8 @@ pub const ALL: u64 = VIEW | SEND | (1 << 14) | ATTACH | HISTORY;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
     pub id: String,
+    /// 0 for a message, 19 for an answer to one, and 7 if Discord says that somebody joined.
+    pub kind: u8,
     pub channel: String,
     /// The id of a user.
     pub author: String,
@@ -107,6 +109,7 @@ impl Discord {
     pub fn add(&mut self, author: &str, text: &str, minutes: i64) {
         self.messages.push(Message {
             id: id_at(unix_now() + minutes * 60, self.messages.len() + 1),
+            kind: 0,
             channel: NEWS.into(),
             author: author.into(),
             text: text.into(),
@@ -264,6 +267,7 @@ impl Discord {
             let known = self.messages.iter().find(|one| one.id == *message);
             let deleted = Message {
                 id: message.clone(),
+                kind: 0,
                 channel: channel.into(),
                 author: author.into(),
                 text: text.into(),
@@ -277,6 +281,7 @@ impl Discord {
                 unix_now_ms() / 1_000,
                 self.nonces.len() + self.messages.len(),
             ),
+            kind: if reply_to.is_some() { 19 } else { 0 },
             channel: channel.into(),
             author: author.into(),
             text: text.into(),
@@ -301,10 +306,9 @@ impl Message {
         });
         let mut message = json!({
             "id": self.id, "channel_id": self.channel, "content": self.text, "timestamp": to_iso(unix_now()),
-            "author": { "id": self.author }, "attachments": files.collect::<Vec<_>>(), "type": 0,
+            "author": { "id": self.author }, "attachments": files.collect::<Vec<_>>(), "type": self.kind,
         });
         if let Some(before) = &self.reply_to {
-            message["type"] = json!(19);
             message["message_reference"] = json!({
                 "type": 0, "message_id": before, "channel_id": self.channel, "guild_id": ACME,
             });

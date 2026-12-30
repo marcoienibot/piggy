@@ -60,6 +60,11 @@ const NEEDED: [(u128, &str); 3] = [
 const TEXT_CHANNEL: u8 = 0;
 const ANNOUNCEMENT_CHANNEL: u8 = 5;
 
+/// The kinds of messages that somebody wrote. With others, Discord says in the name of a bot that it joined the server,
+/// for example: <https://docs.discord.com/developers/resources/message#message-object-message-types>
+const PLAIN_MESSAGE: u8 = 0;
+const REPLY: u8 = 19;
+
 /// <https://docs.discord.com/developers/resources/message#message-object-message-flags>
 const SUPPRESS_EMBEDS: u32 = 1 << 2;
 const SUPPRESS_NOTIFICATIONS: u32 = 1 << 12;
@@ -192,6 +197,8 @@ struct Rights(u128);
 #[derive(Deserialize)]
 struct Message {
     id: String,
+    #[serde(rename = "type")]
+    kind: u8,
     channel_id: String,
     author: Author,
     #[serde(default)]
@@ -494,7 +501,8 @@ impl<'a> Discord<'a> {
             };
             let (oldest, at) = oldest.when()?;
             for message in messages {
-                if message.author.id == self.login.bot_id {
+                let can_be_own = matches!(message.kind, PLAIN_MESSAGE | REPLY);
+                if can_be_own && message.author.id == self.login.bot_id {
                     posts.push(self.posted(message, time)?);
                 }
             }
@@ -770,6 +778,7 @@ mod tests {
         // The example of the docs, from 2016-04-30 11:18:25.796 UTC.
         let message = Message {
             id: "175928847299117063".into(),
+            kind: PLAIN_MESSAGE,
             channel_id: String::new(),
             author: Author { id: String::new() },
             content: String::new(),

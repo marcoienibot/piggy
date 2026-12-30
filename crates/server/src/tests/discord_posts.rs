@@ -484,7 +484,7 @@ async fn a_post_that_arrived_without_an_answer_is_found() {
 /// Only Discord itself knows that it did nothing, and then it says why.
 #[tokio::test]
 async fn an_answer_that_explains_nothing_is_unclear() {
-    let message = |channel| json!({ "id": id_at(unix_now(), 9), "channel_id": channel, "author": { "id": "900" } });
+    let message = |channel| json!({ "id": id_at(unix_now(), 9), "type": 0, "channel_id": channel, "author": { "id": "900" } });
     for (index, reaction) in [
         problem(),
         page(502),
@@ -756,6 +756,19 @@ async fn a_post_can_be_behind_many_others() {
         );
         assert_eq!(setup.fake.count(LIST), pages);
     }
+}
+
+#[tokio::test]
+async fn piggy_does_not_mix_up_a_post_with_news_about_its_bot() {
+    let setup = Setup::discord().await;
+    {
+        let discord = &mut setup.fake.service().discord;
+        discord.add("900", "", 0);
+        discord.messages[0].kind = 7;
+    }
+    setup.fake.next(POST, problem());
+    let post = setup.publish("Fresh bread", None).await;
+    assert_eq!(setup.error(&post, "failed").await, NOT_THERE);
 }
 
 #[tokio::test]
