@@ -1156,7 +1156,7 @@ async fn a_group_stays_the_same_channel_when_it_gets_another_id() {
     }
     assert_eq!(
         replace(NEW_TOKEN, &json!("@acmenews")).await["error"],
-        "This belongs to another account, @acmenews. Nothing was changed."
+        "This belongs to another account, Acme News (@acmenews). Nothing was changed."
     );
     // Another bot only knows the new id.
     let replaced = replace(OTHER_BOT, &account["chat"]).await;

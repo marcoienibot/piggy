@@ -126,7 +126,10 @@ async fn log_in(app: &App, form: Form, expected: Option<Id>) -> Result<Json<Acco
     let id = stored.id();
     if expected.is_some_and(|expected| expected != id) {
         let Channel { name, handle, .. } = stored.channel;
-        let whose = handle.map_or(name, |handle| format!("@{handle}"));
+        let whose = match handle {
+            Some(handle) => format!("{name} (@{handle})"),
+            None => name,
+        };
         return Err(refused(format!(
             "This belongs to another account, {whose}. Nothing was changed."
         )));

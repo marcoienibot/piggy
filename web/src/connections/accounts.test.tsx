@@ -344,7 +344,8 @@ test("replaces a token, but not with that of another account", async () => {
   const server = shown.getByLabelText<HTMLInputElement>("Address of your server");
   expect(server.value).toBe("https://example.social/");
   await userEvent.type(shown.getByLabelText("Access token"), "new");
-  const error = "This belongs to another account, @cafe@example.social. Nothing was changed.";
+  const error =
+    "This belongs to another account, The Café (@cafe@example.social). Nothing was changed.";
   answer = () => Response.json({ error }, { status: 422 });
   await userEvent.click(shown.getByRole("button", { name: "Connect" }));
   await shown.findByText(error);
