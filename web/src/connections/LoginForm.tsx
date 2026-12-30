@@ -1,5 +1,6 @@
-import { Fragment, type ReactNode, type SubmitEvent, useId, useState } from "react";
+import { Fragment, type ReactNode, type SubmitEvent, useId, useRef, useState } from "react";
 import { useAction } from "../useAction";
+import { Choices, type Search } from "./Choices";
 
 export interface Field {
   /** As the server calls it. */
@@ -9,6 +10,8 @@ export interface Field {
   placeholder?: string;
   /** The server does not get it if it is empty. */
   isOptional?: boolean;
+  /** The server can find the values that the user can choose. */
+  search?: Search;
 }
 
 export type Values = Record<string, string>;
@@ -32,18 +35,23 @@ export function LoginForm(props: {
   const [values, setValues] = useState(() => knownValues(fields, props.known ?? {}));
   const { busy, error, run } = useAction();
   const firstSecret = fields.find(({ kind }) => kind === "secret");
+  const form = useRef<HTMLFormElement>(null);
 
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const entered = new FormData(event.currentTarget);
+  function read(): Values {
+    const entered = new FormData(form.current ?? undefined);
     const login = fields
       .map((field) => ({ ...field, value: String(entered.get(field.name) ?? "").trim() }))
       .filter(({ value, isOptional }) => value || !isOptional);
-    run(() => props.onSubmit(Object.fromEntries(login.map(({ name, value }) => [name, value]))));
+    return Object.fromEntries(login.map(({ name, value }) => [name, value]));
+  }
+
+  function submit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    run(() => props.onSubmit(read()));
   }
 
   return (
-    <form onSubmit={submit} aria-busy={busy}>
+    <form ref={form} onSubmit={submit} aria-busy={busy}>
       {fields.map((field) => (
         <Fragment key={field.name}>
           {field === firstSecret && <Steps values={values} />}
@@ -53,6 +61,15 @@ export function LoginForm(props: {
             isReadOnly={busy}
             onChange={(value) => setValues({ ...values, [field.name]: value })}
           />
+          {field.search && (
+            <Choices
+              search={field.search}
+              value={values[field.name] ?? ""}
+              isDisabled={busy}
+              read={read}
+              onChoose={(value) => setValues({ ...values, [field.name]: value })}
+            />
+          )}
         </Fragment>
       ))}
       <p role="alert" className="error">
