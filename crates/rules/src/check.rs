@@ -8,7 +8,7 @@ use serde_json::Value;
 use tsify::Tsify;
 
 use crate::catalog::{ANY_MEDIA, find, unknown};
-use crate::count::{Counting, TextCount, count};
+use crate::count::{Counting, TextCount, count, grapheme_length};
 use crate::links::scheme_length;
 use crate::rules::{Check, MediaRule, Replies, Rules, Service, Setting, When};
 
@@ -203,7 +203,7 @@ impl<'a> Checker<'a> {
         let mut counts = Vec::new();
         for (index, segment) in segments.iter().enumerate() {
             let limit = self.text_limit(index, &segment.media);
-            let count = count(&segment.text, self.rules.counting, limit);
+            let count = self.count(&segment.text, limit);
             counts.push(count);
             match replies {
                 // The user has to remove it anyway.
@@ -225,6 +225,23 @@ impl<'a> Checker<'a> {
             }
         }
         counts
+    }
+
+    /// Counts the text of a post, together with the setting that counts as text.
+    fn count(&self, text: &str, limit: Option<u32>) -> TextCount {
+        let setting = self.rules.counted_setting;
+        let setting = setting.and_then(|name| self.post.settings.get(name)?.as_str());
+        let more = setting.map_or(0, |setting| match setting.trim() {
+            "" => 0,
+            _ => grapheme_length(setting),
+        });
+        let left = limit.map(|limit| limit.saturating_sub(more));
+        let count = count(text, self.rules.counting, left);
+        TextCount {
+            used: count.used + more,
+            limit,
+            ..count
+        }
     }
 
     fn text_limit(&self, segment: usize, media: &[Media]) -> Option<u32> {
@@ -520,7 +537,7 @@ impl<'a> Checker<'a> {
         let length = |value: &Value| {
             // Postiz checks settings with class-validator, which counts code points.
             let counting = match self.rules.service {
-                Service::Buffer => self.rules.counting,
+                Service::Buffer | Service::Direct => self.rules.counting,
                 Service::Postiz => Counting::CodePoints,
             };
             count(value.as_str().unwrap_or_default(), counting, None).used
@@ -646,7 +663,7 @@ impl<'a> Checker<'a> {
     fn manual(&mut self) {
         if self.post.reminder && !self.rules.reminders {
             let message = format!(
-                "{:?} cannot remind you to publish on {}. Let it publish the post by itself.",
+                "{} cannot remind you to publish on {}. Let it publish the post by itself.",
                 self.rules.service, self.name
             );
             self.error(Code::ReminderUnsupported, message);

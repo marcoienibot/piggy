@@ -23,6 +23,8 @@ pub enum Counting {
     Instagram,
     /// UTF-16, links count as 23, and the server of an `@user@server.com` mention is free.
     Mastodon,
+    /// As Mastodon does it itself: like `Mastodon`, with graphemes.
+    MastodonGraphemes,
     /// Graphemes, and a link counts as its host plus up to 16 more characters.
     Bluesky,
     /// X's weighted count: links are 23, emoji are 2, and so are most non-European letters.
@@ -83,7 +85,7 @@ fn pieces(text: &str, counting: Counting) -> Vec<(&str, u32)> {
         Counting::Bluesky => links(false)
             .map(|link| (link.clone(), bluesky_link_cost(&text[link])))
             .collect(),
-        Counting::Mastodon => links(false)
+        Counting::Mastodon | Counting::MastodonGraphemes => links(false)
             .map(|link| (link, 23))
             .chain(mention_servers(text).into_iter().map(|server| (server, 0)))
             .collect(),
@@ -112,11 +114,15 @@ fn graphemes(text: &str, counting: Counting) -> impl Iterator<Item = (&str, u32)
                 utf16_length(grapheme)
             }
             Counting::CodePoints => grapheme.chars().count() as u32,
-            Counting::Bluesky => 1,
+            Counting::Bluesky | Counting::MastodonGraphemes => 1,
             Counting::X => x_cost(grapheme),
         };
         (grapheme, cost)
     })
+}
+
+pub(crate) fn grapheme_length(text: &str) -> u32 {
+    text.graphemes(true).count() as u32
 }
 
 fn utf16_length(text: &str) -> u32 {
@@ -126,8 +132,7 @@ fn utf16_length(text: &str) -> u32 {
 fn bluesky_link_cost(link: &str) -> u32 {
     let address = &link[scheme_length(link)..];
     let host = address.find(['/', '?', '#']).unwrap_or(address.len());
-    let length = |text: &str| text.graphemes(true).count() as u32;
-    length(&address[..host]) + length(&address[host..]).min(16)
+    grapheme_length(&address[..host]) + grapheme_length(&address[host..]).min(16)
 }
 
 /// Source: <https://docs.x.com/fundamentals/counting-characters>, and the ranges in

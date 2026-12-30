@@ -1,5 +1,7 @@
 //! The vocabulary that the catalog is written in.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[cfg(target_arch = "wasm32")]
@@ -14,6 +16,19 @@ use crate::count::Counting;
 pub enum Service {
     Buffer,
     Postiz,
+    /// Piggy itself, with an account of the network.
+    Direct,
+}
+
+/// The name that the user knows. If Piggy publishes by itself, most messages name the network instead.
+impl fmt::Display for Service {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self {
+            Self::Buffer => "Buffer",
+            Self::Postiz => "Postiz",
+            Self::Direct => "Piggy",
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -41,6 +56,8 @@ pub struct Rules {
     /// Limits of special kinds of post. A reported limit is about ordinary posts, so it never
     /// raises them. It lowers them only if they are lower than `text_limit` themselves.
     pub special_text_limits: Cases<u32>,
+    /// A setting with text that counts in every post of a thread, one for each character.
+    pub counted_setting: Option<&'static str>,
     /// Media alone is not enough.
     pub text_required: bool,
     /// The service drops the text without an error.

@@ -46,7 +46,7 @@ pub fn find(service: Ts<Service>, platform: &str) -> Result<Option<Ts<Rules>>, J
     Ok(rules.map(Tsify::into_ts).transpose()?)
 }
 
-/// Every platform that Buffer and Postiz can publish to, with its rules.
+/// Every platform that Buffer, Postiz and Piggy itself can publish to, with its rules.
 #[wasm_bindgen]
 pub fn catalog() -> Result<Ts<Catalog>, JsError> {
     Ok(Catalog(CATALOG).into_ts()?)

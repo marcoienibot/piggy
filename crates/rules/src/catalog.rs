@@ -1,4 +1,5 @@
-//! What Buffer and Postiz accept for each platform. This is the only place in Piggy that knows it.
+//! What Buffer, Postiz and the networks that Piggy publishes to by itself accept for each platform.
+//! This is the only place in Piggy that knows it.
 //!
 //! Only rules that the services document are here. A rule that is missing from their docs is
 //! missing here too, and the service has the last word.
@@ -9,9 +10,10 @@
 //! - Postiz: <https://docs.postiz.com/general/platforms/overview>, and one page per platform in
 //!   `https://docs.postiz.com/public-api/providers/<identifier>`. Settings are the `settings`
 //!   object, without `__type`.
+//! - Direct accounts: the docs of the network itself. Piggy chose the names of the settings.
 
 use crate::count::Counting::{self, *};
-use crate::rules::Service::{Buffer, Postiz};
+use crate::rules::Service::{Buffer, Direct, Postiz};
 use crate::rules::When::*;
 use crate::rules::{
     Cases, Check, FileType, MediaRule, Platform, Replies, Rules, Service, Setting, When,
@@ -208,6 +210,7 @@ pub(crate) const fn unknown(service: Service) -> Rules {
             ..buffer(platform("", ""), None, Utf16)
         },
         Postiz => postiz(platform("", ""), None),
+        Direct => direct(platform("", ""), None, MastodonGraphemes, &[]),
     }
 }
 
@@ -220,6 +223,7 @@ const fn buffer(platform: Platform, text_limit: Option<u32>, counting: Counting)
         paid_text_limit: None,
         max_text_limit: None,
         special_text_limits: &[],
+        counted_setting: None,
         text_required: false,
         text_ignored: Never,
         forbidden_text: &[],
@@ -245,6 +249,33 @@ const fn postiz(platform: Platform, text_limit: Option<u32>) -> Rules {
         files: POSTIZ_FILES,
         manual: &[],
         ..buffer(platform, text_limit, Utf16)
+    }
+}
+
+/// <https://github.com/mastodon/mastodon/blob/v5.0.4/app/models/media_attachment.rb>
+const MASTODON_FILES: &[FileType] = &[
+    FileType {
+        mimes: &["image/jpeg", "image/png", "image/gif", "image/webp"],
+        max_bytes: 16 * MB,
+    },
+    FileType {
+        mimes: &["video/mp4", "video/quicktime", "video/webm"],
+        max_bytes: 99 * MB,
+    },
+];
+
+/// Piggy publishes to the network by itself.
+const fn direct(
+    platform: Platform,
+    text_limit: Option<u32>,
+    counting: Counting,
+    files: &'static [FileType],
+) -> Rules {
+    Rules {
+        service: Direct,
+        files,
+        manual: &[],
+        ..buffer(platform, text_limit, counting)
     }
 }
 
@@ -1125,6 +1156,26 @@ pub static CATALOG: &[Rules] = &[
             Setting::optional("tags", "list of tags", up_to(4_096)),
         ],
         ..postiz(platform("tumblr", "Tumblr"), Some(32_768))
+    },
+    // Direct accounts.
+    Rules {
+        // https://github.com/mastodon/mastodon/blob/v5.0.4/app/validators/status_length_validator.rb
+        counted_setting: Some("spoiler_text"),
+        media: &[(Always, UP_TO_4_IMAGES_OR_ONE_VIDEO)],
+        alt_text_limit: Some(10_000),
+        // https://docs.joinmastodon.org/methods/statuses/
+        settings: &[
+            // Without one, the post gets what the user chose on Mastodon. Mastodon says "private"
+            // for posts that only followers can see.
+            Setting::optional(
+                "visibility",
+                "visibility",
+                Check::OneOf(&["public", "unlisted", "followers_only"]),
+            ),
+            Setting::optional("spoiler_text", "content warning", text(0)),
+            Setting::optional("sensitive", "sensitive media choice", Check::Boolean),
+        ],
+        ..direct(MASTODON, Some(500), MastodonGraphemes, MASTODON_FILES)
     },
 ];
 
