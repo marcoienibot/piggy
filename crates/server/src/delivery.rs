@@ -1005,6 +1005,10 @@ pub fn resolve(conn: &Connection, answer: &Resolve) -> rusqlite::Result<Option<S
                     delivery.doubt = Some(attempt);
                 }
             } else {
+                // Another look for the attempt before would find the same draft again.
+                if delivery.shares_draft() {
+                    delivery.doubt = None;
+                }
                 delivery.draft = None;
             }
             delivery.is_gone("The post did not arrive. You can publish it again.", None);

@@ -129,6 +129,21 @@ impl Network {
         }
     }
 
+    /// Somebody changes the first article so that Piggy cannot tell what became of it. Returns what it says about that.
+    fn change_by_hand(self, fake: &Fake) -> &'static str {
+        let mut service = fake.service();
+        match self {
+            Devto => {
+                service.devto.articles[0].published_at = later();
+                "Dev.to has this article, but somebody gave it another time there."
+            }
+            WordPress => {
+                service.wordpress.posts[0].status = "private".into();
+                "WordPress has this post, but somebody made it private or gave it another time there."
+            }
+        }
+    }
+
     fn forget_all(self, fake: &Fake) {
         let mut service = fake.service();
         match self {
@@ -1498,16 +1513,7 @@ async fn a_post_that_somebody_changed_there_is_left_to_the_user() {
         setup.fake.next("GET /", Reaction::Wait(ready));
         let post = setup.article(network, "Fresh bread", None).await;
         setup.wait(&post, "unknown").await;
-        let reason = match network {
-            Devto => {
-                setup.fake.service().devto.articles[0].published_at = later();
-                "Dev.to has this article, but somebody gave it another time there."
-            }
-            WordPress => {
-                setup.fake.service().wordpress.posts[0].status = "private".into();
-                "WordPress has this post, but somebody made it private or gave it another time there."
-            }
-        };
+        let reason = network.change_by_hand(&setup.fake);
         go_on.send(None).unwrap();
         let delivery = setup.browser().outcome(&post, &setup.channel).await;
         assert_eq!(delivery["state"], "unknown");
@@ -1526,6 +1532,39 @@ async fn a_post_that_somebody_changed_there_is_left_to_the_user() {
             .article_again(network, &post, "Fresh bread", None)
             .await;
         let delivery = setup.wait(&post, "published").await;
+        assert_ne!(delivery["remote_id"], network.first_id());
+        assert_eq!(network.count(&setup.fake), 2);
+    }
+}
+
+/// After a backup was restored, two attempts can be about the same draft. One answer is enough for both.
+#[tokio::test]
+async fn the_user_says_only_once_that_an_article_is_not_there() {
+    let texts = ["Fresh bread", "Fresh cake"];
+    for network in NETWORKS {
+        let setup = network.setup().await;
+        setup.fake.next(network.publish(), network.error(422, "No"));
+        let post = setup.article(network, texts[0], None).await;
+        setup.wait(&post, "failed").await;
+        let backup = setup.server.back_up().await;
+        setup.article_changed(network, &post, texts, later()).await;
+        let (id, mut retry) = setup.browser().rows("delivery").await.pop().unwrap();
+        // The browser does not know what became of it.
+        retry["due_at"] = Value::Null;
+
+        let setup = setup.crash().await.restore(backup);
+        let reason = network.change_by_hand(&setup.fake);
+        let browser = setup.browser();
+        browser.restore(&id, retry, 0).await;
+        let delivery = browser.outcome(&post, &setup.channel).await;
+        let error = delivery["error"].as_str().unwrap();
+        assert!(error.starts_with(reason), "{error}");
+        assert_eq!(delivery["doubt"]["draft"]["id"], delivery["draft"]["id"]);
+
+        browser.resolve(&post, &setup.channel, false).await;
+        setup.article_changed(network, &post, texts, None).await;
+        let delivery = browser.outcome(&post, &setup.channel).await;
+        assert_eq!(delivery["state"], "published", "{delivery}");
         assert_ne!(delivery["remote_id"], network.first_id());
         assert_eq!(network.count(&setup.fake), 2);
     }
