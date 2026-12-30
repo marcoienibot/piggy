@@ -306,6 +306,14 @@ impl<'a> Checker<'a> {
             let message = format!("On {name}, the text cannot contain {}.", either(forbidden));
             self.segment_error(index, Code::TextForbiddenCharacters, message);
         }
+        if let Some(start) = self.rules.forbidden_start
+            && segment.text.trim_start().starts_with(start)
+        {
+            let message = format!(
+                "On {name}, the text cannot start with {start}, because that means something else there."
+            );
+            self.segment_error(index, Code::TextForbiddenCharacters, message);
+        }
         if index == 0
             && !segment.text.trim().is_empty()
             && self.applies(&self.rules.text_ignored, Context::default())
@@ -662,6 +670,25 @@ impl<'a> Checker<'a> {
                         self.name
                     ),
                 ))
+            }
+            Check::Word { max } => {
+                let used = length(value);
+                if !text.chars().all(char::is_alphanumeric) {
+                    return invalid(format!(
+                        "The {label} \"{text}\" can only have letters and digits on {}.",
+                        self.name
+                    ));
+                }
+                (used > max).then(|| {
+                    (
+                        Code::SettingTooLong,
+                        format!(
+                            "The {label} \"{text}\" is {} over the limit of {max} on {}.",
+                            plural(used - max, "character"),
+                            self.name
+                        ),
+                    )
+                })
             }
             Check::OneOf(values) if !values.contains(&text) => invalid(format!(
                 "The {label} must be one of these: {}.",

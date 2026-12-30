@@ -73,13 +73,18 @@ fn every_platform_of_every_service() {
             ("youtube", 5_000),
         ]
     );
+    // Articles have no limit in characters.
+    let direct = CATALOG.iter().filter(|one| one.service == Service::Direct);
+    let direct = direct.map(|rules| (rules.platform.id, rules.text_limit));
     assert_eq!(
-        limits(Service::Direct),
+        direct.collect::<Vec<_>>(),
         [
-            ("mastodon", 500),
-            ("bluesky", 300),
-            ("telegram", 4_096),
-            ("discord", 2_000)
+            ("mastodon", Some(500)),
+            ("bluesky", Some(300)),
+            ("telegram", Some(4_096)),
+            ("discord", Some(2_000)),
+            ("devto", None),
+            ("wordpress", None),
         ]
     );
 }
@@ -186,6 +191,8 @@ fn smallest_posts() -> Vec<(&'static str, &'static str, Value)> {
         ("direct bluesky", "", json!({})),
         ("direct telegram", "", json!({})),
         ("direct discord", "", json!({})),
+        ("direct devto", "", json!({ "title": "T", "ai_disclosure_level": "no_ai" })),
+        ("direct wordpress", "", json!({ "title": "T" })),
     ]
 }
 
@@ -387,6 +394,7 @@ fn every_value_that_a_setting_accepts() {
         ("direct mastodon", "visibility", "public unlisted followers_only"),
         ("direct bluesky", "replies", "everyone mentioned following followers nobody"),
         ("direct bluesky", "content_warning", "suggestive nudity adult graphic_media"),
+        ("direct devto", "ai_disclosure_level", "no_ai some_ai fully_autonomous not_disclosed"),
     ];
     for (channel, path, values) in rows {
         for value in values.split(' ') {
@@ -592,6 +600,15 @@ fn settings() {
         ("direct discord", none(), "disable_notification", json!(true), json!("yes"), SettingInvalid),
         ("direct discord", none(), "disable_link_preview", json!(true), json!("yes"), SettingInvalid),
         ("direct discord", none(), "has_spoiler", json!(true), json!("yes"), SettingInvalid),
+        ("direct devto", none(), "title", letters(128), letters(129), SettingTooLong),
+        ("direct devto", none(), "tags", json!(["a", "b", "c", "d"]), json!(["a", "b", "c", "d", "e"]), SettingTooLong),
+        ("direct devto", json!({ "tags": ["a"] }), "tags.0", json!("Käse2"), json!("web-dev"), SettingInvalid),
+        ("direct devto", json!({ "tags": ["a"] }), "tags.0", letters(30), letters(31), SettingTooLong),
+        ("direct devto", none(), "ai_disclosure_level", json!("some_ai"), json!("a bit"), SettingInvalid),
+        ("direct devto", none(), "canonical", json!("https://a.com/b"), json!("a.com/b"), SettingInvalid),
+        ("direct wordpress", none(), "categories", json!([3, 4]), json!("Bread"), SettingInvalid),
+        ("direct wordpress", json!({ "categories": [1] }), "categories.0", json!(3), json!("Bread"), SettingInvalid),
+        ("direct wordpress", json!({ "tags": ["a"] }), "tags.0", json!("Fresh bread"), letters(201), SettingTooLong),
     ];
     for (channel, others, path, good, bad, code) in rows {
         let mut post = post(channel);
@@ -720,6 +737,9 @@ fn media() {
         ("direct telegram", none(), "", "d", vec![MediaUnsupported]),
         ("direct discord", none(), "iiiiivvvvv", "iiiiiivvvvv", vec![MediaTooMany]),
         ("direct discord", none(), "", "d", vec![MediaUnsupported]),
+        ("direct devto", none(), images(10), images(11), vec![MediaTooMany]),
+        ("direct devto", none(), "", "vd", vec![MediaUnsupported, MediaUnsupported]),
+        ("direct wordpress", none(), "iivv", "d", vec![MediaUnsupported]),
     ];
     for (channel, settings, good, bad, expected) in rows {
         let mut post = post(channel);
@@ -801,7 +821,7 @@ fn settings_that_do_not_fit_the_post() {
 /// <https://github.com/gitroomhq/postiz-app/tree/main/libraries/nestjs-libraries/src/integrations/social>
 #[test]
 fn threads_and_comments() {
-    const NONE: [&str; 21] = [
+    const NONE: [&str; 23] = [
         "buffer facebook",
         "buffer gmb",
         "buffer instagram",
@@ -823,6 +843,8 @@ fn threads_and_comments() {
         "postiz tumblr",
         "postiz wordpress",
         "postiz youtube",
+        "direct devto",
+        "direct wordpress",
     ];
     const TEXT_ONLY: [&str; 9] = [
         "postiz instagram",
@@ -944,6 +966,11 @@ fn files_of_each_service() {
         "image/jpeg image/png image/gif image/webp image/avif video/mp4 video/quicktime video/webm",
         20,
     )];
+    let devto = [("image/jpeg image/png image/gif image/webp", 25)];
+    let wordpress = [(
+        "image/jpeg image/png image/gif image/webp video/mp4 video/webm",
+        1024,
+    )];
     let channels = [
         ("buffer linkedin", &buffer[..], "image/bmp"),
         ("postiz slack", &postiz[..], "video/quicktime"),
@@ -951,6 +978,8 @@ fn files_of_each_service() {
         ("direct mastodon", &mastodon[..], "image/heic"),
         ("direct telegram", &telegram[..], "image/gif"),
         ("direct discord", &discord[..], "image/heic"),
+        ("direct devto", &devto[..], "image/svg+xml"),
+        ("direct wordpress", &wordpress[..], "video/quicktime"),
     ];
     for (channel, types, refused) in channels {
         let types = types
