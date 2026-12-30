@@ -104,6 +104,15 @@ fn text_limits() {
         limit("buffer", "twitter", &[], json!({}), Some(25_000)),
         Some(25_000)
     );
+    // Telegram has another limit below images and videos.
+    assert_eq!(
+        limit("direct", "telegram", &[], json!({}), None),
+        Some(4_096)
+    );
+    assert_eq!(
+        limit("direct", "telegram", &[image()], json!({}), None),
+        Some(1_024)
+    );
     // A video lowers the limit on TikTok.
     assert_eq!(
         limit("buffer", "tiktok", &[image()], json!({}), None),
@@ -343,6 +352,7 @@ fn messages() {
     let file = |mime: &str, bytes: u64| json!({ "mime": mime, "bytes": bytes });
     let shot = json!({ "mime": "image/png", "bytes": 1, "width": 640, "height": 480 });
     let described = json!({ "mime": "image/png", "bytes": 1, "alt_text": "a".repeat(1_001) });
+    let sized = |width, height| json!({ "mime": "image/png", "bytes": 1, "width": width, "height": height });
     let youtube_with = |settings: Value| {
         let mut all = json!({ "title": "Title", "type": "public" });
         all.as_object_mut()
@@ -523,6 +533,33 @@ fn messages() {
         ),
         (
             post(
+                "direct",
+                "telegram",
+                "Hi",
+                &[sized(9_000, 3_000)],
+                json!({}),
+            ),
+            MediaDimensions,
+            "This image is 9000×3000 pixels. Telegram only accepts images whose width and height are at most 10000 pixels together.",
+        ),
+        (
+            post("direct", "telegram", "Hi", &[sized(90, 3_000)], json!({})),
+            MediaDimensions,
+            "This image is 90×3000 pixels. Telegram only accepts images whose longer side is at most 20 times as long as the other one.",
+        ),
+        (
+            post(
+                "direct",
+                "telegram",
+                "Hi",
+                std::slice::from_ref(&described),
+                json!({}),
+            ),
+            AltTextIgnored,
+            "Telegram has no alt texts, so nobody there gets to see the ones of this post.",
+        ),
+        (
+            post(
                 "postiz",
                 "instagram",
                 "Hi",
@@ -660,7 +697,7 @@ fn messages() {
         assert_eq!(found, [(code, message)]);
         let is_warning = matches!(
             code,
-            SettingIgnored | TextIgnored | ManualPublish | UnknownPlatform
+            SettingIgnored | TextIgnored | AltTextIgnored | ManualPublish | UnknownPlatform
         );
         assert_eq!(problems[0].severity == Severity::Warning, is_warning);
     }

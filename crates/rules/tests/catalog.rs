@@ -73,7 +73,10 @@ fn every_platform_of_every_service() {
             ("youtube", 5_000),
         ]
     );
-    assert_eq!(limits(Service::Direct), [("mastodon", 500)]);
+    assert_eq!(
+        limits(Service::Direct),
+        [("mastodon", 500), ("telegram", 4_096)]
+    );
 }
 
 #[test]
@@ -175,6 +178,7 @@ fn smallest_posts() -> Vec<(&'static str, &'static str, Value)> {
         ("postiz x", "", json!({ "who_can_reply_post": "everyone" })),
         ("postiz youtube", "v", json!({ "title": "Ti", "type": "public" })),
         ("direct mastodon", "", json!({})),
+        ("direct telegram", "", json!({})),
     ]
 }
 
@@ -571,6 +575,9 @@ fn settings() {
         ("direct mastodon", none(), "visibility", json!("public"), json!("direct"), SettingInvalid),
         ("direct mastodon", none(), "spoiler_text", json!("Food"), json!(true), SettingInvalid),
         ("direct mastodon", none(), "sensitive", json!(true), json!("yes"), SettingInvalid),
+        ("direct telegram", none(), "disable_notification", json!(true), json!("yes"), SettingInvalid),
+        ("direct telegram", none(), "disable_link_preview", json!(true), json!("yes"), SettingInvalid),
+        ("direct telegram", none(), "has_spoiler", json!(true), json!("yes"), SettingInvalid),
     ];
     for (channel, others, path, good, bad, code) in rows {
         let mut post = post(channel);
@@ -691,6 +698,8 @@ fn media() {
         ("direct mastodon", none(), "iiii", "iiiii", vec![MediaTooMany]),
         ("direct mastodon", none(), "v", "iv", vec![MediaMixed]),
         ("direct mastodon", none(), "", "d", vec![MediaUnsupported]),
+        ("direct telegram", none(), "iiiiivvvvv", "iiiiiivvvvv", vec![MediaTooMany]),
+        ("direct telegram", none(), "", "d", vec![MediaUnsupported]),
     ];
     for (channel, settings, good, bad, expected) in rows {
         let mut post = post(channel);
@@ -910,11 +919,13 @@ fn files_of_each_service() {
         ("image/jpeg image/png image/gif image/webp", 16),
         ("video/mp4 video/quicktime video/webm", 99),
     ];
+    let telegram = [("image/jpeg image/png", 10), ("video/mp4", 50)];
     let channels = [
         ("buffer linkedin", &buffer[..], "image/bmp"),
         ("postiz slack", &postiz[..], "video/quicktime"),
         ("postiz dribbble", &dribbble[..], "image/webp"),
         ("direct mastodon", &mastodon[..], "image/heic"),
+        ("direct telegram", &telegram[..], "image/gif"),
     ];
     for (channel, types, refused) in channels {
         let mut post = post(channel);
@@ -943,6 +954,19 @@ fn files_of_each_service() {
         assert_eq!(codes(&shot), expected, "{width}×{height}");
     }
 
+    let mut message = post("direct telegram");
+    message["segments"][0]["media"] = files("i");
+    for (width, height, expected) in [
+        (5_000, 5_000, vec![]),
+        (5_000, 5_001, vec![Code::MediaDimensions]),
+        (2_000, 100, vec![]),
+        (100, 2_001, vec![Code::MediaDimensions]),
+    ] {
+        message["segments"][0]["media"][0]["width"] = json!(width);
+        message["segments"][0]["media"][0]["height"] = json!(height);
+        assert_eq!(codes(&message), expected, "{width}×{height}");
+    }
+
     for channel in ["postiz instagram", "postiz instagram-standalone"] {
         let mut post = post(channel);
         post["segments"][0]["media"][0]["alt_text"] = letters(1_000);
@@ -956,6 +980,17 @@ fn files_of_each_service() {
     assert_eq!(codes(&toot), []);
     toot["segments"][0]["media"][0]["alt_text"] = letters(1_501);
     assert_eq!(codes(&toot), [Code::AltTextTooLong]);
+    // Telegram has none at all. That is not worth more than one warning.
+    let mut message = post("direct telegram");
+    add_reply(&mut message);
+    for index in 0..2 {
+        message["segments"][index]["media"] = files("ii");
+    }
+    assert_eq!(codes(&message), []);
+    for index in 0..2 {
+        message["segments"][index]["media"][1]["alt_text"] = letters(1_501);
+    }
+    assert_eq!(codes(&message), [Code::AltTextIgnored]);
 }
 
 /// <https://developers.buffer.com/guides/posts-and-scheduling.md#automatic-and-notification-publishing>
