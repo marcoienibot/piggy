@@ -456,6 +456,40 @@ blockquote {
   gap: 0.75rem;
 }
 
+/* A list in the settings, where every item can become a form. */
+.editable {
+  display: grid;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+.editable:empty {
+  display: none;
+}
+
+.editable li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.editable li > :first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Beside the icons, there would not be room for one long word. */
+@media (max-width: 24rem) {
+  .editable li > :first-child {
+    flex-basis: 100%;
+  }
+}
+
+.editable form {
+  padding-block: 0.5rem;
+}
+
 .page-header {
   display: flex;
   flex-wrap: wrap;

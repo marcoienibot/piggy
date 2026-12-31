@@ -150,7 +150,7 @@ function Buttons() {
     <section className="panel">
       <h2>AI buttons</h2>
       <p>They are below the text of every draft.</p>
-      <ul className="ai-buttons">
+      <ul className="editable">
         {actions.map((action, index) => (
           <li key={action.id}>
             {editing !== "new" && editing?.id === action.id ? (
