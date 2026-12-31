@@ -122,6 +122,7 @@ async fn a_login_that_does_not_work_is_not_stored() {
         ("http://example.social", KEY, no_address),
         ("http://192.168.1.10", KEY, no_address),
         ("https://me:secret@example.social", KEY, no_address),
+        ("@me@", KEY, no_address),
         (url, " ", "Enter the access token."),
         (
             url,
@@ -160,6 +161,26 @@ async fn a_login_that_does_not_work_is_not_stored() {
     for scopes in [Some(vec!["read", "write"]), None] {
         fake.service().mastodon.scopes = scopes;
         browser.connect_mastodon(&fake, KEY).await;
+    }
+}
+
+#[tokio::test]
+async fn a_server_is_found_by_the_handle_that_the_user_has_there() {
+    let fake = Fake::start().await;
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let url = fake.url.as_str();
+    let host = url.trim_start_matches("http://").trim_end_matches('/');
+    for address in [
+        format!("@bakery@{host}"),
+        format!(" bakery@{host}/ "),
+        // The address of the profile.
+        format!("{url}@bakery"),
+        format!("{host}/@bakery@example.social"),
+    ] {
+        let response = browser.add_account(&address, KEY).await;
+        assert_eq!(response.status(), StatusCode::OK, "{address}");
+        assert_eq!(browser.accounts().await[0]["server"], url);
     }
 }
 

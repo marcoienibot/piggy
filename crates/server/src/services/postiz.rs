@@ -116,31 +116,40 @@ struct IntegrationId {
     id: String,
 }
 
-/// Finds the public API of the Postiz at an address. That can be the address of the web app, or of the
-/// API as the docs of Postiz write it.
+/// Finds the public API of the Postiz at an address. That can be the address of the web app or of a page in it, or of
+/// the API as the docs of Postiz write it.
 pub async fn find(services: &Services, key: &ApiKey, address: &str) -> Result<Url, Failure> {
     let mut address = http::parse_address(address).ok_or_else(|| {
         Failure::refused("Enter the address of your Postiz, such as https://postiz.example.com.")
     })?;
     let path = address.path().trim_end_matches('/');
-    let path = path.trim_end_matches("/public/v1").to_owned();
-    let mut problem = nonsense();
-    for api in ["/public/v1", "/api/public/v1"] {
-        address.set_path(&format!("{path}{api}"));
-        let postiz = Postiz {
-            services,
-            key: key.clone(),
-            url: address.clone(),
-        };
-        match postiz.is_connected().await {
-            Ok(()) => return Ok(address),
-            Err(failure) if matches!(failure.cause, Cause::Unreachable | Cause::Unauthorized) => {
-                return Err(failure);
+    let mut path = path.trim_end_matches("/public/v1").to_owned();
+    loop {
+        let mut problem = nonsense();
+        for api in ["/public/v1", "/api/public/v1"] {
+            address.set_path(&format!("{path}{api}"));
+            let postiz = Postiz {
+                services,
+                key: key.clone(),
+                url: address.clone(),
+            };
+            match postiz.is_connected().await {
+                Ok(()) => return Ok(address),
+                Err(failure)
+                    if matches!(failure.cause, Cause::Unreachable | Cause::Unauthorized) =>
+                {
+                    return Err(failure);
+                }
+                Err(failure) => problem = failure,
             }
-            Err(failure) => problem = failure,
+        }
+        // The end can be a page of the web app, such as `/settings`. But it can also be the directory of Postiz, so it only
+        // goes away now.
+        match path.rfind('/') {
+            Some(end) if problem.cause == Cause::Refused => path.truncate(end),
+            _ => return Err(problem),
         }
     }
-    Err(problem)
 }
 
 impl Postiz<'_> {

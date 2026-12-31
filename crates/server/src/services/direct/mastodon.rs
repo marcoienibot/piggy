@@ -131,7 +131,7 @@ struct Source {
 
 /// The login that the user entered, if it works, and the channel of the account.
 pub async fn connect(services: &Services, form: Form) -> Result<(Login, Stored), Failure> {
-    let server = http::parse_address(&form.server).filter(config::is_secure);
+    let server = http::parse_address(server_in(&form.server)).filter(config::is_secure);
     let server = server.ok_or_else(|| {
         Failure::refused(
             "Enter the address of your Mastodon server. It starts with https://, such as https://mastodon.social.",
@@ -155,6 +155,15 @@ pub async fn connect(services: &Services, form: Form) -> Result<(Login, Stored),
     })?;
     mastodon.login.account = account;
     Ok((mastodon.login, stored))
+}
+
+/// People know their server from their handle, such as "@acme@mastodon.social", so they can enter that. In the address of a
+/// profile, the handle comes after a slash.
+fn server_in(address: &str) -> &str {
+    match address.rsplit_once('@') {
+        Some((name, server)) if !name.contains('/') => server,
+        _ => address,
+    }
 }
 
 impl Mastodon<'_> {
