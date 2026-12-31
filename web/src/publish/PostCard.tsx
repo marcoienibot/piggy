@@ -3,7 +3,6 @@ import { Link } from "react-router";
 import { type Channels, channelOf, listed } from "../channels/useChannels";
 import { previewOf, shortened } from "../drafts/preview";
 import { Thumbnail } from "../drafts/Thumbnail";
-import { mediaOf } from "../sync/segments";
 import { describe, obstacleTo, toneOf } from "./describe";
 import type { Progress } from "./progress";
 import { formatTime } from "./time";
@@ -20,8 +19,9 @@ export const PostCard = memo(function PostCard({ entry, channels, now }: Props) 
   const { row, post, progress } = entry;
   // What went out can be different from the draft by now.
   const text = progress[0]?.content.segments.find(({ text }) => text.trim())?.text;
-  const sent = progress[0]?.content.segments.flatMap(({ media }) => media)[0];
-  const image = sent?.id ?? mediaOf(post.segments)[0];
+  const image = progress
+    .flatMap(({ content }) => content.segments)
+    .flatMap(({ media }) => media)[0];
   return (
     <li className="post-card">
       <Link className="draft-link" to={`/drafts/${row.id}`}>
@@ -29,7 +29,7 @@ export const PostCard = memo(function PostCard({ entry, channels, now }: Props) 
           {text ? shortened(text) : previewOf(post)}
         </span>
       </Link>
-      {image && <Thumbnail id={image} alt={sent?.alt_text} />}
+      {image && <Thumbnail id={image.id} alt={image.alt_text} />}
       <ul className="deliveries">
         {groupByFate(progress, channels, now).map((group) => {
           const [one] = group;

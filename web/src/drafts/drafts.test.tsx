@@ -7,6 +7,7 @@ import { SyncStatus } from "../SyncStatus";
 import {
   type Copy,
   db,
+  type Failure,
   NO_CHANNELS,
   type Post,
   type Row,
@@ -254,8 +255,9 @@ test("an undo does not lead away from the old place in the list", async () => {
 });
 
 test("each of several deleted drafts can be brought back", async () => {
-  for (const [age, text] of ["One", "Two", "Three"].entries()) {
-    await savePost(db, newId(Date.now() - age * 1000), [], [segment(text)]);
+  // The one that is written last is the first in the list.
+  for (const [index, text] of ["Three", "Two", "One"].entries()) {
+    await savePost(db, newId(Date.now() + index * 1000), [], [segment(text)]);
   }
   render(<App />);
   await userEvent.click(await screen.findByRole("button", { name: "Delete draft: Two" }));
@@ -452,8 +454,9 @@ test("an older undo gets its whole time when it is offered again", async () => {
 });
 
 test("the newest notice is in view, unless the user is busy with an older one", async () => {
-  for (const [age, text] of ["One", "Two", "Three"].entries()) {
-    await savePost(db, newId(Date.now() - age * 1000), [], [segment(text)]);
+  // The one that is written last is the first in the list.
+  for (const [index, text] of ["Three", "Two", "One"].entries()) {
+    await savePost(db, newId(Date.now() + index * 1000), [], [segment(text)]);
   }
   render(<App />);
   const remove = async (text: string) => {
@@ -942,22 +945,35 @@ test("warns loudly when the browser cannot store a change, and stores it with th
   await vi.waitFor(() => expect(screen.queryByText(/^Your last change is not saved/)).toBeNull());
 });
 
-test("says that a change is lost if its page was closed before that, until the user knows it", async () => {
+test("says that changes are lost once their page is closed, until the user knows it", async () => {
   await openDraft(segment("a"));
-  const release = pause();
-  vi.spyOn(db.rows, "put").mockRejectedValueOnce(new Error("Quota exceeded"));
-  fireEvent.change(screen.getByRole("textbox", { name: "Text" }), { target: { value: "ab" } });
-  await userEvent.click(screen.getByRole("link", { name: "Drafts" }));
-  release();
-  await screen.findByText(/Quota exceeded/);
+  const put = vi.spyOn(db.rows, "put").mockRejectedValue(new Error("Quota exceeded"));
+  const change = (value: string) =>
+    fireEvent.change(screen.getByRole("textbox", { name: "Text" }), { target: { value } });
+  const leave = () => userEvent.click(screen.getByRole("link", { name: "Drafts" }));
+  change("ab");
+  await screen.findByText(/^Your last change is not saved/);
+  await leave();
+  await screen.findByRole("heading", { name: "1 change was not saved" });
 
-  // Another change that is stored says nothing about it.
+  // The other one only fails when its page is closed.
+  await userEvent.click(await screen.findByRole("link", { name: /^a/ }));
+  await screen.findByDisplayValue("a");
+  const release = pause();
+  change("abc");
+  await leave();
+  release();
+  await screen.findByRole("heading", { name: "2 changes were not saved" });
+
+  // A change that is stored, but not sent yet, says nothing about them.
+  put.mockRestore();
   await userEvent.click(await screen.findByRole("button", { name: "New draft" }));
   await userEvent.type(await screen.findByRole("textbox", { name: "Text" }), "b");
   await vi.waitFor(async () => expect(await db.rows.count()).toBe(2));
-  screen.getByRole("heading", { name: "Your last change is lost" });
+  screen.getByText(/^2 changes were not saved\. The top/);
   await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-  expect(screen.queryByText(/Quota exceeded/)).toBeNull();
+  await vi.waitFor(() => expect(screen.queryByText(/Quota exceeded/)).toBeNull());
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
 });
 
 test("a change that could not be stored is part of the next one, even if that was typed already", async () => {
@@ -1285,6 +1301,16 @@ test("shows a change that the server refused until the user dismisses it", async
   await vi.waitFor(() => expect(screen.queryByText("It is too long.")).toBeNull());
   await screen.findByText("Saved on the server");
   expect(await db.failures.count()).toBe(0);
+});
+
+test("shows a refused change that only another version of the app knows", async () => {
+  const change = { id: newId(), type: "save_mood", mood: "good" };
+  await db.failures.add({ id: newId(), error: "Unknown.", change } as unknown as Failure);
+  render(<App />);
+  await screen.findByRole("heading", { name: "A change was not saved" });
+  screen.getByText("Unknown.");
+  await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  await screen.findByText("Saved on the server");
 });
 
 test("the status line keeps its place until the status is known", async () => {

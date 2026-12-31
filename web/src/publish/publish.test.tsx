@@ -685,13 +685,16 @@ test("does not publish after a change was lost, until the user knows it", async 
   await userEvent.type(textbox(), "!");
   await userEvent.click(await tab(/^All/));
   await userEvent.type(textbox(), "?");
+  const releasePublish = pause();
   await userEvent.click(await button("Publish now on X"));
   release();
+  // The user did not know it when they pressed "Publish".
+  await userEvent.click(await button("Dismiss"));
+  releasePublish();
   await screen.findByText(/^This was not published, because this browser could not store/);
-  await screen.findByRole("heading", { name: "Your last change is lost" });
   expect(await published()).toEqual([]);
 
-  await userEvent.click(await button("Dismiss"));
+  await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull());
   await userEvent.click(await button("Publish now on X"));
   await screen.findByText("Waiting to be sent");
   expect(await published()).toMatchObject([{ deliveries: [{ segments: [{ text: "Hello?" }] }] }]);
@@ -1930,6 +1933,43 @@ test("says so when the draft is not what goes out", async () => {
   await screen.findByText("The draft was changed after this. The changes do not go out.");
   within(screen.getByRole("region", { name: "Text for X (Acme)" })).getByText("Before");
   within(screen.getByRole("region", { name: "The draft now, for X (Acme)" })).getByText("Hello");
+});
+
+test("a screen reader reads the alt text that goes out, and not a newer one", async () => {
+  const { id, channels } = await open("Hello", X);
+  const media = newId();
+  await receive("media", storedImage("A boar"), media);
+  await db.blobs.put({ id: media, blob: new Blob(["bytes"], { type: "image/png" }) });
+  const segments = [{ id: newId(), text: "Hello", media: [{ id: media, alt_text: "A pig" }] }];
+  const delivery = { post: id, channel: channels[0], content: { segments, settings: {} } };
+  await act(() => receive("delivery", deliveryLike(delivery)));
+  const texts = await screen.findByRole("region", { name: "Text for X (Acme)" });
+  within(texts).getByText("A pig");
+  // It would be read out twice if the image had it too.
+  await vi.waitFor(() => expect(texts.querySelector("img")?.alt).toBe(""));
+
+  await userEvent.click(screen.getByRole("link", { name: /^Scheduled/ }));
+  await screen.findByRole("img", { name: "A pig" });
+  expect(screen.queryByRole("img", { name: "A boar" })).toBeNull();
+});
+
+test("a scheduled post does not show an image that only the draft has", async () => {
+  const { id, channels } = await open("Hello", X);
+  const media = newId();
+  await receive("media", storedImage("A boar"), media);
+  await db.blobs.put({ id: media, blob: new Blob(["bytes"], { type: "image/png" }) });
+  await receive(
+    "post",
+    { ...NO_POST, channels, segments: [{ ...segment("Hello"), media_ids: [media] }] },
+    id,
+  );
+  const delivery = { post: id, channel: channels[0], content: content("Hello") };
+  await act(() => receive("delivery", deliveryLike(delivery)));
+  await userEvent.click(screen.getByRole("link", { name: /^Scheduled/ }));
+  await screen.findByRole("heading", { level: 1, name: "Scheduled" });
+  await screen.findByRole("link", { name: "Hello" });
+  await act(async () => {});
+  expect(screen.queryByRole("img")).toBeNull();
 });
 
 test("shows the title of an article, also if only the title is different", async () => {

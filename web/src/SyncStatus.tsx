@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { changes } from "./changes";
+import { focusOnHeading } from "./publish/focus";
 import { db, type Failure } from "./sync/db";
+import { inOrder } from "./sync/mutations";
 import { forgetLost, useLost, useUnsaved } from "./sync/unsaved";
 import { useSyncState } from "./sync/useSync";
 
@@ -14,14 +16,14 @@ export function SyncStatus({ offline }: { offline: boolean }) {
     return <p className="sync-status saving">&nbsp;</p>;
   }
   const { waiting, trouble, failures } = state;
-  const failed = failures.length + (lost ? 1 : 0);
+  const failed = failures.length + lost.length;
 
   let kind = "saved";
   let text = "Saved on the server";
   if (unsaved) {
     kind = "failed";
     text = `Your last change is not saved, because this browser could not store it. Copy your text before you leave this page. (${unsaved})`;
-  } else if (waiting > 0) {
+  } else if (waiting > 0 && lost.length === 0) {
     kind = offline || trouble ? "waiting" : "saving";
     const kept = `${changes(waiting, "is", "are")} kept in this browser`;
     text = "Saving…";
@@ -50,17 +52,16 @@ export function SyncStatus({ offline }: { offline: boolean }) {
           : waiting > 0 && trouble}
       </p>
       <div role="status" className="failures">
-        {lost && (
+        {lost.length > 0 && (
           <section className="panel failure">
-            <h2>Your last change is lost</h2>
+            <h2>{changes(lost.length, "was", "were")} not saved</h2>
             <p>
-              This browser could not store it. Look at what you changed last before you publish it.
-              ({lost})
+              This browser could not store everything. Look at what you changed before you publish
+              it. ({lost[0]?.[1]})
             </p>
             <div className="actions">
-              <button type="button" className="button secondary" onClick={forgetLost}>
-                Dismiss
-              </button>
+              {/* In order, so that a tap on "Publish" from before still finds that something is lost. */}
+              <Dismiss onClick={() => inOrder(async () => forgetLost(lost))} />
             </div>
           </section>
         )}
@@ -92,15 +93,24 @@ function FailurePanel({ failure }: { failure: Failure }) {
             {copied ? "Copied" : "Copy text"}
           </button>
         )}
-        <button
-          type="button"
-          className="button secondary"
-          onClick={() => db.failures.delete(failure.id)}
-        >
-          Dismiss
-        </button>
+        <Dismiss onClick={() => db.failures.delete(failure.id)} />
       </div>
     </section>
+  );
+}
+
+function Dismiss({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className="button secondary"
+      onClick={() => {
+        onClick();
+        focusOnHeading();
+      }}
+    >
+      Dismiss
+    </button>
   );
 }
 
