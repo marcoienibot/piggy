@@ -114,7 +114,7 @@ function Editor({ id, row, post, channels, published, media, rules, seen }: Edit
     id,
     post,
     isThere: row !== null,
-    seq: row?.seq ?? 0,
+    version: row?.version ?? 0,
     media,
     rules,
     channels,

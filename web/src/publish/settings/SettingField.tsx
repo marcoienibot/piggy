@@ -1,7 +1,7 @@
 import { type ReactNode, useId, useState } from "react";
 import type { NamedChannel } from "../../channels/useChannels";
 import { GrowingTextarea } from "../../drafts/GrowingTextarea";
-import { isEqual } from "../content";
+import { isEqual } from "../../sync/segments";
 import { toLocalInput } from "../time";
 import { ChoiceFromTool, ChoicesFromTool } from "./Choices";
 import type { Field, Kind } from "./fields";

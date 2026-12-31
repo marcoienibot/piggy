@@ -16,7 +16,15 @@ import {
 } from "../sync/db";
 import { newId } from "../sync/ids";
 import { addChannel, inOrder, savePost, saveSettings } from "../sync/mutations";
-import { closeBrowser, fetchMock, openBrowser, rememberSignedIn, session } from "../testing";
+import { refuseUpload } from "../sync/outbox";
+import {
+  closeBrowser,
+  fetchMock,
+  openBrowser,
+  rememberSignedIn,
+  session,
+  storedImage,
+} from "../testing";
 import { channelLike, deliveryLike, receive, sendAll, storedPost } from "./testing";
 import { now } from "./time";
 
@@ -461,6 +469,174 @@ test("what the user changes themselves was seen", async () => {
       },
     ]),
   );
+});
+
+test("what the user typed stays seen when the server answers before the page shows it", async () => {
+  await open("Hello", X, LINKEDIN);
+  await userEvent.click(await tab(/^X/));
+  const all = await tab(/^All/);
+  await act(async () => {
+    fireEvent.change(textbox(), { target: { value: "Hello X" } });
+    await inOrder(async () => {});
+    await sendAll();
+    all.click();
+  });
+  await tab(/^X.*Own text/);
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+});
+
+test("what the user typed is seen before Piggy looks for what is not", async () => {
+  await open("Hello", X, LINKEDIN);
+  await userEvent.click(await tab(/^X/));
+  const all = await tab(/^All/);
+  let goOn = () => {};
+  await act(async () => {
+    fireEvent.change(textbox(), { target: { value: "Hello X" } });
+    // On a slow phone, much can wait between the two.
+    inOrder(() => new Promise<void>((resolve) => (goOn = resolve)));
+    all.click();
+  });
+  await tab(/^X.*Own text/);
+  await userEvent.click(await button("Publish now on 2 channels"));
+  goOn();
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+});
+
+const LINK = { linkAttachment: { url: "https://pigs.example" } };
+
+test.each<[string, () => Promise<() => unknown>]>([
+  [
+    "a text that is too long",
+    async () => {
+      await open("Hello", X);
+      return () => fireEvent.change(textbox(), { target: { value: "a".repeat(281) } });
+    },
+  ],
+  [
+    "without an image that was refused",
+    async () => {
+      const { id } = await open("Hello", X);
+      const media = newId();
+      const file = new File(["bytes"], "pig.png", { type: "image/png" });
+      await db.blobs.put({ id: media, blob: file, name: file.name });
+      const segments = (await storedPost(id))?.segments ?? [];
+      const withImage = segments.map((one) => ({ ...one, media_ids: [media] }));
+      await act(() => savePost(db, id, segments, withImage));
+      await button("Remove image");
+      return () => refuseUpload(db, media, "It is broken.");
+    },
+  ],
+  [
+    "to a channel that was taken out",
+    async () => {
+      await open("Hello", X, LINKEDIN);
+      const linkedin = await screen.findByRole("checkbox", { name: /^LinkedIn/ });
+      return () => linkedin.click();
+    },
+  ],
+  [
+    "the shared text again",
+    async () => {
+      const { id, channels } = await open("Hello", X);
+      const own = { segments: [segment("For X")], settings: {}, reminder: null };
+      const post = (await storedPost(id)) ?? NO_POST;
+      await act(() => receive("post", { ...post, variants: { [channels[0] ?? ""]: own } }, id));
+      await userEvent.click(await tab(/^X.*Own text/));
+      const reset = await button("Use the shared text again");
+      return () => reset.click();
+    },
+  ],
+  [
+    "a setting that an image has hidden",
+    async () => {
+      const { id, channels } = await open("Hello", LINKEDIN);
+      const image = await receive("media", storedImage("A pig"));
+      const segments = [{ ...segment("For LinkedIn"), media_ids: [image] }];
+      const own = { segments, settings: LINK, reminder: null };
+      const post = (await storedPost(id)) ?? NO_POST;
+      await act(() => receive("post", { ...post, variants: { [channels[0] ?? ""]: own } }, id));
+      await userEvent.click(await tab(/^LinkedIn.*Own text/));
+      const remove = await button("Remove image");
+      return () => remove.click();
+    },
+  ],
+])("does not publish %s before the page shows it", async (_, open) => {
+  const change = await open();
+  const publish = await button(/^Publish now on/);
+  await act(async () => {
+    change();
+    publish.click();
+  });
+  await screen.findByText(/^The post was changed just now/);
+  expect(await published()).toEqual([]);
+});
+
+const withPig = (text: string) => [{ ...segment(text), media_ids: ["pig"] }];
+
+test.each<[string, Channel, Partial<Variant>, () => Promise<() => unknown>]>([
+  [
+    "the shared text",
+    LINKEDIN,
+    { segments: [segment("For LinkedIn")] },
+    async () => {
+      const reset = await button("Use the shared text again");
+      return () => reset.click();
+    },
+  ],
+  [
+    "a link that an image has hidden",
+    LINKEDIN,
+    { segments: withPig("For LinkedIn"), settings: LINK },
+    async () => {
+      const remove = await button("Remove image");
+      return () => remove.click();
+    },
+  ],
+  [
+    "an offer that the type of the post has hidden",
+    channelLike({ platform: "googlebusiness" }),
+    {
+      segments: [segment("For Google")],
+      settings: {
+        type: "whats_new",
+        detailsOffer: {
+          title: "Free pigs",
+          startDate: "2099-05-01T08:00:00Z",
+          endDate: "2099-05-02T08:00:00Z",
+        },
+      },
+    },
+    async () => {
+      const type = await screen.findByLabelText(/^Post type/);
+      return () => fireEvent.change(type, { target: { value: "offer" } });
+    },
+  ],
+])("does not publish %s if the user left before the tab showed it", async (_, other, own, edit) => {
+  const { id, channels } = await open("Hello", X, other);
+  const [x = "", channel = ""] = channels;
+  await receive("media", storedImage("A pig"), "pig");
+  const post = (await storedPost(id)) ?? NO_POST;
+  const usual = { segments: null, settings: {}, reminder: null };
+  const ofX = { ...usual, segments: [segment("For X")] };
+  await act(() =>
+    receive("post", { ...post, variants: { [x]: ofX, [channel]: { ...usual, ...own } } }, id),
+  );
+  const next = await tab(/^X.*Own text/);
+  await userEvent.click(next);
+  await userEvent.click(await tab(/^(LinkedIn|Google).*Own text/));
+  const change = await edit();
+  await act(async () => {
+    change();
+    next.click();
+  });
+  const publish = await button("Publish now on 2 channels");
+  // Until the page has caught up, it only says that the post was changed.
+  await vi.waitFor(async () => {
+    await userEvent.click(publish);
+    screen.getByText(/^This was changed since you last looked at it/);
+  });
+  expect(await published()).toEqual([]);
 });
 
 test("words that another device wrote replace what is in the field", async () => {

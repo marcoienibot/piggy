@@ -5,18 +5,11 @@ import { useOffline } from "../offline";
 import type { Rules } from "../rules/useRules";
 import { db, getRow, type Post, view } from "../sync/db";
 import { inOrder, publish } from "../sync/mutations";
-import { mediaOf } from "../sync/segments";
+import { isEqual, mediaOf } from "../sync/segments";
 import { hasUnsaved } from "../sync/unsaved";
 import { useAction } from "../useAction";
 import type { Finding, Target } from "./check";
-import {
-  deliveryFor,
-  isBlank,
-  isEqual,
-  type MediaById,
-  outgoing,
-  withoutNewsOfAi,
-} from "./content";
+import { deliveryFor, isBlank, type MediaById, outgoing, withoutNewsOfAi } from "./content";
 import { Findings } from "./Findings";
 import { now, timeZone, toLocalInput } from "./time";
 import { loadMediaOf } from "./usePublishing";
@@ -63,13 +56,12 @@ export function PublishPanel(props: Props) {
       heading.current?.focus();
       return;
     }
-    if (showUnseen()) {
-      return;
-    }
     run(async () => {
       const at = isLater ? secondsOf(time) : null;
       const contentFor = (post: Post, media: MediaById) =>
-        channels.map((channel) => deliveryFor(rules, channel, outgoing(post, channel), media));
+        channels
+          .filter(({ id }) => post.channels.includes(id))
+          .map((channel) => deliveryFor(rules, channel, outgoing(post, channel), media));
       const shown = contentFor(post, media);
       await inOrder(async () => {
         if (hasUnsaved()) {
@@ -86,6 +78,10 @@ export function PublishPanel(props: Props) {
               ? "The AI has just written an alt text. Look at it, and then publish."
               : "The post was changed just now. Look at it again before you publish it.",
           );
+        }
+        // Not before it is the turn of this, because the last words of the user count as seen by then.
+        if (showUnseen()) {
+          return;
         }
         await publish(db, id, { at, deliveries: shown });
       });
