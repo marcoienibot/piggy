@@ -1160,6 +1160,55 @@ test("a thread that stopped in the middle is only published in part", async () =
   screen.getByText("It stopped.");
 });
 
+test("the user decides about the rest of a thread that stopped", async () => {
+  const { id, channels } = await open("One", MASTODON);
+  const [channel = ""] = channels;
+  const image = await receive("media", storedImage("A pig"));
+  const thread = {
+    segments: [
+      { id: newId(), text: "One", media: [] },
+      { id: newId(), text: "Two", media: [{ id: image, alt_text: "A pig" }] },
+      { id: newId(), text: "Three", media: [] },
+    ],
+    settings: { spoiler_text: "Mud" },
+  };
+  const out = { post: id, channel, state: "published", published_at: now() } as const;
+  const stopped = deliveryLike({ ...out, content: thread, parts: ["1"], error: "It stopped." });
+  // Piggy still looks for the next post.
+  const row = await act(() => receive("delivery", { ...stopped, check_at: now() + 30 }));
+  await screen.findByText(/^Published in part/);
+  expect(screen.queryByRole("button", { name: /new draft$/ })).toBeNull();
+  const nav = within(screen.getByRole("navigation"));
+  nav.getByRole("link", { name: "Scheduled" });
+
+  await act(() => receive("delivery", stopped, row));
+  await userEvent.click(await nav.findByRole("link", { name: /^Scheduled.*1/ }));
+  const list = await screen.findByRole("region", { name: "Needs attention" });
+  await userEvent.click(within(list).getByRole("link", { name: "One" }));
+
+  await userEvent.click(await button("Leave it like this"));
+  await nav.findByRole("link", { name: "Scheduled" });
+  expect(document.activeElement?.textContent).toContain("Published in part");
+  expect(screen.queryByRole("button", { name: "Leave it like this" })).toBeNull();
+
+  // On some networks, nobody knows whether the next one is there.
+  screen.getByText(/Look on Mastodon first\./);
+  await sendAll();
+  await userEvent.click(await button("Copy the missing posts to a new draft"));
+  await screen.findByRole("heading", { level: 1, name: "Draft" });
+  const texts = await screen.findAllByRole<HTMLTextAreaElement>("textbox", { name: /^Text/ });
+  expect(texts.map(({ value }) => value)).toEqual(["Two", "Three"]);
+  await tab(/^Mastodon/);
+  const copy = await storedPost(location.pathname.split("/").at(-1) ?? "");
+  expect(copy).toMatchObject({
+    segments: [{ media_ids: [image] }, { media_ids: [] }],
+    channels: [channel],
+    variants: { [channel]: { settings: { spoiler_text: "Mud" } } },
+  });
+  // They were done with the thread before. Another device can have deleted it since.
+  expect((await db.outbox.toArray()).map(({ row }) => row)).not.toContain(id);
+});
+
 test("a button that goes away leaves the focus at the post, and its new state is read out", async () => {
   const { id, channels } = await open("Hello", X, LINKEDIN, PINTEREST);
   const [x, linkedin, pinterest] = channels;

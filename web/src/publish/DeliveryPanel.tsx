@@ -1,4 +1,5 @@
 import type { MouseEvent, ReactNode } from "react";
+import { useNavigate } from "react-router";
 import { ChannelName } from "../channels/ChannelName";
 import {
   type Channels,
@@ -11,7 +12,14 @@ import { useNotify } from "../Notice";
 import { useOffline } from "../offline";
 import type { Rules } from "../rules/useRules";
 import { db, type Post } from "../sync/db";
-import { inOrder, publish, removeChannel, resolveDelivery, unschedule } from "../sync/mutations";
+import {
+  copyRest,
+  inOrder,
+  publish,
+  removeChannel,
+  resolveDelivery,
+  unschedule,
+} from "../sync/mutations";
 import { useAction } from "../useAction";
 import { isChanged, type MediaById } from "./content";
 import { describe, obstacleTo, toneOf } from "./describe";
@@ -19,6 +27,7 @@ import { focusAround, focusOnHeading } from "./focus";
 import { useCanLook, useLinkTo } from "./lookup";
 import {
   canTakeBack,
+  hasStopped,
   isBeingLookedFor,
   isLive,
   isOpen,
@@ -99,6 +108,7 @@ function DeliveryItem(props: ItemProps) {
       {state === "unknown" && <Uncertain {...props} />}
       {(state === "failed" || leavesDraft(progress, post)) && <LeftDraft {...props} />}
       {state === "failed" && <Failed {...props} />}
+      {hasStopped(progress) && <Stopped {...props} />}
     </li>
   );
 }
@@ -147,6 +157,48 @@ function Failed(props: ItemProps) {
         >
           Leave out {channel.platformName}
         </button>
+      </div>
+    </>
+  );
+}
+
+/** Sending the rest later could repeat a post, or answer to one that was deleted. So the user decides. */
+function Stopped({ id, post, progress, channel }: ItemProps) {
+  const navigate = useNavigate();
+  const { busy, error, run } = useAction();
+  return (
+    <>
+      <p className="muted">
+        Piggy does not go on with this thread, but you can publish the missing posts as a new one.
+        Look on {channel.platformName} first. If one of them is there after all, take it out of the
+        copy.
+      </p>
+      <p role="alert" className="error">
+        {error}
+      </p>
+      <div className="actions">
+        <button
+          type="button"
+          className="button secondary"
+          aria-busy={busy}
+          onClick={() =>
+            run(async () => navigate(`/drafts/${await inOrder(() => copyRest(db, id, progress))}`))
+          }
+        >
+          Copy the missing posts to a new draft
+        </button>
+        {needsAttention(progress, post) && (
+          <button
+            type="button"
+            className="button secondary"
+            onClick={({ currentTarget }) => {
+              focusAround(currentTarget);
+              inOrder(() => removeChannel(db, id, channel.id));
+            }}
+          >
+            Leave it like this
+          </button>
+        )}
       </div>
     </>
   );

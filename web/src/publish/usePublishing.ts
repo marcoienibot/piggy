@@ -13,7 +13,7 @@ import {
 } from "../sync/db";
 import { mediaOf, segmentsOf } from "../sync/segments";
 import type { MediaById } from "./content";
-import { isBlocked, needsAttention, type Progress, progressOf } from "./progress";
+import { hasStopped, isBlocked, needsAttention, type Progress, progressOf } from "./progress";
 
 async function allDeliveries(db: Db) {
   const rows = (await rowsOf(db, "delivery").toArray()) as Row<"delivery">[];
@@ -74,7 +74,10 @@ export function useAttentionCount(): number {
       return Boolean(channel && isBlocked(one, channel) && !one.canceling);
     };
     const troubled = (await allDeliveries(db)).filter(
-      (delivery) => ["failed", "unknown"].includes(delivery.state) || cannotGoOut(delivery),
+      (delivery) =>
+        ["failed", "unknown"].includes(delivery.state) ||
+        hasStopped(delivery) ||
+        cannotGoOut(delivery),
     );
     const posts = [...new Set(troubled.map(({ post }) => post))];
     const isTroubled = await Promise.all(

@@ -2,7 +2,7 @@ import { type Channels, channelOf, type NamedChannel, useChannels } from "../cha
 import { EmptyPage } from "../EmptyPage";
 import { PageHeading } from "../PageHeading";
 import { PostCard } from "./PostCard";
-import { isBlocked, isOpen, needsAttention, type Progress } from "./progress";
+import { hasStopped, isBlocked, isOpen, needsAttention, type Progress } from "./progress";
 import { useNow } from "./time";
 import { type PostWithProgress, usePosts } from "./usePublishing";
 
@@ -20,6 +20,7 @@ const SECTIONS: Section[] = [
     belongs: (progress, channel) =>
       progress.state === "failed" ||
       progress.state === "unknown" ||
+      hasStopped(progress) ||
       (isBlocked(progress, channel) && !progress.canceling),
   },
   {

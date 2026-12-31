@@ -4,6 +4,7 @@ import {
   type AiSettings,
   type Asked,
   type Db,
+  type Delivery,
   type Entities,
   type Entity,
   emptyRow,
@@ -262,6 +263,31 @@ export function unschedule<A extends Asked>(db: Db, post: string, asked: A[]): P
     }
     await settle(db, "post", post);
     return rest;
+  });
+}
+
+/**
+ * Starts a draft with the posts of a thread that did not get out, and returns its id. The user is done with the thread
+ * then, so the channel is taken out of it, if they have not done that before.
+ */
+export function copyRest(
+  db: Db,
+  post: string,
+  { channel, parts = [], content }: Pick<Delivery, "channel" | "parts" | "content">,
+): Promise<string> {
+  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+    const id = newId();
+    const rest = content.segments.slice(parts.length).map(({ text, media }) => ({
+      id: newId(),
+      text,
+      media_ids: media.map(({ id }) => id),
+    }));
+    await savePost(db, id, [], rest);
+    await addChannel(db, id, channel, content.settings);
+    if (view(await getRow(db, "post", post))?.channels.includes(channel)) {
+      await removeChannel(db, post, channel);
+    }
+    return id;
   });
 }
 

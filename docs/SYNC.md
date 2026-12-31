@@ -260,7 +260,9 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   was removed or connected again in the meantime, the thread is `published`, and `error` says how much of it is missing. If
   the network only wants Piggy to wait, the thread waits up to a minute, or until Piggy is stopped. If nobody knows
   whether the next one arrived, Piggy looks for that one, also while no browser is open. It never sends the rest by
-  itself.
+  itself. The user can copy the rest to a new draft, or leave the thread as it is. Both take the channel out of the
+  `post`, which tells every device that nobody has to look at the thread any more. The app cannot always know whether the
+  next one is there after all, so it asks the user to look before they publish the copy.
 - Mastodon and Discord know a post by the `key` and its place in the thread, Mastodon for an hour and Discord for a few
   minutes. The key is the id of the `publish`. A retry with the same content keeps it, so if the first attempt was only
   slow, the network answers with that one. If the user has deleted that one there, the retry is `failed`, and `error` says

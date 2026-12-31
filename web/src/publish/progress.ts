@@ -103,8 +103,17 @@ export function canTakeBack(progress: Progress, now: number) {
 }
 
 /** A thread of which Piggy could only publish the beginning. */
-export function isCutOff({ state, parts = [], content }: Progress) {
+export function isCutOff({
+  state,
+  parts = [],
+  content,
+}: Pick<Progress, "state" | "parts" | "content">) {
   return state === "published" && parts.length > 0 && parts.length < content.segments.length;
+}
+
+/** Nobody looks for the rest of the thread any more, and Piggy does not send it by itself. */
+export function hasStopped(progress: Pick<Progress, "state" | "parts" | "content" | "check_at">) {
+  return isCutOff(progress) && progress.check_at === null;
 }
 
 /** The service has it, and should have published it an hour ago. */
@@ -133,6 +142,9 @@ export function isBeingLookedFor({ state, check_at }: Progress, now: number) {
 }
 
 /** Nothing happens any more unless the user does something. */
-export function needsAttention({ state, channel }: Progress, post: Post) {
-  return state === "unknown" || (state === "failed" && post.channels.includes(channel));
+export function needsAttention(progress: Progress, post: Post) {
+  const { state, channel } = progress;
+  // The user can take the channel out of the post, and is done with it then.
+  const isChosen = post.channels.includes(channel);
+  return state === "unknown" || ((state === "failed" || hasStopped(progress)) && isChosen);
 }
