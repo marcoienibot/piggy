@@ -95,6 +95,72 @@ test("lists the newest draft first", async () => {
   expect(items[2]).toMatch(/^Oldest/);
 });
 
+test("going back to the list leads to the old place, and a new visit to the top", async () => {
+  await savePost(db, newId(), [], [segment("Far down")]);
+  const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  const focus = vi.spyOn(HTMLElement.prototype, "focus");
+  render(<App />);
+  const draft = await screen.findByText("Far down");
+  expect(scrollTo).not.toHaveBeenCalled();
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: false });
+  vi.stubGlobal("scrollY", 700);
+  await userEvent.click(draft);
+  await screen.findByRole("heading", { level: 1, name: "Draft" });
+  history.back();
+  await screen.findByRole("heading", { level: 1, name: "Drafts" });
+  await screen.findByText("Far down");
+  expect(scrollTo.mock.calls).toEqual([[0, 700]]);
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+  // The one that was opened, and not the heading far above.
+  expect(document.activeElement?.textContent).toMatch(/^Far down/);
+
+  await userEvent.click(screen.getByRole("link", { name: "Settings" }));
+  await userEvent.click(screen.getByRole("link", { name: "Drafts" }));
+  await screen.findByText("Far down");
+  expect(scrollTo).toHaveBeenCalledTimes(1);
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: false });
+});
+
+test("a list that was unloaded in the background opens at the old place", async () => {
+  await savePost(db, newId(), [], [segment("Far down")]);
+  const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  const { unmount } = render(<App />);
+  await screen.findByText("Far down");
+  vi.stubGlobal("scrollY", 700);
+  document.dispatchEvent(new Event("visibilitychange"));
+  // A phone unloads it without a word.
+  const stored = { ...sessionStorage };
+  unmount();
+  sessionStorage.clear();
+  Object.assign(sessionStorage, stored);
+  render(<App />);
+  await screen.findByText("Far down");
+  expect(scrollTo.mock.calls).toEqual([[0, 700]]);
+});
+
+test("a list that is opened by its address starts at the top, and keeps its own place", async () => {
+  await savePost(db, newId(), [], [segment("Far down")]);
+  const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  /** Loads the web app like a browser does, and leaves the page at `y`. */
+  const visit = async (y: number) => {
+    vi.resetModules();
+    await import("../PageHeading");
+    const { unmount } = render(<App />);
+    await screen.findByText("Far down");
+    vi.stubGlobal("scrollY", y);
+    unmount();
+  };
+  history.replaceState(null, "", "/drafts");
+  await visit(700);
+  history.pushState(null, "", "/drafts?other");
+  await visit(300);
+  expect(scrollTo).not.toHaveBeenCalled();
+  history.back();
+  await vi.waitFor(() => expect(location.search).toBe(""));
+  await visit(700);
+  expect(scrollTo.mock.calls).toEqual([[0, 700]]);
+});
+
 test("deletes a draft and brings it back", async () => {
   await savePost(db, newId(), [], [segment("Hello")]);
   render(<App />);

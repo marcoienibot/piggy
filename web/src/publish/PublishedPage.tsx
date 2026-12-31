@@ -19,10 +19,11 @@ export function PublishedPage() {
       </EmptyPage>
     );
   }
+  const isReady = channels !== undefined && posts !== undefined;
   return (
     <>
-      <PageHeading title="Published" />
-      {channels && posts && (
+      <PageHeading title="Published" isReady={isReady} />
+      {isReady && (
         <ul className="drafts">
           {posts.map((entry) => {
             const { row, post } = entry;

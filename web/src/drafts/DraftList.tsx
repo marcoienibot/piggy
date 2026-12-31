@@ -18,7 +18,7 @@ export function DraftList() {
   return (
     <>
       <div className="page-header">
-        <PageHeading title="Drafts" />
+        <PageHeading title="Drafts" isReady={drafts !== undefined} />
         <button type="button" className="button" onClick={() => navigate(`/drafts/${newId()}`)}>
           New draft
         </button>
