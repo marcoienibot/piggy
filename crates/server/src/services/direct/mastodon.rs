@@ -378,6 +378,7 @@ impl Mastodon<'_> {
             posts.push(Posted {
                 title: String::new(),
                 text,
+                same_markup: true,
                 reply_to: status.in_reply_to_id.clone(),
                 same_time,
                 is_own,

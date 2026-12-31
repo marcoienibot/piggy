@@ -20,8 +20,9 @@ pub struct Article {
     pub user: u64,
     pub title: String,
     pub body: String,
-    /// `None` for a draft. It can also be a time that is still to come.
+    /// Also stays when the user takes the article back. It can be a time that is still to come.
     pub published_at: Option<i64>,
+    pub unpublished: bool,
     /// Everything else that it was sent with, since it is there.
     pub fields: Value,
 }
@@ -41,8 +42,17 @@ impl Article {
             title: title.into(),
             body: body.into(),
             published_at: Some(unix_now()),
+            unpublished: false,
             fields: json!({}),
         }
+    }
+
+    fn published(&self) -> bool {
+        self.published_at.is_some() && !self.unpublished
+    }
+
+    fn is_public(&self) -> bool {
+        self.published() && self.published_at <= Some(unix_now())
     }
 
     fn json(&self) -> Value {
@@ -52,7 +62,7 @@ impl Article {
         };
         json!({
             "type_of": "article", "id": self.id, "title": self.title, "slug": slug,
-            "url": format!("https://dev.to/bakery/{slug}"), "published": self.published_at.is_some(),
+            "url": format!("https://dev.to/bakery/{slug}"), "published": self.published(),
             "published_at": self.published_at.map(to_iso), "body_markdown": self.body,
             "cover_image": self.fields["main_image"],
         })
@@ -70,9 +80,10 @@ impl Article {
                 }
                 "body_markdown" => self.body = text,
                 "published" if value == true => {
+                    self.unpublished = false;
                     self.published_at.get_or_insert_with(unix_now);
                 }
-                "published" => self.published_at = None,
+                "published" => self.unpublished = self.published_at.is_some(),
                 name => self.fields[name] = value.clone(),
             }
         }
@@ -86,8 +97,7 @@ pub fn problem(status: u16, error: &str) -> Response<Body> {
 impl Devto {
     pub fn published(&self) -> Vec<&str> {
         let articles = self.articles.iter();
-        let published =
-            articles.filter(|article| article.published_at.is_some_and(|at| at <= unix_now()));
+        let published = articles.filter(|article| article.is_public());
         published.map(|article| &*article.title).collect()
     }
 
@@ -127,8 +137,8 @@ impl Devto {
                     article.user == user
                         && match *kind {
                             "all" => true,
-                            "published" => article.published_at.is_some_and(|at| at <= unix_now()),
-                            "unpublished" => article.published_at.is_none(),
+                            "published" => article.is_public(),
+                            "unpublished" => !article.published(),
                             _ => panic!("a list with this name"),
                         }
                 };

@@ -147,7 +147,7 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 **Articles, on Dev.to and WordPress**
 - Before changing a known draft on a retry, Piggy checks again that it is still a draft. Someone can publish it while the files upload, or even while the change is on its way. If the answer shows that it is no longer a draft, Piggy checks what happened before trying to publish it.
 - An article is a draft at the network first, which visitors do not see. Piggy stores its id before it publishes it, and publishes it by that id. Doing that twice changes nothing, so a retry cannot publish the same article twice, and a look for it is certain. Piggy still compares what is online with what it expects there, because the draft can have got something else since. A retry puts its own text into the draft that is there. Until then, Piggy keeps what is in the draft, because the user can publish it at the network.
-- Until it is published, the draft has a mark with the `key` of the delivery. So Piggy finds it again if the answer to the request that made it got lost.
+- Until it is published, the draft has a mark with the `key` of the delivery. If the answer to the request that made it got lost, Piggy looks for this mark and stores the id it finds before changing the draft. If someone removes the mark before Piggy learns the id, the draft can go unrecognized.
 - Everybody can load the files of an article. So Piggy takes out of images and videos what it takes out of them for Bluesky, and draws a photo again if it lies on its side. That is why an image can have 50 MB (25 MB on Dev.to) and 64 megapixels here too. GIF and WebM files go out as they are, because cameras do not make them.
 - The first image is the cover, and the others come below the text. The API of Dev.to takes no alt text for the cover, so the settings of a post say that there is none. Piggy does not take over how much of an article AI wrote from the one before, because the user has to say that each time.
 - If publishing fails for good, or if the user takes the post back after a first try, the draft stays at the network. Piggy says so with a link, and the user can delete it there.
@@ -155,6 +155,7 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 **Dev.to** (docs at <https://developers.forem.com/api/v1>, and <https://github.com/forem/forem> for what they leave out)
 - It takes one change in a second, so Piggy waits a second before each one. It takes 10 images in an hour, so an article can have 10 at most. It refuses an image with a side of more than 4,096 pixels, so Piggy makes that smaller.
 - The mark is the title of the draft. Dev.to makes the address of an article from the title that it has when it is published.
+- When someone takes an article back, Dev.to keeps the old publication date and address. Piggy checks the publication status in the list of articles before publishing such a draft again.
 - Piggy looks for an article in one list, which has the drafts before the newest articles. It asks for 300, because every one of them comes with its text.
 - A text that starts with `---` has settings in it, which would count instead of those in Piggy. So the rules refuse it.
 - Dev.to wants to know how much of an article AI wrote, so the user has to choose it.
