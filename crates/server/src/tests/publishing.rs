@@ -819,6 +819,45 @@ async fn a_rate_limit_stops_everything_that_would_break_it() {
 }
 
 #[tokio::test]
+async fn a_refusal_only_forgets_the_upload_at_that_service() {
+    let buffer = Fake::start().await;
+    let postiz = Fake::start().await;
+    let server = Server::with_services(buffer.options());
+    let browser = connect(&server, &buffer).await;
+    browser.connect_postiz(&postiz).await;
+    let x = browser.channel("twitter").await;
+    let bluesky = browser.channel("bluesky").await;
+    let image = id();
+    upload_png(&browser, &image).await;
+    let send = async |channel: &str, state: &str| {
+        let (post, request) = browser.draft_with(&image, "", &[channel]).await;
+        assert_eq!(browser.push(request).await.0, Value::Null);
+        browser.wait(&post, channel, state).await;
+    };
+    send(&x, "scheduled").await;
+    send(&bluesky, "scheduled").await;
+    assert_eq!(buffer.take(), ["POST /uploads", "CreatePost"]);
+    assert_eq!(postiz.take(), ["POST /upload", "POST /posts"]);
+
+    buffer.service().files.clear();
+    send(&x, "failed").await;
+    send(&x, "scheduled").await;
+    send(&bluesky, "scheduled").await;
+    assert_eq!(buffer.take(), ["CreatePost", "POST /uploads", "CreatePost"]);
+    assert_eq!(postiz.take(), ["POST /posts"]);
+
+    postiz.next("POST /posts", Reaction::Answer(400, &[], json!({})));
+    send(&bluesky, "failed").await;
+    send(&bluesky, "scheduled").await;
+    send(&x, "scheduled").await;
+    assert_eq!(
+        postiz.take(),
+        ["POST /posts", "POST /upload", "POST /posts"]
+    );
+    assert_eq!(buffer.take(), ["CreatePost"]);
+}
+
+#[tokio::test]
 async fn an_upload_that_is_refused_leaves_the_post_unsent() {
     for (reaction, error) in [
         (

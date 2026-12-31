@@ -8,7 +8,7 @@ use super::{
     backups::sent,
     fake::{Fake, KEY, NEW_KEY, Reaction, works},
     mastodon::{OTHER_KEY, SPAM, Toot},
-    media::{upload, upload_png},
+    media::{MP4, upload, upload_png},
     publishing::{connect, kill, later, publish},
     sync::{Browser, id, save, segment, with_id},
     *,
@@ -322,7 +322,7 @@ async fn a_post_waits_until_its_video_is_converted() {
     let setup = Setup::new().await;
     let (browser, fake, channel) = (setup.browser(), &setup.fake, &setup.channel);
     let video = id();
-    upload(&browser, &video, &b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom"[..]).await;
+    upload(&browser, &video, MP4).await;
     fake.service().mastodon.processing = 2;
     let (post, request) = browser.draft_with(&video, "", &[channel]).await;
     browser.push(request).await;
@@ -342,6 +342,42 @@ async fn a_post_waits_until_its_video_is_converted() {
         setup.error(&post, "failed").await,
         "Mastodon refused this: The video is broken"
     );
+    assert_eq!(fake.count("GET /api/v1/media"), 1);
+    assert_eq!(fake.count(POST), 0);
+}
+
+#[tokio::test]
+async fn a_lost_answer_about_a_video_does_not_upload_it_again() {
+    let setup = Setup::with(|options| options.retry_delay = 60).await;
+    let (browser, fake, video) = (setup.browser(), &setup.fake, id());
+    upload(&browser, &video, MP4).await;
+    fake.service().mastodon.processing = 1;
+    let file = "GET /api/v1/media/file-1";
+    fake.next(file, problem());
+    fake.next(file, Reaction::Lost);
+    // A partial response means processing continues, even if its body was lost.
+    fake.next(file, Reaction::Raw(206, String::new()));
+    fake.next(file, problem());
+    fake.next(file, Reaction::Raw(200, String::new()));
+    let (post, request) = browser.draft_with(&video, "", &[&setup.channel]).await;
+    browser.push(request).await;
+    setup.wait(&post, "published").await;
+    assert_eq!(fake.count("POST /api/v2/media"), 1);
+    assert_eq!(fake.count(file), 6);
+    assert_eq!(fake.count(POST), 1);
+    assert_eq!(fake.last(POST)["media_ids"], json!(["file-1"]));
+
+    // If the problem stays, give the next post its turn.
+    fake.take();
+    fake.service().mastodon.processing = 1;
+    for _ in 0..3 {
+        fake.next("GET /api/v1/media", problem());
+    }
+    let (post, request) = browser.draft_with(&video, "", &[&setup.channel]).await;
+    browser.push(request).await;
+    let has_failed = |delivery: &Value| delivery["error"].is_string();
+    let delivery = browser.wait_until(&post, &setup.channel, has_failed).await;
+    assert_eq!(delivery["state"], "pending");
     assert_eq!(fake.count(POST), 0);
 }
 
