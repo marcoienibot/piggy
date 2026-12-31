@@ -19,6 +19,7 @@ import { isLive, isOpen, needsAttention, type Progress } from "./progress";
 import { SettingsForm } from "./settings/SettingsForm";
 import { useMediaOf } from "./usePublishing";
 import { noteChoice, type Seen, useSeen } from "./useSeen";
+import { useWhen } from "./useWhen";
 
 const NO_POST: Post = { segments: [], copies: [], deleted_at: null, ...NO_CHANNELS };
 
@@ -50,8 +51,9 @@ export function PostEditor(props: {
   const isLocked = progress.some(isOpen);
   const isDone = live.length > 0 && free.length === 0;
   const canEdit = !isLocked && !isDone;
-  // It lives as long as the page, also while there is nothing to edit.
+  // These live as long as the page, also while there is nothing to edit.
   const seen = useRef<Seen>(new Map());
+  const plan = useWhen(progress);
   return (
     <>
       {post.origin && canEdit && (
@@ -74,7 +76,7 @@ export function PostEditor(props: {
       />
       {canEdit && (
         <Editor
-          {...{ id, row, post, media, rules, channels: free, seen: seen.current }}
+          {...{ id, row, post, media, rules, channels: free, seen: seen.current, plan }}
           published={live.map(({ channel }) => channelOf(channels, channel))}
         />
       )}
@@ -94,9 +96,11 @@ interface EditorProps {
   media: MediaById;
   rules?: Rules;
   seen: Seen;
+  plan: ReturnType<typeof useWhen>;
 }
 
-function Editor({ id, row, post, channels, published, media, rules, seen }: EditorProps) {
+function Editor(props: EditorProps) {
+  const { id, row, post, channels, published, media, rules, seen, plan } = props;
   const [open, setOpen] = useState<{ tab: string | null; isNews: boolean }>({
     tab: null,
     isNews: false,
@@ -179,7 +183,7 @@ function Editor({ id, row, post, channels, published, media, rules, seen }: Edit
       </div>
       {rules && targets.length > 0 && (
         <PublishPanel
-          {...{ id, rules, media, post, targets, published }}
+          {...{ id, rules, media, post, targets, published, plan }}
           findings={findingsOf(targets)}
           onGoTo={goTo}
           showUnseen={showUnseen}

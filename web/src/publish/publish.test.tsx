@@ -275,6 +275,138 @@ test("publishes exactly what is shown, and locks the post until it is out", asyn
   expect(await published()).toEqual([]);
 });
 
+const later = () => screen.findByRole<HTMLInputElement>("radio", { name: "Later" });
+const time = () => screen.getByLabelText<HTMLInputElement>("Date and time");
+const inSeconds = (time: string) => new Date(time).getTime() / 1000;
+
+test("a post that was taken back starts with the time that it had", async () => {
+  const { id, channels } = await open("Hello", X, LINKEDIN);
+  expect((await later()).checked).toBe(false);
+  // Another device did that while the page was open here.
+  const back = { post: id, state: "canceled", content: content("Hello") } as const;
+  const [first, second] = ["2098-05-01T08:00", "2099-05-01T08:00"].map(inSeconds) as [
+    number,
+    number,
+  ];
+  await act(async () => {
+    const [x, linkedin] = channels;
+    const last = { ...back, channel: x, requested_at: 2, due_at: second };
+    await receive("delivery", deliveryLike(last));
+    await receive(
+      "delivery",
+      deliveryLike({ ...back, channel: linkedin, requested_at: 1, due_at: first }),
+    );
+  });
+  await button("Schedule for 2 channels");
+  expect((await later()).checked).toBe(true);
+  expect(time().value).toBe("2099-05-01T08:00");
+
+  // What the user chooses here stays, whatever arrives.
+  await userEvent.click(await screen.findByRole("radio", { name: "Now" }));
+  const other = { ...back, channel: channels[0], requested_at: 3, due_at: first };
+  await act(() => receive("delivery", deliveryLike(other)));
+  await userEvent.type(textbox(), "!");
+  await button("Publish now on 2 channels");
+  await userEvent.click(await later());
+  fireEvent.change(time(), { target: { value: "2097-05-01T08:00" } });
+  await userEvent.click(await screen.findByRole("radio", { name: "Now" }));
+  await userEvent.click(await later());
+  expect(time().value).toBe("2097-05-01T08:00");
+});
+
+test("a time that has passed is not offered again", async () => {
+  const { id, channels } = await open("Hello", X);
+  const failed = { post: id, channel: channels[0], state: "failed", due_at: now() - 60 } as const;
+  await act(() => receive("delivery", deliveryLike(failed)));
+  await screen.findByText("Not published");
+  await button("Publish now on X");
+});
+
+test("what the user has chosen stays while another device publishes the post", async () => {
+  const { id, channels } = await open("Hello", X);
+  const other = { post: id, channel: channels[0], request: newId(), requested_at: 1 };
+  await userEvent.click(await later());
+  fireEvent.change(time(), { target: { value: "2099-05-01T08:00" } });
+  const due_at = inSeconds("2098-05-01T08:00");
+  const row = await act(() => receive("delivery", deliveryLike({ ...other, due_at })));
+  await screen.findByRole("heading", { level: 1, name: "Scheduled post" });
+  await act(() => receive("delivery", deliveryLike({ ...other, due_at, state: "canceled" }), row));
+  await button("Schedule for X");
+  expect(time().value).toBe("2099-05-01T08:00");
+});
+
+test("a post for later does not become one for now by itself", async () => {
+  const { id, channels } = await open("Hello", X);
+  const own = { post: id, channel: channels[0] };
+  const due_at = inSeconds("2099-05-01T08:00");
+  const back = deliveryLike({ ...own, state: "canceled", requested_at: 1, due_at });
+  const row = await act(() => receive("delivery", back));
+  await button("Schedule for X");
+  const failed = deliveryLike({ ...own, state: "failed", requested_at: 2 });
+  await act(() => receive("delivery", failed, row));
+  await screen.findByText("Not published");
+  await button("Schedule for X");
+  expect(time().value).toBe("2099-05-01T08:00");
+});
+
+test("a post that missed its time gets another one that is still ahead", async () => {
+  const { id, channels } = await open("Hello", X);
+  await userEvent.click(await later());
+  await userEvent.click(await button("Schedule for X"));
+  const [change] = await published();
+  const { id: request, at: due_at = null } = change as Publish & { id: string };
+  await sendAll();
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 86_400_000 });
+  try {
+    const missed = { post: id, channel: channels[0], request, due_at, state: "failed" } as const;
+    await act(() => receive("delivery", deliveryLike(missed)));
+    await screen.findByText("Not published");
+    await button("Schedule for X");
+    expect(inSeconds(time().value)).toBeGreaterThan(now());
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a time that comes back is exactly the same, and the later request of a second counts", async () => {
+  const { id, channels } = await open("Hello", X, LINKEDIN);
+  const [first, second] = [newId(), newId()].sort();
+  const due_at = inSeconds("2099-05-01T08:00") + 42;
+  const back = { post: id, state: "canceled", requested_at: 1 } as const;
+  await act(async () => {
+    const early = { ...back, channel: channels[0], request: first, due_at: due_at - 3600 };
+    await receive("delivery", deliveryLike(early));
+    await receive(
+      "delivery",
+      deliveryLike({ ...back, channel: channels[1], request: second, due_at }),
+    );
+  });
+  await userEvent.click(await button("Schedule for 2 channels"));
+  await vi.waitFor(async () => expect(await published()).toMatchObject([{ at: due_at }]));
+});
+
+test("a post that was never sent keeps its time when it is cancelled", async () => {
+  await open("Hello", X);
+  await userEvent.click(await later());
+  fireEvent.change(time(), { target: { value: "2099-05-01T08:00" } });
+  await userEvent.click(await button("Schedule for X"));
+  await userEvent.click(await button("Cancel"));
+  await button("Schedule for X");
+  expect(time().value).toBe("2099-05-01T08:00");
+});
+
+test("the suggested time is in the future, also if the page is open for a day", async () => {
+  await open("Hello", X);
+  await later();
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 86_400_000 });
+  try {
+    await userEvent.click(await later());
+    expect(inSeconds(time().value)).toBeGreaterThan(now());
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("does not publish what changed after it was shown", async () => {
   const { id } = await open("Hello", X);
   const publish = await button("Publish now on X");

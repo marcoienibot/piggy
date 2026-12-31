@@ -13,6 +13,7 @@ import { deliveryFor, isBlank, type MediaById, outgoing, withoutNewsOfAi } from 
 import { Findings } from "./Findings";
 import { now, timeZone, toLocalInput } from "./time";
 import { loadMediaOf } from "./usePublishing";
+import type { useWhen } from "./useWhen";
 
 interface Props {
   id: string;
@@ -23,15 +24,15 @@ interface Props {
   /** The channels that have the post already. */
   published: NamedChannel[];
   findings: Finding[];
+  plan: ReturnType<typeof useWhen>;
   onGoTo: (finding: Finding) => void;
   /** Takes the user to something that they have not seen, and returns whether there is anything. */
   showUnseen: () => boolean;
 }
 
 export function PublishPanel(props: Props) {
-  const { id, post, rules, media, targets, published, findings, onGoTo, showUnseen } = props;
-  const [isLater, setIsLater] = useState(false);
-  const [time, setTime] = useState(() => toLocalInput(nextHour()));
+  const { id, post, rules, media, targets, published, findings, plan, onGoTo, showUnseen } = props;
+  const { isLater, time, due } = plan;
   // Nobody has to be told that a draft is empty while they start to write it.
   const [hasTried, setHasTried] = useState(false);
   const { busy, error, run } = useAction();
@@ -57,7 +58,7 @@ export function PublishPanel(props: Props) {
       return;
     }
     run(async () => {
-      const at = isLater ? secondsOf(time) : null;
+      const at = isLater ? secondsOf(time, due) : null;
       const contentFor = (post: Post, media: MediaById) =>
         channels
           .filter(({ id }) => post.channels.includes(id))
@@ -84,6 +85,7 @@ export function PublishPanel(props: Props) {
           return;
         }
         await publish(db, id, { at, deliveries: shown });
+        plan.forget();
       });
     });
   }
@@ -99,11 +101,11 @@ export function PublishPanel(props: Props) {
       <fieldset>
         <legend>When</legend>
         <label className="check">
-          <input type="radio" name="when" checked={!isLater} onChange={() => setIsLater(false)} />
+          <input type="radio" name="when" checked={!isLater} onChange={() => plan.choose(false)} />
           Now
         </label>
         <label className="check">
-          <input type="radio" name="when" checked={isLater} onChange={() => setIsLater(true)} />
+          <input type="radio" name="when" checked={isLater} onChange={() => plan.choose(true)} />
           Later
         </label>
       </fieldset>
@@ -116,7 +118,7 @@ export function PublishPanel(props: Props) {
               type="datetime-local"
               value={time}
               min={toLocalInput(new Date())}
-              onChange={({ currentTarget }) => setTime(currentTarget.value)}
+              onChange={({ currentTarget }) => plan.setTime(currentTarget.value)}
             />
             <p className="muted">In the time zone of this device: {timeZone()}.</p>
           </div>
@@ -144,9 +146,9 @@ export function PublishPanel(props: Props) {
   );
 }
 
-/** `time` is the value of a `datetime-local` field. */
-function secondsOf(time: string) {
-  const date = new Date(time);
+/** `time` is the value of a `datetime-local` field, and `due` is what it stands for, unless the user has typed it. */
+function secondsOf(time: string, due?: number) {
+  const date = due ? new Date(due * 1000) : new Date(time);
   const seconds = Math.floor(date.getTime() / 1000);
   if (!(seconds > now())) {
     throw new Error("Choose a time in the future.");
@@ -194,14 +196,4 @@ function Slots({ channels }: { channels: NamedChannel[] }) {
       ))}
     </ul>
   );
-}
-
-function nextHour() {
-  const date = new Date();
-  date.setHours(date.getHours() + 1, 0, 0, 0);
-  // Five minutes would be too short to think about it.
-  if (date.getTime() - Date.now() < 15 * 60_000) {
-    date.setHours(date.getHours() + 1);
-  }
-  return date;
 }
