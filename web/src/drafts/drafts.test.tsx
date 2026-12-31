@@ -798,6 +798,28 @@ test("catches a file that is dropped beside the text, and shows who gets it", as
   await within(last).findByLabelText("Alt text");
 });
 
+test("images can be put into another order", async () => {
+  const media = [newId(), newId(), newId()];
+  for (const id of media) {
+    await db.blobs.put({ id, blob: new File(["bytes"], "pig.png", { type: "image/png" }) });
+  }
+  await openDraft({ ...segment("Look"), media_ids: media });
+  const [one, two, three] = media;
+  const order = (...ids: (string | undefined)[]) =>
+    vi.waitFor(async () => expect((await posts())[0]?.segments[0]?.media_ids).toEqual(ids));
+  // Every image has its own names.
+  await screen.findByRole("textbox", { name: "Alt text of image 3" });
+  screen.getByRole("button", { name: "Remove image 3" });
+
+  await userEvent.click(screen.getByRole("button", { name: "Move image 3 up" }));
+  await order(one, three, two);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move image 2 up" }));
+  await userEvent.click(screen.getByRole("button", { name: "Move image 2 up" }));
+  await order(three, one, two);
+  // It is the first one now, so the focus goes to the other arrow.
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move image 1 down" }));
+});
+
 test("a file that the browser cannot store does not get into the draft", async () => {
   await openDraft(segment("Look"));
   vi.spyOn(db.blobs, "bulkPut").mockRejectedValueOnce(new Error("Private window"));

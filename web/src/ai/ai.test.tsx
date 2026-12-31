@@ -769,9 +769,10 @@ test("the hint is there before the server has the image, if the AI will describe
   expect(screen.queryByText(HINT)).toBeNull();
   paste("pig.png", "image/png");
   await screen.findByText(HINT);
-  await userEvent.type(await screen.findByRole("textbox", { name: "Alt text" }), "My cat");
+  const altText = await screen.findByRole("textbox", { name: "Alt text of image 2" });
+  await userEvent.type(altText, "My cat");
   await vi.waitFor(() => expect(screen.queryByText(HINT)).toBeNull());
-  await userEvent.clear(screen.getByRole("textbox", { name: "Alt text" }));
+  await userEvent.clear(altText);
   await screen.findByText(HINT);
   await act(() => saveAiSettings(db, { describe_images: false }));
   await vi.waitFor(() => expect(screen.queryByText(HINT)).toBeNull());

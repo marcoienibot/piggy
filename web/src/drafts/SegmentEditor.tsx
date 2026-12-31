@@ -29,6 +29,7 @@ interface Props {
   onFiles: (files: File[]) => void;
   /** `kind` is "Image" or "Video". */
   onRemoveMedia: (id: string, kind: string) => void;
+  onMoveMedia: (id: string, by: -1 | 1) => void;
   onUseCopy: (copy: Copy) => void;
   onDropCopy: (copy: Copy) => void;
   onMove: (by: -1 | 1) => void;
@@ -114,13 +115,16 @@ export function SegmentEditor(props: Props) {
         ))}
       {segment.media_ids.length > 0 && (
         <ul className="media">
-          {segment.media_ids.map((id) => (
+          {segment.media_ids.map((id, index) => (
             <MediaItem
               key={id}
               id={id}
               post={props.post}
               copies={copies.filter((copy) => copy.of === id)}
+              index={index}
+              count={segment.media_ids.length}
               onRemove={(kind) => props.onRemoveMedia(id, kind)}
+              onMove={(by) => props.onMoveMedia(id, by)}
               onDropCopy={props.onDropCopy}
             />
           ))}

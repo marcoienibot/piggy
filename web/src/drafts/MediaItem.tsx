@@ -1,5 +1,6 @@
 import { useId, useMemo, useRef } from "react";
 import { AltTextAi } from "../ai/AltTextAi";
+import { Icon } from "../Icon";
 import { useNotify } from "../Notice";
 import { type Copy, db } from "../sync/db";
 import { inOrder, restoreCopyOfAltText, saveAltText } from "../sync/mutations";
@@ -14,15 +15,21 @@ import { useMedia } from "./useMedia";
 export function MediaItem(props: {
   id: string;
   post: string;
+  /** Its place among the images and videos of the post. */
+  index: number;
+  count: number;
   copies: Copy[];
   onRemove: (kind: string) => void;
+  onMove: (by: -1 | 1) => void;
   onDropCopy: (copy: Copy) => void;
 }) {
   const { row, media, url, isVideo, isUploaded, isMissing } = useMedia(props.id);
   if (!row || !media) {
     return null;
   }
+  const { index, count } = props;
   const kind = isVideo ? "video" : "image";
+  const name = count > 1 ? `${kind} ${index + 1}` : kind;
   return (
     <li className="media-item" data-media={props.id} tabIndex={-1}>
       <div className="media-frame">
@@ -40,7 +47,13 @@ export function MediaItem(props: {
       <div className="media-details">
         {!isVideo && (
           <>
-            <AltText {...props} key={props.id} text={media.alt_text} version={row.version} />
+            <AltText
+              {...props}
+              key={props.id}
+              label={count > 1 ? `Alt text of ${name}` : "Alt text"}
+              text={media.alt_text}
+              version={row.version}
+            />
             <AltTextAi
               id={props.id}
               media={media}
@@ -55,8 +68,30 @@ export function MediaItem(props: {
             className="button secondary"
             onClick={() => props.onRemove(isVideo ? "Video" : "Image")}
           >
-            Remove {kind}
+            Remove {name}
           </button>
+          {count > 1 && (
+            <>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={`Move ${name} up`}
+                disabled={index === 0}
+                onClick={() => props.onMove(-1)}
+              >
+                <Icon path="M12 19V5M6 11l6-6 6 6" />
+              </button>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={`Move ${name} down`}
+                disabled={index === count - 1}
+                onClick={() => props.onMove(1)}
+              >
+                <Icon path="M12 5v14M6 13l6 6 6-6" />
+              </button>
+            </>
+          )}
           {!isUploaded && <span className="muted">Waiting to be uploaded</span>}
         </div>
       </div>
@@ -67,6 +102,7 @@ export function MediaItem(props: {
 function AltText(props: {
   id: string;
   post: string;
+  label: string;
   text: string;
   version: number;
   copies: Copy[];
@@ -97,7 +133,7 @@ function AltText(props: {
   return (
     <>
       <div className="field">
-        <label htmlFor={fieldId}>Alt text</label>
+        <label htmlFor={fieldId}>{props.label}</label>
         <GrowingTextarea
           ref={field}
           id={fieldId}
