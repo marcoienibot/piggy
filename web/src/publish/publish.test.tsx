@@ -260,7 +260,7 @@ test("a problem leads to its place, and nothing is published before it is solved
 test("publishes exactly what is shown, and locks the post until it is out", async () => {
   const { id, channels } = await open("Hello", X);
   await userEvent.click(await button("Publish now on X"));
-  await screen.findByRole("heading", { level: 1, name: "Scheduled post" });
+  await screen.findByRole("heading", { level: 1, name: "Post" });
   await screen.findByText("Waiting to be sent");
   expect(screen.queryByRole("textbox")).toBeNull();
   const [change] = await published();
@@ -1543,6 +1543,27 @@ test("the same problem at two places is two problems", async () => {
   await userEvent.click(problems[1] as HTMLElement);
   const farms = await screen.findByRole("region", { name: "farms" });
   expect(farms.contains(document.activeElement)).toBe(true);
+});
+
+test.each([
+  ["Draft", "Drafts", { state: "failed" }],
+  ["Post", "Scheduled", { state: "unknown" }],
+  ["Scheduled post", "Scheduled", { state: "scheduled", due_at: now() + 7200 }],
+  ["Scheduled post", "Scheduled", { state: "unknown", due_at: now() - 60 }],
+  ["Published post", "Published", { state: "published" }],
+] as const)("the page is called %s, and belongs to %s, for %o", async (title, list, delivery) => {
+  const { id, channels } = await open("Hello", X);
+  const nav = within(screen.getByRole("navigation"));
+  const current = () =>
+    nav.getAllByRole("link").filter((link) => link.getAttribute("aria-current") === "page");
+  await vi.waitFor(() => expect(current().map((link) => link.textContent)).toEqual(["Drafts"]));
+  await act(() =>
+    receive("delivery", deliveryLike({ post: id, channel: channels[0], ...delivery })),
+  );
+  await screen.findByRole("heading", { level: 1, name: title });
+  await vi.waitFor(() =>
+    expect(current().map((link) => link.textContent)).toEqual([expect.stringMatching(`^${list}`)]),
+  );
 });
 
 test("every post is on the page where it belongs", async () => {

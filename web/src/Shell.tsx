@@ -1,12 +1,13 @@
-import { Navigate, NavLink, Route, Routes } from "react-router";
+import { Link, Navigate, Route, Routes, useLocation, useMatch } from "react-router";
 import { AiProvider } from "./ai/AiProvider";
 import { DraftList } from "./drafts/DraftList";
 import { DraftPage } from "./drafts/DraftPage";
 import { Icon } from "./Icon";
 import { NoticeProvider } from "./Notice";
 import { PublishedPage } from "./publish/PublishedPage";
+import { isLive, isOpen } from "./publish/progress";
 import { ScheduledPage } from "./publish/ScheduledPage";
-import { useAttentionCount } from "./publish/usePublishing";
+import { useAttentionCount, useProgress } from "./publish/usePublishing";
 import { Settings } from "./Settings";
 import { SyncStatus } from "./SyncStatus";
 import { useEngine } from "./sync/useSync";
@@ -18,6 +19,7 @@ export function Shell(props: {
 }) {
   const stopSync = useEngine(props.offline, props.onTrouble);
   const attention = useAttentionCount();
+  const post = useMatch("/drafts/:id")?.params.id;
   return (
     <div className="shell">
       <nav aria-label="Main">
@@ -25,15 +27,7 @@ export function Shell(props: {
           <img src="/favicon.svg" alt="" width="28" height="28" />
           Piggy
         </div>
-        <Tab to="/drafts" label="Drafts" icon="M4 20h4L19 9l-4-4L4 16zM13 7l4 4" />
-        <Tab
-          to="/scheduled"
-          label="Scheduled"
-          attention={attention}
-          icon="M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18"
-        />
-        <Tab to="/published" label="Published" icon="M20 4 3 11l6 3 3 6zM9 14l4-4" />
-        <Tab to="/settings" label="Settings" icon="M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4" />
+        <Tabs key={post} post={post} attention={attention} />
       </nav>
       <main>
         <SyncStatus offline={props.offline} />
@@ -57,10 +51,38 @@ export function Shell(props: {
   );
 }
 
-/** `NavLink` sets `aria-current` on the open page. */
-function Tab(props: { to: string; label: string; icon: string; attention?: number }) {
+/** All posts have the same address, so what became of the open one tells which page lists it. */
+function Tabs({ post = "", attention }: { post?: string; attention: number }) {
+  const progress = useProgress(post);
+  const { pathname } = useLocation();
+  let open: string | undefined = pathname;
+  if (post) {
+    const list = progress?.some(isOpen) ? "/scheduled" : "/published";
+    open = progress && (progress.some(isLive) ? list : "/drafts");
+  }
+  const tabs = [
+    { to: "/drafts", label: "Drafts", icon: "M4 20h4L19 9l-4-4L4 16zM13 7l4 4" },
+    {
+      to: "/scheduled",
+      label: "Scheduled",
+      icon: "M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18",
+      attention,
+    },
+    { to: "/published", label: "Published", icon: "M20 4 3 11l6 3 3 6zM9 14l4-4" },
+    { to: "/settings", label: "Settings", icon: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4" },
+  ];
+  return tabs.map((tab) => <Tab key={tab.to} {...tab} isOpen={tab.to === open} />);
+}
+
+function Tab(props: {
+  to: string;
+  label: string;
+  icon: string;
+  attention?: number;
+  isOpen: boolean;
+}) {
   return (
-    <NavLink to={props.to}>
+    <Link to={props.to} aria-current={props.isOpen ? "page" : undefined}>
       <Icon path={props.icon} />
       {props.label}
       {Boolean(props.attention) && (
@@ -69,6 +91,6 @@ function Tab(props: { to: string; label: string; icon: string; attention?: numbe
           <span className="visually-hidden"> need your attention</span>
         </span>
       )}
-    </NavLink>
+    </Link>
   );
 }
