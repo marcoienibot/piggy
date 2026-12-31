@@ -341,7 +341,7 @@ fn is_password(password: &str, password_hash: &str) -> anyhow::Result<bool> {
     }
 }
 
-/// 40 random bits, enough with the rate limit, without letters that are easy to confuse.
+/// 40 random bits, enough with the rate limit, without letters that are easy to confuse. See [`normalize_code`].
 pub fn new_setup_code() -> anyhow::Result<String> {
     const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     let characters = random_bytes::<8>()?.map(|byte| char::from(ALPHABET[usize::from(byte % 32)]));
@@ -353,10 +353,15 @@ pub fn new_setup_code() -> anyhow::Result<String> {
     ))
 }
 
+/// A code has no O, I or L, so they can only be the digits that look like them.
 fn normalize_code(code: &str) -> String {
     code.chars()
         .filter(char::is_ascii_alphanumeric)
-        .map(|character| character.to_ascii_uppercase())
+        .map(|character| match character.to_ascii_uppercase() {
+            'O' => '0',
+            'I' | 'L' => '1',
+            other => other,
+        })
         .collect()
 }
 
@@ -405,5 +410,13 @@ mod tests {
         assert_eq!(code.len(), 9);
         let typed = format!(" {} ", code.replace('-', "").to_lowercase());
         assert_eq!(normalize_code(&typed), normalize_code(&code));
+    }
+
+    #[test]
+    fn letters_that_look_like_digits_count_as_them_in_a_setup_code() {
+        assert_eq!(normalize_code("oO0i-IlL1"), "00011111");
+        for _ in 0..100 {
+            assert!(!new_setup_code().unwrap().contains(['O', 'I', 'L']));
+        }
     }
 }
