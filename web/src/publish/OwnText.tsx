@@ -11,21 +11,26 @@ export function OwnText({ id, post, target }: { id: string; post: Post; target: 
   const { channel, isOwn } = target;
   const own = post.variants[channel.id]?.segments ?? null;
 
-  async function reset() {
+  function reset() {
     // The button goes away.
     focusOnTab();
-    await inOrder(async () => {
+    const restore = inOrder(async () => {
       const files = await filesOf(db, own ?? []);
       await keepFilesOnServer(db, UNDO_MS);
       await saveVariant(db, id, channel.id, own, null);
-      notify({
-        text: `${channel.platformName} has the shared text again`,
-        undo: () =>
-          inOrder(() =>
-            saveWithFiles(db, id, files, () => saveVariant(db, id, channel.id, null, own)),
-          ),
-      });
-    }).catch((error) => notify({ text: `That did not work. ${error}` }));
+      const save = () => saveVariant(db, id, channel.id, null, own);
+      return () => saveWithFiles(db, id, files, save);
+    }).catch((error) => {
+      replace({ text: `That did not work. ${error}` });
+      return async () => {};
+    });
+    // Now, because until then the undo of an older change would be offered.
+    const replace = notify({
+      text: `${channel.platformName} has the shared text again`,
+      draft: id,
+      // It takes its turn at once, before what the user does next.
+      undo: () => inOrder(async () => (await restore)()),
+    });
   }
 
   return isOwn ? (

@@ -932,9 +932,18 @@ test("the AI buttons can be edited, moved, removed, added and reset", async () =
   expect(document.activeElement).toBe(button("Move Plain words down"));
 
   await press("Remove Make it punchier");
+  // It was the last one, so the one before it gets the focus.
+  expect(document.activeElement).toBe(button("Edit Shorten to fit"));
   await vi.waitFor(async () => expect(await buttonNames()).toHaveLength(3));
   await press("Undo");
   await vi.waitFor(async () => expect(await buttonNames()).toHaveLength(4));
+  await press("Edit Shorten to fit");
+  await press("Remove Make it punchier");
+  // The one before it is a form at the moment.
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Name" }));
+  await press("Undo");
+  await screen.findByText("Make it punchier");
+  await press("Cancel");
 
   await press("Add a button");
   await userEvent.type(screen.getByRole("textbox", { name: "Name" }), "Shout");
@@ -951,6 +960,7 @@ test("the AI buttons can be edited, moved, removed, added and reset", async () =
   const changed = ["Plain words", "Fix grammar", "Shorten to fit", "Make it punchier", "Shout"];
   expect(await buttonNames()).toEqual(changed);
   await press("Reset to the defaults");
+  expect(document.activeElement).toBe(button("Add a button"));
   await vi.waitFor(async () =>
     expect(await buttonNames()).toEqual([
       "Fix grammar",
@@ -960,5 +970,6 @@ test("the AI buttons can be edited, moved, removed, added and reset", async () =
     ]),
   );
   await press("Undo");
+  expect(document.activeElement).toBe(button("Add a button"));
   await vi.waitFor(async () => expect(await buttonNames()).toEqual(changed));
 });

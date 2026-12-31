@@ -18,6 +18,7 @@ import {
   deletePost,
   filesOf,
   resetAiAction,
+  restoreCopies,
   restorePost,
   restoreSegment,
   saveAiAction,
@@ -695,6 +696,17 @@ test("using a copy removes it", async () => {
   await savePost(db, POST, text("theirs"), text("mine"), [copy.id]);
   expect(await shown()).toMatchObject({ segments: text("mine"), copies: [] });
   expect(await takeBatch(db, 100)).toMatchObject([{ drop_copies: [copy.id] }]);
+});
+
+test("a copy that comes back does not wait for a file", async () => {
+  await finishPull(db, { since: 0 }, { rows: [wirePost(1, text("theirs"))], seq: 1 });
+  await restoreCopies(db, POST, { id: newId(), of: SEGMENT, text: "mine" });
+  const media = await attach(text("theirs"), (media) => text("theirs", media));
+  expect(await takeBatch(db, 100)).toMatchObject([
+    { segments: text("theirs"), add_copies: [{ text: "mine" }] },
+  ]);
+  const waiting = (await db.outbox.toArray()).map(({ change }) => change);
+  expect(waiting.at(-1)).toMatchObject({ segments: text("theirs", media), add_copies: [] });
 });
 
 test("is not idle while an undo can still bring back a file", async () => {

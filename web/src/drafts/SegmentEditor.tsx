@@ -20,10 +20,13 @@ interface Props {
   measure?: (text: string) => Fit | undefined;
   fieldRef: RefCallback<HTMLTextAreaElement>;
   onText: (text: string) => void;
+  /** The text comes from a button. */
+  onReplaceText: (text: string) => void;
   onFiles: (files: File[]) => void;
-  onRemoveMedia: (id: string) => void;
+  /** `kind` is "Image" or "Video". */
+  onRemoveMedia: (id: string, kind: string) => void;
   onUseCopy: (copy: Copy) => void;
-  onDropCopy: (id: string) => void;
+  onDropCopy: (copy: Copy) => void;
   onMove: (by: -1 | 1) => void;
   onRemove: () => void;
 }
@@ -45,7 +48,7 @@ export function SegmentEditor(props: Props) {
   }
 
   return (
-    <section className="panel segment" aria-label={name} data-segment={segment.id}>
+    <section className="panel segment" aria-label={name} data-segment={segment.id} tabIndex={-1}>
       {count > 1 && (
         <header>
           <h2>{name}</h2>
@@ -89,7 +92,7 @@ export function SegmentEditor(props: Props) {
         aria-describedby={fit && fitId}
       />
       {fit && <FitCounter id={fitId} fit={fit} />}
-      <AiEditor text={segment.text} measure={props.measure} onText={props.onText} />
+      <AiEditor text={segment.text} measure={props.measure} onText={props.onReplaceText} />
       {copies
         .filter((copy) => copy.of === segment.id)
         .map((copy) => (
@@ -97,7 +100,7 @@ export function SegmentEditor(props: Props) {
             key={copy.id}
             text={copy.text}
             onUse={() => props.onUseCopy(copy)}
-            onDiscard={() => props.onDropCopy(copy.id)}
+            onDiscard={() => props.onDropCopy(copy)}
           />
         ))}
       {segment.media_ids.length > 0 && (
@@ -108,7 +111,7 @@ export function SegmentEditor(props: Props) {
               id={id}
               post={props.post}
               copies={copies.filter((copy) => copy.of === id)}
-              onRemove={() => props.onRemoveMedia(id)}
+              onRemove={(kind) => props.onRemoveMedia(id, kind)}
               onDropCopy={props.onDropCopy}
             />
           ))}

@@ -186,7 +186,7 @@ export interface SavePost {
   segments: Segment[];
   /** What the user saw as the alt texts of the images that the edit removes, by image. */
   alt_texts: Record<string, string>;
-  /** Copies that the server may have lost. */
+  /** Copies that the server may have lost, or that the user brings back. */
   add_copies: Copy[];
   drop_copies: string[];
   /** What the server may have lost. */

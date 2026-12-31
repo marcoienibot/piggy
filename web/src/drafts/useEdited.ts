@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { inOrder } from "../sync/mutations";
+import { countChanges, inOrder } from "../sync/mutations";
 import { setUnsaved } from "../sync/unsaved";
 
 interface Stored<T> {
@@ -22,6 +22,8 @@ export function useEdited<T, Extra extends unknown[]>(
     /** What the last save that worked has stored. */
     saved: stored.value,
     saving: 0,
+    /** The last save, until it starts, and how many changes there were with it. */
+    next: null as { to: T; count: number } | null,
   });
 
   // A layout effect, so that no key can be pressed before the field shows the new value.
@@ -40,16 +42,26 @@ export function useEdited<T, Extra extends unknown[]>(
 
   function edit(change: (current: T) => T, ...extra: Extra) {
     const now = latest.current;
-    const to = change(now.value);
-    now.value = to;
-    setValue(to);
+    now.value = change(now.value);
+    setValue(now.value);
+    const isPlain = extra.every((value) => value === undefined);
+    if (isPlain && now.next?.count === countChanges()) {
+      // A slow device can take longer to store a text than the user to press a key.
+      now.next.to = now.value;
+      return;
+    }
+    const next = { to: now.value, count: countChanges() + 1 };
+    now.next = next;
     now.saving++;
     inOrder(async () => {
+      if (now.next === next) {
+        now.next = null;
+      }
       let problem: string | null = null;
       try {
         // If the save before this one failed, this one also covers what that did not store.
-        const version = await save(now.saved, to, ...extra);
-        now.saved = to;
+        const version = await save(now.saved, next.to, ...extra);
+        now.saved = next.to;
         now.version = Math.max(now.version, version);
       } catch (error) {
         problem = String(error);

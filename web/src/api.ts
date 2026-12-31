@@ -92,13 +92,23 @@ export async function request(method: string, path: string, options: RequestOpti
     return await fetch(path, {
       method,
       headers: isJson ? { "Content-Type": "application/json" } : undefined,
-      body: isJson ? JSON.stringify(body) : body,
+      body: isJson ? toJson(body) : body,
       cache: "no-store",
       signal: AbortSignal.any(signals),
     });
   } catch {
     throw new Unreachable();
   }
+}
+
+/**
+ * A text that was cut in the middle of an emoji has half of it at its end. The server could not read any of the
+ * JSON with that.
+ */
+function toJson(body: object) {
+  return JSON.stringify(body, (_, value) =>
+    typeof value === "string" ? value.toWellFormed() : value,
+  );
 }
 
 /** Reads a stream of events until it ends. Gives up when nothing arrives for `timeout`. */
@@ -115,7 +125,7 @@ export async function readEvents(
     const response = await fetch(path, {
       method,
       headers: body && { "Content-Type": "application/json" },
-      body: body && JSON.stringify(body),
+      body: body && toJson(body),
       cache: "no-store",
       signal: AbortSignal.any(signals),
     });

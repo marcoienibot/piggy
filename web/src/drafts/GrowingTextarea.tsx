@@ -1,4 +1,5 @@
 import { type ComponentProps, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { changeField, isChanging } from "./changeField";
 
 interface Props extends Omit<ComponentProps<"textarea">, "value" | "defaultValue" | "onChange"> {
   value: string;
@@ -10,22 +11,23 @@ interface Props extends Omit<ComponentProps<"textarea">, "value" | "defaultValue
 /** A text field that is as high as its text, so that the page scrolls and not the field. */
 export function GrowingTextarea({ value, onChange, overflowAt, ref, ...props }: Props) {
   const field = useRef<HTMLTextAreaElement>(null);
-  const [initialValue] = useState(value);
-  useImperativeHandle(ref, () => field.current as HTMLTextAreaElement, []);
+  const [initial, setInitial] = useState({ value, key: 0 });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: with a new key comes a new field
+  useImperativeHandle(ref, () => field.current as HTMLTextAreaElement, [initial.key]);
 
   // React would put the cursor at the end when the text changes on another device.
   useLayoutEffect(() => {
     const node = field.current;
-    if (!node || node.value === value) {
+    // The field can have half an emoji. Another text would confuse the undo of the browser.
+    if (!node || node.value.toWellFormed() === value.toWellFormed()) {
       return;
     }
-    const { value: before, selectionStart, selectionEnd } = node;
-    node.value = value;
     if (document.activeElement === node) {
-      node.setSelectionRange(
-        movedCursor(before, value, selectionStart),
-        movedCursor(before, value, selectionEnd),
-      );
+      changeField(node, value);
+    } else {
+      // The browser would put what it undoes at places that are not the same any more. A new field has
+      // nothing to undo.
+      setInitial(({ key }) => ({ value, key: key + 1 }));
     }
   }, [value]);
 
@@ -41,31 +43,17 @@ export function GrowingTextarea({ value, onChange, overflowAt, ref, ...props }: 
       )}
       <textarea
         {...props}
+        key={initial.key}
         ref={field}
         rows={1}
-        defaultValue={initialValue}
-        onChange={(event) => onChange(event.currentTarget.value)}
+        defaultValue={initial.value}
+        onChange={(event) => {
+          if (!isChanging(event.currentTarget)) {
+            // Some keyboards send an emoji in two halves, so the first one has to stay in the field.
+            onChange(event.currentTarget.value.toWellFormed());
+          }
+        }}
       />
     </div>
   );
-}
-
-/** Where the cursor belongs after the text around it changed. */
-export function movedCursor(before: string, after: string, cursor: number) {
-  const shorter = Math.min(before.length, after.length);
-  let start = 0;
-  while (start < shorter && before[start] === after[start]) {
-    start++;
-  }
-  let end = 0;
-  while (end < shorter - start && before.at(-1 - end) === after.at(-1 - end)) {
-    end++;
-  }
-  if (cursor <= start) {
-    return cursor;
-  }
-  if (cursor >= before.length - end) {
-    return cursor + after.length - before.length;
-  }
-  return after.length - end;
 }

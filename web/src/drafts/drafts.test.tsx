@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { App } from "../App";
 import { SyncStatus } from "../SyncStatus";
 import {
@@ -16,6 +16,7 @@ import {
 import { newId } from "../sync/ids";
 import { inOrder, savePost } from "../sync/mutations";
 import { finishPull, finishPush, takeBatch } from "../sync/outbox";
+import { mediaOf } from "../sync/segments";
 import {
   closeBrowser,
   fetchMock,
@@ -62,6 +63,30 @@ async function receive(id: string, post: Partial<Post>) {
   await db.outbox.clear();
   const data = { ...NO_CHANNELS, segments: [], copies: [], deleted_at: null, ...post };
   await finishPull(db, { since: 0 }, { rows: [{ entity: "post", id, seq: 1, data }], seq: 0 });
+}
+
+/** Only the newest change of a draft offers one, so there is never a choice. */
+async function undo() {
+  const button = await vi.waitFor(() => {
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Undo" });
+    // The one before it can still be on its way.
+    expect(button.disabled).toBe(false);
+    return button;
+  });
+  await userEvent.click(button);
+}
+
+const noticeTexts = () =>
+  [...document.querySelectorAll(".notice")].map(({ textContent }) => textContent);
+
+/** Like a device that is slow: nothing is stored before the call of the function that this returns. */
+function pause() {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  inOrder(() => gate);
+  // Otherwise the next test could not store anything if this one fails.
+  onTestFinished(release);
+  return release;
 }
 
 test("a new draft is stored while it is written, and an empty one is not", async () => {
@@ -170,6 +195,244 @@ test("deletes a draft and brings it back", async () => {
   await screen.findByRole("link", { name: /^Hello/ });
 });
 
+test("an undo does not lead away from the old place in the list", async () => {
+  await savePost(db, newId(), [], [segment("One")]);
+  await savePost(db, newId(), [], [segment("Two")]);
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Delete draft: One" }));
+  const other = () => screen.findByRole("link", { name: /^Two/ });
+  await userEvent.click(await other());
+  await screen.findByRole("heading", { level: 1, name: "Draft" });
+  history.back();
+  await vi.waitFor(async () => expect(document.activeElement).toBe(await other()));
+  const focus = vi.spyOn(HTMLElement.prototype, "focus");
+  await undo();
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+  await screen.findByRole("link", { name: /^One/ });
+});
+
+test("each of several deleted drafts can be brought back", async () => {
+  for (const [age, text] of ["One", "Two", "Three"].entries()) {
+    await savePost(db, newId(Date.now() - age * 1000), [], [segment(text)]);
+  }
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Delete draft: Two" }));
+  // Not at the top of the page, where the focus goes when its element is removed.
+  expect(document.activeElement).toBe(screen.getByRole("link", { name: /^Three/ }));
+  await vi.waitFor(() => expect(screen.queryByRole("link", { name: /^Two/ })).toBeNull());
+  await userEvent.click(screen.getByRole("button", { name: "Delete draft: Three" }));
+  expect(document.activeElement).toBe(screen.getByRole("link", { name: /^One/ }));
+  await vi.waitFor(() => expect(screen.queryByRole("link", { name: /^Three/ })).toBeNull());
+  await userEvent.click(screen.getByRole("button", { name: "Delete draft: One" }));
+  await screen.findByText("No drafts yet");
+  const undo = (text: string) =>
+    within(screen.getByText(`Draft deleted: ${text}`).closest("li") as HTMLElement).getByRole(
+      "button",
+      { name: "Undo" },
+    );
+  await userEvent.click(undo("Two"));
+  await userEvent.click(undo("One"));
+  await screen.findByRole("link", { name: /^One/ });
+  expect(screen.getAllByRole("link", { name: /^(One|Two|Three)/ })).toHaveLength(2);
+  expect(screen.getByText("Draft deleted: Three")).toBeTruthy();
+});
+
+test.each([
+  ["leaves it", (undo: Element) => fireEvent.pointerOut(undo)],
+  // The browsers leave out the first event if something under the pointer went away.
+  ["is somewhere else", () => fireEvent.pointerOver(screen.getByRole("heading", { level: 1 }))],
+])("an undo stays for as long as it has the focus, and until the pointer %s", async (_, leave) => {
+  await savePost(db, newId(), [], [segment("Hello")]);
+  render(<App />);
+  const remove = await screen.findByRole("button", { name: "Delete draft: Hello" });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  try {
+    fireEvent.click(remove);
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    const pass = (seconds: number) => act(() => vi.advanceTimersByTimeAsync(seconds * 1000));
+    act(() => undo.focus());
+    await pass(60);
+    expect(undo.isConnected).toBe(true);
+    // The server has to keep the files for as long.
+    const until = (await db.meta.get("undo-until"))?.value;
+    expect(until).toBeGreaterThan(Date.now());
+
+    fireEvent.pointerOver(undo);
+    act(() => undo.blur());
+    await pass(60);
+    expect(undo.isConnected).toBe(true);
+    leave(undo);
+    await pass(9);
+    expect(undo.isConnected).toBe(true);
+    await pass(2);
+    expect(undo.isConnected).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an undo that did not work can be tried again", async () => {
+  await savePost(db, newId(), [], [segment("Hello")]);
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Delete draft: Hello" }));
+  await screen.findByText("No drafts yet");
+  vi.spyOn(db.outbox, "add").mockRejectedValueOnce(new Error("Out of space"));
+  await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await screen.findByText(/^That did not work.*Out of space/);
+  await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await screen.findByRole("link", { name: /^Hello/ });
+});
+
+test("an undo is over before an older one can start, also if it does not work", async () => {
+  await openDraft(segment("One"), segment("Two"), segment("Three"));
+  await userEvent.click(await screen.findByRole("button", { name: "Remove post 1" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove post 1" }));
+  await expectStored("Three");
+  const release = pause();
+  vi.spyOn(db.rows, "put").mockRejectedValueOnce(new Error("Out of space"));
+  await undo();
+  const removed = "Post 1 removed from the thread";
+  expect(noticeTexts()).toEqual([removed, `${removed}Undo`]);
+  // So a second tap does nothing.
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Undo" }).disabled).toBe(true);
+  release();
+  await screen.findByText(/^That did not work/);
+  expect(noticeTexts()).toEqual([removed, "That did not work. Error: Out of spaceUndo"]);
+  await undo();
+  await expectStored("Two", "Three");
+  await undo();
+  await expectStored("One", "Two", "Three");
+});
+
+test("the removal of a blank post can be undone before an older change", async () => {
+  await openDraft(segment("One"), segment("Two"), segment(""));
+  await userEvent.click(await screen.findByRole("button", { name: "Remove post 1" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove post 2" }));
+  await expectStored("Two");
+  await undo();
+  await expectStored("Two", "");
+  await undo();
+  await expectStored("One", "Two", "");
+});
+
+test("a deletion can be undone before an older change, also while it is not stored yet", async () => {
+  await openDraft(segment("One"), segment("Two"));
+  await userEvent.click(await screen.findByRole("button", { name: "Remove post 1" }));
+  await expectStored("Two");
+  const release = pause();
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  expect(noticeTexts()).toEqual([
+    "Post 1 removed from the thread",
+    expect.stringMatching(/^Draft deleted.*Undo$/),
+  ]);
+  await undo();
+  release();
+  await vi.waitFor(() => expect(noticeTexts()).toEqual(["Post 1 removed from the threadUndo"]));
+  expect(await posts()).toMatchObject([{ deleted_at: null, segments: [{ text: "Two" }] }]);
+  await undo();
+  await expectStored("One", "Two");
+});
+
+test("a draft that is deleted again after an undo stays deleted, also on a slow device", async () => {
+  await savePost(db, newId(), [], [segment("Hello")]);
+  render(<App />);
+  const remove = await screen.findByRole("button", { name: "Delete draft: Hello" });
+  const release = pause();
+  fireEvent.click(remove);
+  await undo();
+  fireEvent.click(remove);
+  release();
+  await screen.findByText("No drafts yet");
+  await vi.waitFor(() => expect(noticeTexts()).toEqual(["Draft deleted: HelloUndo"]));
+  expect(await posts()).toMatchObject([{ deleted_at: expect.any(Number) }]);
+});
+
+test("says so if a draft could not be deleted", async () => {
+  await savePost(db, newId(), [], [segment("Hello")]);
+  render(<App />);
+  const remove = await screen.findByRole("button", { name: "Delete draft: Hello" });
+  vi.spyOn(db.rows, "put").mockRejectedValueOnce(new Error("Out of space"));
+  await userEvent.click(remove);
+  await screen.findByText("The draft was not deleted. Error: Out of space");
+  // There is nothing to undo.
+  expect(noticeTexts()).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  screen.getByRole("link", { name: /^Hello/ });
+});
+
+test("a notice does not stay because of a button that went away with the focus", async () => {
+  await savePost(db, newId(), [], [segment("Hello")]);
+  render(<App />);
+  const remove = await screen.findByRole("button", { name: "Delete draft: Hello" });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  try {
+    const release = pause();
+    vi.spyOn(db.rows, "put").mockRejectedValueOnce(new Error("Out of space"));
+    fireEvent.click(remove);
+    act(() => screen.getByRole("button", { name: "Undo" }).focus());
+    release();
+    await screen.findByText(/^The draft was not deleted/);
+    // The time starts now.
+    await act(async () => {});
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    expect(noticeTexts()).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an older undo gets its whole time when it is offered again", async () => {
+  await openDraft(segment("One"), segment("Two"), segment("Three"));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  try {
+    const remove = async () =>
+      fireEvent.click(await screen.findByRole("button", { name: "Remove post 1" }));
+    const pass = (seconds: number) => act(() => vi.advanceTimersByTimeAsync(seconds * 1000));
+    await remove();
+    await pass(5);
+    await remove();
+    await pass(9);
+    await db.meta.delete("undo-until");
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await expectStored("Two", "Three");
+    await vi.waitFor(() => expect(noticeTexts()).toHaveLength(1));
+    // The server has to keep the files for as long.
+    await vi.waitFor(async () =>
+      expect((await db.meta.get("undo-until"))?.value).toBeGreaterThan(Date.now()),
+    );
+    await pass(9);
+    expect(noticeTexts()).toEqual(["Post 1 removed from the threadUndo"]);
+    await pass(2);
+    expect(noticeTexts()).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("the newest notice is in view, unless the user is busy with an older one", async () => {
+  for (const [age, text] of ["One", "Two", "Three"].entries()) {
+    await savePost(db, newId(Date.now() - age * 1000), [], [segment(text)]);
+  }
+  render(<App />);
+  const remove = async (text: string) => {
+    await userEvent.click(await screen.findByRole("button", { name: `Delete draft: ${text}` }));
+    return (await screen.findByText(`Draft deleted: ${text}`)).closest("ul") as HTMLElement;
+  };
+  const list = await remove("One");
+  // jsdom does not know how high anything is.
+  Object.defineProperty(list, "scrollHeight", { get: () => 100 * list.children.length });
+  await remove("Two");
+  await vi.waitFor(() => expect(list.scrollTop).toBe(200));
+  list.scrollTop = 0;
+  fireEvent.pointerOver(within(list).getByText("Draft deleted: One"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete draft: Three" }));
+  await screen.findByText("Draft deleted: Three");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(list.scrollTop).toBe(0);
+});
+
 test("the page of a deleted draft offers to restore it", async () => {
   await openDraft(segment("Hello"));
   const address = location.pathname;
@@ -195,7 +458,10 @@ test("writes a thread: adds, moves and removes posts", async () => {
 
   await userEvent.click(screen.getByRole("button", { name: "Remove post 1" }));
   await expectStored("One");
+  const rest = screen.getByRole("region", { name: "Post" });
+  expect(document.activeElement).toBe(rest);
   await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(document.activeElement).toBe(rest);
   await expectStored("Two", "One");
 });
 
@@ -224,6 +490,127 @@ test("shows the text that lost, and can put it back", async () => {
   await userEvent.click(notice.getByRole("button", { name: "Use this version" }));
   await expectStored("Mine");
   await vi.waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: "Post" }));
+});
+
+/** The draft with the text "Theirs" and the copy "Mine". */
+async function openConflict() {
+  const one = segment("Theirs");
+  const id = await openDraft(one);
+  const copies = [{ id: newId(), of: one.id, text: "Mine" }];
+  await receive(id, { segments: [one], copies });
+  return userEvent.click(await screen.findByRole("button", { name: "Use this version" }));
+}
+
+const copyTexts = async () => (await posts())[0]?.copies.map(({ text }) => text);
+
+test.each([
+  ["nothing", "Mine", ["Mine"]],
+  ["more", "Mine and more", ["Mine", "Mine and more"]],
+  ["something else", "x", ["Mine", "x"]],
+  ["no text any more", "", ["Mine"]],
+  ["the old text", "Theirs", ["Mine"]],
+])(
+  "an undo brings back both versions if there is %s in the text since",
+  async (_, text, copies) => {
+    await openConflict();
+    fireEvent.change(await screen.findByDisplayValue("Mine"), { target: { value: text } });
+    await expectStored(text);
+    await undo();
+    await expectStored("Theirs");
+    expect(await copyTexts()).toEqual(copies);
+    await screen.findAllByRole("complementary", { name: "Other version" });
+    // In the same change, the server would drop the copy that comes back.
+    const changes = (await db.outbox.toArray()).map(({ change }) => change);
+    expect(changes).toMatchObject([
+      { drop_copies: [expect.any(String)], add_copies: [] },
+      { drop_copies: [], add_copies: copies.map((text) => ({ text })) },
+    ]);
+  },
+);
+
+/** The same in a thread, where the user takes the copy. */
+async function useCopyInThread() {
+  const [one, two] = [segment("Theirs"), segment("Two")];
+  const id = await openDraft(one, two);
+  const copies = [{ id: newId(), of: one.id, text: "Mine" }];
+  await receive(id, { segments: [one, two], copies });
+  await userEvent.click(await screen.findByRole("button", { name: "Use this version" }));
+  await expectStored("Mine", "Two");
+  return { id, two };
+}
+
+test.each(["Mine", ""])(
+  "the text that a copy replaced comes back even if its post was removed after it, with the text %j",
+  async (text) => {
+    await useCopyInThread();
+    fireEvent.change(screen.getByDisplayValue("Mine"), { target: { value: text } });
+    await userEvent.click(screen.getByRole("button", { name: "Remove post 1" }));
+    await expectStored("Two");
+    await undo();
+    await expectStored(text, "Two");
+    await undo();
+    await expectStored("Theirs", "Two");
+    expect(await copyTexts()).toEqual(["Mine"]);
+  },
+);
+
+test("the text that a copy replaced comes back as one if another device removed its post", async () => {
+  const { id, two } = await useCopyInThread();
+  await receive(id, { segments: [two] });
+  await undo();
+  await vi.waitFor(async () => expect(await copyTexts()).toEqual(["Mine", "Theirs"]));
+  await expectStored("Two");
+});
+
+test.each(["after", "before"])(
+  "an undo %s the storage has answered takes out the post that a copy was added as",
+  async (when) => {
+    const one = segment("Theirs");
+    const id = await openDraft(one);
+    await receive(id, { segments: [one], copies: [{ id: newId(), of: newId(), text: "Mine" }] });
+    const use = await screen.findByRole("button", { name: "Use this version" });
+    const release = pause();
+    await userEvent.click(use);
+    expect(document.activeElement).toBe(screen.getByRole("region", { name: "Post 2 of 2" }));
+    if (when === "after") {
+      release();
+      await expectStored("Theirs", "Mine");
+      await vi.waitFor(() => expect(use.isConnected).toBe(false));
+    }
+    await undo();
+    release();
+    await vi.waitFor(() => expect(noticeTexts()).toEqual([]));
+    await expectStored("Theirs");
+    expect(await copyTexts()).toEqual(["Mine"]);
+    await screen.findByRole("region", { name: "Post" });
+    expect(use.isConnected).toBe(false);
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  },
+);
+
+test("an undo leaves a blank post if another device removed all others", async () => {
+  const one = segment("Theirs");
+  const id = await openDraft(one);
+  await receive(id, { segments: [one], copies: [{ id: newId(), of: newId(), text: "Mine" }] });
+  await userEvent.click(await screen.findByRole("button", { name: "Use this version" }));
+  await expectStored("Theirs", "Mine");
+  await receive(id, { segments: (await posts())[0]?.segments.slice(1) });
+  await expectStored("Mine");
+  await undo();
+  await expectStored("");
+  expect(await copyTexts()).toEqual(["Mine"]);
+});
+
+test("a copy that was discarded can be brought back", async () => {
+  const one = segment("Theirs");
+  const id = await openDraft(one);
+  await receive(id, { segments: [one], copies: [{ id: newId(), of: one.id, text: "Mine" }] });
+  await userEvent.click(await screen.findByRole("button", { name: "Discard" }));
+  await vi.waitFor(async () => expect(await copyTexts()).toEqual([]));
+  await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await vi.waitFor(async () => expect(await copyTexts()).toEqual(["Mine"]));
+  await expectStored("Theirs");
 });
 
 test("the lost text of a post that is gone can still be used", async () => {
@@ -246,6 +633,100 @@ test("adds a pasted image with an alt text, and removes it", async () => {
 
   await userEvent.click(screen.getByRole("button", { name: "Remove image" }));
   expect(screen.queryByRole("img", { name: "A pig" })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: "Post" }));
+  await vi.waitFor(async () => expect((await posts())[0]?.segments[0]?.media_ids).toEqual([]));
+});
+
+test("a removed image comes back at its place and with its alt text", async () => {
+  const media = [newId(), newId(), newId()];
+  for (const id of media) {
+    await db.blobs.put({ id, blob: new File(["bytes"], "pig.png", { type: "image/png" }) });
+  }
+  await openDraft({ ...segment("Look"), media_ids: media });
+  // They do not all appear at once.
+  await vi.waitFor(() => expect(screen.getAllByLabelText(/^Alt text/)).toHaveLength(3));
+  await userEvent.type(screen.getAllByLabelText(/^Alt text/)[1] as HTMLElement, "A pig");
+  const buttons = screen.getAllByRole("button", { name: /^Remove image/ });
+  await userEvent.click(buttons[1] as HTMLElement);
+  expect(document.activeElement).toBe(document.querySelector(`[data-media="${media[2]}"]`));
+  const shown = async () => (await posts())[0]?.segments[0]?.media_ids;
+  await vi.waitFor(async () => expect(await shown()).toEqual([media[0], media[2]]));
+  // The file was not uploaded yet, so nobody else has it.
+  await takeBatch(db, 100);
+  expect(await db.blobs.get(media[1] as string)).toBeUndefined();
+
+  await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await vi.waitFor(async () => expect(await shown()).toEqual(media));
+  await screen.findByRole("img", { name: "A pig" });
+});
+
+/** The ids of images that this browser has. */
+async function storedImages(count: number) {
+  const images = Array.from({ length: count }, () => newId());
+  const blob = new File(["bytes"], "pig.png", { type: "image/png" });
+  await db.blobs.bulkPut(images.map((id) => ({ id, blob })));
+  return images;
+}
+
+const shownImages = async () =>
+  (await posts())[0]?.segments.flatMap(({ media_ids }) => media_ids) ?? [];
+
+test("removed images come back in their old order", async () => {
+  const images = await storedImages(3);
+  await openDraft({ ...segment("Look"), media_ids: images });
+  const remove = async () => {
+    const left = screen.queryAllByRole("button", { name: /^Remove image/ }).length;
+    await userEvent.click(screen.getAllByRole("button", { name: /^Remove image/ })[0] as Element);
+    expect(screen.queryAllByRole("button", { name: /^Remove image/ })).toHaveLength(left - 1);
+  };
+  await vi.waitFor(() =>
+    expect(screen.getAllByRole("button", { name: /^Remove image/ })).toHaveLength(3),
+  );
+  await remove();
+  await remove();
+  await undo();
+  await vi.waitFor(async () => expect(await shownImages()).toEqual(images.slice(1)));
+  await undo();
+  // The first one is the cover.
+  await vi.waitFor(async () => expect(await shownImages()).toEqual(images));
+});
+
+test("an image comes back even if its post was removed after it", async () => {
+  const images = await storedImages(1);
+  await openDraft(segment("One"), { ...segment("Two"), media_ids: images }, segment("Three"));
+  await userEvent.click(await screen.findByRole("button", { name: "Remove image" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove post 2" }));
+  await undo();
+  await undo();
+  await expectStored("One", "Two", "Three");
+  await vi.waitFor(async () => expect((await posts())[0]?.segments[1]?.media_ids).toEqual(images));
+});
+
+test("an image comes back at its place if another device removed its post", async () => {
+  const images = await storedImages(1);
+  const [one, two, three] = [segment("One"), segment("Two"), segment("Three")];
+  const id = await openDraft(one, { ...two, media_ids: images }, three);
+  await userEvent.click(await screen.findByRole("button", { name: "Remove image" }));
+  await vi.waitFor(async () => expect(await shownImages()).toEqual([]));
+  await receive(id, { segments: [one, three] });
+  await expectStored("One", "Three");
+  await undo();
+  await expectStored("One", "", "Three");
+  expect(await shownImages()).toEqual(images);
+});
+
+test("the undo for an image does not bring back a draft that was deleted after it", async () => {
+  const images = await storedImages(1);
+  await openDraft({ ...segment("Look"), media_ids: images });
+  await userEvent.click(await screen.findByRole("button", { name: "Remove image" }));
+  await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+  await screen.findByText(/^Draft deleted/);
+  screen.getByText("Image removed");
+  await undo();
+  await vi.waitFor(async () => expect(await posts()).toMatchObject([{ deleted_at: null }]));
+  expect(await shownImages()).toEqual([]);
+  await undo();
+  await vi.waitFor(async () => expect(await shownImages()).toEqual(images));
 });
 
 test("text copied from an office app is not pasted as an image", async () => {
@@ -311,13 +792,125 @@ test("a change that could not be stored is part of the next one, even if that wa
   const one = segment("Hello");
   const id = await openDraft(one);
   await receive(id, { segments: [one] });
-  vi.spyOn(db.rows, "put").mockRejectedValueOnce(new Error("Quota exceeded"));
   const text = await screen.findByDisplayValue("Hello");
+  vi.spyOn(db.rows, "put").mockImplementationOnce(() => {
+    fireEvent.change(text, { target: { value: "Hello big world" } });
+    throw new Error("Quota exceeded");
+  });
   fireEvent.change(text, { target: { value: "Hello big" } });
-  fireEvent.change(text, { target: { value: "Hello big world" } });
   await expectStored("Hello big world");
   // With "Hello big" as the base, the server would not get to know that "big" is new.
   expect(await db.outbox.toArray()).toMatchObject([{ change: { base: [one] } }]);
+});
+
+test("what is typed after another change is stored after it", async () => {
+  await openDraft(segment("Hello"));
+  const text = screen.getByDisplayValue("Hello");
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  inOrder(() => gate);
+  fireEvent.change(text, { target: { value: "Hello you" } });
+  // Like a tap on "Publish", which must not send words that came later.
+  const seen = inOrder(async () => (await posts())[0]?.segments[0]?.text);
+  fireEvent.change(text, { target: { value: "Hello you two" } });
+  release();
+  expect(await seen).toBe("Hello you");
+  await expectStored("Hello you two");
+});
+
+test("keys that come faster than they can be stored are stored together", async () => {
+  await openDraft(segment("Hello"));
+  const text = screen.getByDisplayValue("Hello");
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  inOrder(() => gate);
+  const put = vi.spyOn(db.rows, "put");
+  for (const value of ["Hello y", "Hello yo", "Hello you"]) {
+    fireEvent.change(text, { target: { value } });
+  }
+  release();
+  await expectStored("Hello you");
+  expect(put).toHaveBeenCalledOnce();
+});
+
+test("a copy that is used right after a key is pressed is gone", async () => {
+  const one = segment("Theirs");
+  const id = await openDraft(one);
+  await receive(id, { segments: [one], copies: [{ id: newId(), of: one.id, text: "Mine" }] });
+  const use = await screen.findByRole("button", { name: "Use this version" });
+  const release = pause();
+  fireEvent.change(screen.getByDisplayValue("Theirs"), { target: { value: "Theirs!" } });
+  fireEvent.click(use);
+  release();
+  await expectStored("Mine");
+  expect(await copyTexts()).toEqual([]);
+});
+
+/** jsdom has no `execCommand`. This one does what the browsers do, and notes the texts. */
+function stubTyping() {
+  const typed: string[] = [];
+  const execCommand = (_: string, _ui: boolean, text: string) => {
+    const field = document.activeElement as HTMLTextAreaElement;
+    typed.push(text);
+    field.setRangeText(text, field.selectionStart, field.selectionEnd, "end");
+    fireEvent.input(field);
+  };
+  Object.assign(document, { execCommand });
+  onTestFinished(() => void Reflect.deleteProperty(document, "execCommand"));
+  return typed;
+}
+
+test("a change from elsewhere is typed into the field that has the focus, also in the middle of a word", async () => {
+  const typed = stubTyping();
+  const one = segment("Hello");
+  const id = await openDraft(one);
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Text" });
+  field.focus();
+  // It must not wait: what is published is what is stored, and the user has to see it.
+  fireEvent.compositionStart(field);
+  await receive(id, { segments: [{ ...one, text: "Hello world" }] });
+  await vi.waitFor(() => expect(field.value).toBe("Hello world"));
+  expect(field.isConnected).toBe(true);
+  expect(typed).toEqual([" world"]);
+  // Nobody wrote it here.
+  expect(await db.outbox.count()).toBe(0);
+});
+
+test("a field that does not have the focus is a new one after a change from elsewhere", async () => {
+  const typed = stubTyping();
+  const one = segment("Hello");
+  const id = await openDraft(one);
+  const field = screen.getByDisplayValue("Hello");
+  await receive(id, { segments: [{ ...one, text: "Hello world" }] });
+  await screen.findByDisplayValue("Hello world");
+  // What the browser would undo in the old one is not at the same place any more.
+  expect(field.isConnected).toBe(false);
+  expect(typed).toEqual([]);
+});
+
+test("another version is typed into the field, so that the undo of the browser knows it", async () => {
+  const typed = stubTyping();
+  const media = newId();
+  const one = { ...segment("Theirs"), media_ids: [media] };
+  await finishPull(
+    db,
+    { since: 0 },
+    { rows: [{ entity: "media", id: media, seq: 1, data: storedImage("Cow") }], seq: 0 },
+  );
+  const id = await openDraft(one);
+  const copies = [
+    { id: newId(), of: one.id, text: "Mine" },
+    { id: newId(), of: media, text: "Boar" },
+  ];
+  await receive(id, { segments: [one], copies });
+  const fields = [screen.getByDisplayValue("Theirs"), await screen.findByDisplayValue("Cow")];
+  for (const text of ["Mine", "Boar"]) {
+    const notice = (await screen.findByText(text)).closest("aside") as HTMLElement;
+    await userEvent.click(within(notice).getByRole("button", { name: "Use this version" }));
+    await screen.findByDisplayValue(text);
+  }
+  expect(typed).toEqual(["Mine", "Boar"]);
+  expect(fields.every(({ isConnected }) => isConnected)).toBe(true);
 });
 
 test("an undo from an editor that is closed keeps what was written since", async () => {
@@ -360,7 +953,7 @@ test("a deletion comes after everything that was typed before it, and knows it",
     results: [{ id: first?.id ?? "", error: null }],
     rows: [{ entity: "post", id, seq: 1, data }],
   });
-  await screen.findByRole("button", { name: "Undo" });
+  await inOrder(async () => {});
   // Otherwise the server would say that the draft was changed on another device.
   const changes = (await db.outbox.toArray()).map(({ change }) => change);
   expect(changes).toMatchObject([
@@ -379,7 +972,7 @@ test("a deletion does not name a copy that appeared after the click", async () =
   // Another tab goes on with it.
   await savePost(db, id, [one], [{ ...one, text: "Hello you" }]);
   release();
-  await screen.findByRole("button", { name: "Undo" });
+  await inOrder(async () => {});
   // So the server refuses to delete it.
   const last = await db.outbox.orderBy("n").last();
   expect(last?.change).toMatchObject({ type: "delete_post", copies: [] });
@@ -401,8 +994,51 @@ test("the other version of an alt text can be used", async () => {
   await screen.findByDisplayValue("Boar");
   // A second change after this one could bring the draft back.
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-  await screen.findByRole("button", { name: "Undo" });
+  await inOrder(async () => {});
   expect(await posts()).toMatchObject([{ copies: [], deleted_at: expect.any(Number) }]);
+});
+
+test("the alt text that a copy replaced comes back with an undo", async () => {
+  const media = newId();
+  const one = { ...segment("Look"), media_ids: [media] };
+  const data = storedImage("Cow");
+  await finishPull(
+    db,
+    { since: 0 },
+    { rows: [{ entity: "media", id: media, seq: 1, data }], seq: 0 },
+  );
+  const id = await openDraft(one);
+  await receive(id, { segments: [one], copies: [{ id: newId(), of: media, text: "Boar" }] });
+  await userEvent.click(await screen.findByRole("button", { name: "Use this version" }));
+  await screen.findByDisplayValue("Boar");
+  await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await screen.findByDisplayValue("Cow");
+  expect(await posts()).toMatchObject([{ copies: [{ of: media, text: "Boar" }] }]);
+});
+
+test("an alt text comes back even if its image was removed after it", async () => {
+  const media = newId();
+  const one = { ...segment("Look"), media_ids: [media] };
+  const data = storedImage("Cow");
+  await finishPull(
+    db,
+    { since: 0 },
+    { rows: [{ entity: "media", id: media, seq: 1, data }], seq: 0 },
+  );
+  const id = await openDraft(one);
+  await receive(id, { segments: [one], copies: [{ id: newId(), of: media, text: "Boar" }] });
+  await userEvent.click(await screen.findByRole("button", { name: "Use this version" }));
+  await screen.findByDisplayValue("Boar");
+  await userEvent.click(screen.getByRole("button", { name: "Remove image" }));
+  await undo();
+  await undo();
+  await screen.findByDisplayValue("Cow");
+  // The server refuses an alt text for an image that is in no post.
+  const images = (await db.outbox.toArray()).map(({ change }) =>
+    "segments" in change ? mediaOf(change.segments) : change.type,
+  );
+  expect(images).toEqual([[media], "save_alt_text", [media], "save_alt_text", [media]]);
+  expect(await copyTexts()).toEqual(["Boar"]);
 });
 
 test("typing an alt text does not load the image again", async () => {
@@ -483,4 +1119,20 @@ test("the status line keeps its place until the status is known", async () => {
   const { container } = render(<SyncStatus offline={false} />);
   expect(container.querySelector(".sync-status")?.textContent?.trim()).toBe("");
   await screen.findByText("Saved on the server");
+});
+
+test("half an emoji stays in the field, and only there", async () => {
+  const one = segment("Nice");
+  const id = await openDraft(one);
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Text" });
+  const type = (value: string) => fireEvent.change(field, { target: { value } });
+  // Some keyboards send an emoji like this.
+  type("Nice \ud83d");
+  await expectStored("Nice \ufffd");
+  await receive(id, { segments: [{ ...one, text: "Nice \ufffd" }] });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(field.isConnected).toBe(true);
+  expect(field.value).toBe("Nice \ud83d");
+  type("Nice \ud83d\udc37");
+  await expectStored("Nice 🐷");
 });

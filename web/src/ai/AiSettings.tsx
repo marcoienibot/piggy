@@ -129,13 +129,19 @@ function Buttons() {
     }
   }
 
-  function remove(action: Action) {
+  function remove(action: Action, index: number) {
+    focusOnEdit((actions[index + 1] ?? actions[index - 1])?.id);
     notify({ text: `“${action.label}” removed`, undo: removeAction(action) });
   }
 
   function close() {
     flushSync(() => setEditing(undefined));
-    document.getElementById(`edit-${editing === "new" ? editing : editing?.id}`)?.focus();
+    focusOnEdit(editing === "new" ? editing : editing?.id);
+  }
+
+  function reset() {
+    focusOnEdit();
+    notify({ text: "The AI buttons are reset", undo: resetActions() });
   }
 
   return (
@@ -187,7 +193,7 @@ function Buttons() {
                   type="button"
                   className="icon-button"
                   aria-label={`Remove ${action.label}`}
-                  onClick={() => remove(action)}
+                  onClick={() => remove(action, index)}
                 >
                   <Icon path="M6 6l12 12M18 6 6 18" />
                 </button>
@@ -209,11 +215,7 @@ function Buttons() {
             Add a button
           </button>
           {isChanged && (
-            <button
-              type="button"
-              className="button secondary"
-              onClick={() => notify({ text: "The AI buttons are reset", undo: resetActions() })}
-            >
+            <button type="button" className="button secondary" onClick={reset}>
               Reset to the defaults
             </button>
           )}
@@ -221,6 +223,11 @@ function Buttons() {
       )}
     </section>
   );
+}
+
+/** Without an id, it is the button that adds one. While its form is open, it is the first field. */
+function focusOnEdit(id = "new") {
+  document.getElementById(`edit-${id}`)?.focus();
 }
 
 function ButtonForm(props: {
@@ -234,6 +241,7 @@ function ButtonForm(props: {
   const [model, setModel] = useState(action?.model ?? "");
   const [error, setError] = useState("");
   const id = useId();
+  const editId = `edit-${action?.id ?? "new"}`;
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
 
@@ -254,10 +262,10 @@ function ButtonForm(props: {
   return (
     <form onSubmit={submit}>
       <div className="field">
-        <label htmlFor={`${id}-label`}>Name</label>
+        <label htmlFor={editId}>Name</label>
         <input
           ref={first}
-          id={`${id}-label`}
+          id={editId}
           value={label}
           onChange={(event) => setLabel(event.currentTarget.value)}
           maxLength={100}

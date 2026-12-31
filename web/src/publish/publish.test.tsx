@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { App } from "../App";
 import {
   type Channel,
@@ -177,13 +177,92 @@ test("writing in the tab of a channel changes only its text", async () => {
   await vi.waitFor(() => expect(textbox().value).toBe("Hello network"));
 });
 
+/** Like a device that is slow: nothing is stored before the call of the function that this returns. */
+function pause() {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  inOrder(() => gate);
+  // Otherwise the next test could not store anything if this one fails.
+  onTestFinished(release);
+  return release;
+}
+
+test("the text of a channel can be brought back before an older change, also at once", async () => {
+  const { id, channels } = await open("Hello", X);
+  await userEvent.click(await tab(/^X/));
+  await userEvent.click(await button("Add a post to the thread"));
+  await userEvent.keyboard("More");
+  await userEvent.click(await button("Remove post 1"));
+  const own = async () => (await storedPost(id))?.variants[channels[0] ?? ""]?.segments;
+  await vi.waitFor(async () => expect(await own()).toMatchObject([{ text: "More" }]));
+  const release = pause();
+  await userEvent.click(await button("Use the shared text again"));
+  screen.getByText("X has the shared text again");
+  await userEvent.click(await button("Undo"));
+  release();
+  await vi.waitFor(() => expect(screen.queryByText("X has the shared text again")).toBeNull());
+  expect(await own()).toMatchObject([{ text: "More" }]);
+  await userEvent.click(await button("Undo"));
+  await vi.waitFor(async () =>
+    expect(await own()).toMatchObject([{ text: "Hello" }, { text: "More" }]),
+  );
+});
+
+test("what comes after the undo of a reset is stored after it, also on a slow device", async () => {
+  const { id, channels } = await open("Hello", X);
+  await userEvent.click(await tab(/^X/));
+  await userEvent.type(textbox(), " X");
+  const own = async () => (await storedPost(id))?.variants[channels[0] ?? ""]?.segments;
+  await vi.waitFor(async () => expect(await own()).toMatchObject([{ text: "Hello X" }]));
+  const resetAndUndo = async () => {
+    const release = pause();
+    await userEvent.click(await button("Use the shared text again"));
+    await userEvent.click(await button("Undo"));
+    return release;
+  };
+  const typing = await resetAndUndo();
+  fireEvent.change(textbox(), { target: { value: "Hello X and more" } });
+  typing();
+  await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Undo" })).toBeNull());
+  await inOrder(async () => {});
+  expect(await own()).toMatchObject([{ text: "Hello X and more" }]);
+  expect(textbox().value).toBe("Hello X and more");
+
+  const resetting = await resetAndUndo();
+  await userEvent.click(await button("Use the shared text again"));
+  resetting();
+  await vi.waitFor(() => expect(textbox().value).toBe("Hello"));
+  await inOrder(async () => {});
+  expect(await own()).toBeNull();
+});
+
+test("an image of a channel comes back even if the channel got the shared text after it", async () => {
+  const { id, channels } = await open("Hello", X);
+  await userEvent.click(await tab(/^X/));
+  const files = [new File(["bytes"], "pig.png", { type: "image/png" })];
+  fireEvent.paste(textbox(), { clipboardData: { files, types: ["Files"] } });
+  await userEvent.click(await button("Remove image"));
+  const own = async () => (await storedPost(id))?.variants[channels[0] ?? ""]?.segments;
+  await vi.waitFor(async () => expect(await own()).toMatchObject([{ media_ids: [] }]));
+  await userEvent.click(await button("Use the shared text again"));
+  await vi.waitFor(async () => expect(await own()).toBeNull());
+  await screen.findByText("X has the shared text again");
+  await userEvent.click(await button("Undo"));
+  await vi.waitFor(async () => expect(await own()).toMatchObject([{ media_ids: [] }]));
+  await vi.waitFor(() => expect(screen.queryByText("X has the shared text again")).toBeNull());
+  await userEvent.click(await button("Undo"));
+  await vi.waitFor(async () =>
+    expect(await own()).toMatchObject([{ media_ids: [expect.any(String)] }]),
+  );
+});
+
 test("a deletion tells the server which texts of the channels were seen", async () => {
   const { id, channels } = await open("Hello", X);
   await userEvent.click(await tab(/^X/));
   await userEvent.type(textbox(), "!");
   await tab(/^XOwn text/);
   await userEvent.click(await button("Delete"));
-  await screen.findByText("Draft deleted");
+  await inOrder(async () => {});
   const last = (await db.outbox.toArray()).at(-1);
   expect(last?.change).toMatchObject({
     type: "delete_post",

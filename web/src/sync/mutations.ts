@@ -3,6 +3,7 @@ import {
   AI_SETTINGS,
   type AiSettings,
   type Asked,
+  type Copy,
   type Db,
   type Delivery,
   type Entities,
@@ -32,9 +33,16 @@ import { isSame, isText, mediaOf, segmentsOf, uses, without } from "./segments";
  */
 
 let lastChange: Promise<unknown> = Promise.resolve();
+let changeCount = 0;
+
+/** Tells an editor whether something else came after its own last change. */
+export function countChanges() {
+  return changeCount;
+}
 
 /** Stores the changes of this tab in the order in which the user made them, one at a time. */
 export function inOrder<T>(change: () => Promise<T>): Promise<T> {
+  changeCount++;
   const result = lastChange.then(change);
   lastChange = result.catch(() => {});
   return result;
@@ -51,6 +59,7 @@ export function savePost(
   from: Segment[],
   to: Segment[],
   dropCopies: string[] = [],
+  addCopies: Copy[] = [],
 ): Promise<number> {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
     const removed = await changeMedia(db, from, to);
@@ -58,6 +67,8 @@ export function savePost(
     const last = await lastUnsent(db, "post", id);
     if (
       last?.change.type === "save_post" &&
+      // In one change, the server would see that it still has the copy, and then drop it.
+      addCopies.length === 0 &&
       isSame(last.change.segments, from) &&
       !(await hasLaterAltText(db, last.n, last.change.base, removed))
     ) {
@@ -73,14 +84,14 @@ export function savePost(
         base: from,
         segments: to,
         alt_texts: altTexts,
-        add_copies: [],
+        add_copies: addCopies,
         drop_copies: dropCopies,
       });
     }
     return updatePost(db, id, (post) => ({
       ...post,
       segments: to,
-      copies: post.copies.filter((copy) => !dropCopies.includes(copy.id)),
+      copies: [...post.copies.filter((copy) => !dropCopies.includes(copy.id)), ...addCopies],
     }));
   });
 }
@@ -468,8 +479,7 @@ export function restoreSegment(
   channel: string | null = null,
 ) {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
-    const post = view(await getRow(db, "post", id));
-    const now = channel ? post?.variants[channel]?.segments : (post?.segments ?? []);
+    const now = await textOf(db, id, channel);
     if (!now) {
       return;
     }
@@ -489,6 +499,97 @@ export function restoreSegment(
       await save(from, to);
     }
   });
+}
+
+/**
+ * Puts an image or a video back into the post of a thread. `segment` is that post before the removal, and `index`
+ * its place, for when it is gone.
+ */
+export function restoreMedia(
+  db: Db,
+  id: string,
+  segment: Segment,
+  index: number,
+  media: string,
+  files: KeptFile[],
+  channel: string | null = null,
+) {
+  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+    const now = await textOf(db, id, channel);
+    const there = now?.find(({ id }) => id === segment.id);
+    if (!now || there?.media_ids.includes(media)) {
+      return;
+    }
+    const place = segment.media_ids.indexOf(media);
+    const to = there
+      ? now.map((other) =>
+          other === there
+            ? { ...there, media_ids: there.media_ids.toSpliced(place, 0, media) }
+            : other,
+        )
+      : now.toSpliced(index, 0, { ...segment, text: "", media_ids: [media] });
+    await saveWithFiles(db, id, files, () => saveText(db, id, channel, now, to));
+  });
+}
+
+/** Brings back copies that the user discarded. */
+export function restoreCopies(db: Db, id: string, ...copies: Copy[]) {
+  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+    const segments = view(await getRow(db, "post", id))?.segments;
+    if (segments) {
+      const added = copies.map((copy) => ({ ...copy, id: newId() }));
+      await savePost(db, id, segments, segments, [], added);
+    }
+  });
+}
+
+/**
+ * Brings back a copy that the user put into `segment`, and the text that was there `before`. What the user
+ * wrote there since then becomes another copy, and so does the text from before if that post is gone.
+ */
+export function restoreCopyOfText(
+  db: Db,
+  id: string,
+  copy: Copy,
+  { segment, before, channel }: { segment: string; before: string; channel: string | null },
+) {
+  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+    const now = await textOf(db, id, channel);
+    const there = now?.find(({ id }) => id === segment);
+    if (now && there) {
+      // It got a post of its own if the one that it belongs to is gone. A thread needs at least one post.
+      const isExtra =
+        segment !== copy.of && !before && there.media_ids.length === 0 && now.length > 1;
+      const to = isExtra
+        ? now.filter((other) => other !== there)
+        : now.map((other) => (other === there ? { ...there, text: before } : other));
+      await saveText(db, id, channel, now, to);
+    }
+    const others = there ? written(copy, before, there.text) : written(copy, "", before);
+    await restoreCopies(db, id, copy, ...others);
+  });
+}
+
+/** Like `restoreCopyOfText`, for the alt text of an image. */
+export function restoreCopyOfAltText(db: Db, id: string, copy: Copy, before: string) {
+  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+    const now = view(await getRow(db, "media", copy.of))?.alt_text;
+    if (now !== undefined) {
+      await saveAltText(db, copy.of, id, now, before);
+    }
+    await restoreCopies(db, id, copy, ...written(copy, before, now));
+  });
+}
+
+/** What the user made of a copy, as another one. */
+function written(copy: Copy, before: string, now = ""): Copy[] {
+  return now.trim() && now !== copy.text && now !== before ? [{ ...copy, text: now }] : [];
+}
+
+/** The text of a post, or the one that a channel has for itself. */
+async function textOf(db: Db, id: string, channel: string | null) {
+  const post = view(await getRow(db, "post", id));
+  return channel ? post?.variants[channel]?.segments : (post?.segments ?? []);
 }
 
 /** Runs `save`, which puts files into a post, after adding those again that are gone by now. */
