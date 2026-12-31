@@ -16,6 +16,7 @@ import { keepFilesOnServer } from "../sync/outbox";
 import { segmentsOf } from "../sync/segments";
 import { keepStorage } from "../sync/useSync";
 import { CopyNotice } from "./CopyNotice";
+import { changeField } from "./changeField";
 import type { Fit } from "./fit";
 import { focusOnPart, neighborOf } from "./focus";
 import { MAX_MEDIA, MAX_SEGMENTS, problemWith } from "./limits";
@@ -62,6 +63,15 @@ export function Composer({ id, row, channel = null, measure }: Props) {
         segments.map((segment) => (segment.id === segmentId ? { ...segment, ...change } : segment)),
       dropCopies,
     );
+  }
+
+  /** For a text that comes from a button. The undo of the browser should know it too. */
+  function replaceText(segmentId: string, text: string, dropCopies?: string[]) {
+    const field = fields.current.get(segmentId);
+    if (field) {
+      changeField(field, text);
+    }
+    editSegment(segmentId, { text }, dropCopies);
   }
 
   async function addFiles({ id: segmentId, media_ids }: Segment, chosen: File[]) {
@@ -161,7 +171,7 @@ export function Composer({ id, row, channel = null, measure }: Props) {
 
   function applyCopy(copy: Copy, { id: segment, text: before }: Segment) {
     focusOnPart(segment);
-    editSegment(segment, { text: copy.text }, [copy.id]);
+    replaceText(segment, copy.text, [copy.id]);
     offerUndoOfCopy(copy, segment, before);
   }
 
@@ -243,6 +253,7 @@ export function Composer({ id, row, channel = null, measure }: Props) {
             };
           }}
           onText={(text) => editSegment(segment.id, { text })}
+          onReplaceText={(text) => replaceText(segment.id, text)}
           onFiles={(files) => addFiles(segment, files)}
           onRemoveMedia={(media, kind) => removeMedia(segment, index, media, kind)}
           onUseCopy={(copy) => applyCopy(copy, segment)}

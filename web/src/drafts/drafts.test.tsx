@@ -801,6 +801,73 @@ test("a change that could not be stored is part of the next one, even if that wa
   expect(await db.outbox.toArray()).toMatchObject([{ change: { base: [one] } }]);
 });
 
+/** jsdom has no `execCommand`. This one does what the browsers do, and notes the texts. */
+function stubTyping() {
+  const typed: string[] = [];
+  const execCommand = (_: string, _ui: boolean, text: string) => {
+    const field = document.activeElement as HTMLTextAreaElement;
+    typed.push(text);
+    field.setRangeText(text, field.selectionStart, field.selectionEnd, "end");
+    fireEvent.input(field);
+  };
+  Object.assign(document, { execCommand });
+  onTestFinished(() => void Reflect.deleteProperty(document, "execCommand"));
+  return typed;
+}
+
+test("a change from elsewhere is typed into the field that has the focus, also in the middle of a word", async () => {
+  const typed = stubTyping();
+  const one = segment("Hello");
+  const id = await openDraft(one);
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Text" });
+  field.focus();
+  // It must not wait: what is published is what is stored, and the user has to see it.
+  fireEvent.compositionStart(field);
+  await receive(id, { segments: [{ ...one, text: "Hello world" }] });
+  await vi.waitFor(() => expect(field.value).toBe("Hello world"));
+  expect(field.isConnected).toBe(true);
+  expect(typed).toEqual([" world"]);
+  // Nobody wrote it here.
+  expect(await db.outbox.count()).toBe(0);
+});
+
+test("a field that does not have the focus is a new one after a change from elsewhere", async () => {
+  const typed = stubTyping();
+  const one = segment("Hello");
+  const id = await openDraft(one);
+  const field = screen.getByDisplayValue("Hello");
+  await receive(id, { segments: [{ ...one, text: "Hello world" }] });
+  await screen.findByDisplayValue("Hello world");
+  // What the browser would undo in the old one is not at the same place any more.
+  expect(field.isConnected).toBe(false);
+  expect(typed).toEqual([]);
+});
+
+test("another version is typed into the field, so that the undo of the browser knows it", async () => {
+  const typed = stubTyping();
+  const media = newId();
+  const one = { ...segment("Theirs"), media_ids: [media] };
+  await finishPull(
+    db,
+    { since: 0 },
+    { rows: [{ entity: "media", id: media, seq: 1, data: storedImage("Cow") }], seq: 0 },
+  );
+  const id = await openDraft(one);
+  const copies = [
+    { id: newId(), of: one.id, text: "Mine" },
+    { id: newId(), of: media, text: "Boar" },
+  ];
+  await receive(id, { segments: [one], copies });
+  const fields = [screen.getByDisplayValue("Theirs"), await screen.findByDisplayValue("Cow")];
+  for (const text of ["Mine", "Boar"]) {
+    const notice = (await screen.findByText(text)).closest("aside") as HTMLElement;
+    await userEvent.click(within(notice).getByRole("button", { name: "Use this version" }));
+    await screen.findByDisplayValue(text);
+  }
+  expect(typed).toEqual(["Mine", "Boar"]);
+  expect(fields.every(({ isConnected }) => isConnected)).toBe(true);
+});
+
 test("an undo from an editor that is closed keeps what was written since", async () => {
   await openDraft(segment("One"), segment("Two"));
   await userEvent.click(await screen.findByRole("button", { name: "Remove post 2" }));

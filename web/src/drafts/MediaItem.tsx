@@ -1,9 +1,10 @@
-import { useId, useMemo } from "react";
+import { useId, useMemo, useRef } from "react";
 import { AltTextAi } from "../ai/AltTextAi";
 import { useNotify } from "../Notice";
 import { type Copy, db } from "../sync/db";
 import { inOrder, restoreCopyOfAltText, saveAltText } from "../sync/mutations";
 import { CopyNotice } from "./CopyNotice";
+import { changeField } from "./changeField";
 import { focusOnPart } from "./focus";
 import { GrowingTextarea } from "./GrowingTextarea";
 import { MAX_TEXT } from "./limits";
@@ -77,10 +78,14 @@ function AltText(props: {
     saveAltText(db, id, post, from, to, dropCopies),
   );
   const fieldId = useId();
+  const field = useRef<HTMLTextAreaElement>(null);
   const notify = useNotify();
 
   function applyCopy(copy: Copy) {
     focusOnPart(id);
+    if (field.current) {
+      changeField(field.current, copy.text);
+    }
     edit(() => copy.text, [copy.id]);
     notify({
       text: "The other version is used now",
@@ -94,6 +99,7 @@ function AltText(props: {
       <div className="field">
         <label htmlFor={fieldId}>Alt text</label>
         <GrowingTextarea
+          ref={field}
           id={fieldId}
           value={value}
           onChange={(text) => edit(() => text)}

@@ -20,6 +20,8 @@ interface Props {
   measure?: (text: string) => Fit | undefined;
   fieldRef: RefCallback<HTMLTextAreaElement>;
   onText: (text: string) => void;
+  /** The text comes from a button. */
+  onReplaceText: (text: string) => void;
   onFiles: (files: File[]) => void;
   /** `kind` is "Image" or "Video". */
   onRemoveMedia: (id: string, kind: string) => void;
@@ -90,7 +92,7 @@ export function SegmentEditor(props: Props) {
         aria-describedby={fit && fitId}
       />
       {fit && <FitCounter id={fitId} fit={fit} />}
-      <AiEditor text={segment.text} measure={props.measure} onText={props.onText} />
+      <AiEditor text={segment.text} measure={props.measure} onText={props.onReplaceText} />
       {copies
         .filter((copy) => copy.of === segment.id)
         .map((copy) => (
