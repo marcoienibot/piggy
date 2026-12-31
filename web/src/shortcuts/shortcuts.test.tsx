@@ -132,10 +132,9 @@ test("letters do nothing where the user writes or chooses something", async () =
   const fields = document.body.appendChild(document.createElement("div"));
   fields.innerHTML = `<input><input type="search"><input type="password"><input type="time">
     <input type="datetime-local"><textarea></textarea><select></select>
-    <p contenteditable tabindex="0"></p><p contenteditable="plaintext-only" tabindex="0"></p>
-    <div class="people-to-tag"><button></button></div>`;
-  const all = fields.querySelectorAll<HTMLElement>("input, textarea, select, p, button");
-  expect(all).toHaveLength(10);
+    <p contenteditable tabindex="0"></p><p contenteditable="plaintext-only" tabindex="0"></p>`;
+  const all = fields.querySelectorAll<HTMLElement>("input, textarea, select, p");
+  expect(all).toHaveLength(9);
   for (const field of all) {
     field.focus();
     expect(document.activeElement).toBe(field);

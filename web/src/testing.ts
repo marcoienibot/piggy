@@ -37,6 +37,17 @@ export function openBrowser() {
       this.dispatchEvent(new Event("close"));
     }
   };
+  vi.stubGlobal(
+    "ResizeObserver",
+    // Says the first size, like that of a browser.
+    class {
+      disconnect = () => {};
+      observe: () => void;
+      constructor(onResize: () => void) {
+        this.observe = onResize;
+      }
+    },
+  );
   Object.assign(navigator, {
     locks: { request: (_name: string, _options: object, work: () => unknown) => work() },
   });

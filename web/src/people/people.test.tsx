@@ -1,7 +1,8 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
+import { changeField } from "../drafts/changeField";
 import { channelLike, deliveryLike, receive, sendAll, storedPost } from "../publish/testing";
 import { now } from "../publish/time";
 import {
@@ -26,7 +27,10 @@ beforeEach(() => {
   rememberSignedIn();
   fetchMock.mockImplementation(async () => session("signed_in"));
 });
-afterEach(closeBrowser);
+afterEach(async () => {
+  Reflect.deleteProperty(document, "execCommand");
+  await closeBrowser();
+});
 
 const X = channelLike({});
 const LINKEDIN = channelLike({ platform: "linkedin", name: "Acme Inc" });
@@ -43,9 +47,33 @@ const textbox = () => screen.findByRole<HTMLTextAreaElement>("textbox", { name: 
 const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
 const suggested = () =>
   screen
-    .queryAllByRole("list", { name: "People to tag" })
-    .flatMap((list) => within(list).getAllByRole("button"))
+    .queryAllByRole("listbox", { name: "People to tag" })
+    .flatMap((list) => within(list).getAllByRole("option"))
     .map(({ textContent }) => textContent);
+/** Whom Enter would choose, as the text field says it. */
+const highlighted = async () => {
+  const id = (await textbox()).getAttribute("aria-activedescendant");
+  const option = id ? document.getElementById(id) : null;
+  expect(screen.queryByRole("option", { selected: true })).toBe(option);
+  return option?.textContent;
+};
+
+/** Lets a script change the field that has the focus, as in a browser. jsdom has no such command. */
+function allowCommands() {
+  const execCommand = (_command: string, _: boolean, text: string) => {
+    const { activeElement } = document;
+    if (activeElement instanceof HTMLTextAreaElement) {
+      activeElement.setRangeText(
+        text,
+        activeElement.selectionStart,
+        activeElement.selectionEnd,
+        "end",
+      );
+      fireEvent.input(activeElement);
+    }
+  };
+  Object.assign(document, { execCommand });
+}
 
 function show(path: string) {
   history.replaceState(null, "", path);
@@ -89,13 +117,10 @@ test("suggests people while their name is written, and puts the chosen one into 
   expect(suggested()).toEqual(["Alice Rossi", "Alina", "Bob", "Carla", "Dora", "Emil"]);
   await userEvent.keyboard("al");
   expect(suggested()).toEqual(["Alice Rossi", "Alina"]);
-  screen.getByText("2 people to tag. Press Tab to choose.");
-  // Enter is still a new line, and Escape only closes the list.
+  screen.getByText("2 people to tag. Choose with the arrow keys and Enter.");
   await userEvent.keyboard("{Escape}");
   expect(suggested()).toEqual([]);
-  await userEvent.keyboard("i");
-  await userEvent.tab();
-  await userEvent.keyboard("{Enter}");
+  await userEvent.keyboard("i{ArrowDown}{Enter}");
 
   const text = await textbox();
   expect(text.value).toBe("Hi @{Alice Rossi}");
@@ -108,6 +133,129 @@ test("suggests people while their name is written, and puts the chosen one into 
   );
 });
 
+test("the arrow keys go through the people, and the focus stays in the text", async () => {
+  for (const name of ["Alice", "Alina", "Bob"]) {
+    await receive("person", { name, texts: {} });
+  }
+  await open("Hi ");
+  const text = await textbox();
+  await userEvent.type(text, "@");
+  expect(await highlighted()).toBeUndefined();
+  for (const [key, name] of [
+    ["ArrowUp", "Bob"],
+    ["ArrowDown", "Alice"],
+    ["ArrowDown", "Alina"],
+    ["ArrowUp", "Alice"],
+    ["ArrowUp", "Bob"],
+  ]) {
+    await userEvent.keyboard(`{${key}}`);
+    expect(await highlighted()).toBe(name);
+    expect(document.activeElement).toBe(text);
+  }
+  // With other people in the list, the user has to choose again.
+  await userEvent.keyboard("al");
+  expect(suggested()).toEqual(["Alice", "Alina"]);
+  expect(await highlighted()).toBeUndefined();
+  await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+  // Another device adds somebody before them.
+  await act(() => receive("person", { name: "Alba", texts: {} }));
+  await vi.waitFor(() => expect(suggested()).toEqual(["Alba", "Alice", "Alina"]));
+  expect(await highlighted()).toBe("Alina");
+  await userEvent.tab();
+  expect(text.value).toBe("Hi @{Alina}");
+  expect(document.activeElement).toBe(text);
+});
+
+test("who does not want to tag somebody can go on writing", async () => {
+  await receive("person", ALICE);
+  await open("Hi ");
+  const text = await textbox();
+  await userEvent.type(text, "@alice{Enter}@al");
+  expect(text.value).toBe("Hi @alice\n@al");
+  expect(suggested()).toEqual(["Alice Rossi"]);
+  await userEvent.tab();
+  expect(text.value).toBe("Hi @alice\n@al");
+  expect(document.activeElement).not.toBe(text);
+  expect(suggested()).toEqual([]);
+});
+
+test("keys that mean something else do not choose anybody", async () => {
+  await receive("person", ALICE);
+  await open("Hi ");
+  const text = await textbox();
+  await userEvent.type(text, "@al{ArrowDown}");
+  expect(await highlighted()).toBe("Alice Rossi");
+  // The first one ends a word of an input method. The browser gets all of them.
+  for (const more of [{ isComposing: true }, { ctrlKey: true }, { metaKey: true }]) {
+    expect(fireEvent.keyDown(text, { key: "Enter", ...more })).toBe(true);
+    expect(fireEvent.keyDown(text, { key: "ArrowDown", ...more })).toBe(true);
+  }
+  expect(await highlighted()).toBe("Alice Rossi");
+  expect(text.value).toBe("Hi @al");
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+  expect(text.value).toBe("Hi @al\n");
+});
+
+test("the cursor can pass a name without a stop", async () => {
+  await receive("person", ALICE);
+  await open("@alice");
+  const text = await textbox();
+  act(() => text.focus());
+  text.setSelectionRange(6, 6);
+  await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
+  expect(text.selectionStart).toBe("@ali".length);
+  expect(suggested()).toEqual([]);
+  expect(fireEvent.keyDown(text, { key: "ArrowDown" })).toBe(true);
+  // But it can be changed there.
+  await userEvent.keyboard("{Backspace}");
+  expect(suggested()).toEqual(["Alice Rossi"]);
+});
+
+test("somebody who is added later is offered for the name that was just typed", async () => {
+  await open("Hi");
+  await userEvent.type(await textbox(), " @zoe");
+  expect(suggested()).toEqual([]);
+  await act(() => receive("person", { name: "Zoe", texts: {} }));
+  await vi.waitFor(() => expect(suggested()).toEqual(["Zoe"]));
+});
+
+test("somebody who is added later is not offered where the cursor was", async () => {
+  await open("Hi");
+  const text = await textbox();
+  await userEvent.type(text, " @zoe");
+  await userEvent.keyboard("{Home}");
+  await act(() => receive("person", { name: "Zoe", texts: {} }));
+  await button("Tag somebody");
+  expect(suggested()).toEqual([]);
+  expect(fireEvent.keyDown(text, { key: "ArrowDown" })).toBe(true);
+});
+
+test("a change on another device does not offer the wrong people", async () => {
+  allowCommands();
+  await receive("person", ALICE);
+  await receive("person", { name: "Bob", texts: {} });
+  const { id } = await open("@bo\nend");
+  const text = await textbox();
+  const change = async (to: string) => {
+    const segments = (await storedPost(id))?.segments ?? [];
+    const changed = segments.map((segment) => ({ ...segment, text: to }));
+    await act(() => savePost(db, id, segments, changed));
+    await vi.waitFor(() => expect(text.value).toBe(to));
+  };
+  act(() => text.focus());
+  text.setSelectionRange(2, 2);
+  // For a moment, the cursor is at the end, after this name.
+  await change("@bo\nend @al");
+  expect(text.selectionStart).toBe(2);
+  expect(suggested()).toEqual([]);
+
+  text.setSelectionRange(3, 3);
+  fireEvent.click(text);
+  expect(suggested()).toEqual(["Bob"]);
+  await change("@al\nend @al");
+  expect(suggested()).toEqual([]);
+});
+
 test("a button writes the @ where the cursor is", async () => {
   await receive("person", ALICE);
   await open("Hi and bye");
@@ -116,7 +264,7 @@ test("a button writes the @ where the cursor is", async () => {
   text.setSelectionRange(2, 2);
   await userEvent.click(await button("Tag somebody"));
   expect(text.value).toBe("Hi @ and bye");
-  await userEvent.click(await button("Alice Rossi"));
+  await userEvent.click(screen.getByRole("option", { name: "Alice Rossi" }));
   expect(text.value).toBe("Hi @{Alice Rossi} and bye");
   expect(text.selectionStart).toBe("Hi @{Alice Rossi}".length);
   await userEvent.click(document.body);
@@ -130,10 +278,18 @@ test("a button writes the @ where the cursor is", async () => {
 test("a button writes the @ at the end if the user was not in the text yet", async () => {
   await receive("person", ALICE);
   await open("Hi and bye");
+  const text = await textbox();
   // Browsers start there, but not jsdom.
-  (await textbox()).setSelectionRange(0, 0);
+  text.setSelectionRange(0, 0);
+  // A script that puts the edit of an AI into it is not the user.
+  allowCommands();
+  act(() => changeField(text, "Hi and good bye"));
   await userEvent.click(await button("Tag somebody"));
-  expect((await textbox()).value).toBe("Hi and bye @");
+  expect(text.value).toBe("Hi and good bye @");
+  // In a browser, React then learns only from the next key where the cursor is.
+  fireEvent.focusIn(text);
+  await userEvent.keyboard("{Escape}");
+  expect(suggested()).toEqual([]);
 });
 
 test("without an address book, the button leads to the form that adds somebody", async () => {

@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useLayoutEffect, useRef } from "react";
 import type { NamedChannel } from "../channels/useChannels";
+import { hasModifier } from "../keyboard";
 import { roomLeft, type Target } from "./check";
 
 const PANEL = "channel-panel";
@@ -30,10 +31,12 @@ export function ChannelTabs(props: {
   }, [selected]);
 
   function move(event: KeyboardEvent) {
-    const by = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-    if (by) {
+    const place = tabs.indexOf(selected);
+    const to = { ArrowRight: place + 1, ArrowLeft: place - 1, Home: 0, End: -1 }[event.key];
+    // With Alt, for example, an arrow key goes back to the last page.
+    if (to !== undefined && !hasModifier(event)) {
       event.preventDefault();
-      const next = tabs.at((tabs.indexOf(selected) + by) % tabs.length) ?? null;
+      const next = tabs.at(to % tabs.length) ?? null;
       onSelect(next);
       list.current?.querySelector<HTMLElement>(`#${tabId(next)}`)?.focus();
     }

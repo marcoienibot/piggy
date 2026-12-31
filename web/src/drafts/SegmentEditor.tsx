@@ -109,12 +109,9 @@ export function SegmentEditor(props: Props) {
           placeholder={index === 0 ? "What do you want to say?" : "And then?"}
           overflowAt={fit?.overflowAt}
           aria-describedby={fit && fitId}
+          {...tagging.field}
         />
-        <Suggestions
-          before={tagging.before}
-          people={tagging.suggestions}
-          onChoose={tagging.choose}
-        />
+        <Suggestions {...tagging.list} />
       </div>
       {fit && <FitCounter id={fitId} fit={fit} />}
       {props.onSplit && (

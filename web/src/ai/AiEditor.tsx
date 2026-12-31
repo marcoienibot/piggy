@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Fit } from "../drafts/fit";
+import { showFocused } from "../keyboard";
 import { useAi } from "./AiProvider";
 import { type Action, useActions } from "./actions";
 import { apply, corrections, type Edit, follow, touchesSpecial } from "./edits";
@@ -114,7 +115,7 @@ export function AiEditor({ text, measure, onText }: Props) {
 
   const canRun = isReady && settings && !offline && text.trim() !== "";
   return (
-    <section ref={section} className="ai" aria-label="AI" tabIndex={-1}>
+    <section ref={section} className="ai" aria-label="AI" tabIndex={-1} onFocus={showFocused}>
       <p role="status" className={step.name === "review" ? "visually-hidden" : "ai-status"}>
         {message(step, measure)}
       </p>

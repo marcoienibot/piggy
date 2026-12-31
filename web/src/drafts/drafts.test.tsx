@@ -476,6 +476,25 @@ test("the newest notice is in view, unless the user is busy with an older one", 
   expect(list.scrollTop).toBe(0);
 });
 
+test("a notice does not cover what has the focus", async () => {
+  await savePost(db, newId(), [], [segment("One")]);
+  await savePost(db, newId(), [], [segment("Two")]);
+  // jsdom does not know how high anything is.
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(70);
+  const room = () => document.documentElement.style.getPropertyValue("--notices");
+  render(<App />);
+  const remove = await screen.findByRole("button", { name: "Delete draft: One" });
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  await userEvent.click(remove);
+  await vi.waitFor(() =>
+    expect(scroll.mock.contexts).toContain(screen.getByRole("link", { name: /^Two/ })),
+  );
+  expect(room()).toBe("70px");
+  await undo();
+  await vi.waitFor(() => expect(noticeTexts()).toEqual([]));
+  expect(room()).toBe("");
+});
+
 test("the page of a deleted draft offers to restore it", async () => {
   await openDraft(segment("Hello"));
   const address = location.pathname;
@@ -494,10 +513,14 @@ test("writes a thread: adds, moves and removes posts", async () => {
   await userEvent.keyboard("Two");
   await expectStored("One", "Two");
 
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
   await userEvent.click(screen.getByRole("button", { name: "Move post 2 up" }));
   await expectStored("Two", "One");
   // The first post cannot go up any further, so the focus goes to the other arrow.
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move post 1 down" }));
+  const down = screen.getByRole("button", { name: "Move post 1 down" });
+  expect(document.activeElement).toBe(down);
+  // The post can be somewhere else on the page now.
+  expect(scroll.mock.contexts).toContain(down);
 
   await userEvent.click(screen.getByRole("button", { name: "Remove post 1" }));
   await expectStored("One");

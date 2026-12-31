@@ -169,8 +169,13 @@ test("warns before signing out with changes that only this browser has", async (
   await savePost(db, newId(), [], [{ id: newId(), text: "Precious", media_ids: [] }]);
   render(<App />);
   await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
   await screen.findByText(/^1 change is not saved on the server/);
+  // The warning is above the button, which can be out of sight then.
+  const again = screen.getByRole("button", { name: "Sign out and delete them" });
+  expect(document.activeElement).toBe(again);
+  expect(scroll.mock.contexts.at(-1)).toBe(again);
   await userEvent.click(screen.getByRole("button", { name: "Stay signed in" }));
   // The button is gone, and the focus has to stay near.
   expect(document.activeElement?.textContent).toBe("Session");

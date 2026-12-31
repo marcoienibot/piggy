@@ -75,7 +75,7 @@ export function Tokens() {
       <p role="alert" className="error">
         {error}
       </p>
-      {(!tokens || problem) && <Loading error={problem} onRetry={load} />}
+      {(!tokens || problem) && <Loading error={problem} heading={heading} onRetry={load} />}
       {tokens && !secret && (
         <>
           <form onSubmit={create}>

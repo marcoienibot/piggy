@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { AiNotice } from "../ai/AiNotice";
+import { showFocused } from "../keyboard";
 import { UNDO_MS, useNotify } from "../Notice";
 import { type Copy, db, type Row, type Segment, view } from "../sync/db";
 import { newId } from "../sync/ids";
@@ -148,6 +149,7 @@ export function Composer({ id, row, channel = null, measure, takesThreads }: Pro
     if (button instanceof HTMLButtonElement) {
       const other = by === 1 ? button.previousElementSibling : button.nextElementSibling;
       (button.disabled ? (other as HTMLElement) : button).focus();
+      showFocused();
     }
   }
 

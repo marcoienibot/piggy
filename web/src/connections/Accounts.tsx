@@ -71,7 +71,7 @@ export function Accounts() {
           ))}
         </div>
       )}
-      {(!accounts || error) && <Loading error={error} onRetry={load} />}
+      {(!accounts || error) && <Loading error={error} heading={heading} onRetry={load} />}
       {accounts && !isAdding && (
         <button type="button" ref={addButton} className="button" onClick={() => setIsAdding(true)}>
           Add an account

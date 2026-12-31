@@ -12,7 +12,7 @@ import { ChannelTabs, panelProps } from "./ChannelTabs";
 import { type Finding, findingsOf, measure, targetFor } from "./check";
 import { type MediaById, withoutNewsOfAi } from "./content";
 import { DeliveryPanel } from "./DeliveryPanel";
-import { focusOn, focusOnTab } from "./focus";
+import { focusOn, focusOnHeading, focusOnTab } from "./focus";
 import { HiddenTexts } from "./HiddenTexts";
 import { OutgoingView } from "./OutgoingView";
 import { OwnText } from "./OwnText";
@@ -204,13 +204,25 @@ function Editor(props: EditorProps) {
 }
 
 function RulesError({ error }: { error: string }) {
+  async function retry(button: Element) {
+    await loadRules();
+    // The button stays if that did not work, and the user can be writing by now.
+    if (!button.isConnected && document.activeElement === document.body) {
+      focusOnHeading();
+    }
+  }
+
   return (
     <section className="panel failure" role="alert">
       <p>
         Piggy could not load what it knows about the platforms. You can write, but not count
         characters, change settings or publish. ({error})
       </p>
-      <button type="button" className="button secondary" onClick={loadRules}>
+      <button
+        type="button"
+        className="button secondary"
+        onClick={({ currentTarget }) => retry(currentTarget)}
+      >
         Try again
       </button>
     </section>

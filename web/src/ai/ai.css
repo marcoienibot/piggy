@@ -22,6 +22,7 @@
   width: 100%;
   margin: -3px;
   padding: 3px;
+  scroll-padding: 4px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -87,10 +88,10 @@ select {
   text-decoration-thickness: 2px;
 }
 
-/* In reach of a thumb, however long the text is. */
+/* In reach of a thumb, however long the text is. Above what floats: no scrolling would bring it out from under that. */
 .decision {
   position: sticky;
-  bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom));
+  bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom) + var(--floating));
   display: grid;
   gap: 0.75rem;
   width: 100%;
@@ -158,9 +159,5 @@ select {
 @media (min-width: 48rem) {
   .ai-actions {
     flex-wrap: wrap;
-  }
-
-  .decision {
-    bottom: 0;
   }
 }

@@ -499,6 +499,8 @@ test("says why the accounts cannot be shown, and tries again", async () => {
     fetchMock.mockImplementation(load);
   }
   await userEvent.click(shown.getByRole("button", { name: "Try again" }));
+  // The button is gone, and the focus has to stay near.
+  expect(document.activeElement?.textContent).toBe("Accounts");
   await shown.findByText("Connected to example.social.");
   expect(shown.queryByText("Something went wrong.")).toBeNull();
 });
