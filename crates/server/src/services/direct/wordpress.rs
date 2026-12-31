@@ -425,7 +425,8 @@ impl WordPress<'_> {
         Ok(self.written(&created, Some(&post)))
     }
 
-    /// What WordPress has now. Without a change, Piggy looks for it again by id.
+    /// What WordPress has now. When Piggy finds a post again or it is no longer a draft, Piggy
+    /// checks it by id even if it is too late for another try.
     fn written(&self, post: &Post, sent: Option<&Value>) -> Written {
         Written {
             draft: Draft {
@@ -434,9 +435,10 @@ impl WordPress<'_> {
                 content: None,
             },
             problem: match sent {
-                None => Some(Failure::unwanted("WordPress already has this post.")),
-                Some(_) if post.status != "draft" => Some(nonsense()),
-                Some(sent) => post.lacks(sent).map(Failure::refused),
+                Some(sent) if post.status == "draft" => post.lacks(sent).map(Failure::refused),
+                // An auto-draft is still editable. Another look would try to change it again at once.
+                Some(_) if post.is_draft() => Some(nonsense()),
+                _ => Some(Failure::unwanted("WordPress already has this post.")),
             },
         }
     }

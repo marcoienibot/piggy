@@ -915,6 +915,11 @@ async fn a_draft_whose_answer_gets_lost_is_not_published_twice() {
                     .await;
             } else {
                 fake.until(network.publish()).await;
+                // There is no time for another try, but Piggy can still look for the article.
+                setup
+                    .server
+                    .sql("UPDATE delivery SET requested_at = unixepoch() - 16 * 60 RETURNING 1")
+                    .await;
             }
             // Until Piggy sees the id, the title is its only way of recognizing this article on Dev.to.
             let has_mark = before && network == Devto;
