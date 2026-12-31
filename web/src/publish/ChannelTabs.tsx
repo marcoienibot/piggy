@@ -82,11 +82,11 @@ function Hint({ target, account }: { target?: Target; account: string }) {
   const errors = target?.problems.filter(({ severity }) => severity === "error").length ?? 0;
   let text = target?.isOwn ? "" : account;
   if (room !== undefined && room < 0) {
-    text = `${(-room).toLocaleString()} too many`;
+    text = `${(-room).toLocaleString("en")} too many`;
   } else if (errors > 0) {
     text = `${errors} to fix`;
   } else if (room !== undefined) {
-    text = `${room.toLocaleString()} left`;
+    text = `${room.toLocaleString("en")} left`;
   }
   return (
     <span className={errors > 0 ? "tab-hint error" : "tab-hint muted"}>

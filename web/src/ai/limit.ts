@@ -11,7 +11,7 @@ export function maxCharacters(text: string, { share }: Fit) {
 /** What to say if this is the text after all edits, and it does not fit. */
 export function tooLong(fit: Fit | undefined) {
   if (fit && fit.used > fit.limit) {
-    const over = (fit.used - fit.limit).toLocaleString();
+    const over = (fit.used - fit.limit).toLocaleString("en");
     return `With all edits, the text is ${over} too long for ${fit.name}.`;
   }
 }

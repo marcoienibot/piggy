@@ -276,13 +276,18 @@ impl<'a> Checker<'a> {
             && count.used > limit
         {
             let excess = plural(count.used - limit, "character");
-            let message = format!("This text is {excess} over the limit of {limit} on {name}.");
+            let message = format!(
+                "This text is {excess} over the limit of {} on {name}.",
+                grouped(limit)
+            );
             self.segment_error(index, Code::TextTooLong, message);
         } else if let Some(limit) = self.rules.max_text_bytes {
             let used = byte_length(&segment.text, self.rules.counting);
             if used > limit {
                 let message = format!(
-                    "This text needs {used} bytes, and {name} takes at most {limit}. Emoji and accents need more than other letters."
+                    "This text needs {} bytes, and {name} takes at most {}. Emoji and accents need more than other letters.",
+                    grouped(used),
+                    grouped(limit)
                 );
                 self.segment_error(index, Code::TextTooLong, message);
             }
@@ -547,8 +552,9 @@ impl<'a> Checker<'a> {
                 problems.push((
                     Code::AltTextTooLong,
                     format!(
-                        "This alt text is {} over the limit of {limit} on {name}.",
-                        plural(used - limit, "character")
+                        "This alt text is {} over the limit of {} on {name}.",
+                        plural(used - limit, "character"),
+                        grouped(limit)
                     ),
                 ));
             }
@@ -681,8 +687,9 @@ impl<'a> Checker<'a> {
                 Some((
                     Code::SettingTooLong,
                     format!(
-                        "The {label} is {} over the limit of {max} on {}.",
+                        "The {label} is {} over the limit of {} on {}.",
                         plural(used - max, "character"),
+                        grouped(max),
                         self.name
                     ),
                 ))
@@ -741,9 +748,10 @@ impl<'a> Checker<'a> {
                     (
                         Code::SettingTooLong,
                         format!(
-                            "{} accepts at most {max} characters in all the {label} together. Remove {}.",
+                            "{} accepts at most {} characters in all the {label} together. Remove {}.",
                             self.name,
-                            used - max
+                            grouped(max),
+                            grouped(used - max)
                         ),
                     )
                 })
@@ -1071,8 +1079,15 @@ fn plural(amount: u32, thing: &str) -> String {
     if amount == 1 {
         format!("1 {thing}")
     } else {
-        format!("{amount} {}s", thing.replace(" or ", "s or "))
+        format!("{} {}s", grouped(amount), thing.replace(" or ", "s or "))
     }
+}
+
+/// `1,736`, as the counter in the browser shows it.
+fn grouped(number: u32) -> String {
+    let digits = number.to_string();
+    let groups: Vec<_> = digits.as_bytes().rchunks(3).rev().collect();
+    String::from_utf8_lossy(&groups.join(&b',')).into_owned()
 }
 
 /// `< or >`.
