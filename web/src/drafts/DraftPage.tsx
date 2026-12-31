@@ -9,6 +9,7 @@ import { db, getRow, view } from "../sync/db";
 import { inOrder, savePost } from "../sync/mutations";
 import { previewOf } from "./preview";
 import { useDeleteDraft } from "./useDeleteDraft";
+import { useDuplicate } from "./useDuplicate";
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
@@ -56,26 +57,50 @@ function Draft({ id }: { id: string }) {
     <>
       <div className="page-header">
         <PageHeading title={titleFor(progress)} />
-        {row && post && !progress.some(isOpen) && (
-          <button
-            type="button"
-            className="button secondary"
-            onClick={() => {
-              navigate("/drafts");
-              deleteDraft(
-                row,
-                progress.some(isLive)
-                  ? "Deleted here. The platforms still have the post."
-                  : undefined,
-              );
-            }}
-          >
-            Delete
-          </button>
+        {row && post && (
+          // The second click of a double click on "Duplicate" arrives on the page of the copy, where each of these
+          // buttons can be at that place. So neither takes it, if the browser counts the clicks. Safari on iOS does not.
+          <div className="actions">
+            {!progress.some(isOpen) && (
+              <button
+                type="button"
+                className="button secondary"
+                onClick={({ detail }) => {
+                  if (detail > 1) {
+                    return;
+                  }
+                  navigate("/drafts");
+                  deleteDraft(
+                    row,
+                    progress.some(isLive)
+                      ? "Deleted here. The platforms still have the post."
+                      : undefined,
+                  );
+                }}
+              >
+                Delete
+              </button>
+            )}
+            <DuplicateButton id={id} progress={progress} />
+          </div>
         )}
       </div>
       <PostEditor {...{ id, row, progress, channels }} />
     </>
+  );
+}
+
+function DuplicateButton({ id, progress }: { id: string; progress: Progress[] }) {
+  const { busy, duplicate } = useDuplicate(id, progress);
+  return (
+    <button
+      type="button"
+      className="button secondary"
+      aria-busy={busy}
+      onClick={({ detail }) => detail < 2 && duplicate()}
+    >
+      Duplicate
+    </button>
   );
 }
 

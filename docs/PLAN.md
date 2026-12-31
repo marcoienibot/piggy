@@ -213,6 +213,7 @@ Counting differs per network (UTF-16 units, code points, graphemes, X's weighted
 - The user writes one shared text for every selected channel. Each channel also has a tab. Editing in a tab makes that channel its own copy, marked as customized, with a button to go back to the shared text.
 - Each channel shows a live counter. Text past the limit is highlighted. Other problems (missing image, too many images, missing title or board, threads not supported) are listed per channel, and one tap goes to the place to fix.
 - Threads: a button adds a post.
+- Every post can be copied to a new draft, whatever became of it. The user has to say again what has to be true each time: how much AI wrote, and where the text was first.
 - Images: paste, drop, or pick, with an alt text field.
 - It has to be comfortable on a phone.
 

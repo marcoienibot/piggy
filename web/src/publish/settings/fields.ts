@@ -200,8 +200,8 @@ const USUAL: Settings = {
   who_can_reply_post: "everyone",
 };
 
-/** A statement about one post, which has to be true each time. */
-const OF_ONE_POST = ["ai_disclosure_level"];
+/** A statement about one post, which has to be true each time: how much AI wrote, and where the text was first. */
+const OF_ONE_POST = ["ai_disclosure_level", "canonical", "sourceUrl"];
 
 /**
  * What a channel starts with: the choices of the last post there. Texts, links and dates belong to one
@@ -235,4 +235,26 @@ function usualType(options: Option[] = []) {
 function withoutTexts(item: { value?: Settings }) {
   const { title, url, ...rest } = item.value ?? {};
   return { value: rest };
+}
+
+/**
+ * What a copy of a post takes over: all settings, but not what has to be true each time, and not the dates of an event
+ * or an offer that is over. Those dates are required, so the user has to choose them again.
+ */
+export function settingsForCopy(settings: Settings): Settings {
+  const all = Object.entries(settings).filter(([name]) => !OF_ONE_POST.includes(name));
+  const isDate = ([name]: [string, unknown]) => /Date$/.test(name);
+  const isOver = all.filter(isDate).every(([, date]) => endOf(String(date)) < Date.now());
+  const rest = all.filter((entry) => !(isOver && isDate(entry)));
+  return Object.fromEntries(
+    rest.map(([name, value]) => {
+      const isGroup = typeof value === "object" && value !== null && !Array.isArray(value);
+      return [name, isGroup ? settingsForCopy(value as Settings) : value];
+    }),
+  );
+}
+
+/** Some services have a time with the date, and the others mean the whole day. */
+function endOf(date: string) {
+  return Date.parse(date.includes("T") ? date : `${date}T23:59:59`);
 }
