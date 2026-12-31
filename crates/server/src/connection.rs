@@ -17,7 +17,8 @@ use serde_json::{Map, Value};
 use url::Url;
 
 use crate::{
-    account, channel,
+    account,
+    channel::{self, Stored},
     db::Name,
     http::{ApiError, App},
     id::Id,
@@ -250,7 +251,8 @@ pub async fn disconnect(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `POST /api/channels/{id}/lookup`: lets Postiz look something up for the settings of a post.
+/// `POST /api/channels/{id}/lookup`: lets Postiz or the network look something up for the settings of a
+/// post.
 pub async fn look_up(
     State(app): State<Arc<App>>,
     id: Result<Path<Id>, PathRejection>,
@@ -258,28 +260,26 @@ pub async fn look_up(
 ) -> Result<Json<Found>, ApiError> {
     let Path(id) = id?;
     let Json(Lookup { tool, data }) = body?;
+    let name = tool.clone();
     let (channel, login) = app
         .db
         .call(move |conn| {
-            Ok((
-                channel::read(conn, id)?,
-                login(conn, Service::Postiz.into())?,
-            ))
+            let channel = channel::read(conn, id)?;
+            let channel =
+                channel.filter(|stored| stored.channel.tools.iter().any(|t| t.name == name));
+            let outlet = channel.as_ref().map(Stored::outlet);
+            let login = outlet.map(|outlet| login(conn, outlet)).transpose()?;
+            Ok((channel, login.flatten()))
         })
         .await?;
-    let channel = channel.filter(|stored| stored.channel.tools.iter().any(|t| t.name == tool));
-    let (Some(channel), Some(Login::Postiz { key, url })) = (channel, login) else {
+    let (Some(channel), Some(login)) = (channel, login) else {
         return Err(ApiError::new(
             StatusCode::NOT_FOUND,
             "This channel cannot look that up.",
         ));
     };
-    let postiz = postiz::Postiz {
-        services: &app.services,
-        key,
-        url,
-    };
-    let output = postiz.look_up(&channel.remote_id, &tool, &data).await;
+    let client = app.services.client(login);
+    let output = client.look_up(&channel, &tool, &data).await;
     let output =
         output.map_err(|failure| ApiError::new(StatusCode::BAD_GATEWAY, failure.message))?;
     Ok(Json(Found { output }))

@@ -78,6 +78,20 @@ pub struct Delivery {
     /// no server has answered.
     #[serde(default)]
     pub key: Option<Id>,
+    /// The draft at a network that becomes the post. It can only go out once, so a retry publishes the same one.
+    #[serde(default)]
+    pub draft: Option<Draft>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Draft {
+    pub id: String,
+    /// Where the user finds it.
+    pub url: Option<String>,
+    /// What is in it, if an earlier request wrote it. `None`: the content of the delivery. The user can publish it at
+    /// the network, and then this is what is online.
+    #[serde(default)]
+    pub content: Option<Content>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -149,6 +163,9 @@ pub struct Attempt {
     pub submitted_at: i64,
     #[serde(default)]
     pub key: Option<Id>,
+    /// Its content is the one of the attempt.
+    #[serde(default)]
+    pub draft: Option<Draft>,
 }
 
 #[derive(Deserialize)]
@@ -218,7 +235,7 @@ impl Restore {
 const COLUMNS: &str =
     "post_id, channel_id, request, state, requested_at, due_at, published_at, reminder,
     canceling, error, retry_at, url, content, submitted_at, remote_id, parts, check_at, doubt,
-    key";
+    key, draft";
 
 fn from_row(row: &rusqlite::Row) -> rusqlite::Result<Delivery> {
     Ok(Delivery {
@@ -241,6 +258,7 @@ fn from_row(row: &rusqlite::Row) -> rusqlite::Result<Delivery> {
         check_at: row.get("check_at")?,
         doubt: row.get::<_, Option<Json<_>>>("doubt")?.map(|json| json.0),
         key: row.get("key")?,
+        draft: row.get::<_, Option<Json<_>>>("draft")?.map(|json| json.0),
     })
 }
 
@@ -267,7 +285,7 @@ fn write(conn: &Connection, id: Id, delivery: &Delivery) -> rusqlite::Result<()>
     let sql = format!(
         "INSERT OR REPLACE INTO delivery (id, {COLUMNS})
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-             ?18, ?19, ?20)"
+             ?18, ?19, ?20, ?21)"
     );
     conn.execute(
         &sql,
@@ -292,6 +310,7 @@ fn write(conn: &Connection, id: Id, delivery: &Delivery) -> rusqlite::Result<()>
             delivery.check_at,
             delivery.doubt.as_ref().map(Json),
             delivery.key,
+            delivery.draft.as_ref().map(Json),
         ],
     )
     .map(drop)
@@ -324,6 +343,15 @@ pub fn change(
         }
     }
     Ok(true)
+}
+
+/// Notes which draft a network has for this request now, whatever has become of the delivery in the meantime.
+pub fn has_draft(conn: &Connection, id: Id, request: Id, draft: &Draft) -> rusqlite::Result<()> {
+    let state = read(conn, id)?.map_or(State::Pending, |delivery| delivery.state);
+    change(conn, id, request, state, |delivery| {
+        delivery.draft = Some(draft.clone());
+    })
+    .map(drop)
 }
 
 fn count_slot(conn: &Connection, before: bool, delivery: &Delivery) -> rusqlite::Result<()> {
@@ -640,9 +668,9 @@ pub fn publish(
             .as_ref()
             .filter(|(_, before)| before.content == content);
         let key = same.map_or(push.mutation, |(_, before)| before.key());
-        let (id, doubt) = match before {
-            Some((id, before)) => (id, before.doubt),
-            None => (Id::new(), None),
+        let (id, doubt, draft) = match before {
+            Some((id, mut before)) => (id, before.doubt.take(), before.leave_draft()),
+            None => (Id::new(), None, None),
         };
         let mut delivery = Delivery {
             post: publish.post,
@@ -669,9 +697,17 @@ pub fn publish(
             },
             doubt,
             key: Some(key),
+            draft,
         };
+        if state == State::Unknown {
+            delivery.may_have_been_sent();
+        }
         if may_be_sent && state == State::Pending {
-            let attempt = delivery.attempt();
+            let content = delivery.content.clone();
+            let attempt = Attempt {
+                content,
+                ..delivery.attempt()
+            };
             delivery.doubt.get_or_insert(attempt);
         }
         if state.is_live() {
@@ -794,6 +830,13 @@ impl Delivery {
         outlet.takes_ids() && self.doubt.is_some()
     }
 
+    /// The attempt in doubt was going to publish the same draft, which can only go out once.
+    pub fn shares_draft(&self) -> bool {
+        let of_doubt = self.doubt.as_ref().and_then(|doubt| doubt.draft.as_ref());
+        let ids = (self.draft.as_ref(), of_doubt);
+        matches!(ids, (Some(own), Some(other)) if own.id == other.id)
+    }
+
     /// For comparing two deliveries of a post on the same channel: the greater one is what is known later.
     fn progress(&self) -> impl PartialOrd {
         let step = match self.state {
@@ -821,14 +864,47 @@ impl Delivery {
         self.state == State::Scheduled && self.due_at.is_some()
     }
 
+    /// What can be at the service now.
     pub fn attempt(&self) -> Attempt {
+        let mut draft = self.draft.clone();
+        let mut content = draft.as_mut().and_then(|draft| draft.content.take());
+        // Piggy looks for an attempt that never had this draft. Only a retry uses it again.
+        if self.state == State::Unknown && content.is_some() {
+            (draft, content) = (None, None);
+        }
         Attempt {
-            content: self.content.clone(),
+            content: content.unwrap_or_else(|| self.content.clone()),
             reminder: self.reminder,
             due_at: self.due_at,
             submitted_at: self.sent_at(),
             key: Some(self.key()),
+            draft,
         }
+    }
+
+    /// Nobody knows whether the network got this. If not, its draft still has what an earlier attempt wrote into it, and
+    /// the user can have published that.
+    fn may_have_been_sent(&mut self) {
+        let content = self.draft.as_mut().and_then(|draft| draft.content.take());
+        if let Some(content) = content {
+            let own = self.attempt();
+            self.doubt.get_or_insert(Attempt { content, ..own });
+        }
+    }
+
+    /// The network does not have the draft with this id any more.
+    pub fn lost_draft(&mut self, id: &str) {
+        let of_doubt = self.doubt.as_mut().map(|doubt| &mut doubt.draft);
+        for draft in [Some(&mut self.draft), of_doubt].into_iter().flatten() {
+            draft.take_if(|draft| draft.id == id);
+        }
+    }
+
+    /// Takes out the draft for a delivery with other content.
+    pub fn leave_draft(&mut self) -> Option<Draft> {
+        let mut draft = self.draft.take()?;
+        draft.content.get_or_insert_with(|| self.content.clone());
+        Some(draft)
     }
 }
 
@@ -928,6 +1004,12 @@ pub fn resolve(conn: &Connection, answer: &Resolve) -> rusqlite::Result<Option<S
                 if !delivery.doubt.as_ref().is_some_and(is_longer) {
                     delivery.doubt = Some(attempt);
                 }
+            } else {
+                // Another look for the attempt before would find the same draft again.
+                if delivery.shares_draft() {
+                    delivery.doubt = None;
+                }
+                delivery.draft = None;
             }
             delivery.is_gone("The post did not arrive. You can publish it again.", None);
         }
@@ -1030,8 +1112,9 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
         Choice::Replace => {}
     }
     let took_slot = known.as_ref().is_some_and(Delivery::takes_slot);
-    if let Some(known) = known {
-        lost.doubt = lost.doubt.or(known.doubt);
+    if let Some(mut known) = known {
+        lost.doubt = lost.doubt.or(known.doubt.take());
+        lost.draft = lost.draft.or_else(|| known.leave_draft());
     }
     if is_early && is_direct && outlet.is_none() {
         lost.is_gone(NO_ACCOUNT, None);
@@ -1056,15 +1139,18 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
             );
             lost
         }
-        _ => Delivery {
-            state: State::Unknown,
-            error: Some(
-                "A backup was restored, so Piggy has to look what became of this post.".into(),
-            ),
-            retry_at: None,
-            check_at: Some(now),
-            ..lost
-        },
+        _ => {
+            lost.may_have_been_sent();
+            Delivery {
+                state: State::Unknown,
+                error: Some(
+                    "A backup was restored, so Piggy has to look what became of this post.".into(),
+                ),
+                retry_at: None,
+                check_at: Some(now),
+                ..lost
+            }
+        }
     };
     write(conn, id, &delivery)?;
     touch(conn, Entity::Delivery, id)?;

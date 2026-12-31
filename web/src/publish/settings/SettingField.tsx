@@ -55,7 +55,7 @@ export interface ControlProps extends Props {
 }
 
 function Control(props: ControlProps): ReactNode {
-  const { id, value, change, field } = props;
+  const { id, value, change, field, channel } = props;
   const text = value === undefined || value === null ? "" : String(value);
   switch (field.kind) {
     case "long":
@@ -128,7 +128,12 @@ function Control(props: ControlProps): ReactNode {
         />
       );
     case "words":
-      return <Words id={id} value={value} change={change} isTags={field.path === "tags"} />;
+      return (
+        <Words
+          {...{ id, value, change }}
+          isTags={field.path === "tags" && channel.service !== "direct"}
+        />
+      );
     case "lookup":
       return <ChoiceFromTool {...props} />;
     case "tags":
@@ -163,6 +168,7 @@ function Words(props: {
   id: string;
   value: unknown;
   change: (value: unknown) => void;
+  /** Postiz has an object for each tag. */
   isTags: boolean;
 }) {
   const words = Array.isArray(props.value) ? props.value.map((item) => item?.label ?? item) : [];

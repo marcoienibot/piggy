@@ -553,6 +553,7 @@ impl<'a> Discord<'a> {
             is_own: message.attachments.iter().all(is_known),
             files: message.attachments.len(),
             warning: String::new(),
+            title: String::new(),
         })
     }
 

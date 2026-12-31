@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use url::Url;
 
-use super::{EARLY, LATE, Part, Posted, Posts, make_sure};
+use super::{DAY, EARLY, LATE, Part, Posted, Posts, make_sure};
 use crate::{
     channel::{Channel, Reminders, State, Stored},
     config,
@@ -29,7 +29,6 @@ const NAME: &str = "Mastodon";
 const PAGE: usize = 40;
 /// A video can take minutes.
 const LONGEST_PROCESSING: Duration = Duration::from_secs(10 * 60);
-const DAY: i64 = 24 * 60 * 60;
 
 /// What the access token has to allow, and the wider scopes that include it.
 /// <https://docs.joinmastodon.org/api/oauth-scopes/>
@@ -352,6 +351,7 @@ impl Mastodon<'_> {
             // It can be deleted by now.
             let Some(text) = text else { continue };
             posts.push(Posted {
+                title: String::new(),
                 text,
                 reply_to: status.in_reply_to_id.clone(),
                 same_time,

@@ -84,6 +84,15 @@ pub struct Config {
     )]
     discord_api: Url,
 
+    /// For tests with a fake Dev.to
+    #[arg(
+        long,
+        env = "PIGGY_DEVTO_API",
+        default_value = "https://dev.to",
+        hide = true
+    )]
+    devto_api: Url,
+
     #[command(flatten)]
     pub ai: ai::Options,
 }
@@ -98,9 +107,12 @@ impl Config {
             bluesky_video: self.bluesky_video.clone(),
             telegram_api: self.telegram_api.clone(),
             discord_api: self.discord_api.clone(),
+            devto_api: self.devto_api.clone(),
             answer_timeout: Duration::from_secs(90),
             upload_part: 48 * 1024 * 1024,
             upload_retry: Duration::from_secs(3),
+            // It takes one in a second.
+            devto_pause: Duration::from_millis(1_100),
             lookup_delay: 30,
             retry_delay: 60,
             message_pause: Duration::from_secs(1),

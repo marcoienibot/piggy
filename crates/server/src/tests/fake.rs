@@ -1,5 +1,5 @@
-//! A server that behaves like Buffer, Postiz, Mastodon, Bluesky, Telegram and Discord, as their docs and answers describe
-//! it. Tests can make it fail in every way that matters.
+//! A server that behaves like Buffer, Postiz, Mastodon, Bluesky, Telegram, Discord, Dev.to and WordPress, as their docs
+//! and answers describe it. Tests can make it fail in every way that matters.
 
 use std::{
     collections::HashMap,
@@ -24,9 +24,11 @@ use url::Url;
 
 use super::{
     bluesky::{Bluesky, REPLIES},
+    devto::Devto,
     discord::Discord,
     mastodon::Mastodon,
     telegram::Telegram,
+    wordpress::WordPress,
 };
 use crate::{
     auth::lock,
@@ -129,6 +131,8 @@ pub struct Service {
     pub bluesky: Bluesky,
     pub telegram: Telegram,
     pub discord: Discord,
+    pub devto: Devto,
+    pub wordpress: WordPress,
 }
 
 impl Fake {
@@ -160,6 +164,7 @@ impl Fake {
             bluesky_video: self.url.clone(),
             telegram_api: self.url.clone(),
             discord_api: self.url.join("/api/v10").unwrap(),
+            devto_api: self.url.clone(),
             ..super::services()
         }
     }
@@ -239,6 +244,38 @@ pub fn json_answer(status: u16, json: &Value) -> Response<Body> {
         .unwrap()
 }
 
+/// A file in a form.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FormFile {
+    pub name: String,
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
+impl FormFile {
+    /// The first part of a form.
+    pub fn read(body: &[u8]) -> Self {
+        let find = |bytes: &[u8], end: &[u8]| {
+            let mut places = bytes.windows(end.len());
+            places.position(|place| place == end).unwrap()
+        };
+        let boundary = &body[..find(body, b"\r\n")];
+        let head_length = find(body, b"\r\n\r\n");
+        let head = str::from_utf8(&body[..head_length]).unwrap();
+        let content = &body[head_length + 4..];
+        let end = find(content, &[b"\r\n", boundary].concat());
+        let after = |name: &str| {
+            let (_, rest) = head.split_once(name).unwrap();
+            rest.split(['"', '\r']).next().unwrap().to_owned()
+        };
+        Self {
+            name: after("filename=\""),
+            mime: after("Content-Type: "),
+            bytes: content[..end].to_vec(),
+        }
+    }
+}
+
 async fn answer(
     State(service): State<Arc<Mutex<Service>>>,
     Query(query): Query<HashMap<String, String>>,
@@ -284,6 +321,12 @@ async fn answer(
         let name = query.split_whitespace().nth(1)?;
         name.split('(').next()
     });
+    // WordPress has two addresses for everything, and here they have the same name.
+    let route = match path {
+        "/index.php" => query.get("rest_route").map(String::as_str),
+        path => path.strip_prefix("/wp-json"),
+    };
+    let path = route.unwrap_or(path);
     let mut name = known_name
         .or(operation.map(Into::into))
         .unwrap_or_else(|| format!("{method} {path}"));
@@ -317,6 +360,10 @@ async fn answer(
         let answer = Response::builder().status(status);
         return answer.body(Body::from(body)).unwrap();
     }
+    if route.is_some() && lock(&service).wordpress.is_plain == uri.path().starts_with("/wp-json") {
+        // The web server does not know the page.
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let authorization = headers
         .get("authorization")
         .and_then(|key| key.to_str().ok());
@@ -324,8 +371,12 @@ async fn answer(
         .iter()
         .any(|api| path.starts_with(api));
     let is_bluesky = path.starts_with("/xrpc/") || path.starts_with("/did:");
+    let is_devto = ["/api/users", "/api/articles", "/api/images"]
+        .iter()
+        .any(|api| path.starts_with(api));
     let is_postiz = uri.path().starts_with("/api/public/v1/");
-    let is_network = is_mastodon || is_bluesky || bot.is_some() || discord.is_some();
+    let is_bot = bot.is_some() || discord.is_some();
+    let is_network = is_mastodon || is_bluesky || is_bot || is_devto || route.is_some();
     if !is_postiz && !is_network && operation.is_none() && !path.starts_with("/uploads") {
         // The web app of Postiz.
         return Redirect::temporary("/auth").into_response();
@@ -352,6 +403,12 @@ async fn answer(
         } else if is_bluesky {
             let bluesky = &mut service.bluesky;
             bluesky.answer(key, &method, path, &query, &headers, &body)
+        } else if is_devto {
+            service.devto.answer(&method, path, &query, &headers, &body)
+        } else if route.is_some() {
+            service
+                .wordpress
+                .answer(&method, path, &query, &headers, &body)
         } else if let Some(name) = operation {
             json_answer(200, &service.buffer(name, &json))
         } else {

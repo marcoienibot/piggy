@@ -38,12 +38,12 @@ const OTHER_VERSION: &str = "Bluesky has another version of this post, and takes
 const IS_OTHER_VERSION: &str =
     "Another version of this post is online, and not the one that you see here.";
 /// An image of 3 by 2 pixels, and what a program wrote into it.
-const NOTE: &[u8] = b"\0\0\0\x0CtEXtPlace\0Bakery\0\0\0\0";
-const IMAGE_START: &[u8] =
+pub const NOTE: &[u8] = b"\0\0\0\x0CtEXtPlace\0Bakery\0\0\0\0";
+pub const IMAGE_START: &[u8] =
     b"\x89PNG\r\n\x1A\n\0\0\0\x0DIHDR\0\0\0\x03\0\0\0\x02\x08\x02\0\0\0\0\0\0\0";
-const IMAGE_END: &[u8] = b"\0\0\0\0IEND\0\0\0\0";
+pub const IMAGE_END: &[u8] = b"\0\0\0\0IEND\0\0\0\0";
 /// The camera was turned to the side. It is the same in all types of images.
-const TURNED: &[u8] = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+pub const TURNED: &[u8] = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
 
 fn problem() -> Reaction {
     Reaction::Answer(503, &[], json!({}))

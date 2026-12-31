@@ -26,7 +26,7 @@ A browser shows its own copy, works offline, and catches up later.
 | `post` | `segments`: list of `{ id, text, media_ids }`<br>`copies`: list of `{ id, of, text }`, where `of` is the segment or image that the text belongs to<br>`channels`: ids of the selected channels<br>`variants`: `{ segments, settings, reminder }` by channel id, only for channels that differ. `segments` is `null` for the shared text, and otherwise has segments with ids of their own. `reminder` is `null` for the default of the channel.<br>`origin`: the name of the first agent that worked on the post, or `null`<br>`deleted_at`: Unix seconds or `null` |
 | `media` | `mime`, `size`, `width`, `height` (`null` when unknown), `alt_text`<br>`alt_source`: who wrote the alt text, `none`, `ai` or `user`, or `pending` while the AI is writing it. What an agent wrote counts as `user`.<br>`alt_problem`: why the AI wrote none, or `null` |
 | `channel` | Where to publish, and what Buffer, Postiz or the network say about it. The fields are in `crates/server/src/channel.rs`. `service` is `buffer`, `postiz`, or `direct` if Piggy publishes there by itself. `platform` is the network. `state` is `ready`, `reconnect` or `gone`: a channel that the service does not have any more, or a direct account that the user removed, stays as a row. `defaults` are the settings of the last post that was handed over. |
-| `delivery` | What became of a post on a channel. There is one for each pair, and a retry uses it again.<br>`post`, `channel`, `state`, `requested_at`, `due_at` (`null` to publish now), `published_at`, `url`, `reminder`, `canceling`<br>`request`: the id of the `publish` that it is about<br>`error`: a sentence for the user, in any state<br>`retry_at`: when the limit of the service ends<br>`check_at`: when Piggy asks the service about it again, or `null` if it only does that when the user wants to know. For a `pending` one: when Piggy sends it, or `null` if it goes on at once. For a `scheduled` or `published` post this can be old, because a change of it alone gets no new seq.<br>`remote_id`: the post at the service, which browsers only keep for `restore_delivery`<br>`parts`: the id of each post that is out, on a direct account. If a `published` thread has fewer than `content`, the rest is missing, or Piggy still looks for it.<br>`key`: what a network recognizes the post by. Browsers have none for a `publish` that no server has answered.<br>`doubt`: an earlier attempt that may have arrived, or `null`. Browsers only keep it for `restore_delivery` too.<br>`content`: `segments` as `{ id, text, media: [{ id, alt_text }] }` and `settings`, exactly as they were handed over |
+| `delivery` | What became of a post on a channel. There is one for each pair, and a retry uses it again.<br>`post`, `channel`, `state`, `requested_at`, `due_at` (`null` to publish now), `published_at`, `url`, `reminder`, `canceling`<br>`request`: the id of the `publish` that it is about<br>`error`: a sentence for the user, in any state<br>`retry_at`: when the limit of the service ends<br>`check_at`: when Piggy asks the service about it again, or `null` if it only does that when the user wants to know. For a `pending` one: when Piggy sends it, or `null` if it goes on at once. For a `scheduled` or `published` post this can be old, because a change of it alone gets no new seq.<br>`remote_id`: the post at the service, which browsers only keep for `restore_delivery`<br>`parts`: the id of each post that is out, on a direct account. If a `published` thread has fewer than `content`, the rest is missing, or Piggy still looks for it.<br>`key`: what a network recognizes the post by. Browsers have none for a `publish` that no server has answered.<br>`draft`: the draft at the network that becomes the post, on Dev.to and WordPress, or `null`. `{ id, url, content }`, where `url` can be `null`, and `content` is what is in the draft if that is not the `content` of the delivery<br>`doubt`: an earlier attempt that may have arrived, or `null`. Browsers only keep it for `restore_delivery` too.<br>`content`: `segments` as `{ id, text, media: [{ id, alt_text }] }` and `settings`, exactly as they were handed over |
 | `ai_action` | What the user changed about an AI button, all optional: `label`, `prompt`, `model`, `position`, `removed`. The web app has the default buttons. |
 | `ai_settings` | What the user chose, all optional: `model`, `describe_images`. There is one row, with an id of zeros. |
 
@@ -197,7 +197,8 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   same login.
 - If the network certainly did not publish it, and the reason passes, it is `pending` again. `error` says why, and
   `check_at` is a minute later, or when the limit of the network ends. If that is too late, it is `failed`. A retry
-  uploads the files again.
+  uploads the files again, except on Dev.to and WordPress, where the first upload can still be used. On WordPress, Piggy
+  asks first whether the files are still there.
 - With a clear answer it is `published` at once, with its `url`. Without one it is `unknown`, and Piggy looks for it among
   the posts of the account. If it is there, with the same content warning and as many files, it is `published`. If another
   application has written that one, the user has to look, because they can have connected the account with a new one since.
@@ -232,6 +233,29 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   request. For an album on Telegram, the errors do not say that, because they are the same if some of the messages are out.
 - A group on Telegram gets another id when it becomes a supergroup. Its channel keeps the first one in `remote_id`, and the
   database has the other one next to it, so the channel stays the same with both.
+- On Dev.to and WordPress, the post is a draft at the network first. Piggy makes it after the uploads, while the delivery
+  is still `pending`, and stores it as `draft`, also if the user has taken the post back in the meantime. The one request
+  after `submitting` publishes the draft with this id. Before each request that changes something there, and before each
+  upload, Piggy looks whether the post is still `pending`: the user can take it back and publish the draft at the network.
+  - If that gets no clear answer, Piggy asks for this id, so it does not wait for another post that is going out. If the
+    article is public, the delivery is `published`. If it is still a draft, it is `failed`. In every other case the user
+    has to look, for example if somebody planned it for later there. If they say that it is not there, Piggy forgets the
+    draft.
+  - If the draft is gone, or in the trash of WordPress, Piggy forgets it, and a retry makes another one. A restored backup
+    does not know that other one. So if there is a doubt whether something was sent, Piggy goes on looking as if it had
+    never known an id.
+  - A retry keeps the `draft`, also with other content. It looks first whether the article is public already. Then the
+    delivery gets the content of the draft, because that is what is online. If not, Piggy changes the draft and publishes
+    it.
+  - A public article only counts if it has the title, the text and the number of files that Piggy expects there. If it has
+    those of the retry, the delivery is about that one. If it has other ones, for example because the user changed the
+    draft there, or because a backup does not know the last try, the delivery is `unknown`, and `url` is where to look.
+    From there it goes on as with another version on Bluesky, only that the network would take both.
+  - If a browser brings back a retry, nobody knows whether that still got into the draft. So what was in the draft before
+    goes into `doubt`, and the version that is online decides.
+  - The draft has a mark with the `key` until it is published. If Piggy does not know the id, it looks for the mark. If
+    there is no draft with it, it looks for an article with the same title, text and number of files, as on other
+    networks.
 - Elsewhere, the posts of a thread go out one by one, and `parts` has those that are out. If one fails, or if the account
   was removed or connected again in the meantime, the thread is `published`, and `error` says how much of it is missing. If
   the network only wants Piggy to wait, the thread waits up to a minute, or until Piggy is stopped. If nobody knows
@@ -324,7 +348,7 @@ The server then notes `since` for that session.
 The lowest number of all sessions is the **horizon**: every signed-in browser has seen all changes up to
 there, and none has unsent changes from before. Older than the horizon, the server deletes:
 
-- files that no post, text of a channel, or delivery uses,
+- files that no post, text of a channel, or delivery uses, nor the draft or the attempt in doubt of a delivery,
 - posts that were deleted more than 30 days ago, with their deliveries.
 
 This happens at most once a day, after a pull of a browser that had everything already. The deletions are changes

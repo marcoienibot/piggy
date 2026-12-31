@@ -18,5 +18,6 @@ mod wasm;
 pub use catalog::{CATALOG, find};
 pub use check::{Code, Media, Post, Problem, Report, Segment, Severity, check};
 pub use count::{Counting, TextCount, count};
+pub use links::address;
 pub use rules::*;
 pub use settings::{Field, clean, form, is_offered};

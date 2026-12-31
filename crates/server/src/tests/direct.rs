@@ -1962,3 +1962,26 @@ async fn a_first_attempt_that_arrives_late_is_not_repeated() {
     setup.wait(&post, "published").await;
     assert_eq!(setup.texts(), ["Fresh bread"]);
 }
+
+#[tokio::test]
+async fn a_post_that_is_taken_back_during_a_look_uploads_nothing_any_more() {
+    let setup = Setup::new().await;
+    let (browser, image) = (setup.browser(), id());
+    upload_png(&browser, &image).await;
+    let (post, request) = browser.draft_with(&image, "", &[&setup.channel]).await;
+    setup.fake.next(POST, problem());
+    browser.push(request.clone()).await;
+    setup.wait(&post, "failed").await;
+    setup.fake.take();
+
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next(APP, Reaction::Wait(ready));
+    browser.push(with_id(request)).await;
+    setup.fake.until(APP).await;
+    browser.unschedule(&post, &setup.channel).await;
+    go_on.send(None).unwrap();
+    setup.wait(&post, "canceled").await;
+    let other = setup.publish("Other", None).await;
+    setup.wait(&other, "published").await;
+    assert_eq!(setup.fake.count("POST /api/v2/media"), 0);
+}

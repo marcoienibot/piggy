@@ -782,6 +782,7 @@ mod tests {
             due_at: Some(1_900_000_000),
             until: 1_900_003_600,
             parts: Vec::new(),
+            draft: None,
         };
         let first = json!([
             { "image": { "id": "1", "metadata": { "altText": "A loaf" } } },

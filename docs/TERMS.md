@@ -1,12 +1,13 @@
 # Terms of service
 
-What the terms of the other services mean for you and for Piggy. Checked on 29 December 2026, Mastodon, Bluesky, Telegram
-and Discord a day later. This is a careful reading, not legal advice, and terms change: the links go to the originals.
+What the terms of the other services mean for you and for Piggy. Checked on 29 December 2026, Mastodon, Bluesky, Telegram,
+Discord and Dev.to a day later. This is a careful reading, not legal advice, and terms change: the links go to the
+originals.
 
 Piggy is made for **one person who uses their own accounts**. All of this holds only as long as that is true.
 
-Piggy is not made, checked or endorsed by Mastodon, Bluesky, Telegram, Discord, Buffer, Postiz, Anthropic or OpenAI, and
-none of them gives any warranty or takes any liability for it.
+Piggy is not made, checked or endorsed by Mastodon, Bluesky, Telegram, Discord, Dev.to, WordPress, Buffer, Postiz,
+Anthropic or OpenAI, and none of them gives any warranty or takes any liability for it.
 
 ## Mastodon
 
@@ -54,6 +55,21 @@ none of them gives any warranty or takes any liability for it.
 - **No messages that nobody asked for.** Piggy only writes into the channel that you chose, and mentions notify nobody.
 - **An app needs a privacy policy.** The terms want one that says what the app does with the data of people. Piggy reads
   the messages of the channel only to find its own posts, and stores nothing about the people there.
+
+## Dev.to
+
+- **Your own articles are what the API is for.** Dev.to [asks programs](https://dev.to/llms.txt) to publish only what the
+  owner of the account wants, to say who they are, and to respect the limits. Piggy does all of that.
+- **Say how much of it an AI wrote.** Dev.to has a setting for that, and wants it to be true. So Piggy asks you for each
+  article. If its AI buttons or an agent helped you with the text, choose “Some of it, or it helped”.
+- **It is a place for articles.** The [terms](https://dev.to/terms) (section 11) want posts with substantial content. They
+  do not allow posts that are mostly there for promotion or for links to somewhere else. So a short post for other
+  networks does not belong there.
+
+## WordPress
+
+It is your own site, so there are no terms of a network. Your host can have rules, and the ones of WordPress.com are not
+checked here. Piggy contains nothing of WordPress, and only talks to its public API over HTTP.
 
 ## Buffer
 

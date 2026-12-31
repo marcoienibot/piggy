@@ -10,14 +10,16 @@ import { newId } from "../src/sync/ids";
 import { addChannel, publish, savePost, unschedule } from "../src/sync/mutations";
 import type { FakeBluesky } from "./fakes/bluesky";
 import type { FakeBuffer } from "./fakes/buffer";
+import type { FakeDevto } from "./fakes/devto";
 import type { FakeDiscord } from "./fakes/discord";
 import type { FakeMastodon } from "./fakes/mastodon";
 import type { FakePostiz } from "./fakes/postiz";
 import { startFakes } from "./fakes/seed";
 import type { FakeTelegram } from "./fakes/telegram";
+import type { FakeWordPress } from "./fakes/wordpress";
 import { Device, expectSoon, TestServer } from "./harness";
 
-/** Piggy with a Buffer, a Postiz, a Mastodon, a Bluesky, a Telegram and a Discord that only exist here. */
+/** Piggy with a Buffer, a Postiz, and all the networks that it publishes to by itself, which only exist here. */
 export class World {
   readonly server: TestServer;
   readonly buffer: FakeBuffer;
@@ -26,6 +28,8 @@ export class World {
   readonly bluesky: FakeBluesky;
   readonly telegram: FakeTelegram;
   readonly discord: FakeDiscord;
+  readonly devto: FakeDevto;
+  readonly wordpress: FakeWordPress;
   readonly #devices: Device[] = [];
 
   private constructor(server: TestServer, fakes: Awaited<ReturnType<typeof startFakes>>) {
@@ -36,6 +40,8 @@ export class World {
     this.bluesky = fakes.bluesky;
     this.telegram = fakes.telegram;
     this.discord = fakes.discord;
+    this.devto = fakes.devto;
+    this.wordpress = fakes.wordpress;
   }
 
   static async start() {
@@ -48,6 +54,7 @@ export class World {
       PIGGY_BLUESKY_VIDEO: fakes.bluesky.url,
       PIGGY_TELEGRAM_API: fakes.telegram.url,
       PIGGY_DISCORD_API: `${fakes.discord.url}/api/v10`,
+      PIGGY_DEVTO_API: fakes.devto.url,
     });
     return new World(server, fakes);
   }
@@ -58,8 +65,8 @@ export class World {
       await device.db.delete();
     }
     await this.server.stop();
-    const { buffer, postiz, mastodon, bluesky, telegram, discord } = this;
-    const fakes = [buffer, postiz, mastodon, bluesky, telegram, discord];
+    const { buffer, postiz, mastodon, bluesky, telegram, discord, devto, wordpress } = this;
+    const fakes = [buffer, postiz, mastodon, bluesky, telegram, discord, devto, wordpress];
     await Promise.all(fakes.map((fake) => fake.stop()));
   }
 
@@ -71,26 +78,39 @@ export class World {
 
   /** Connects an account of the Mastodon, which needs no service. */
   account(device: Device, token = "acme-token") {
-    return this.#connect(device, { network: "mastodon", server: this.mastodon.url, token });
+    return this.connect(device, { network: "mastodon", server: this.mastodon.url, token });
   }
 
   /** Connects an account of the Bluesky. */
   blueskyAccount(device: Device, handle = "acme.example", password = "acme-acme-acme-acme") {
-    return this.#connect(device, { network: "bluesky", handle, password });
+    return this.connect(device, { network: "bluesky", handle, password });
   }
 
   /** Connects a channel or group on Telegram. */
   chat(device: Device, chat = "@acmenews") {
-    return this.#connect(device, { network: "telegram", token: "123456:acme-token", chat });
+    return this.connect(device, { network: "telegram", token: "123456:acme-token", chat });
   }
 
   /** Connects a channel of a server on Discord. */
   room(device: Device, channel = "200") {
     const link = `https://discord.com/channels/100/${channel}`;
-    return this.#connect(device, { network: "discord", token: "acme-token", link });
+    return this.connect(device, { network: "discord", token: "acme-token", link });
   }
 
-  async #connect(device: Device, form: object): Promise<NamedChannel> {
+  /** Connects an account of the Dev.to. */
+  devtoAccount(device: Device, key = "acme-key") {
+    return this.connect(device, { network: "devto", key });
+  }
+
+  /** Connects the site with WordPress as one of its users. */
+  site(device: Device, name = "acme") {
+    const { url, users } = this.wordpress;
+    const { username, password } = users.find(({ username }) => username === name) ?? {};
+    return this.connect(device, { network: "wordpress", server: url, username, password });
+  }
+
+  /** `form` is what the user enters for a network. */
+  async connect(device: Device, form: object): Promise<NamedChannel> {
     const { channel } = await device.call("POST", "/api/accounts", form);
     return vi.waitFor(async () => {
       const found = (await device.channels()).find(({ id }) => id === channel);

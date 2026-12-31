@@ -40,8 +40,8 @@ impl Delivery {
         }
         self.parts.push(part.id.clone());
         if self.parts.len() >= self.content.segments.len() {
-            // The network does not take the other one any more.
-            if self.has_rival(network) {
+            // The network does not take the other one any more, or it was about the same draft.
+            if self.has_rival(network) || self.shares_draft() {
                 self.doubt = None;
             }
             self.state = State::Published;
@@ -142,6 +142,7 @@ impl Delivery {
             return false;
         };
         self.state = State::Unknown;
+        self.draft = attempt.draft.or_else(|| self.leave_draft());
         self.content = attempt.content;
         self.reminder = attempt.reminder;
         self.due_at = attempt.due_at;
@@ -197,10 +198,17 @@ impl Delivery {
     /// Another version of the post is there, and Piggy does not know any more what was in it.
     pub fn is_another(&mut self, url: String, service: Outlet) {
         self.state = State::Unknown;
-        self.error = Some(format!(
-            "{service} has another version of this post, and takes only one. If you want this one instead, delete the \
-             other one there first, with all posts of its thread. Then say here what you found."
-        ));
+        self.error = Some(match service.takes_ids() {
+            true => format!(
+                "{service} has another version of this post, and takes only one. If you want this one instead, delete \
+                 the other one there first, with all posts of its thread. Then say here what you found."
+            ),
+            false => format!(
+                "{service} has another version of this article. Its title, its text or its files are not the ones that \
+                 you see here. If you want this one instead, delete the other one there first. Then say here what you \
+                 found."
+            ),
+        });
         self.check_at = None;
         self.url = Some(url);
     }

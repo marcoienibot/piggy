@@ -89,7 +89,7 @@ export interface Channel {
   boards: { id: string; name: string }[] | null;
   /** The JSON schema of the settings, from Postiz. */
   schema: object | null;
-  /** What Postiz can look up for the settings, such as the boards. */
+  /** What Postiz or the network can look up for the settings, such as the boards. */
   tools: Tool[];
   /** The settings of the last post that went to this channel. */
   defaults: Settings;
@@ -129,6 +129,8 @@ export interface Delivery {
   parts?: string[];
   /** And for what a network recognizes the post by. Missing if no server has answered the `publish`. */
   key?: string | null;
+  /** And for the draft at a network that becomes the post. `url` is where the user finds it. */
+  draft?: { id: string; url: string | null; content?: Content | null } | null;
   /** And for an earlier attempt that may have arrived. */
   doubt?: object | null;
   /** Exactly what went to the service. */

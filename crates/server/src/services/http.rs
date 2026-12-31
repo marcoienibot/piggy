@@ -13,7 +13,7 @@ use std::{
 use axum::body::Bytes;
 use futures_util::{Stream, TryStreamExt};
 use reqwest::{
-    Body, Client, Method, RequestBuilder, Response, StatusCode,
+    Body, Client, Method, RequestBuilder, StatusCode,
     header::{
         AUTHORIZATION, CONTENT_LENGTH, HeaderMap, HeaderName, HeaderValue, LOCATION, RETRY_AFTER,
     },
@@ -43,12 +43,15 @@ const LIMIT_RESET: HeaderName = HeaderName::from_static("x-ratelimit-reset");
 const SLOWEST_UPLOAD: u64 = 50 * 1024;
 /// In characters, for an error of a service.
 const MAX_REASON: usize = 500;
+pub const NO_TYPE: &str = "An image or video of this post has no valid type.";
 
 #[derive(Default)]
 pub struct Http(OnceCell<Client>);
 
 /// What a server answered.
 pub struct Answer {
+    /// Where the request went.
+    address: Url,
     pub status: StatusCode,
     pub headers: HeaderMap,
     pub body: String,
@@ -106,9 +109,16 @@ pub async fn send(
     keys: &[&ApiKey],
     request: RequestBuilder,
 ) -> Result<Answer, Failure> {
-    let response = start(service, request).await?;
-    let address = response.url().clone();
-    let answer = receive(service, keys, response).await?;
+    let answer = exchange(service, keys, request).await?;
+    judge(service, secret, answer)
+}
+
+/// What the status of an answer means everywhere.
+pub fn judge(
+    service: impl Display + Copy,
+    secret: &str,
+    answer: Answer,
+) -> Result<Answer, Failure> {
     let (status, headers) = (answer.status, &answer.headers);
     if status == StatusCode::UNAUTHORIZED {
         return Err(Failure::unauthorized(service, secret));
@@ -117,7 +127,7 @@ pub async fn send(
         return Err(Failure::limited(service, unix_now() + wait(headers)));
     }
     if status.is_redirection() {
-        return Err(redirected(service, secret, &address, headers));
+        return Err(redirected(service, secret, &answer.address, headers));
     }
     match answer.trouble(service) {
         Some(failure) => Err(failure),
@@ -131,22 +141,9 @@ pub async fn exchange(
     keys: &[&ApiKey],
     request: RequestBuilder,
 ) -> Result<Answer, Failure> {
-    let response = start(service, request).await?;
-    receive(service, keys, response).await
-}
-
-async fn start(service: impl Display, request: RequestBuilder) -> Result<Response, Failure> {
-    let response = request.send().await;
-    response.map_err(|error| lost(service, &error))
-}
-
-async fn receive(
-    service: impl Display + Copy,
-    keys: &[&ApiKey],
-    mut response: Response,
-) -> Result<Answer, Failure> {
-    let mut body = Vec::new();
     let lost = |error: reqwest::Error| lost(service, &error);
+    let mut response = request.send().await.map_err(lost)?;
+    let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(lost)? {
         if body.len() + chunk.len() > MAX_ANSWER {
             return Err(Failure::unclear(format!(
@@ -156,6 +153,7 @@ async fn receive(
         body.extend_from_slice(&chunk);
     }
     Ok(Answer {
+        address: response.url().clone(),
         status: response.status(),
         headers: response.headers().clone(),
         body: without(keys, &String::from_utf8_lossy(&body)),
@@ -164,7 +162,7 @@ async fn receive(
 
 /// Nothing that a service says about a key can end up in an error or a log. JSON can have it in another form, such as
 /// with `\u003a` for a colon.
-fn without(keys: &[&ApiKey], body: &str) -> String {
+pub fn without(keys: &[&ApiKey], body: &str) -> String {
     let hide = |text: &str| {
         let text = text.to_owned();
         keys.iter()
@@ -255,6 +253,14 @@ pub async fn with_changed_file(
     file: &File,
     change: impl Fn(u64, &mut [u8]) + Send + 'static,
 ) -> Result<RequestBuilder, Failure> {
+    let body = read_changed(file, change).await?;
+    Ok(request.header(CONTENT_LENGTH, file.size).body(body))
+}
+
+pub async fn read_changed(
+    file: &File,
+    change: impl Fn(u64, &mut [u8]) + Send + 'static,
+) -> Result<Body, Failure> {
     let mut at = 0;
     let bytes = stream(file, 0, file.size).await?;
     let bytes = bytes.map_ok(move |part| {
@@ -263,8 +269,7 @@ pub async fn with_changed_file(
         at += part.len() as u64;
         part
     });
-    let body = Body::wrap_stream(bytes);
-    Ok(request.header(CONTENT_LENGTH, file.size).body(body))
+    Ok(Body::wrap_stream(bytes))
 }
 
 async fn stream(
@@ -312,7 +317,7 @@ impl Unread {
         let part = FormPart::stream_with_length(Body::wrap_stream(bytes), file.size);
         part.file_name(file.name.clone())
             .mime_str(&file.mime)
-            .map_err(|_| Failure::refused("An image or video of this post has no valid type."))
+            .map_err(|_| Failure::refused(NO_TYPE))
     }
 
     /// What it means for the post that the request failed.
@@ -385,6 +390,7 @@ mod tests {
     fn only_the_reason_of_an_error_is_read() {
         let reason = |body: &str| {
             let answer = Answer {
+                address: "https://a.example".parse().unwrap(),
                 status: StatusCode::BAD_REQUEST,
                 headers: HeaderMap::new(),
                 body: body.into(),

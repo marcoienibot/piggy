@@ -83,14 +83,14 @@ impl Media {
     pub fn is_video(&self) -> bool {
         self.mime.starts_with("video/")
     }
+}
 
-    /// For a file name.
-    pub fn extension(&self) -> &str {
-        match &*self.mime {
-            "image/jpeg" => "jpg",
-            "video/quicktime" => "mov",
-            mime => mime.rsplit('/').next().unwrap_or_default(),
-        }
+/// That of a file with this type.
+pub fn extension(mime: &str) -> &str {
+    match mime {
+        "image/jpeg" => "jpg",
+        "video/quicktime" => "mov",
+        mime => mime.rsplit('/').next().unwrap_or_default(),
     }
 }
 

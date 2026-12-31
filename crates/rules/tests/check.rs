@@ -750,3 +750,51 @@ fn messages() {
         assert_eq!(problems[0].severity == Severity::Warning, is_warning);
     }
 }
+
+#[test]
+fn articles_have_their_own_rules_for_the_text() {
+    let settings = json!({ "title": "Bread", "ai_disclosure_level": "no_ai" });
+    let article = |text: &str| {
+        let post = post("direct", "devto", text, &[image()], settings.clone());
+        let problems = report(post).problems.into_iter();
+        let problems = problems.map(|problem| (problem.code, problem.message));
+        problems.collect::<Vec<_>>()
+    };
+    let start =
+        "On Dev.to, the text cannot start with ---, because that means something else there.";
+    for text in ["---", "---\ntitle: Other\n---\nHi", "\n --- Hi"] {
+        let expected = [(Code::TextForbiddenCharacters, start.into())];
+        assert_eq!(article(text), expected, "{text}");
+    }
+    for text in ["Hi\n---\nMore", "-- Hi", &"ä".repeat(400_000)] {
+        assert_eq!(article(text), []);
+    }
+    let long = article(&"ä".repeat(400_001));
+    assert_eq!(long[0].0, Code::TextTooLong);
+    assert!(long[0].1.contains("at most 800000"), "{long:?}");
+    // A picture alone is no article.
+    assert_eq!(article(" ")[0].0, Code::TextMissing);
+}
+
+#[test]
+fn a_tag_says_what_is_wrong_with_it() {
+    let tags = |tag: &str| {
+        let settings = json!({ "title": "T", "ai_disclosure_level": "no_ai", "tags": ["ok", tag] });
+        let mut report = report(post("direct", "devto", "Hi", &[], settings));
+        assert_eq!(report.problems.len(), 1, "{tag}");
+        let problem = report.problems.remove(0);
+        assert_eq!(problem.setting.as_deref(), Some("tags.1"));
+        problem.message
+    };
+    assert_eq!(
+        tags("web dev"),
+        "The tag \"web dev\" can only have letters and digits on Dev.to."
+    );
+    assert_eq!(
+        tags(&"a".repeat(32)),
+        format!(
+            "The tag \"{}\" is 2 characters over the limit of 30 on Dev.to.",
+            "a".repeat(32)
+        )
+    );
+}

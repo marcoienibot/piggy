@@ -3,9 +3,9 @@
 # Piggy
 
 Piggy is a self-hosted web app for writing a post once and publishing it to many social networks. It
-publishes to Mastodon, Bluesky, Telegram and Discord by itself. For others, such as X, LinkedIn and Instagram, you can
-connect [Buffer](https://buffer.com) or [Postiz](https://postiz.com). Piggy is made for one person, runs as a single
-small binary, and installs on your phone and your computer.
+publishes to Mastodon, Bluesky, Telegram, Discord, Dev.to and WordPress by itself. For others, such as X, LinkedIn and
+Instagram, you can connect [Buffer](https://buffer.com) or [Postiz](https://postiz.com). Piggy is made for one
+person, runs as a single small binary, and installs on your phone and your computer.
 
 What it does so far:
 
@@ -65,6 +65,14 @@ Piggy publishes to these by itself. Add them under "Accounts" in the settings of
   [new application](https://discord.com/developers/applications?new_application=true), and reset the token on its page
   “Bot”. With that, Piggy gives you the link that adds the bot to your server with only the permissions it needs, and then
   finds the channels. A private channel has to let the bot in first. Mentions such as @everyone notify nobody.
+- **Dev.to**: an API key. You get one under [Settings → Extensions](https://dev.to/settings/extensions) → DEV Community
+  API Keys.
+- **WordPress**, for a site of your own with HTTPS: its address, your username, and an application password. You get one
+  on your site under Users → Profile → Application Passwords. The password that you log in with does not work. The user
+  has to be allowed to publish posts. On WordPress.com, only sites with a paid plan have application passwords.
+
+On Dev.to and WordPress, a post becomes an article. It has a title, its text is Markdown, and the first image is the
+cover.
 
 Piggy keeps a post for later until its time, so it has to be running then.
 
@@ -107,8 +115,8 @@ cargo run -- --data-dir dev-data --public-url http://localhost:5173
 cd web && npm ci && npm run dev
 ```
 
-You need no account to try publishing. This starts a Mastodon, a Bluesky, a Telegram, a Discord, a Buffer and a Postiz
-that only exist on your computer, prints how to use them, and lets you make them fail:
+You need no account to try publishing. This starts a Mastodon, a Bluesky, a Telegram, a Discord, a Dev.to, a site with
+WordPress, a Buffer and a Postiz that only exist on your computer, prints how to use them, and lets you make them fail:
 
 ```sh
 node web/e2e/fakes/run.ts

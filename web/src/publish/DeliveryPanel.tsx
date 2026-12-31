@@ -22,6 +22,7 @@ import {
   isLive,
   isOpen,
   isOverdue,
+  leavesDraft,
   needsAttention,
   type Progress,
 } from "./progress";
@@ -39,7 +40,9 @@ interface Props {
 /** What became of the post on every channel, and what the user can do about it. */
 export function DeliveryPanel({ id, post, progress, channels, media, rules }: Props) {
   const now = useNow();
-  const shown = progress.filter((one) => isLive(one) || needsAttention(one, post));
+  const shown = progress.filter(
+    (one) => isLive(one) || needsAttention(one, post) || leavesDraft(one, post),
+  );
   if (shown.length === 0) {
     return null;
   }
@@ -74,7 +77,7 @@ interface ItemProps extends Omit<Props, "progress" | "channels"> {
 }
 
 function DeliveryItem(props: ItemProps) {
-  const { progress, channel, now } = props;
+  const { progress, channel, now, post } = props;
   const { state, error, url } = progress;
   const obstacle = obstacleTo(progress, channel);
   return (
@@ -90,8 +93,25 @@ function DeliveryItem(props: ItemProps) {
         </a>
       )}
       {state === "unknown" && <Uncertain {...props} />}
+      {(state === "failed" || leavesDraft(progress, post)) && <LeftDraft {...props} />}
       {state === "failed" && <Failed {...props} />}
     </li>
+  );
+}
+
+function LeftDraft({ progress: { draft }, channel }: ItemProps) {
+  return (
+    draft && (
+      <p className="muted">
+        There is a draft of it on {channel.platformName}, which becomes the post if you publish it
+        again. Publish it here, not there, because only Piggy gives it the right title and address.{" "}
+        {draft.url && (
+          <a href={draft.url} target="_blank" rel="noreferrer">
+            Open the draft
+          </a>
+        )}
+      </p>
+    )
   );
 }
 
@@ -150,6 +170,8 @@ function Uncertain({ id, progress, channel, now }: ItemProps) {
   const action = useAction();
   const canLook = useCanLook(channel);
   const link = useLinkTo(channel);
+  // In WordPress, the user finds the draft at the same address whatever somebody made of it.
+  const page = channel.platform === "wordpress" && !progress.url && progress.draft?.url;
   const isDirect = channel.service === "direct";
   const service = SERVICE_NAMES[channel.service];
   const place = isDirect ? `on ${channel.platformName}` : `in ${service}`;
@@ -189,6 +211,11 @@ function Uncertain({ id, progress, channel, now }: ItemProps) {
       {link && (
         <a className="post-link" href={link} target="_blank" rel="noreferrer">
           Open {channel.name} on {channel.platformName}
+        </a>
+      )}
+      {page && (
+        <a className="post-link" href={page} target="_blank" rel="noreferrer">
+          Open it on {channel.platformName}
         </a>
       )}
       <AskAgain {...action} isUseful={canLook}>

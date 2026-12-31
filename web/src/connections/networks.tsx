@@ -94,6 +94,29 @@ export const NETWORKS: [Network, ...Network[]] = [
     ],
     Steps: DiscordSteps,
   },
+  {
+    id: "devto",
+    name: "Dev.to",
+    secret: "API key",
+    fields: [{ name: "key", label: "API key", kind: "secret" }],
+    Steps: DevtoSteps,
+  },
+  {
+    id: "wordpress",
+    name: "WordPress",
+    secret: "application password",
+    fields: [
+      {
+        name: "server",
+        label: "Address of your site",
+        kind: "address",
+        placeholder: "https://blog.example.com",
+      },
+      { name: "username", label: "Username", kind: "text" },
+      { name: "password", label: "Application password", kind: "secret" },
+    ],
+    Steps: WordPressSteps,
+  },
 ];
 
 function toChoice({ chat, name, handle, is_channel }: Chat, chats: Chat[]): Choice {
@@ -197,6 +220,42 @@ function DiscordSteps() {
         Look again after that, and choose the channel. For a private channel, first add the bot in
         its settings, under Permissions.
       </li>
+    </ol>
+  );
+}
+
+function DevtoSteps() {
+  return (
+    <ol className="steps">
+      <li>
+        On Dev.to, open Settings, then Extensions, and go to DEV Community API Keys.{" "}
+        <a href="https://dev.to/settings/extensions" target="_blank" rel="noreferrer">
+          Open that page
+        </a>
+      </li>
+      <li>Enter a description such as “Piggy”, and choose Generate API Key.</li>
+      <li>Open the new key in the list, and copy it.</li>
+    </ol>
+  );
+}
+
+function WordPressSteps({ values }: { values: Values }) {
+  // The site can be in a directory, and people copy the address of any page.
+  const site = (values.server ?? "").trim().replace(/\/wp-(admin|login|json)\b.*$|[?#].*$/, "");
+  const page = pageOf(site.replace(/\/*$/, "/"), "wp-admin/profile.php");
+  return (
+    <ol className="steps">
+      <li>
+        Log in to your site as a user who can publish posts. Open Users, then Profile, and go down
+        to Application Passwords. On WordPress.com, only sites with a paid plan have them.{" "}
+        {page && (
+          <a href={`${page}#application-passwords-section`} target="_blank" rel="noreferrer">
+            Open that page
+          </a>
+        )}
+      </li>
+      <li>Enter a name such as “Piggy”, and choose Add Application Password.</li>
+      <li>Copy the password that appears. The one that you log in with does not work here.</li>
     </ol>
   );
 }

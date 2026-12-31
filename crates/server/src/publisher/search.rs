@@ -2,13 +2,11 @@
 
 use std::collections::HashSet;
 
-use serde_json::Value;
-
 use crate::{
     delivery::Attempt,
     services::{
         Candidate, Found, Look,
-        direct::{Part, Posts},
+        direct::{Part, Posts, words},
     },
 };
 
@@ -44,7 +42,9 @@ impl Look {
                 let more = out.iter().skip(parts.len()).cloned();
                 (more.collect(), Verdict::NotThere)
             }
+            Self::Gone => (Vec::new(), Verdict::NotThere),
             Self::Other(url) => (Vec::new(), Verdict::Other(url.clone())),
+            Self::Unsure(reason) => (Vec::new(), Verdict::Unsure(reason)),
             Self::Never => (Vec::new(), Verdict::Unsure(NO_LOOK)),
         }
     }
@@ -57,17 +57,15 @@ fn follow(
     posts: &Posts,
     claimed: &HashSet<String>,
 ) -> (Vec<Part>, Verdict) {
-    let warning = attempt.content.settings.get("spoiler_text");
-    let warning = warning.and_then(Value::as_str).unwrap_or_default();
     let mut before = parts.last().cloned();
     let mut out = Vec::new();
     for segment in attempt.content.segments.iter().skip(parts.len()) {
         let answers = posts.posts.iter().filter(|post| post.reply_to == before);
         let candidates = answers.filter_map(|post| {
-            let fits = post.files == segment.media.len() && words(&post.warning).eq(words(warning));
-            let is_same = words(&post.text).eq(words(&segment.text));
+            let fits = post.fits(&attempt.content, segment);
             // The user can have connected the account with another application in the meantime.
-            let may_be_own = post.is_own || (fits && is_same && post.same_time);
+            let may_be_own =
+                post.is_own || (fits && post.has_text(&segment.text) && post.same_time);
             may_be_own.then(|| Candidate {
                 id: post.part.id.clone(),
                 text: post.text.clone(),
@@ -122,11 +120,6 @@ fn judge_text(text: &str, is_whole: bool, found: &Found, claimed: &HashSet<Strin
     }
 }
 
-/// The characters without white space, which the services move.
-fn words(text: &str) -> impl Iterator<Item = char> {
-    text.chars().filter(|character| !character.is_whitespace())
-}
-
 fn without_links(text: &str) -> impl Iterator<Item = char> {
     let words = text.split_whitespace();
     words
@@ -173,6 +166,7 @@ mod tests {
             due_at: None,
             submitted_at: 0,
             key: None,
+            draft: None,
         };
         let posts = posts.to_vec();
         let claimed = HashSet::from(["claimed".to_owned()]);

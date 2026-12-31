@@ -37,6 +37,7 @@ const fn platform(id: &'static str, name: &'static str) -> Platform {
 }
 
 const BLUESKY: Platform = platform("bluesky", "Bluesky");
+const DEVTO: Platform = platform("devto", "Dev.to");
 const FACEBOOK: Platform = platform("facebook", "Facebook");
 const GOOGLE: Platform = Platform {
     id: "gmb",
@@ -51,6 +52,7 @@ const TELEGRAM: Platform = platform("telegram", "Telegram");
 const DISCORD: Platform = platform("discord", "Discord");
 const THREADS: Platform = platform("threads", "Threads");
 const TIKTOK: Platform = platform("tiktok", "TikTok");
+const WORDPRESS: Platform = platform("wordpress", "WordPress");
 const X: Platform = Platform {
     id: "x",
     name: "X",
@@ -238,6 +240,7 @@ const fn buffer(platform: Platform, text_limit: Option<u32>, counting: Counting)
         text_required: Never,
         text_ignored: Never,
         forbidden_text: &[],
+        forbidden_start: None,
         replies: &[],
         media: &[],
         files: BUFFER_FILES,
@@ -328,6 +331,29 @@ const DISCORD_FILES: &[FileType] = &[FileType {
     ],
     max_bytes: 20 * MB,
 }];
+
+/// How many pixels Piggy draws again, where it takes out of an image what that says about the user.
+const MAX_PIXELS: Option<u64> = Some(64_000_000);
+
+/// <https://github.com/forem/forem/blob/main/app/uploaders/base_uploader.rb>
+const DEVTO_FILES: &[FileType] = &[FileType {
+    mimes: &["image/jpeg", "image/png", "image/gif", "image/webp"],
+    max_bytes: 25 * MB,
+}];
+
+/// What browsers can show, of <https://developer.wordpress.org/reference/functions/wp_get_mime_types/>. The limit
+/// is up to the server of the site, and nothing tells it before the upload. So this one is that of Piggy.
+const WORDPRESS_FILES: &[FileType] = &[
+    FileType {
+        mimes: &["image/jpeg", "image/png", "image/gif", "image/webp"],
+        // Piggy has the whole image in memory to take out what it says about the user.
+        max_bytes: 50 * MB,
+    },
+    FileType {
+        mimes: &["video/mp4", "video/webm"],
+        max_bytes: 1024 * MB,
+    },
+];
 
 /// Piggy publishes to the network by itself.
 const fn direct(
@@ -1110,7 +1136,7 @@ pub static CATALOG: &[Rules] = &[
             Setting::optional("tags", "tags", Check::List { max: Some(4) }),
             TAG,
         ],
-        ..postiz(platform("devto", "Dev.to"), Some(100_000))
+        ..postiz(DEVTO, Some(100_000))
     },
     Rules {
         replies: NO_REPLIES,
@@ -1146,7 +1172,7 @@ pub static CATALOG: &[Rules] = &[
             Setting::optional("tags", "tags", LIST),
             Setting::optional("tags[]", "tag ID", Check::Number),
         ],
-        ..postiz(platform("wordpress", "WordPress"), Some(100_000))
+        ..postiz(WORDPRESS, Some(100_000))
     },
     Rules {
         replies: NO_REPLIES,
@@ -1252,7 +1278,7 @@ pub static CATALOG: &[Rules] = &[
         media: &[(
             Always,
             MediaRule {
-                max_pixels: Some(64_000_000),
+                max_pixels: MAX_PIXELS,
                 ..UP_TO_10_IMAGES_OR_ONE_VIDEO
             },
         )],
@@ -1328,6 +1354,65 @@ pub static CATALOG: &[Rules] = &[
         ],
         // It counts code points: https://github.com/discord/discord-api-docs/issues/1315
         ..direct(DISCORD, Some(2_000), CodePoints, DISCORD_FILES)
+    },
+    // https://github.com/forem/forem/blob/main/app/models/article.rb
+    Rules {
+        // 800 KB, with some room for the images, which come below the text.
+        max_text_bytes: Some(800_000),
+        text_required: Always,
+        // Settings of the article in the text, which would count instead of these here.
+        forbidden_start: Some("---"),
+        replies: NO_REPLIES,
+        // Dev.to takes 10 images in an hour.
+        media: &[(
+            Always,
+            MediaRule {
+                max_images: Some(10),
+                max_videos: Some(0),
+                max_documents: Some(0),
+                max_pixels: MAX_PIXELS,
+                ..ANY_MEDIA
+            },
+        )],
+        settings: &[
+            // Dev.to does not count spaces.
+            Setting::required("title", "title", between(1, 128)),
+            Setting::optional("tags", "tags", Check::List { max: Some(4) }),
+            Setting::optional("tags[]", "tag", Check::Word { max: 30 }),
+            // Dev.to wants to know this, and that it is true: https://dev.to/llms.txt
+            Setting::required(
+                "ai_disclosure_level",
+                "part that AI wrote",
+                Check::OneOf(&["no_ai", "some_ai", "fully_autonomous", "not_disclosed"]),
+            ),
+            Setting::optional("description", "description", text(0)),
+            Setting::optional("series", "series", text(0)),
+            Setting::optional("canonical", "original link", URL),
+        ],
+        ..direct(DEVTO, None, CodePoints, DEVTO_FILES)
+    },
+    // https://developer.wordpress.org/rest-api/reference/posts/
+    Rules {
+        text_required: Always,
+        replies: NO_REPLIES,
+        media: &[(
+            Always,
+            MediaRule {
+                max_documents: Some(0),
+                max_pixels: MAX_PIXELS,
+                ..ANY_MEDIA
+            },
+        )],
+        settings: &[
+            Setting::required("title", "title", NOT_EMPTY),
+            Setting::optional("excerpt", "excerpt", text(0)),
+            Setting::optional("categories", "categories", LIST),
+            Setting::optional("categories[]", "category ID", Check::Number),
+            // Names. Piggy creates the ones that the site does not have.
+            Setting::optional("tags", "tags", LIST),
+            Setting::optional("tags[]", "tag", between(1, 200)),
+        ],
+        ..direct(WORDPRESS, None, CodePoints, WORDPRESS_FILES)
     },
 ];
 

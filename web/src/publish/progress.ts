@@ -20,6 +20,8 @@ export interface Progress extends Asked {
   url: string | null;
   /** The posts of a thread that are out, if Piggy publishes them itself. */
   parts?: string[];
+  /** The network has a draft that becomes the post. */
+  draft?: Delivery["draft"];
   content: Content;
 }
 
@@ -80,6 +82,11 @@ function isAbout(asked: Asked, { channel, request }: Asked) {
 /** It may be on the platform, or get there. So it cannot be published again. */
 export function isLive({ state }: Pick<Progress, "state">) {
   return state !== "failed" && state !== "canceled";
+}
+
+/** It was taken back, and the network still has the draft of it, which can still become the post. */
+export function leavesDraft({ state, channel, draft }: Progress, post: Post) {
+  return state === "canceled" && Boolean(draft) && post.channels.includes(channel);
 }
 
 /** It is on its way, so the post must not change. */

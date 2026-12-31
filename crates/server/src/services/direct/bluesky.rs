@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use url::{Host, Url};
 
-use super::Part;
+use super::{Part, files};
 use crate::{
     account,
     auth::lock,
@@ -29,7 +29,7 @@ use crate::{
     id::Id,
     services::{
         ApiKey, Cause, Failure, File, Look, Media, RemoteFile, Segment, Services, Submission, http,
-        photo::{self, Photo, Problem},
+        photo::{Limits, Photo},
         video::{self, Video},
     },
     time::{from_iso, to_iso_ms, unix_now, unix_now_ms},
@@ -44,7 +44,10 @@ const REPLIES: &str = "app.bsky.feed.threadgate";
 /// A post cannot have more images in the way that every app knows.
 const FEW_IMAGES: usize = 4;
 /// The most that Bluesky takes for an image, in bytes. Piggy makes larger ones smaller.
-const MAX_IMAGE: usize = 2_000_000;
+const IMAGE_LIMITS: Limits = Limits {
+    bytes: 2_000_000,
+    side: u32::MAX,
+};
 /// A video can take minutes.
 const LONGEST_PROCESSING: Duration = Duration::from_secs(10 * 60);
 /// How long the video service may put a video into the repository. It gets the video first, which can take a while.
@@ -61,8 +64,6 @@ const NO_HANDLE: &str = "Enter your handle on Bluesky, such as name.bsky.social.
 const NO_NAME: &str = "handle.invalid";
 /// Whoever has the password of the account can do everything with it.
 const NO_APP_PASSWORD: &str = "This is not an app password. Create one in the settings of Bluesky, and never enter the password of your account here. An app password looks like abcd-efgh-ijkl-mnop.";
-const BROKEN_IMAGE: &str = "Piggy cannot read an image of this post, so it cannot take out what the image says about you, such as a place. Save the image again as a JPEG or PNG file, and replace it.";
-const LARGE_IMAGE: &str = "An image of this post has too many pixels for Piggy to get it ready for Bluesky. Save it with fewer pixels, and replace it.";
 const LARGE_ANIMATION: &str = "An animated image of this post is too large. Bluesky takes up to 2 MB, and Piggy would make a still picture of it. Make it smaller yourself, and replace it.";
 const NO_VIDEOS: &str = "Bluesky does not take a video from this account. Confirm the email address of the account in the settings of Bluesky, and try again.";
 
@@ -401,24 +402,7 @@ impl<'a> Bluesky<'a> {
 
     /// Bluesky does not look at how the camera was held, and does not make an image smaller by itself.
     async fn photo(&self, file: &File) -> Result<Photo, Failure> {
-        let drawing = self.services.drawing.clone().lock_owned().await;
-        let (path, mime) = (file.path.clone(), file.mime.clone());
-        let photo = tokio::task::spawn_blocking(move || {
-            // This goes on if nobody waits for it any more. The guides say how much memory Piggy needs, and that is for
-            // one image.
-            let _drawing = drawing;
-            let bytes = std::fs::read(path)?;
-            std::io::Result::Ok(photo::prepare(&mime, bytes, MAX_IMAGE))
-        });
-        let photo = photo.await.map_err(std::io::Error::other).flatten();
-        let photo = photo.map_err(|error| http::unreadable(file, &error))?;
-        photo.map_err(|problem| {
-            Failure::refused(match problem {
-                Problem::Unreadable => BROKEN_IMAGE,
-                Problem::Animated => LARGE_ANIMATION,
-                Problem::TooLarge => LARGE_IMAGE,
-            })
-        })
+        files::photo(self.services, file, NAME, IMAGE_LIMITS, LARGE_ANIMATION).await
     }
 
     /// The video service converts the video, and puts it into the repository of the account:
@@ -451,7 +435,7 @@ impl<'a> Bluesky<'a> {
         let request = request
             .timeout(http::time_for(file.size, LONGEST_UPLOAD, answer_timeout))
             .header(CONTENT_TYPE, &file.mime);
-        let Video { size, notes } = read_video(file).await?;
+        let Video { size, notes } = files::video(file).await?;
         let hide = move |at, part: &mut [u8]| video::hide(&notes, at, part);
         let request = http::with_changed_file(request, file, hide).await?;
         let answer = http::send(NAME, SECRET, &[&token], request).await;
@@ -998,13 +982,6 @@ fn embed(media: &[Media]) -> Option<Value> {
     Some(json!({ "$type": "app.bsky.embed.gallery", "items": images }))
 }
 
-async fn read_video(file: &File) -> Result<Video, Failure> {
-    let path = file.path.clone();
-    let video = tokio::task::spawn_blocking(move || video::read(&path)).await;
-    let video = video.map_err(std::io::Error::other).flatten();
-    video.map_err(|error| http::unreadable(file, &error))
-}
-
 /// What a post says about a video. Without its shape, the apps would cut it.
 fn shaped(video: &Value, size: Option<(u32, u32)>) -> Value {
     let mut embed = json!({ "video": video });
@@ -1117,7 +1094,7 @@ mod tests {
         });
         photo.save_with_format(&path, ImageFormat::Png).unwrap();
         let size = std::fs::metadata(&path).unwrap().len();
-        assert!(size > MAX_IMAGE as u64);
+        assert!(size > IMAGE_LIMITS.bytes as u64);
         let mime = "image/png".into();
         let file = File {
             path,

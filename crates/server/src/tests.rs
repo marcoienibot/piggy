@@ -3,12 +3,14 @@
 mod accounts;
 mod agents;
 mod ai;
+mod articles;
 mod backups;
 mod bluesky;
 mod bluesky_posts;
 mod bots;
 mod channels;
 mod connections;
+mod devto;
 mod direct;
 mod discord;
 mod discord_posts;
@@ -19,6 +21,7 @@ mod publishing;
 mod sync;
 mod telegram;
 mod unclear;
+mod wordpress;
 
 use std::{
     io::{Read, Write},
@@ -56,10 +59,12 @@ pub fn services() -> services::Options {
         bluesky_directory: nowhere.clone(),
         bluesky_video: nowhere.clone(),
         telegram_api: nowhere.clone(),
-        discord_api: nowhere,
+        discord_api: nowhere.clone(),
+        devto_api: nowhere,
         answer_timeout: Duration::from_secs(10),
         upload_part: 48,
         upload_retry: Duration::ZERO,
+        devto_pause: Duration::ZERO,
         lookup_delay: 0,
         retry_delay: 1,
         message_pause: Duration::ZERO,

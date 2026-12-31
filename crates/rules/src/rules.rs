@@ -66,6 +66,8 @@ pub struct Rules {
     pub text_ignored: When,
     /// Characters that the text cannot contain.
     pub forbidden_text: Cases<&'static str>,
+    /// What the text cannot start with, because it means something else there.
+    pub forbidden_start: Option<&'static str>,
     /// What can follow the first post. Anything, if no case applies.
     pub replies: Cases<Replies>,
     /// Anything, if no case applies.
@@ -187,6 +189,10 @@ pub enum Check {
         min: u32,
         max: Option<u32>,
         forbidden: &'static str,
+    },
+    /// Only letters and digits, and at most this many.
+    Word {
+        max: u32,
     },
     OneOf(&'static [&'static str]),
     /// A full web address.

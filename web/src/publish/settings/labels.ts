@@ -1,5 +1,6 @@
 /** The labels of the catalog are made for sentences such as "Set the choice to allow duets". */
 const LABELS: Record<string, string> = {
+  ai_disclosure_level: "How much of it AI wrote",
   "linkAttachment.url": "Link preview",
   "detailsEvent.isFullDayEvent": "All-day event",
   autoAddMusic: "Add music",
@@ -58,8 +59,12 @@ const REPLIES: Record<string, string> = {
 
 const CHOICES: Record<string, string> = {
   DIRECT_POST: "Publish it",
+  fully_autonomous: "All of it",
+  no_ai: "Nothing",
+  not_disclosed: "I do not want to say",
   SELF_ONLY: "Only me",
   self: "Text",
+  some_ai: "Some of it, or it helped",
   SS_PERFORMANCE: "By how well it does",
   UPLOAD: "Send it to the TikTok app, to finish it there",
   whats_new: "What’s new",

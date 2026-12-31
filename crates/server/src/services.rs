@@ -13,6 +13,7 @@ use std::{
     collections::HashMap,
     fmt::{self, Display},
     path::PathBuf,
+    pin::Pin,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -30,7 +31,7 @@ use crate::{
     auth::lock,
     channel::Stored,
     db::Db,
-    delivery::{Attempt, Content, Delivery},
+    delivery::{Attempt, Content, Delivery, Draft},
     id::Id,
     time::unix_now,
 };
@@ -174,6 +175,8 @@ pub enum Cause {
     Refused,
     /// The service does not accept the login.
     Unauthorized,
+    /// Piggy did not send it, because the post was taken back or the login changed. See [`MayGo`].
+    Unwanted,
     /// Too many requests. The service takes the next one at this time.
     Limited { until: i64 },
     /// The service may have done it.
@@ -192,6 +195,10 @@ impl Failure {
 
     pub fn refused(message: impl Into<String>) -> Self {
         Self::new(Cause::Refused, message)
+    }
+
+    pub fn unwanted(message: impl Into<String>) -> Self {
+        Self::new(Cause::Unwanted, message)
     }
 
     pub fn unclear(message: impl Into<String>) -> Self {
@@ -266,6 +273,19 @@ pub struct Submission {
     pub until: i64,
     /// What a network has published of it, by the ids that it gave.
     pub parts: Vec<String>,
+    /// The id of the draft. See [`Delivery::draft`].
+    pub draft: Option<String>,
+}
+
+/// Has the last word right before a request that changes something. It fails if nobody wants that any more.
+pub type MayGo<'a> =
+    dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), Failure>> + Send + 'a>> + Sync + 'a;
+
+/// A draft that a network has now.
+pub struct Written {
+    pub draft: Draft,
+    /// Why it cannot be published like this, if that is so.
+    pub problem: Option<Failure>,
 }
 
 impl Submission {
@@ -373,13 +393,18 @@ pub struct Found {
 pub enum Look {
     Held(Found),
     Out(Posts),
-    /// The posts of the thread that are certainly there. Piggy chose their ids, so there is nothing to compare, and the
+    /// The posts of the thread that are certainly there. Piggy knows their ids, so there is nothing to compare, and the
     /// others are certainly not there.
     Keyed(Vec<Part>),
     /// The posts of the other attempt, which are there instead.
     Rival(Vec<Part>),
     /// A version of the post that is neither of the two is there, at this address.
     Other(String),
+    /// The draft of the attempt is not there any more. So nothing became of it, but a later attempt can have made
+    /// another one.
+    Gone,
+    /// Only the user can tell. Why that is so follows the name of the network.
+    Unsure(&'static str),
     /// Nowhere. See [`Outlet::can_look`].
     Never,
 }
@@ -396,6 +421,7 @@ pub struct Options {
     pub bluesky_video: Url,
     pub telegram_api: Url,
     pub discord_api: Url,
+    pub devto_api: Url,
     /// How long a service can take to answer, once it is reached.
     pub answer_timeout: Duration,
     /// How much of a file goes to Buffer in one request, in bytes.
@@ -403,6 +429,8 @@ pub struct Options {
     /// How long to wait before going on with an interrupted upload, or before asking again whether a network is
     /// done with a file.
     pub upload_retry: Duration,
+    /// How long to wait before every change at Dev.to.
+    pub devto_pause: Duration,
     /// How long to wait before looking for a post, in seconds. The service may still be working on it.
     pub lookup_delay: i64,
     /// How long to wait before trying again to publish a post by itself, in seconds.
@@ -425,7 +453,7 @@ pub struct Services {
     /// is when Piggy may log in with the password again.
     renewing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<i64>>>>,
     /// Held while Piggy gets an image ready for a network. A large photo needs a lot of memory for that.
-    drawing: Arc<tokio::sync::Mutex<()>>,
+    pub drawing: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// What it takes to use a service.
@@ -526,21 +554,52 @@ impl Client<'_> {
     }
 
     /// Where uploaded files belong to: one that was uploaded for a channel works for every channel with
-    /// the same owner. `None` if it only works for one post.
-    pub fn file_owner(&self, channel: &Stored) -> Option<String> {
+    /// the same owner. `None` if it only works for one post. `key` is that of the delivery.
+    pub fn file_owner(&self, channel: &Stored, key: Id) -> Option<String> {
         match self {
             Self::Buffer(_) => Some(channel.organization.clone().unwrap_or_default()),
             Self::Postiz(postiz) => Some(postiz.url.to_string()),
-            Self::Direct(_) => None,
+            Self::Direct(direct) => direct.file_owner(channel, key),
         }
     }
 
-    pub async fn upload(&self, owner: &str, file: &File) -> Result<RemoteFile, Failure> {
+    /// The files of an article stay at the network, whether it goes out or not. So `may_go` has the last word there.
+    pub async fn upload(
+        &self,
+        owner: &str,
+        file: &File,
+        may_go: &MayGo<'_>,
+    ) -> Result<RemoteFile, Failure> {
         match self {
             Self::Buffer(buffer) => buffer.upload(owner, file).await,
             Self::Postiz(postiz) => postiz.upload(file).await,
-            Self::Direct(direct) => direct.upload(file).await,
+            Self::Direct(direct) => direct.upload(file, may_go).await,
         }
+    }
+
+    /// Leaves out the uploaded files that are gone, as far as the service shows its files to the user.
+    pub async fn keep_present(&self, files: &mut HashMap<Id, RemoteFile>) -> Result<(), Failure> {
+        match self {
+            Self::Buffer(_) | Self::Postiz(_) => Ok(()),
+            Self::Direct(direct) => direct.keep_present(files).await,
+        }
+    }
+
+    /// The draft that [`Client::create`] publishes, with everything that is in the submission. `None` if there is no
+    /// such step.
+    pub async fn draft(
+        &self,
+        submission: &Submission,
+        may_go: &MayGo<'_>,
+    ) -> Result<Option<Written>, Failure> {
+        match self {
+            Self::Buffer(_) | Self::Postiz(_) => Ok(None),
+            Self::Direct(direct) => direct.draft(submission, may_go).await,
+        }
+    }
+
+    pub fn has_drafts(&self) -> bool {
+        matches!(self, Self::Direct(direct) if direct.has_drafts())
     }
 
     /// `may_go` has the last word right before a network gets the next post of a thread. The services get all of it at
@@ -584,6 +643,20 @@ impl Client<'_> {
             Self::Buffer(buffer) => buffer.delete(id).await,
             Self::Postiz(postiz) => postiz.delete(id).await,
             Self::Direct(_) => Err(Failure::refused(NOT_HELD)),
+        }
+    }
+
+    /// What there is to choose from for the settings of a post. `tool` is one of the channel.
+    pub async fn look_up(
+        &self,
+        channel: &Stored,
+        tool: &str,
+        data: &Map<String, Value>,
+    ) -> Result<Value, Failure> {
+        match self {
+            Self::Buffer(_) => Err(Failure::refused("Buffer cannot look that up.")),
+            Self::Postiz(postiz) => postiz.look_up(&channel.remote_id, tool, data).await,
+            Self::Direct(direct) => direct.look_up(tool).await,
         }
     }
 
