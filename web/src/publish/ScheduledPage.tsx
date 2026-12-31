@@ -1,10 +1,12 @@
-import { type Channels, channelOf, type NamedChannel, useChannels } from "../channels/useChannels";
+import { type Channels, channelOf, type NamedChannel } from "../channels/useChannels";
 import { EmptyPage } from "../EmptyPage";
 import { PageHeading } from "../PageHeading";
+import { Search } from "../search/Search";
+import { useSearch } from "../search/useSearch";
 import { PostCard } from "./PostCard";
-import { hasStopped, isBlocked, isOpen, needsAttention, type Progress } from "./progress";
+import { hasStopped, isBlocked, type Progress } from "./progress";
 import { useNow } from "./time";
-import { type PostWithProgress, usePosts } from "./usePublishing";
+import type { PostWithProgress } from "./usePublishing";
 
 interface Section {
   title: string;
@@ -33,48 +35,40 @@ const SECTIONS: Section[] = [
 ];
 
 export function ScheduledPage() {
-  const channels = useChannels();
-  const posts = usePosts();
   const now = useNow();
-  const entries = posts?.flatMap((entry) => {
-    const { post, progress } = entry;
-    const current = progress.filter((one) => isOpen(one) || needsAttention(one, post));
-    return current.length > 0 ? [{ entry, progress: current }] : [];
-  });
-  entries?.sort((a, b) => dueOf(a) - dueOf(b));
+  const search = useSearch("scheduled");
+  const { all, shown, channels } = search;
 
-  if (entries?.length === 0) {
+  if (all?.length === 0) {
     return (
       <EmptyPage title="Scheduled" heading="Nothing scheduled">
         Posts waiting for their time will be listed here.
       </EmptyPage>
     );
   }
-  const isReady = channels !== undefined && entries !== undefined;
+  const isReady = channels !== undefined && shown !== undefined;
   return (
     <>
       <PageHeading title="Scheduled" isReady={isReady} />
-      {isReady &&
-        SECTIONS.map((section, index) => (
-          <SectionList
-            key={section.title}
-            section={section}
-            entries={entries.filter(({ progress }) => sectionOf(progress, channels, now) === index)}
-            {...{ channels, now }}
-          />
-        ))}
+      {isReady && (
+        <Search {...search}>
+          {SECTIONS.map((section, index) => (
+            <SectionList
+              key={section.title}
+              section={section}
+              entries={shown.filter(({ progress }) => sectionOf(progress, channels, now) === index)}
+              {...{ channels, now }}
+            />
+          ))}
+        </Search>
+      )}
     </>
   );
 }
 
-interface Entry {
-  entry: PostWithProgress;
-  progress: Progress[];
-}
-
 function SectionList(props: {
   section: Section;
-  entries: Entry[];
+  entries: PostWithProgress[];
   channels: Channels;
   now: number;
 }) {
@@ -87,8 +81,8 @@ function SectionList(props: {
       <h2>{section.title}</h2>
       {section.hint && <p className="muted">{section.hint}</p>}
       <ul className="drafts">
-        {entries.map(({ entry, progress }) => (
-          <PostCard key={entry.row.id} {...{ entry, progress, channels, now }} />
+        {entries.map((entry) => (
+          <PostCard key={entry.row.id} {...{ entry, channels, now }} />
         ))}
       </ul>
     </section>
@@ -99,9 +93,4 @@ function sectionOf(progress: Progress[], channels: Channels, now: number) {
   return SECTIONS.findIndex(({ belongs }) =>
     progress.some((one) => belongs(one, channelOf(channels, one.channel), now)),
   );
-}
-
-/** What goes out at once comes before everything that has a time. */
-function dueOf({ progress }: Entry) {
-  return Math.min(...progress.map(({ due_at }) => due_at ?? 0));
 }

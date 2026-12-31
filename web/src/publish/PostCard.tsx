@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Link } from "react-router";
 import { type Channels, channelOf, listed } from "../channels/useChannels";
 import { previewOf, shortened } from "../drafts/preview";
@@ -8,18 +9,19 @@ import type { Progress } from "./progress";
 import { formatTime } from "./time";
 import type { PostWithProgress } from "./usePublishing";
 
-/** A post in a list, with what became of it on some channels. */
-export function PostCard(props: {
+interface Props {
   entry: PostWithProgress;
-  progress: Progress[];
   channels: Channels;
   now: number;
-}) {
-  const { entry, progress, channels, now } = props;
-  const { row, post } = entry;
+}
+
+/** A post in a list, with what became of it on some channels. A search keeps the cards that it finds. */
+export const PostCard = memo(function PostCard({ entry, channels, now }: Props) {
+  const { row, post, progress } = entry;
   // What went out can be different from the draft by now.
   const text = progress[0]?.content.segments.find(({ text }) => text.trim())?.text;
-  const image = progress[0]?.content.segments.flatMap(({ media }) => media)[0]?.id;
+  const sent = progress[0]?.content.segments.flatMap(({ media }) => media)[0]?.id;
+  const image = sent ?? mediaOf(post.segments)[0];
   return (
     <li className="post-card">
       <Link className="draft-link" to={`/drafts/${row.id}`}>
@@ -27,7 +29,7 @@ export function PostCard(props: {
           {text ? shortened(text) : previewOf(post)}
         </span>
       </Link>
-      <Thumbnail id={image ?? mediaOf(post.segments)[0] ?? ""} />
+      {image && <Thumbnail id={image} />}
       <ul className="deliveries">
         {groupByFate(progress, channels, now).map((group) => {
           const [one] = group;
@@ -60,7 +62,7 @@ export function PostCard(props: {
       </ul>
     </li>
   );
-}
+});
 
 /** Most posts have the same time on all channels, and nobody wants to read it five times. */
 function groupByFate(

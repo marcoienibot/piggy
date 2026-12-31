@@ -52,10 +52,17 @@ export const deliveryLike = (delivery: Partial<Delivery>): Delivery => ({
 });
 
 /** A row arrives from the server. */
-export async function receive<E extends Entity>(entity: E, data: Entities[E], id = newId()) {
+export async function receive<E extends Entity>(entity: E, data: Entities[E], id = newerId()) {
   const row = { entity, id, seq: Date.now(), data } as WireRow;
   await finishPull(db, { since: 0 }, { rows: [row], seq: 0 });
   return id;
+}
+
+let newest = 0;
+/** Sorts after those before it, also if they are from the same millisecond. */
+function newerId() {
+  newest = Math.max(newest + 1, Date.now());
+  return newId(newest);
 }
 
 /** The server takes over all posts as they are here. */
