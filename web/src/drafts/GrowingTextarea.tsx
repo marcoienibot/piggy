@@ -18,7 +18,8 @@ export function GrowingTextarea({ value, onChange, overflowAt, ref, ...props }: 
   // React would put the cursor at the end when the text changes on another device.
   useLayoutEffect(() => {
     const node = field.current;
-    if (!node || node.value === value) {
+    // The field can have half an emoji. Another text would confuse the undo of the browser.
+    if (!node || node.value.toWellFormed() === value.toWellFormed()) {
       return;
     }
     if (document.activeElement === node) {
@@ -48,7 +49,8 @@ export function GrowingTextarea({ value, onChange, overflowAt, ref, ...props }: 
         defaultValue={initial.value}
         onChange={(event) => {
           if (!isChanging(event.currentTarget)) {
-            onChange(event.currentTarget.value);
+            // Some keyboards send an emoji in two halves, so the first one has to stay in the field.
+            onChange(event.currentTarget.value.toWellFormed());
           }
         }}
       />

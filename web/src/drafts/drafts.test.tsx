@@ -1075,3 +1075,19 @@ test("the status line keeps its place until the status is known", async () => {
   expect(container.querySelector(".sync-status")?.textContent?.trim()).toBe("");
   await screen.findByText("Saved on the server");
 });
+
+test("half an emoji stays in the field, and only there", async () => {
+  const one = segment("Nice");
+  const id = await openDraft(one);
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Text" });
+  const type = (value: string) => fireEvent.change(field, { target: { value } });
+  // Some keyboards send an emoji like this.
+  type("Nice \ud83d");
+  await expectStored("Nice \ufffd");
+  await receive(id, { segments: [{ ...one, text: "Nice \ufffd" }] });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(field.isConnected).toBe(true);
+  expect(field.value).toBe("Nice \ud83d");
+  type("Nice \ud83d\udc37");
+  await expectStored("Nice 🐷");
+});

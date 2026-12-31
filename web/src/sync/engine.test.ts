@@ -78,6 +78,18 @@ test("one change that the server cannot take does not block the others", async (
   ]);
 });
 
+test("half of an emoji does not keep the server from reading the rest", async () => {
+  await write(newId(), "Nice quote \ud83d…");
+  let sent = "";
+  run((mutations) => {
+    sent = JSON.stringify(mutations);
+    return accept(mutations);
+  });
+  await isDone();
+  // Not as an escape, which JSON allows and the server does not.
+  expect(sent).toContain("Nice quote \ufffd…");
+});
+
 test.each([
   ["a server error", () => refusal(500, "Something went wrong."), "Something went wrong."],
   ["an ended session", () => refusal(401, "Sign in first."), "Sign in first."],
