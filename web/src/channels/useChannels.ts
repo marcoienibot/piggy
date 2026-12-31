@@ -29,6 +29,19 @@ export function useChannels(): Channels | undefined {
   }, [rows, rules]);
 }
 
+/**
+ * Changes when an account is connected, stops working, gets another name or is removed, also on another device. Sync
+ * brings only the channels of it.
+ */
+export function useChannelStates(): string | undefined {
+  const channels = useChannels();
+  const states = channels && [...channels.values()];
+  return states
+    ?.map(({ id, state, name, handle }) => [id, state, name, handle].join(" "))
+    .sort()
+    .join();
+}
+
 export function named(id: string, channel: Channel, rules?: Rules): NamedChannel {
   const known = rules?.find(channel.service, channel.platform)?.platform.name;
   const platformName = known ?? channel.platform.replace(/^./, (first) => first.toUpperCase());

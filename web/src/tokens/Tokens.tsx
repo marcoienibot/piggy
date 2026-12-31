@@ -1,23 +1,19 @@
-import { type SubmitEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type SubmitEvent, useId, useRef, useState } from "react";
+import { Loading } from "../connections/Loading";
 import { formatTime } from "../publish/time";
 import { useAction } from "../useAction";
+import { useLoaded } from "../useLoaded";
 import { createToken, getTokens, revokeToken, type Token } from "./api";
 import { Copyable, Instructions } from "./Instructions";
 
 /** The agents that can write drafts here. */
 export function Tokens() {
-  const [tokens, setTokens] = useState<Token[]>();
+  const { value: tokens, error: problem, load, change } = useLoaded(getTokens, "");
   /** Only until the user closes it. */
   const [secret, setSecret] = useState<string>();
   const { busy, error, run } = useAction();
   const heading = useRef<HTMLHeadingElement>(null);
   const nameId = useId();
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `run` only keeps a second one from starting
-  const load = useCallback(() => run(async () => setTokens(await getTokens())), []);
-  useEffect(() => {
-    load();
-  }, [load]);
 
   function create(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -26,7 +22,7 @@ export function Tokens() {
     run(async () => {
       const { secret, ...token } = await createToken(name);
       form.reset();
-      setTokens((tokens = []) => [...tokens, token]);
+      change((tokens) => [...tokens, token]);
       setSecret(secret);
       heading.current?.focus();
     });
@@ -35,7 +31,7 @@ export function Tokens() {
   function revoke({ id }: Token) {
     run(async () => {
       await revokeToken(id);
-      setTokens((tokens = []) => tokens.filter((token) => token.id !== id));
+      change((tokens) => tokens.filter((token) => token.id !== id));
       heading.current?.focus();
     });
   }
@@ -73,11 +69,7 @@ export function Tokens() {
       <p role="alert" className="error">
         {error}
       </p>
-      {!tokens && !busy && (
-        <button type="button" className="button secondary" onClick={load}>
-          Try again
-        </button>
-      )}
+      {(!tokens || problem) && <Loading error={problem} onRetry={load} />}
       {tokens && !secret && (
         <>
           <form onSubmit={create}>

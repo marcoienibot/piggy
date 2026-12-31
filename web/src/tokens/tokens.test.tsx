@@ -48,7 +48,8 @@ afterEach(closeBrowser);
 test("shows a new token once, with the commands that need it", async () => {
   // It also puts a clipboard into the browser.
   const user = userEvent.setup();
-  openSettings(() => Response.json([]));
+  let tokens: Token[] = [];
+  openSettings(() => Response.json(tokens));
   const agents = await panel();
   const name = await agents.findByLabelText("Name of the agent");
   answer = () => Response.json({ error: "There is a token with this name." }, { status: 409 });
@@ -57,6 +58,7 @@ test("shows a new token once, with the commands that need it", async () => {
   await agents.findByText("There is a token with this name.");
 
   answer = () => Response.json({ ...token, secret: "piggy_123" });
+  tokens = [token];
   await userEvent.click(agents.getByRole("button", { name: "Create a token" }));
   await agents.findByText("piggy_123");
   expect(requests).toEqual(Array(2).fill(["POST /api/tokens", { name: "Claude Code" }]));
@@ -76,7 +78,8 @@ test("shows a new token once, with the commands that need it", async () => {
 });
 
 test("revokes a token after asking", async () => {
-  openSettings(() => Response.json([{ ...token, last_used_at: 1_700_000_100 }]));
+  let tokens = [{ ...token, last_used_at: 1_700_000_100 }];
+  openSettings(() => Response.json(tokens));
   const agents = await panel();
   await agents.findByText(/Last used/);
   await userEvent.click(agents.getByRole("button", { name: "Revoke Claude Code" }));
@@ -84,6 +87,7 @@ test("revokes a token after asking", async () => {
   expect(requests).toEqual([]);
 
   answer = () => new Response(null, { status: 204 });
+  tokens = [];
   await userEvent.click(agents.getByRole("button", { name: "Revoke Claude Code" }));
   await userEvent.click(agents.getByRole("button", { name: "Revoke Claude Code" }));
   await vi.waitFor(() => expect(agents.queryByText(/Last used/)).toBeNull());

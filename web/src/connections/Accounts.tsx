@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ChannelName, PlatformMark } from "../channels/ChannelName";
-import { listed, type NamedChannel, useChannels } from "../channels/useChannels";
+import { listed, type NamedChannel, useChannelStates, useChannels } from "../channels/useChannels";
 import { db, type Row, rowsOf, view } from "../sync/db";
+import { useLoaded } from "../useLoaded";
 import {
   type Account,
   connectAccount,
@@ -18,48 +19,11 @@ import { NETWORKS } from "./networks";
 
 /** The accounts that Piggy publishes to by itself. */
 export function Accounts() {
-  const [accounts, setAccounts] = useState<Account[]>();
-  const [error, setError] = useState("");
+  const { value: accounts, error, load, change } = useLoaded(getAccounts, useChannelStates());
   const [isAdding, setIsAdding] = useState(false);
   const channels = useChannels();
   const heading = useRef<HTMLHeadingElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
-
-  // Answers can overtake each other, and only the one to the latest request counts.
-  const latest = useRef(0);
-  const load = useCallback(async () => {
-    latest.current += 1;
-    const request = latest.current;
-    setError("");
-    try {
-      const accounts = await getAccounts();
-      if (request === latest.current) {
-        setAccounts(accounts);
-      }
-    } catch (error) {
-      if (request === latest.current) {
-        setError(error instanceof Error ? error.message : String(error));
-      }
-    }
-  }, []);
-  // Another device can change accounts too, and sync brings only their channels.
-  const states =
-    channels &&
-    [...channels.values()]
-      .filter(({ service }) => service === "direct")
-      .map(({ id, state }) => `${id} ${state}`)
-      .join();
-  useEffect(() => {
-    if (states !== undefined) {
-      load();
-    }
-  }, [load, states]);
-
-  /** What was asked before does not know of this change. */
-  function change(update: (accounts: Account[]) => Account[]) {
-    setAccounts((accounts = []) => update(accounts));
-    load();
-  }
 
   function store(account: Account) {
     change((accounts) => {
