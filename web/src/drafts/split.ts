@@ -1,3 +1,4 @@
+import { NAME } from "../people/names";
 import type { Fit } from "./fit";
 
 /** A post of the thread that a long text becomes. */
@@ -16,9 +17,12 @@ const NO_BREAK = /^[\u00A0\u2007\u202F\uFEFF]+$/;
 const NO_SPACES = String.raw`[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}\uFF00-\uFFEF]`;
 /** A letter of a domain. Without spaces, a domain in such a language would start with the words before it. */
 const LETTER = String.raw`(?!${NO_SPACES})[\p{L}\p{M}\p{N}_-]`;
-/** Links, mentions and hashtags, up to where a network can end them. They have no white space. */
+/**
+ * Links, mentions and hashtags, up to where a network can end them. They have no white space, except in a name from the
+ * address book.
+ */
 const WHOLE = new RegExp(
-  String.raw`(?:https?://|www\.|[@#＠＃]|(?<!${LETTER}|\.)(?:${LETTER})+(?:\.(?:${LETTER})+)+[/?#:])[^\s<>"“”«»\u200B\u3000-\u3003\u3008-\u3011！（），：；？]*(?<![.,:;!?…])`,
+  String.raw`${NAME.source}|(?:https?://|www\.|[@#＠＃]|(?<!${LETTER}|\.)(?:${LETTER})+(?:\.(?:${LETTER})+)+[/?#:])(?:${NAME.source}|[^\s<>"“”«»\u200B\u3000-\u3003\u3008-\u3011！（），：；？])*(?<![.,:;!?…])`,
   "giu",
 );
 /** Where a new post can start next to such a letter: not with a comma. */
