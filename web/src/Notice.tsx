@@ -67,9 +67,14 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
   async function undo(notice: Shown) {
     const { place } = notice;
     const isThere = place?.isConnected && place !== document.body;
-    // The button goes away. The page only scrolls to what had the focus, because the heading can be far above.
-    const target = isThere ? (place as HTMLElement) : document.querySelector("h1");
-    target?.focus({ preventScroll: !isThere });
+    const focused = document.activeElement;
+    // The button goes away. With Ctrl+Z, the focus is somewhere else, and can stay there.
+    const isLost = place === null || focused === document.body || focused?.closest(".notice");
+    if (isThere || isLost) {
+      // The page only scrolls to what had the focus, because the heading can be far above.
+      const target = isThere ? (place as HTMLElement) : document.querySelector("h1");
+      target?.focus({ preventScroll: !isThere });
+    }
     // Until it is undone, nobody can undo what is older.
     show({ ...notice, isBusy: true });
     try {
