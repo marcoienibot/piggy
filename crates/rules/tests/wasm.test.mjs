@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { catalog, check, clean, find, form, initSync } from "../pkg/piggy_rules.js";
+import { catalog, check, clean, find, form, initSync, isName, network, writeOut } from "../pkg/piggy_rules.js";
 
 initSync({ module: readFileSync(new URL("../pkg/piggy_rules_bg.wasm", import.meta.url)) });
 
@@ -82,4 +82,24 @@ test("clean settings are plain objects", () => {
   const post = { service: "buffer", platform: "googlebusiness", segments: [{ text: "Hi" }], settings };
   assert.deepEqual(clean(post), { type: "event", detailsEvent: { title: "Party", isFullDayEvent: true } });
   assert.deepEqual(clean({ ...post, settings: undefined }), {});
+});
+
+test("names are written out, with places that work with slice()", () => {
+  const people = [{ id: "1", name: "Alice Rossi", texts: { x: "@alice" } }];
+  const text = "🐷 Thanks, @{Alice Rossi}!";
+  const written = writeOut(text, "twitter", people);
+  assert.deepEqual(written, {
+    text: "🐷 Thanks, @alice!",
+    people: [{ at: 11, length: 14, name: "Alice Rossi", text: "@alice" }],
+  });
+  const [{ at, length }] = written.people;
+  assert.equal(text.slice(at, at + length), "@{Alice Rossi}");
+  assert.equal(writeOut(text, "facebook", people).text, "🐷 Thanks, Alice Rossi!");
+  assert.deepEqual([isName("Alice"), isName("{Alice}")], [true, false]);
+});
+
+test("a network says how to tag somebody", () => {
+  assert.deepEqual(network("twitter"), { id: "x", name: "X", example_tag: "@alice" });
+  assert.deepEqual(network("linkedin-page"), { id: "linkedin", name: "LinkedIn", example_tag: undefined });
+  assert.deepEqual(network("myspace"), { id: "myspace", name: undefined, example_tag: undefined });
 });

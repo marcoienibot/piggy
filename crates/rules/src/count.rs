@@ -146,7 +146,7 @@ pub(crate) fn byte_length(text: &str, counting: Counting) -> u32 {
     sent as u32
 }
 
-fn utf16_length(text: &str) -> u32 {
+pub(crate) fn utf16_length(text: &str) -> u32 {
     text.encode_utf16().count() as u32
 }
 

@@ -1,5 +1,6 @@
 //! Checks a post against the rules of its channel.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -10,6 +11,7 @@ use tsify::Tsify;
 use crate::catalog::{ANY_MEDIA, find, unknown};
 use crate::count::{Counting, TextCount, byte_length, count, grapheme_length};
 use crate::links::scheme_length;
+use crate::people::names;
 use crate::rules::{Check, MediaRule, Replies, Rules, Service, Setting, When};
 
 /// A post as one channel will get it.
@@ -110,6 +112,8 @@ pub enum Code {
     TextMissing,
     TextTooLong,
     TextForbiddenCharacters,
+    /// Warning: the text names somebody who is not in the address book, or it is code that looks like that.
+    UnknownPerson,
     /// Warning: the service will drop the text.
     TextIgnored,
     RepliesUnsupported,
@@ -323,6 +327,13 @@ impl<'a> Checker<'a> {
                 "On {name}, the text cannot start with {start}, because that means something else there."
             );
             self.segment_error(index, Code::TextForbiddenCharacters, message);
+        }
+        let unknown: BTreeSet<&str> = names(&segment.text).map(|(_, name)| name).collect();
+        for name in unknown {
+            let message = format!(
+                "Nobody in your address book is called “{name}”, so @{{{name}}} goes out as it is."
+            );
+            self.warn(Code::UnknownPerson, message).segment = Some(index);
         }
         if index == 0
             && !segment.text.trim().is_empty()
