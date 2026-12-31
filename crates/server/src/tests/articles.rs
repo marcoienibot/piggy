@@ -1122,6 +1122,70 @@ async fn a_draft_that_the_user_published_is_not_published_again() {
     }
 }
 
+/// The first look found a draft, but somebody published it while Piggy was preparing the retry.
+#[tokio::test]
+async fn a_retry_does_not_change_an_article_published_during_an_upload() {
+    for (network, upload) in [
+        (Devto, "POST /api/images"),
+        (WordPress, "POST /wp/v2/media"),
+    ] {
+        let setup = network.setup().await;
+        let fake = &setup.fake;
+        fake.next(network.publish(), network.error(422, "No"));
+        let (post, request) = with_images(&setup).await;
+        setup
+            .article_with(request.clone(), network.settings())
+            .await;
+        setup.wait(&post, "failed").await;
+        // The files are too old to use again.
+        setup
+            .server
+            .sql("UPDATE remote_media SET uploaded_at = 0 RETURNING 1")
+            .await;
+        fake.take();
+        let (go_on, ready) = oneshot::channel();
+        fake.next(upload, Reaction::Wait(ready));
+        let mut settings = network.settings();
+        settings["title"] = "Our cake".into();
+        setup.article_with(with_id(request), settings).await;
+        fake.until(upload).await;
+        network.publish_by_hand(fake);
+        go_on.send(None).unwrap();
+        let delivery = setup.wait(&post, "published").await;
+        assert_eq!(fake.count(network.publish()), 0, "{network:?}");
+        assert_eq!(network.count(fake), 1);
+        assert_eq!(network.published(fake), ["Our bread"]);
+        assert_eq!(delivery["content"]["settings"]["title"], "Our bread");
+    }
+}
+
+/// The answer to the change can be the first sign that the article is no longer a draft.
+#[tokio::test]
+async fn a_retry_stops_if_the_network_returns_something_other_than_a_draft() {
+    for network in NETWORKS {
+        let setup = network.setup().await;
+        let fake = &setup.fake;
+        fake.next(network.publish(), network.error(422, "No"));
+        let post = setup.article(network, "Fresh bread", None).await;
+        setup.wait(&post, "failed").await;
+        fake.take();
+        let (go_on, ready) = oneshot::channel();
+        fake.next(network.publish(), Reaction::Wait(ready));
+        setup
+            .article_again(network, &post, "Fresh bread", None)
+            .await;
+        fake.until(network.publish()).await;
+        let reason = network.change_by_hand(fake);
+        go_on.send(None).unwrap();
+        let delivery = setup.browser().outcome(&post, &setup.channel).await;
+        assert_eq!(delivery["state"], "unknown", "{delivery}");
+        let error = delivery["error"].as_str().unwrap();
+        assert!(error.starts_with(reason), "{error}");
+        assert_eq!(fake.count(network.publish()), 1);
+        assert!(network.published(fake).is_empty());
+    }
+}
+
 /// Dev.to lists only the newest ones, and the time of an article says nothing about the time of the retry.
 #[tokio::test]
 async fn an_article_behind_many_newer_ones_is_not_published_again() {
@@ -1217,7 +1281,12 @@ async fn a_draft_that_the_user_published_between_two_tries_shows_what_is_in_it()
 /// A backup does not know that the draft became another version.
 #[tokio::test]
 async fn piggy_knows_which_version_of_an_article_is_online() {
-    let [old, middle, new] = ["Fresh bread", "Fresh cake", "Fresh rolls"];
+    // The label alone cannot tell these versions apart after WordPress renders the Markdown.
+    let [old, middle, new] = [
+        "Fresh bread",
+        "[Fresh bread](https://bakery.example/menu?day=1&loaf=2)",
+        "[Fresh bread](https://bakery.example/menu?day=2&loaf=2)",
+    ];
     for network in NETWORKS {
         for (text, is_wanted) in [(middle, None), (new, Some(true)), (new, Some(false))] {
             let setup = network.setup().await;

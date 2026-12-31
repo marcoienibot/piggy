@@ -397,7 +397,14 @@ impl WordPress<'_> {
         let settings = &submission.settings;
         let mut post = self.post(segment, settings, may_go).await?;
         let known = match &submission.draft {
-            Some(id) => Some(id.clone()),
+            Some(id) => {
+                // The user can publish the draft while Piggy uploads the files or makes the tags.
+                let draft = self.find_post(id).await?;
+                if !draft.is_some_and(|post| matches!(&*post.status, "draft" | "auto-draft")) {
+                    return Err(Failure::unwanted("WordPress no longer has this draft."));
+                }
+                Some(id.clone())
+            }
             None => {
                 let mut marked = self.marked(submission.key).await?.into_iter();
                 let draft = marked.find(|post| post.status == "draft");
@@ -410,12 +417,10 @@ impl WordPress<'_> {
             // The user can have deleted it.
             if !is_problem(&answer, "rest_post_invalid_id") {
                 let changed: Post = self.read(answer)?;
-                if changed.id.to_string() != id {
+                if changed.id.to_string() != id || changed.status != "draft" {
                     return Err(nonsense());
                 }
-                if changed.status != "trash" {
-                    return Ok(self.written(&changed, &post));
-                }
+                return Ok(self.written(&changed, &post));
             }
         }
         post["status"] = "draft".into();
@@ -769,13 +774,15 @@ impl Post {
         let content = raw(&self.content);
         // The Markdown is gone, so what it became is compared.
         let sent = sent.map(|sent| (&sent.text, html::from_markdown(&sent.text)));
-        let same = sent.filter(|(_, html)| words(html) == words(&content));
+        let same = sent
+            .filter(|(_, html)| words(html) == words(&content) && links(html).eq(links(&content)));
         let of_text = same.as_ref().map_or(0, |(_, html)| files(html));
         let covers = usize::from(self.featured_media.is_some_and(|cover| cover != 0));
         Posted {
             title: html::to_text(&raw(&self.title)),
             files: (files(&content) + covers).saturating_sub(of_text),
-            text: same.map_or_else(|| html::to_text(&content), |(text, _)| text.clone()),
+            // Keep the markup on a mismatch. A link can have the same label as the old plain text.
+            text: same.map_or(content, |(text, _)| text.clone()),
             reply_to: None,
             same_time: (time - EARLY..=time + LATE).contains(&part.at),
             is_own: true,
@@ -783,6 +790,15 @@ impl Post {
             part,
         }
     }
+}
+
+/// Destinations of the links that `html::from_markdown` wrote, in order.
+fn links(html: &str) -> impl Iterator<Item = String> {
+    html.split("<a ").skip(1).filter_map(|anchor| {
+        let (attributes, _) = anchor.split_once('>')?;
+        let (_, href) = attributes.split_once("href=\"")?;
+        Some(html::to_text(href.split_once('"')?.0))
+    })
 }
 
 /// The first image, and where it is in the files.

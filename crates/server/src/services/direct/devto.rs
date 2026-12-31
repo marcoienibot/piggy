@@ -178,6 +178,10 @@ impl Devto<'_> {
         may_go: &MayGo<'_>,
     ) -> Result<Written, Failure> {
         let changed = self.save(submission, may_go).await?;
+        // Unlike the list of articles, this answer does not say "published".
+        if changed.published_at.is_some() || !changed.slug.contains(DRAFT_SLUG) {
+            return Err(nonsense());
+        }
         self.pause().await;
         // Dev.to only shows the author the page on which they can change it.
         let url = changed.url.map(|url| format!("{url}/edit"));
@@ -194,15 +198,13 @@ impl Devto<'_> {
     async fn save(&self, submission: &Submission, may_go: &MayGo<'_>) -> Result<Changed, Failure> {
         let mut article = article(submission).ok_or_else(nonsense)?;
         let title = mark(submission.key);
-        let known = match &submission.draft {
-            Some(id) => Some(id.clone()),
-            None => self.find(&title).await?,
-        };
+        // The user can publish the draft while Piggy uploads the images or waits its turn.
+        self.pause().await;
+        let known = self.find(&title, submission.draft.as_deref()).await?;
         if let Some(id) = known {
             let request = self
                 .request(Method::PUT, self.address(&["articles", &id]))
                 .await?;
-            self.pause().await;
             may_go().await?;
             let answer = self.send(with(request, &article)).await?;
             // The user can have deleted it.
@@ -211,13 +213,13 @@ impl Devto<'_> {
                 let is_it = changed.id.to_string() == id;
                 return is_it.then_some(changed).ok_or_else(nonsense);
             }
+            self.pause().await;
         }
         article["title"] = title.into();
         article["published"] = false.into();
         let request = self
             .request(Method::POST, self.address(&["articles"]))
             .await?;
-        self.pause().await;
         may_go().await?;
         let answer = self.send(with(request, &article)).await?;
         read(check(&answer)?)
@@ -293,11 +295,18 @@ impl Devto<'_> {
         }))
     }
 
-    /// The draft with this title.
-    async fn find(&self, title: &str) -> Result<Option<String>, Failure> {
+    /// The draft with this id, or with this title if Piggy does not know the id yet.
+    async fn find(&self, title: &str, known: Option<&str>) -> Result<Option<String>, Failure> {
         let articles = self.list().await?;
         let mut drafts = articles.iter().filter(|article| !article.published);
-        let draft = drafts.find(|draft| draft.title == title);
+        let draft = drafts.find(|draft| match known {
+            Some(id) => draft.id.to_string() == id,
+            None => draft.title == title,
+        });
+        if known.is_some() && draft.is_none() {
+            // Look again before doing anything, also if the article fell off the end of the list.
+            return Err(Failure::unwanted("Dev.to no longer lists this draft."));
+        }
         Ok(draft.map(|draft| draft.id.to_string()))
     }
 
