@@ -3,6 +3,7 @@ import { changes } from "./changes";
 import { focusOnHeading } from "./publish/focus";
 import { db, type Failure } from "./sync/db";
 import { inOrder } from "./sync/mutations";
+import { asTyped } from "./sync/segments";
 import { forgetLost, useLost, useUnsaved } from "./sync/unsaved";
 import { useSyncState } from "./sync/useSync";
 
@@ -147,11 +148,13 @@ function describe(change: Failure["change"]): { what: string; text: string } {
       };
     case "save_settings":
       return { what: "The settings for one channel were not saved", text: "" };
-    case "publish":
+    case "publish": {
+      const [first] = change.deliveries;
       return {
         what: "A post was not published as you asked",
-        text: textOf(change.deliveries[0]?.segments ?? []),
+        text: first ? textOf(asTyped({ ...first, content: first })) : "",
       };
+    }
     case "unschedule":
       return { what: "A post was not taken back", text: "" };
     case "resolve_delivery":

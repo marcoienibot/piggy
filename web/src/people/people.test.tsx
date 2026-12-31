@@ -176,6 +176,20 @@ test("says who the networks get, and counts and publishes that", async () => {
   });
 });
 
+test("a post that was refused can be copied as the user wrote it", async () => {
+  // It also puts a clipboard into the browser.
+  const user = userEvent.setup();
+  await receive("person", ALICE);
+  await open("Hi @{Alice Rossi}", X);
+  await user.click(await button("Publish now on X"));
+  await screen.findByRole("heading", { level: 1, name: "Post" });
+  const results = (await takeBatch(db, 100)).map(({ id }) => ({ id, error: "It is too late." }));
+  await act(() => finishPush(db, { results, rows: [] }));
+  await screen.findByText("A post was not published as you asked");
+  await user.click(await button("Copy text"));
+  expect(await navigator.clipboard.readText()).toBe("Hi @{Alice Rossi}");
+});
+
 test("marks what is too long in the text of the user, and says who is missing", async () => {
   await receive("person", ALICE);
   await open(`@{Alice Rossi} and @{Bob} ${"a".repeat(270)}`, X);
