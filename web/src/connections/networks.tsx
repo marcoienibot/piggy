@@ -127,7 +127,9 @@ function toChoice({ chat, name, handle, is_channel }: Chat, chats: Chat[]): Choi
 }
 
 function MastodonSteps({ values }: { values: Values }) {
-  const page = pageOf(values.server ?? "", "/settings/applications/new");
+  // The server also takes a handle, such as "@acme@mastodon.social".
+  const server = (values.server ?? "").trim().replace(/^[^/]*@/, "");
+  const page = pageOf(server, "/settings/applications/new");
   return (
     <ol className="steps">
       <li>

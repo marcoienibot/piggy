@@ -4,6 +4,7 @@ use std::sync::Mutex;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::FutureExt;
+use tokio::sync::oneshot;
 
 use super::{
     fake::{Fake, KEY, Reaction, buffer_channel, postiz_channel},
@@ -157,6 +158,8 @@ async fn postiz_is_found_at_every_address_that_people_use() {
         format!(" {url}/api/ "),
         format!("{api}/"),
         format!("{url}/?tab=settings"),
+        format!("{url}/launches"),
+        format!("{url}/settings/developers/"),
         url.trim_start_matches("http://").to_owned(),
     ] {
         let body = json!({ "url": address, "api_key": KEY });
@@ -184,10 +187,6 @@ async fn postiz_is_found_at_every_address_that_people_use() {
             "http://127.0.0.1:1",
             "Postiz cannot be reached at the moment.",
         ),
-        (
-            &format!("{url}/other"),
-            "There is no Postiz at this address.",
-        ),
     ] {
         let body = json!({ "url": address, "api_key": KEY });
         let response = browser.connect("postiz", body).await;
@@ -195,8 +194,33 @@ async fn postiz_is_found_at_every_address_that_people_use() {
         let error = error(response).await;
         assert!(error.starts_with(problem), "{error}");
     }
+    let no_postiz = |status| {
+        for _ in 0..2 {
+            fake.next("GET ", Reaction::Answer(status, &[], json!("<html>")));
+        }
+        browser.connect("postiz", json!({ "url": url, "api_key": KEY }))
+    };
+    let problem = error(no_postiz(404).await).await;
+    assert_eq!(problem, "There is no Postiz at this address.");
+    let problem = error(no_postiz(502).await).await;
+    assert!(
+        problem.starts_with("Postiz has a problem at the moment"),
+        "{problem}"
+    );
     // The connection that works is still there.
     assert_eq!(browser.connections().await["postiz"]["url"], api);
+
+    // Other programs can be at the same address.
+    let there = |json| Reaction::Answer(200, &[], json);
+    let connected = json!({ "connected": true });
+    fake.next("GET /tools/api/public/v1/is-connected", there(connected));
+    fake.next("GET /tools/api/public/v1/integrations", there(json!([])));
+    let me = json!({ "organization": { "name": "Tools" } });
+    fake.next("GET /tools/api/public/v1/me", there(me));
+    let body = json!({ "url": format!("{url}/tools/settings"), "api_key": KEY });
+    let mut response = browser.connect("postiz", body).await;
+    let connection = json_body(&mut response).await;
+    assert_eq!(connection["url"], format!("{url}/tools/api/public/v1"));
 }
 
 #[tokio::test]
@@ -568,4 +592,31 @@ async fn nothing_is_asked_while_nobody_needs_it() {
     let _events = browser.events().await;
     browser.wait(&post, &x, "published").await;
     assert_eq!(fake.take(), ["Statuses"]);
+}
+
+#[tokio::test]
+async fn a_login_has_a_limit_for_each_request_and_one_for_all() {
+    let seconds = Duration::from_secs_f32;
+    for (answer, all, expected) in [(0.5, 20.0, 1.0..10.0), (20.0, 2.0, 2.0..4.0)] {
+        let fake = Fake::start().await;
+        let server = Server::with_services(services::Options {
+            login_answer_timeout: seconds(answer),
+            login_timeout: seconds(all),
+            ..fake.options()
+        });
+        let browser = Browser::first(&server).await;
+        // Postiz can be at two addresses.
+        let mut silent = Vec::new();
+        for _ in 0..2 {
+            let (never, ready) = oneshot::channel();
+            silent.push(never);
+            fake.next("GET ", Reaction::Wait(ready));
+        }
+        let start = Instant::now();
+        let body = json!({ "url": fake.url.as_str(), "api_key": KEY });
+        let response = browser.connect("postiz", body).await;
+        assert_eq!(error(response).await, "Postiz did not answer in time.");
+        let time = start.elapsed().as_secs_f32();
+        assert!(expected.contains(&time), "{time}");
+    }
 }

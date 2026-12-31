@@ -50,11 +50,11 @@ export function ScheduledPage() {
       </EmptyPage>
     );
   }
+  const isReady = channels !== undefined && entries !== undefined;
   return (
     <>
-      <PageHeading title="Scheduled" />
-      {channels &&
-        entries &&
+      <PageHeading title="Scheduled" isReady={isReady} />
+      {isReady &&
         SECTIONS.map((section, index) => (
           <SectionList
             key={section.title}

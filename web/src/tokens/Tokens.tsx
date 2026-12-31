@@ -1,23 +1,19 @@
-import { type SubmitEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type SubmitEvent, useId, useRef, useState } from "react";
+import { Loading } from "../connections/Loading";
 import { formatTime } from "../publish/time";
 import { useAction } from "../useAction";
+import { useLoaded } from "../useLoaded";
 import { createToken, getTokens, revokeToken, type Token } from "./api";
 import { Copyable, Instructions } from "./Instructions";
 
 /** The agents that can write drafts here. */
 export function Tokens() {
-  const [tokens, setTokens] = useState<Token[]>();
+  const { value: tokens, error: problem, load, change } = useLoaded(getTokens, "");
   /** Only until the user closes it. */
   const [secret, setSecret] = useState<string>();
   const { busy, error, run } = useAction();
   const heading = useRef<HTMLHeadingElement>(null);
   const nameId = useId();
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `run` only keeps a second one from starting
-  const load = useCallback(() => run(async () => setTokens(await getTokens())), []);
-  useEffect(() => {
-    load();
-  }, [load]);
 
   function create(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -26,7 +22,7 @@ export function Tokens() {
     run(async () => {
       const { secret, ...token } = await createToken(name);
       form.reset();
-      setTokens((tokens = []) => [...tokens, token]);
+      change((tokens) => [...tokens, token]);
       setSecret(secret);
       heading.current?.focus();
     });
@@ -35,9 +31,15 @@ export function Tokens() {
   function revoke({ id }: Token) {
     run(async () => {
       await revokeToken(id);
-      setTokens((tokens = []) => tokens.filter((token) => token.id !== id));
+      change((tokens) => tokens.filter((token) => token.id !== id));
       heading.current?.focus();
     });
+  }
+
+  /** The button goes away, and the focus must not get lost with it. */
+  function close() {
+    setSecret(undefined);
+    heading.current?.focus();
   }
 
   return (
@@ -58,7 +60,7 @@ export function Tokens() {
           </p>
           <Copyable label="Token" text={secret} />
           <Instructions token={secret} />
-          <button type="button" className="button secondary" onClick={() => setSecret(undefined)}>
+          <button type="button" className="button secondary" onClick={close}>
             Done
           </button>
         </div>
@@ -73,11 +75,7 @@ export function Tokens() {
       <p role="alert" className="error">
         {error}
       </p>
-      {!tokens && !busy && (
-        <button type="button" className="button secondary" onClick={load}>
-          Try again
-        </button>
-      )}
+      {(!tokens || problem) && <Loading error={problem} onRetry={load} />}
       {tokens && !secret && (
         <>
           <form onSubmit={create}>
@@ -105,28 +103,32 @@ export function Tokens() {
 function TokenItem(props: { token: Token; busy: boolean; onRevoke: () => void }) {
   const { token, busy, onRevoke } = props;
   const [isAsking, setIsAsking] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
   const { name, created_at, last_used_at } = token;
+
+  /** The button that was used goes away here too. */
+  function ask(isAsking: boolean) {
+    setIsAsking(isAsking);
+    heading.current?.focus();
+  }
+
   return (
     <li>
-      <p>
-        <strong>{name}</strong>
-        <br />
-        <span className="muted">
+      <div>
+        <h3 ref={heading} tabIndex={-1}>
+          {name}
+        </h3>
+        <p className="muted">
           Created {formatTime(created_at)}.{" "}
           {last_used_at ? `Last used ${formatTime(last_used_at)}.` : "Never used."}
-        </span>
-      </p>
+        </p>
+      </div>
       {isAsking ? (
         <div className="actions">
           <button type="button" className="button secondary" disabled={busy} onClick={onRevoke}>
             Revoke {name}
           </button>
-          <button
-            type="button"
-            className="button"
-            disabled={busy}
-            onClick={() => setIsAsking(false)}
-          >
+          <button type="button" className="button" disabled={busy} onClick={() => ask(false)}>
             Keep it
           </button>
         </div>
@@ -135,7 +137,7 @@ function TokenItem(props: { token: Token; busy: boolean; onRevoke: () => void })
           type="button"
           className="button secondary"
           aria-label={`Revoke ${name}`}
-          onClick={() => setIsAsking(true)}
+          onClick={() => ask(true)}
         >
           Revoke
         </button>

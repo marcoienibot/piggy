@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { App } from "../App";
@@ -13,17 +13,27 @@ const connection: Connection = {
   error: null,
 };
 
-/** Requests other than those for the page itself, and the answer to the next one. */
+/** What the server has, and how it answers a request for that. */
+let stored: Connections;
+let list: () => Response | Promise<Response>;
+
+/** Requests that change something, and the answer to the next one. */
 const requests: [string, unknown][] = [];
 let answer: () => Response | Promise<Response>;
 
 function openSettings(connections: Connections) {
+  stored = connections;
   fetchMock.mockImplementation(async (path, init) => {
     if (init?.method === "GET" || !path.startsWith("/api/connections")) {
-      return path === "/api/connections" ? Response.json(connections) : session("signed_in");
+      return path === "/api/connections" ? list() : session("signed_in");
     }
     requests.push([`${init.method} ${path}`, init.body && JSON.parse(String(init.body))]);
-    return answer();
+    const response = await answer();
+    if (response.ok) {
+      const connection = init.method === "DELETE" ? null : await response.clone().json();
+      stored = { ...stored, [path.split("/")[3] ?? ""]: connection };
+    }
+    return response;
   });
   history.replaceState(null, "", "/settings");
   render(<App />);
@@ -36,6 +46,7 @@ beforeEach(() => {
   rememberSignedIn();
   requests.length = 0;
   answer = () => Response.json(connection);
+  list = () => Response.json(stored);
 });
 afterEach(closeBrowser);
 
@@ -109,6 +120,40 @@ test("shows what is wrong with a connection after a test", async () => {
   expect(requests[0]?.[0]).toBe("POST /api/connections/buffer/refresh");
 });
 
+test("follows what another device connects and removes", async () => {
+  openSettings({ buffer: null, postiz: null });
+  const buffer = await panel("Buffer");
+  buffer.getByRole("button", { name: "Connect Buffer" });
+  stored = { buffer: connection, postiz: null };
+  const channel = channelLike({});
+  const id = await act(() => receive("channel", channel));
+  await buffer.findByText("Connected to Acme.");
+
+  stored = { buffer: { ...connection, account: "Acme Inc" }, postiz: null };
+  await act(() => receive("channel", { ...channel, name: "Acme Inc" }, id));
+  await buffer.findByText("Connected to Acme Inc.");
+
+  stored = { buffer: null, postiz: null };
+  await act(() => receive("channel", { ...channel, state: "gone" }, id));
+  await buffer.findByRole("button", { name: "Connect Buffer" });
+  expect(requests).toEqual([]);
+});
+
+test("a login can be given up while the server tries it", async () => {
+  openSettings({ buffer: null, postiz: null });
+  const buffer = await panel("Buffer");
+  await userEvent.click(buffer.getByRole("button", { name: "Connect Buffer" }));
+  await userEvent.type(buffer.getByLabelText("API key"), "key");
+  answer = () => new Promise(() => {});
+  await userEvent.click(buffer.getByRole("button", { name: "Connect" }));
+  await buffer.findByText("Trying it…");
+  const [, init] = fetchMock.mock.calls.find(([path]) => path === "/api/connections/buffer") ?? [];
+  await userEvent.click(buffer.getByRole("button", { name: "Cancel" }));
+  expect(init?.signal?.aborted).toBe(true);
+  buffer.getByRole("button", { name: "Connect Buffer" });
+  expect(document.activeElement?.textContent).toBe("Buffer");
+});
+
 test("warns about what is still on its way before a connection is removed", async () => {
   const channel = await receive("channel", channelLike({}));
   await receive("delivery", deliveryLike({ channel, due_at: 4_000_000_000 }));
@@ -146,7 +191,6 @@ test("nothing else can be done to a connection while the server works on it", as
   expect(isDisabled("Cancel")).toBe(false);
   await userEvent.type(buffer.getByLabelText("API key"), "new");
   await userEvent.click(buffer.getByRole("button", { name: "Connect" }));
-  expect(isDisabled("Cancel")).toBe(true);
   finish();
 
   await userEvent.click(await buffer.findByRole("button", { name: "Remove" }));

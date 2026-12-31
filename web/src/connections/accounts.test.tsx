@@ -82,6 +82,14 @@ test("adds an account, and explains why a token does not work", async () => {
   expect(accounts.getByRole("link", { name: "Open that page" }).getAttribute("href")).toBe(
     "https://example.social/settings/applications/new",
   );
+  const server = accounts.getByLabelText("Address of your server");
+  await userEvent.clear(server);
+  await userEvent.type(server, " @acme@example.social");
+  expect(accounts.getByRole("link", { name: "Open that page" }).getAttribute("href")).toBe(
+    "https://example.social/settings/applications/new",
+  );
+  await userEvent.clear(server);
+  await userEvent.type(server, "example.social");
   const token = accounts.getByLabelText("Access token");
   answer = () => Response.json({ error: "Mastodon does not accept this." }, { status: 422 });
   await userEvent.type(token, " wrong ");

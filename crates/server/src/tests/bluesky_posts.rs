@@ -711,6 +711,23 @@ async fn an_account_that_is_connected_again_has_the_new_session() {
     assert_eq!(setup.fake.take(), [ME, RULE, POST]);
 }
 
+/// While somebody waits, Piggy gives up a login sooner. A post has more time.
+#[tokio::test]
+async fn a_check_that_gives_up_a_login_does_not_stop_the_next_posts() {
+    let setup = Setup::connect(
+        |options| options.login_answer_timeout = Duration::from_millis(500),
+        async |browser, fake| browser.connect_bluesky(fake, HANDLE, PASSWORD).await,
+    )
+    .await;
+    setup.fake.service().bluesky.forget_sessions();
+    setup.fake.next(LOG_IN, Reaction::Silent);
+    let mut checked = setup.browser().refresh_account(&setup.channel).await;
+    let error = json_body(&mut checked).await["error"].take();
+    assert_eq!(error, "Bluesky did not answer in time.");
+    let post = setup.publish("Fresh bread", None).await;
+    assert_eq!(setup.error(&post, "published").await, Value::Null);
+}
+
 /// Bluesky counts the logins, and takes only a few of them.
 #[tokio::test]
 async fn a_login_without_an_answer_is_not_tried_again_soon() {

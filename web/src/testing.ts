@@ -9,6 +9,7 @@ export const fetchMock = vi.fn<(path: string, init: RequestInit) => Promise<Resp
 /** A signed-out browser at the start page, with what jsdom lacks. */
 export function openBrowser() {
   localStorage.clear();
+  sessionStorage.clear();
   history.replaceState(null, "", "/");
   fetchMock.mockReset();
   vi.stubGlobal("fetch", (path: string, init: RequestInit) =>

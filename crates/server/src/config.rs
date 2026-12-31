@@ -109,6 +109,9 @@ impl Config {
             discord_api: self.discord_api.clone(),
             devto_api: self.devto_api.clone(),
             answer_timeout: Duration::from_secs(90),
+            login_answer_timeout: Duration::from_secs(20),
+            // The web app waits 90 seconds. Postiz needs a request for each channel.
+            login_timeout: Duration::from_secs(75),
             upload_part: 48 * 1024 * 1024,
             upload_retry: Duration::from_secs(3),
             // It takes one in a second.

@@ -10,7 +10,7 @@ use tokio::sync::oneshot;
 
 use super::{
     ai::{SUBSCRIPTION, says},
-    fake::{Fake, KEY},
+    fake::{Fake, KEY, postiz_channel},
     media::{MP4, PNG, upload_png},
     publishing::{connect, later, publish},
     sync::{Browser, delete, id, save, segment, with_id},
@@ -773,6 +773,24 @@ async fn other_sites_cannot_reach_the_mcp_server() {
 }
 
 #[tokio::test]
+async fn the_address_can_end_with_a_slash() {
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let agent = browser.agent("Writer").await;
+    for (token, status) in [
+        (&*agent.token, StatusCode::OK),
+        ("piggy_guess", StatusCode::UNAUTHORIZED),
+    ] {
+        let mut request = rpc("tools/list", json!({}))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(rpc_body("tools/list", json!({})))
+            .unwrap();
+        *request.uri_mut() = "/mcp/".parse().unwrap();
+        assert_eq!(server.send(request).await.status(), status);
+    }
+}
+
+#[tokio::test]
 async fn tokens_are_shown_once() {
     let server = Server::new();
     let browser = Browser::first(&server).await;
@@ -1531,6 +1549,47 @@ async fn an_agent_hears_that_a_channel_is_paused() {
     assert_eq!(draft["channels"][0]["problems"], json!([problem]));
     let channels = agent.call("list_channels", json!({})).await.unwrap();
     assert_eq!(channels["channels"][0]["problem"], "Paused.");
+}
+
+#[tokio::test]
+async fn an_agent_hears_which_channels_are_the_same_account() {
+    let fake = Fake::start().await;
+    fake.service().channels[2]["name"] = "@Bakery".into();
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    let agent = browser.agent("Writer").await;
+    let list = async || agent.call("list_channels", json!({})).await.unwrap();
+    assert_eq!(list().await["same_accounts"], Value::Null);
+
+    let mut channels = [
+        postiz_channel("p1", "x"),
+        postiz_channel("p2", "linkedin-page"),
+        // Another account, and another one on Mastodon.
+        postiz_channel("p3", "bluesky"),
+        postiz_channel("p4", "mastodon"),
+    ];
+    channels[0]["profile"] = "@Twitter".into();
+    channels[1]["profile"] = "linkedin".into();
+    fake.service().channels = channels.into();
+    let postiz = json!({ "url": fake.url.as_str(), "api_key": KEY });
+    browser.connect("postiz", postiz).await;
+    // Buffer does not say on which server its account is.
+    browser.connect_mastodon(&fake, KEY).await;
+
+    let list = list().await;
+    let id = |service: &str, platform: &str| {
+        let mut channels = list["channels"].as_array().unwrap().iter();
+        let is_it = |one: &&Value| one["service"] == service && one["platform"] == platform;
+        channels.find(is_it).unwrap()["id"].clone()
+    };
+    assert_eq!(
+        list["same_accounts"],
+        json!([
+            [id("buffer", "X"), id("postiz", "X")],
+            [id("buffer", "LinkedIn"), id("postiz", "LinkedIn Page")],
+            [id("buffer", "Mastodon"), id("direct", "Mastodon")],
+        ])
+    );
 }
 
 #[tokio::test]

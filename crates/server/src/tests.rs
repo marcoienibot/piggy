@@ -62,6 +62,8 @@ pub fn services() -> services::Options {
         discord_api: nowhere.clone(),
         devto_api: nowhere,
         answer_timeout: Duration::from_secs(10),
+        login_answer_timeout: Duration::from_secs(10),
+        login_timeout: Duration::from_secs(10),
         upload_part: 48,
         upload_retry: Duration::ZERO,
         devto_pause: Duration::ZERO,

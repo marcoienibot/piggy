@@ -53,8 +53,10 @@ export async function getConnections(): Promise<Connections> {
 export async function connect(
   service: Service,
   login: Record<string, string>,
+  signal: AbortSignal,
 ): Promise<Connection> {
-  return (await call("PUT", `/api/connections/${service}`, login)) as unknown as Connection;
+  const path = `/api/connections/${service}`;
+  return (await call("PUT", path, login, signal)) as unknown as Connection;
 }
 
 export async function refresh(service: Service): Promise<Connection> {
@@ -73,17 +75,20 @@ export async function getAccounts(): Promise<Account[]> {
 export async function connectAccount(
   network: string,
   login: Record<string, string>,
+  signal: AbortSignal,
 ): Promise<Account> {
-  return (await call("POST", "/api/accounts", { network, ...login })) as unknown as Account;
+  const form = { network, ...login };
+  return (await call("POST", "/api/accounts", form, signal)) as unknown as Account;
 }
 
 /** Refused if the login is for another account. */
 export async function replaceLogin(
   { channel, network }: Account,
   login: Record<string, string>,
+  signal: AbortSignal,
 ): Promise<Account> {
   const form = { network, ...login };
-  return (await call("PUT", `/api/accounts/${channel}`, form)) as unknown as Account;
+  return (await call("PUT", `/api/accounts/${channel}`, form, signal)) as unknown as Account;
 }
 
 /** A channel or group on Telegram. */
@@ -141,5 +146,5 @@ export async function checkDeliveries() {
   await call("POST", "/api/deliveries/check");
 }
 
-const call = (method: string, path: string, body?: object) =>
-  api.call(method, path, body, TIMEOUT_MS);
+const call = (method: string, path: string, body?: object, signal?: AbortSignal) =>
+  api.call(method, path, body, { timeout: TIMEOUT_MS, signal });

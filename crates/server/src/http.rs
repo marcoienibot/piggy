@@ -120,14 +120,7 @@ impl App {
 }
 
 pub fn router(app: Arc<App>) -> Router {
-    let signed_in_only = Router::new()
-        .route(
-            "/sync/push",
-            post(sync::push).layer(DefaultBodyLimit::max(sync::MAX_PUSH)),
-        )
-        .route("/sync/pull", get(sync::pull))
-        .route("/sync/events", get(sync::events))
-        .route("/media/{id}", get(media::download).put(media::upload))
+    let logins = Router::new()
         .route("/connections", get(connection::list))
         .route(
             "/connections/{service}",
@@ -143,6 +136,16 @@ pub fn router(app: Arc<App>) -> Router {
         )
         .route("/accounts/{id}/refresh", post(account::refresh))
         .route("/channels/{id}/lookup", post(connection::look_up))
+        .route_layer(middleware::from_fn_with_state(app.clone(), hurry));
+    let signed_in_only = Router::new()
+        .merge(logins)
+        .route(
+            "/sync/push",
+            post(sync::push).layer(DefaultBodyLimit::max(sync::MAX_PUSH)),
+        )
+        .route("/sync/pull", get(sync::pull))
+        .route("/sync/events", get(sync::events))
+        .route("/media/{id}", get(media::download).put(media::upload))
         .route("/deliveries/check", post(publisher::check_now))
         .route("/ai", get(ai::status))
         .route("/ai/edit", post(ai::edit))
@@ -179,6 +182,11 @@ pub fn router(app: Arc<App>) -> Router {
 
 async fn not_found() -> ApiError {
     ApiError::new(StatusCode::NOT_FOUND, "Not found.")
+}
+
+/// See [`Services::hurry`].
+async fn hurry(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
+    app.services.hurry(next.run(request)).await
 }
 
 /// Stops other sites from making the owner's browser change something here.

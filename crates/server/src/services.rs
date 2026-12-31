@@ -15,7 +15,7 @@ use std::{
     path::PathBuf,
     pin::Pin,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use piggy_rules::Service;
@@ -37,7 +37,7 @@ use crate::{
 };
 use buffer::Buffer;
 use direct::{Direct, Names, Part, Posts, bluesky};
-use http::Http;
+use http::{Http, Hurry};
 use postiz::Postiz;
 
 /// A secret that nothing can print by accident.
@@ -424,6 +424,10 @@ pub struct Options {
     pub devto_api: Url,
     /// How long a service can take to answer, once it is reached.
     pub answer_timeout: Duration,
+    /// The same for something that somebody waits for. See [`Services::hurry`].
+    pub login_answer_timeout: Duration,
+    /// How long all requests of that can take together.
+    pub login_timeout: Duration,
     /// How much of a file goes to Buffer in one request, in bytes.
     pub upload_part: u64,
     /// How long to wait before going on with an interrupted upload, or before asking again whether a network is
@@ -495,6 +499,16 @@ impl Services {
             }),
             Login::Direct(login) => Client::Direct(login.client(self)),
         }
+    }
+
+    /// Runs something that nobody wants to wait for as long as for a post. The browser gives up before a service that never
+    /// answers has used up the usual time, and then it cannot say what is wrong.
+    pub async fn hurry<T>(&self, work: impl Future<Output = T>) -> T {
+        let hurry = Hurry {
+            answer_timeout: self.options.login_answer_timeout,
+            deadline: Instant::now() + self.options.login_timeout,
+        };
+        hurry.scope(work).await
     }
 
     pub fn lookup_delay(&self) -> i64 {

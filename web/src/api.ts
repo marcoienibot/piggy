@@ -50,8 +50,13 @@ async function write(method: string, path: string, body?: object) {
 }
 
 /** Returns the JSON of the answer, or `null` if there is nothing to tell. */
-export async function call(method: string, path: string, body?: object, timeout?: number) {
-  const response = await request(method, path, { body, timeout });
+export async function call(
+  method: string,
+  path: string,
+  body?: object,
+  options: Pick<RequestOptions, "timeout" | "signal"> = {},
+) {
+  const response = await request(method, path, { body, ...options });
   if (response.status === 204) {
     return null;
   }

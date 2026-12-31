@@ -182,7 +182,7 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 | Look for a post that may have arrived already: after a request without an answer, before a retry of it, and before a `publish` that the browser sent twice and the server does not know | 1 |
 | A day without publishing | 0 |
 
-The HTTP client is `reqwest` with `rustls`, `aws-lc-rs` and the certificates of the operating system. `hyper-util` with `ring` would save 2 MB of the binary and no memory, but needs more code of our own, and `rustls` advises against `ring` by now. The client is created for the first request.
+The HTTP client is `reqwest` with `rustls`, `aws-lc-rs` and the certificates of the operating system. `hyper-util` with `ring` would save 2 MB of the binary and no memory, but needs more code of our own, and `rustls` advises against `ring` by now. The client is created for the first request. An answer can take 90 seconds, because a service that publishes a post can be slow. When the user waits for a login, a test or a lookup, it is 20 seconds, and 75 seconds for all requests together, so that the browser still hears what is wrong.
 
 ## Platforms
 

@@ -3,13 +3,19 @@
 use tsify::{Ts, Tsify};
 use wasm_bindgen::prelude::*;
 
-use crate::{CATALOG, Field, Post, Report, Rules, Service};
+use crate::{Account, CATALOG, Field, Post, Report, Rules, Service};
 
 #[derive(serde::Serialize, Tsify)]
 pub struct Catalog(&'static [Rules]);
 
 #[derive(serde::Serialize, Tsify)]
 pub struct Form(Vec<Field>);
+
+#[derive(serde::Deserialize, Tsify)]
+pub struct Accounts(Vec<Account>);
+
+#[derive(serde::Serialize, Tsify)]
+pub struct Groups(Vec<Vec<usize>>);
 
 #[derive(serde::Serialize, Tsify)]
 #[tsify(hashmap_as_object)]
@@ -37,6 +43,12 @@ pub fn is_offered(name: &str) -> bool {
 #[wasm_bindgen]
 pub fn clean(post: Ts<Post>) -> Result<Ts<Settings>, JsError> {
     Ok(Settings(crate::clean(&post.to_rust()?)).into_ts()?)
+}
+
+/// The groups of channels that seem to publish to the same account in different ways, by their places in the list.
+#[wasm_bindgen(js_name = sameAccounts)]
+pub fn same_accounts(channels: Ts<Accounts>) -> Result<Ts<Groups>, JsError> {
+    Ok(Groups(crate::same_accounts(&channels.to_rust()?.0)).into_ts()?)
 }
 
 /// The rules of a platform, by any name that the service uses for it.

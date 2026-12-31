@@ -122,6 +122,7 @@ async fn a_login_that_does_not_work_is_not_stored() {
         ("http://example.social", KEY, no_address),
         ("http://192.168.1.10", KEY, no_address),
         ("https://me:secret@example.social", KEY, no_address),
+        ("@me@", KEY, no_address),
         (url, " ", "Enter the access token."),
         (
             url,
@@ -161,6 +162,59 @@ async fn a_login_that_does_not_work_is_not_stored() {
         fake.service().mastodon.scopes = scopes;
         browser.connect_mastodon(&fake, KEY).await;
     }
+}
+
+#[tokio::test]
+async fn a_server_is_found_by_the_handle_that_the_user_has_there() {
+    let fake = Fake::start().await;
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let url = fake.url.as_str();
+    let host = url.trim_start_matches("http://").trim_end_matches('/');
+    for address in [
+        format!("@bakery@{host}"),
+        format!(" bakery@{host}/ "),
+        // The address of the profile.
+        format!("{url}@bakery"),
+        format!("{host}/@bakery@example.social"),
+    ] {
+        let response = browser.add_account(&address, KEY).await;
+        assert_eq!(response.status(), StatusCode::OK, "{address}");
+        assert_eq!(browser.accounts().await[0]["server"], url);
+    }
+}
+
+#[tokio::test]
+async fn a_login_does_not_wait_as_long_as_a_post() {
+    let fake = Fake::start().await;
+    let login_timeout = Duration::from_millis(500);
+    let server = Server::with_services(services::Options {
+        login_timeout,
+        ..fake.options()
+    });
+    let browser = Browser::first(&server).await;
+    let late = "Mastodon did not answer in time.";
+    let start = Instant::now();
+    fake.next("GET /api/v2/instance", Reaction::Silent);
+    let response = browser.add_account(fake.url.as_str(), KEY).await;
+    assert_eq!(error(response).await, late);
+    let channel = browser.connect_mastodon(&fake, KEY).await;
+    fake.next("GET /api/v2/instance", Reaction::Silent);
+    let mut refreshed = browser.refresh_account(&channel).await;
+    assert_eq!(json_body(&mut refreshed).await["error"], late);
+    assert!(start.elapsed() < Duration::from_secs(5));
+
+    server.publisher();
+    let (go_on, ready) = oneshot::channel();
+    fake.next("POST /api/v1/statuses", Reaction::Wait(ready));
+    let post = browser.draft("Fresh bread", &[&channel]).await;
+    browser
+        .push(publish(&post, "Fresh bread", None, &[&channel]))
+        .await;
+    fake.until("POST /api/v1/statuses").await;
+    tokio::time::sleep(2 * login_timeout).await;
+    go_on.send(None).unwrap();
+    browser.wait(&post, &channel, "published").await;
 }
 
 #[tokio::test]

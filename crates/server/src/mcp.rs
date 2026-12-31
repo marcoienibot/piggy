@@ -70,7 +70,9 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         config,
     );
     Router::new()
-        .route_service("/mcp", service)
+        .route_service("/mcp", service.clone())
+        // Some people and programs end every address with a slash.
+        .route_service("/mcp/", service)
         .route_layer(middleware::from_fn_with_state(
             app.clone(),
             token::require_token,
@@ -141,6 +143,9 @@ struct AttachParams {
 #[derive(Serialize)]
 struct ChannelList {
     channels: Vec<ChannelView>,
+    /// See [`channel::same_accounts`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    same_accounts: Vec<Vec<Id>>,
     /// Only if there are none.
     #[serde(skip_serializing_if = "Option::is_none")]
     note: Option<&'static str>,
@@ -196,17 +201,18 @@ impl From<Stored> for ChannelView {
 #[tool_router]
 impl Mcp {
     #[tool(
-        description = "Lists the social media channels that the user connected. `service` is what publishes there, and `direct` means Piggy itself. Only the user can connect, reconnect or remove one, in the settings of Piggy.",
+        description = "Lists the social media channels that the user connected. `service` is what publishes there, and `direct` means Piggy itself. Only the user can connect, reconnect or remove one, in the settings of Piggy. `same_accounts` has groups of channels that seem to be the same account in different services. Choose only one of a group for a draft, or the post appears there twice.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_channels(&self) -> Answer {
         self.answer(|conn, _| {
-            let channels: Vec<ChannelView> =
-                channel::connected(conn)?.into_iter().map(ChannelView::from).collect();
+            let channels = channel::connected(conn)?;
+            let same_accounts = channel::same_accounts(&channels);
+            let channels: Vec<ChannelView> = channels.into_iter().map(ChannelView::from).collect();
             let note = channels.is_empty().then_some(
                 "No channel is connected. You can write a draft without one. The user connects accounts in the settings of Piggy.",
             );
-            Ok(Ok(ChannelList { channels, note }))
+            Ok(Ok(ChannelList { channels, same_accounts, note }))
         })
         .await
     }

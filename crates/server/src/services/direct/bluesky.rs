@@ -293,7 +293,8 @@ async fn log_in(
     let answer = http::send(NAME, SECRET, &[&password], request).await;
     let session = answer.and_then(|answer| read(check(&answer)?));
     let session = session.map_err(|failure| match failure.cause {
-        Cause::Unclear => {
+        // While somebody waits, it has less time. That must not stop the next posts, which have more.
+        Cause::Unclear if !http::is_hurried() => {
             let until = unix_now() + LOGIN_PAUSE;
             Failure::new(Cause::Limited { until }, failure.message)
         }

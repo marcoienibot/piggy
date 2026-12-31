@@ -29,6 +29,19 @@ export function useChannels(): Channels | undefined {
   }, [rows, rules]);
 }
 
+/**
+ * Changes when an account is connected, stops working, gets another name or is removed, also on another device. Sync
+ * brings only the channels of it.
+ */
+export function useChannelStates(): string | undefined {
+  const channels = useChannels();
+  const states = channels && [...channels.values()];
+  return states
+    ?.map(({ id, state, name, handle }) => [id, state, name, handle].join(" "))
+    .sort()
+    .join();
+}
+
 export function named(id: string, channel: Channel, rules?: Rules): NamedChannel {
   const known = rules?.find(channel.service, channel.platform)?.platform.name;
   const platformName = known ?? channel.platform.replace(/^./, (first) => first.toUpperCase());
@@ -83,31 +96,10 @@ const UNKNOWN: Omit<NamedChannel, "id"> = {
 
 export const SERVICE_NAMES = { buffer: "Buffer", postiz: "Postiz", direct: "Piggy" };
 
-/** Names that the services have for the same platform. */
-const SAME_PLATFORM: Record<string, string> = {
-  twitter: "x",
-  googlebusiness: "gmb",
-  "linkedin-page": "linkedin",
-  "instagram-standalone": "instagram",
-};
-
 /** The groups of channels that seem to publish to the same account in different ways. */
-export function sameAccounts(channels: NamedChannel[]): NamedChannel[][] {
-  const accounts = [...new Set(channels.map(accountOf))];
-  return (
-    accounts
-      // Not every service says on which server of Mastodon an account is. Then it can be any one with that name.
-      .filter((account) => !accounts.some((other) => other.startsWith(`${account}@`)))
-      .map((account) =>
-        channels.filter((channel) => `${account}@`.startsWith(`${accountOf(channel)}@`)),
-      )
-      .filter((group) => new Set(group.map(({ service }) => service)).size > 1)
-  );
-}
-
-function accountOf({ platform, handle, name }: NamedChannel) {
-  const account = (handle ?? name).replace(/^@/, "").toLowerCase();
-  return `${SAME_PLATFORM[platform] ?? platform}/${account}`;
+export function sameAccounts(channels: NamedChannel[], rules?: Rules): NamedChannel[][] {
+  const groups = rules?.sameAccounts(channels) ?? [];
+  return groups.map((group) => group.flatMap((index) => channels[index] ?? []));
 }
 
 /** Such as "Bluesky in Buffer and Bluesky in Postiz seem to be the same account." Each sentence is there once. */

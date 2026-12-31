@@ -1,17 +1,9 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { SERVICE_NAMES } from "../channels/useChannels";
+import { useId, useRef, useState } from "react";
+import { SERVICE_NAMES, useChannelStates } from "../channels/useChannels";
 import { isOpen } from "../publish/progress";
 import { db, type Row, rowsOf, view } from "../sync/db";
-import { useAction } from "../useAction";
-import {
-  type Connection,
-  connect,
-  disconnect,
-  getConnections,
-  type Connections as Known,
-  refresh,
-  type Service,
-} from "./api";
+import { useLoaded } from "../useLoaded";
+import { type Connection, connect, disconnect, getConnections, refresh, type Service } from "./api";
 import { Connected } from "./Connected";
 import { Loading } from "./Loading";
 import { LoginForm, type Values } from "./LoginForm";
@@ -19,15 +11,8 @@ import { SERVICES } from "./services";
 
 /** Buffer and Postiz, for the networks that Piggy cannot publish to by itself. */
 export function Connections() {
-  const [known, setKnown] = useState<Known>();
-  const { error, run } = useAction();
+  const { value: known, error, load, change } = useLoaded(getConnections, useChannelStates());
   const titleId = useId();
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `run` only keeps a second one from starting
-  const load = useCallback(() => run(async () => setKnown(await getConnections())), []);
-  useEffect(() => {
-    load();
-  }, [load]);
 
   return (
     <section className="services" aria-labelledby={titleId}>
@@ -36,18 +21,16 @@ export function Connections() {
         Piggy cannot publish to X, LinkedIn, Instagram and some others by itself. Buffer and Postiz
         can, and Piggy can hand your posts to them. For the accounts above, you need neither.
       </p>
-      {known ? (
+      {known &&
         (["buffer", "postiz"] as const).map((service) => (
           <ServicePanel
             key={service}
             service={service}
             connection={known[service]}
-            onChange={(connection) =>
-              setKnown((known) => known && { ...known, [service]: connection })
-            }
+            onChange={(connection) => change((known) => ({ ...known, [service]: connection }))}
           />
-        ))
-      ) : (
+        ))}
+      {(!known || error) && (
         <div className="panel">
           <Loading error={error} onRetry={load} />
         </div>
@@ -76,8 +59,8 @@ function ServicePanel(props: {
     <LoginForm
       login={SERVICES[service]}
       known={connection}
-      onSubmit={async (values: Values) => {
-        onChange(await connect(service, values));
+      onSubmit={async (values: Values, signal) => {
+        onChange(await connect(service, values, signal));
         close();
       }}
       onCancel={close}

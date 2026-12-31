@@ -1,5 +1,5 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AiSettings } from "./ai/AiSettings";
 import { signOut, Unreachable } from "./api";
 import { changes } from "./changes";
@@ -59,6 +59,7 @@ function Session({ stopSync, onSignedOut }: Props) {
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
 
   const isWarning = asking && unsaved.length > 0;
 
@@ -100,13 +101,21 @@ function Session({ stopSync, onSignedOut }: Props) {
     }
   }
 
+  /** The button goes away, and the focus must not get lost with it. */
+  function stay() {
+    setAsking(false);
+    heading.current?.focus();
+  }
+
   let label = isWarning ? "Sign out and delete them" : "Sign out";
   if (busy) {
     label = "Signing out…";
   }
   return (
     <section className="panel">
-      <h2>Session</h2>
+      <h2 ref={heading} tabIndex={-1}>
+        Session
+      </h2>
       <p>You are signed in on this browser. Signing out deletes your drafts from it.</p>
       <div role="alert" className="error">
         {isWarning && (
@@ -122,7 +131,7 @@ function Session({ stopSync, onSignedOut }: Props) {
           {label}
         </button>
         {isWarning && !busy && (
-          <button type="button" className="button" onClick={() => setAsking(false)}>
+          <button type="button" className="button" onClick={stay}>
             Stay signed in
           </button>
         )}
