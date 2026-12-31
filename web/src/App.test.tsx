@@ -184,6 +184,51 @@ test("warns before signing out with changes that only this browser has", async (
   expect(await db.outbox.count()).toBe(0);
 });
 
+test("changes the password", async () => {
+  rememberSignedIn();
+  fetchMock.mockResolvedValue(session("signed_in"));
+  render(<App />);
+  await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  await userEvent.click(screen.getByRole("button", { name: "Change password" }));
+  expect(document.activeElement?.textContent).toBe("Password");
+  const current = screen.getByLabelText("Current password");
+  const fields = [...(current.closest("form")?.querySelectorAll("input") ?? [])];
+  // What password managers look for.
+  expect(fields.map(({ autocomplete }) => autocomplete)).toEqual([
+    "username",
+    "current-password",
+    "new-password",
+  ]);
+  await userEvent.type(current, "wrong");
+  await userEvent.type(screen.getByLabelText("New password"), "correct horse battery");
+  fetchMock.mockImplementation(async () => refusal(422, "The current password is wrong."));
+  await userEvent.click(screen.getByRole("button", { name: "Change password" }));
+  await screen.findByText("The current password is wrong.");
+
+  await userEvent.clear(current);
+  fetchMock.mockImplementation(offline);
+  await userEvent.type(current, "old horse battery{Enter}");
+  await screen.findByText(
+    "Piggy did not answer, so the password may have changed already. Check your connection and try again.",
+  );
+
+  let finish = (_: Response) => {};
+  fetchMock.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+  await userEvent.type(current, "{Enter}");
+  const cancel = screen.getByRole<HTMLButtonElement>("button", { name: "Cancel" });
+  expect([cancel.disabled, ...fields.map(({ readOnly }) => readOnly)]).not.toContain(false);
+  expect(document.activeElement).toBe(current);
+  finish(done());
+  await screen.findByText(/^The password is changed/);
+  expect(lastRequest()).toEqual({
+    path: "/api/password",
+    method: "PUT",
+    body: { current: "old horse battery", new: "correct horse battery" },
+  });
+  expect(screen.queryByLabelText("Current password")).toBeNull();
+  expect(document.activeElement?.textContent).toBe("Password");
+});
+
 test("warns before signing out with a change that the server refused", async () => {
   rememberSignedIn();
   fetchMock.mockResolvedValue(session("signed_in"));

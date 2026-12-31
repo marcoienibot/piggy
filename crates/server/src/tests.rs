@@ -24,7 +24,7 @@ mod unclear;
 mod wordpress;
 
 use std::{
-    io::{Read, Write},
+    io::{self, Read, Write},
     net::TcpStream,
     path::PathBuf,
     sync::Arc,
@@ -36,16 +36,19 @@ use axum::{
     body::{Body, Bytes, to_bytes},
     http::{Method, Request, Response, StatusCode, header},
 };
+use futures_util::{FutureExt, StreamExt, stream};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::oneshot};
 use tower::ServiceExt;
 use url::Url;
 
+use self::sync::Browser;
 use crate::{ai::Options, auth::SESSION_LIFETIME, cleanup, http, http::App, serve, services};
 
 const ORIGIN: &str = "http://localhost:4747";
 const PASSWORD: &str = "correct horse battery";
+const NEW_PASSWORD: &str = "a new horse battery";
 /// How long an AI run may take.
 const MAX_RUN: Duration = Duration::from_secs(5);
 
@@ -405,6 +408,165 @@ async fn success_resets_the_limit() {
         let response = server.sign_in(PASSWORD).await;
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
     }
+}
+
+impl Browser<'_> {
+    async fn change_password(&self, current: &str, new: &str) -> Response<Body> {
+        let body = json!({ "current": current, "new": new }).to_string();
+        self.send(Method::PUT, "/api/password", body).await
+    }
+
+    /// Starts a request whose body only arrives when the test sends it.
+    async fn send_late(
+        &self,
+        path: &'static str,
+    ) -> (
+        oneshot::Sender<io::Result<String>>,
+        impl Future<Output = Response<Body>>,
+    ) {
+        let (send, arrives) = oneshot::channel();
+        let arrives = stream::once(async { arrives.await.unwrap() });
+        let mut request = Box::pin(self.send(Method::POST, path, Body::from_stream(arrives)));
+        let started = tokio::time::timeout(Duration::from_millis(100), request.as_mut()).await;
+        assert!(started.is_err());
+        (send, request)
+    }
+}
+
+#[tokio::test]
+async fn a_new_password_ends_all_other_sessions() {
+    let server = Server::new();
+    let laptop = Browser::first(&server).await;
+    let phone = Browser::sign_in(&server).await;
+    let too_short = "Use a password with at least 12 characters.";
+    for (current, new, problem) in [
+        ("wrong", NEW_PASSWORD, "The current password is wrong."),
+        (PASSWORD, "eleven char", too_short),
+    ] {
+        let response = laptop.change_password(current, new).await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(error(response).await, problem);
+    }
+    let stranger = server.browser("piggy_session=guess");
+    let response = stranger.change_password(PASSWORD, NEW_PASSWORD).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(server.state(&phone.cookie).await, "signed_in");
+
+    let mut here = laptop.events().await.into_body().into_data_stream();
+    let mut there = phone.events().await.into_body().into_data_stream();
+    assert!(here.next().await.is_some() && there.next().await.is_some());
+    let response = laptop.change_password(PASSWORD, NEW_PASSWORD).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    // An open page notices it at once.
+    assert!(there.next().await.is_none());
+    assert!(here.next().now_or_never().is_none());
+    assert_eq!(server.state(&laptop.cookie).await, "signed_in");
+    assert_eq!(server.state(&phone.cookie).await, "signed_out");
+    let response = server.sign_in(PASSWORD).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let response = server.sign_in(NEW_PASSWORD).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}
+
+#[test]
+fn a_password_that_changes_after_the_check_does_not_sign_in() {
+    let mut runtime = tokio::runtime::Builder::new_current_thread();
+    // With one thread for the database, this decides what happens first.
+    let runtime = runtime.enable_all().max_blocking_threads(1).build();
+    runtime.unwrap().block_on(async {
+        let server = Server::new();
+        let laptop = Browser::first(&server).await;
+        let (go_on, wait) = std::sync::mpsc::channel::<()>();
+        let busy = tokio::task::spawn_blocking(move || wait.recv());
+        // It is about to read the old password.
+        let mut sign_in = Box::pin(server.sign_in(PASSWORD));
+        assert!(sign_in.as_mut().now_or_never().is_none());
+        drop(go_on);
+        let _ = busy.await;
+        let response = laptop.change_password(PASSWORD, NEW_PASSWORD).await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert_eq!(sign_in.await.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(server.sql("SELECT count(*) FROM session").await, 1);
+    });
+}
+
+#[tokio::test]
+async fn only_one_of_two_password_changes_counts() {
+    let server = Server::new();
+    let laptop = Browser::first(&server).await;
+    // From two tabs, and then from two browsers.
+    let both = async |one: &Browser<'_>, two: &Browser<'_>, current, new| {
+        let (one, two) = tokio::join!(
+            one.change_password(current, new),
+            two.change_password(current, new),
+        );
+        let mut statuses = [one.status(), two.status()];
+        statuses.sort();
+        statuses
+    };
+    let statuses = both(&laptop, &laptop, PASSWORD, NEW_PASSWORD).await;
+    let wrong = StatusCode::UNPROCESSABLE_ENTITY;
+    assert_eq!(statuses, [StatusCode::NO_CONTENT, wrong]);
+    let phone = cookie(&server.sign_in(NEW_PASSWORD).await);
+    let phone = server.browser(&phone);
+    let statuses = both(&laptop, &phone, NEW_PASSWORD, PASSWORD).await;
+    let signed_out = StatusCode::UNAUTHORIZED;
+    assert_eq!(statuses, [StatusCode::NO_CONTENT, signed_out]);
+    assert_eq!(server.sql("SELECT count(*) FROM session").await, 1);
+}
+
+#[tokio::test]
+async fn a_request_ends_with_its_session() {
+    let server = Server::new();
+    let laptop = Browser::first(&server).await;
+    let phone = Browser::sign_in(&server).await;
+    let push = json!({ "mutations": [sync::save(&sync::id(), &[], &[])] });
+    let requests = [
+        ("/api/sync/push", push),
+        ("/api/tokens", json!({ "name": "Late" })),
+    ];
+    let mut late = Vec::new();
+    for (path, body) in requests {
+        let (send, request) = phone.send_late(path).await;
+        late.push((send, body, request));
+    }
+    let mut events = phone.events().await.into_body().into_data_stream();
+    assert!(events.next().await.is_some());
+
+    // This one leaves when the password is changed, before it gets the answer.
+    let mut change = Box::pin(laptop.change_password(PASSWORD, NEW_PASSWORD));
+    while change.as_mut().now_or_never().is_none()
+        && server.sql("SELECT count(*) FROM session").await > 1
+    {}
+    drop(change);
+    assert!(events.next().await.is_none());
+    for (send, body, request) in late {
+        send.send(Ok(body.to_string())).unwrap();
+        assert_eq!(request.await.status(), StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(server.sql("SELECT count(*) FROM post").await, 0);
+    assert_eq!(server.sql("SELECT count(*) FROM token").await, 0);
+}
+
+#[tokio::test]
+async fn changing_the_password_has_the_limit_of_signing_in() {
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let guess = async || browser.change_password("wrong", PASSWORD).await.status();
+    for _ in 0..2 {
+        for _ in 0..4 {
+            assert_eq!(guess().await, StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        // The right one starts the count again.
+        let response = browser.change_password(PASSWORD, PASSWORD).await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    }
+    for _ in 0..5 {
+        guess().await;
+    }
+    assert_eq!(guess().await, StatusCode::TOO_MANY_REQUESTS);
+    let response = server.sign_in(PASSWORD).await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[tokio::test]

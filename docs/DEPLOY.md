@@ -180,23 +180,24 @@ sudo systemctl stop piggy
 sudo mv /var/lib/piggy/data /var/lib/piggy/data.$(date +%F-%H%M)
 sudo tar -C /var/lib/piggy -xzf /root/piggy-2026-01-31-0900.tar.gz
 sudo chown -R piggy:piggy /var/lib/piggy/data
-sudo -u piggy sqlite3 /var/lib/piggy/data/piggy.db "DELETE FROM token;"
+sudo -u piggy sqlite3 /var/lib/piggy/data/piggy.db "DELETE FROM token; DELETE FROM session;"
 sudo systemctl start piggy
 ```
 
-The line with `sqlite3` signs out the [agents](MCP.md). Otherwise one of them could write before your browsers are back,
-and tokens that you revoked after the backup would work again. Now, in this order:
+The line with `sqlite3` signs out all browsers and the [agents](MCP.md). Otherwise an agent could write before your
+browsers are back, and what you signed out or revoked after the backup would work again. Now, in this order:
 
-1. **Open Piggy in every browser that you use**, before you write or publish anything. Browsers have a copy of the texts,
-   and of what became of each post. They bring back what the backup does not know, also what you deleted since. Begin
-   with the one that you used last. It can say "Saved on the server" before it has noticed the restore, so go on once
-   another browser or a private window shows what you wrote after the backup. A browser that wrote something offline can
-   otherwise hide from the others that there was a restore.
+1. **Sign in on every browser that you use**, before you write or publish anything. The password is the one of the
+   backup. If you have changed it since, change it again in the first browser, before you sign in on the others.
+   Browsers have a copy of the texts, and of what became of each post. They bring back what the backup does not know,
+   also what you deleted since. Begin with the one that you used last. It can say "Saved on the server" before it has
+   noticed the restore, so go on once another browser or a private window shows what you wrote after the backup. A
+   browser that wrote something offline can otherwise hide from the others that there was a restore.
 2. **Look at your accounts, Buffer and Postiz before you publish something from after the backup again.** Piggy never
    publishes a post twice that it knows about. But if no browser remembers that a post went out, it looks like a draft
    again. [SYNC.md](SYNC.md#publishing) has the details.
-3. **Create new tokens** for your agents. The password of Piggy, the logins of your accounts, and the keys of Buffer
-   and Postiz are those of the backup too. Add the accounts again that you added since.
+3. **Create new tokens** for your agents. The logins of your accounts, and the keys of Buffer and Postiz are those of
+   the backup too. Add the accounts again that you added since.
 4. **Look for missing pictures and videos.** A browser only brings back the files that it has shown. The others are
    still in `media` in the old data, without a file extension. Copy them, add the right one, such as `.jpg`, and add
    them to the post again.
@@ -229,6 +230,13 @@ go on: an older web app does not know what is new, such as the warning about dra
 
 - `sudo journalctl -u piggy -e` shows the log. `Environment=RUST_LOG=debug` makes it longer.
 - **"Piggy does not accept changes from this address"**: `PIGGY_PUBLIC_URL` is not what the address bar shows.
+- **"another Piggy is using the data directory"**: only one at a time can use it. Before you start one by hand, stop the
+  service with `sudo systemctl stop piggy`, or give the new one another `--data-dir`. Leave the file `piggy.lock` alone:
+  it is free again as soon as that Piggy ends, also after a crash. `sqlite3` does not look at it, so always stop Piggy
+  before you change the database.
+- **Somebody else knows the password, or you lost a device**: choose a new password in the settings, under "Password".
+  This signs out all other browsers. They still have their copy of your drafts, until you sign in there again and sign
+  out. Agents keep their tokens. If one was on that device, revoke its token under "AI agents".
 - **You forgot the password**: remove it, and Piggy prints a new setup code at the next start. This signs out all browsers,
   and keeps the posts, connections and tokens.
 

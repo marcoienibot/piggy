@@ -600,6 +600,39 @@ async fn runs_wait_for_each_other() {
 }
 
 #[tokio::test]
+async fn a_new_password_ends_the_runs_of_other_browsers() {
+    let server = Server::new();
+    server.install_claude(SUBSCRIPTION, HANGS_WITH_HELPER);
+    let laptop = Browser::first(&server).await;
+    let phone = Browser::sign_in(&server).await;
+    let request = json!({ "instruction": "Fix it", "post": "Helo", "model": "claude/sonnet" });
+    let mut running = phone.ask(request.clone()).await;
+    assert_eq!(running.state().await, "running");
+    let mut queued = phone.ask(request.clone()).await;
+    assert_eq!(queued.state().await, "queued");
+    let (send, late) = phone.send_late("/api/ai/edit").await;
+    let change = async {
+        until("the program runs", || !server.left("claude.pid").is_empty()).await;
+        laptop.change_password(PASSWORD, NEW_PASSWORD).await
+    };
+    let (end, response) = tokio::join!(running.next(), change);
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(end, None);
+    drop(running);
+    let pid = server.left("claude.pid");
+    until("it is stopped", || !is_running(&pid)).await;
+
+    server.install_claude(SUBSCRIPTION, &says("Hello"));
+    send.send(Ok(request.to_string())).unwrap();
+    let late = Events(late.await.into_body().into_data_stream());
+    for events in [queued, late] {
+        assert_eq!(events.last().await, Value::Null);
+    }
+    assert_eq!(server.runs(), 1);
+    assert_eq!(laptop.edit("Helo", "").await["text"], "Hello");
+}
+
+#[tokio::test]
 async fn canceling_stops_the_program_and_what_it_started() {
     let server = Server::new();
     let browser = Browser::first(&server).await;

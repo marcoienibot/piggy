@@ -1,5 +1,6 @@
 use std::{
-    fmt::Write,
+    error::Error,
+    fmt::{self, Display, Write},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
@@ -10,7 +11,7 @@ use argon2::{
     password_hash::{self, PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Request, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode, header},
     middleware::Next,
@@ -19,6 +20,7 @@ use axum::{
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::sync::watch;
 use tracing::{info, warn};
 
 use crate::{
@@ -53,6 +55,12 @@ pub struct SetUp {
 #[derive(Deserialize)]
 pub struct SignIn {
     password: String,
+}
+
+#[derive(Deserialize)]
+pub struct ChangePassword {
+    current: String,
+    new: String,
 }
 
 /// `GET /api/session`. The web app calls it on every start, so this is also what keeps a session
@@ -100,14 +108,57 @@ pub async fn session(
 }
 
 /// The session that a request belongs to.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Session {
     token_hash: [u8; 32],
+    /// See [`App::password_changes`].
+    password_changes: watch::Receiver<Option<[u8; 32]>>,
+}
+
+tokio::task_local! {
+    static SESSION: Session;
+}
+
+/// The session of a request ended while the request was on its way.
+#[derive(Debug)]
+pub struct Ended;
+
+impl Display for Ended {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("the session of this request has ended")
+    }
+}
+
+impl Error for Ended {}
+
+/// Fails if this runs for a request whose session has ended. A request can take long, for example because its body arrives
+/// slowly, so [`Db::call`](crate::db::Db::call) asks this before everything that it does.
+pub fn check_session() -> Result<(), Ended> {
+    match SESSION.try_with(Session::has_ended) {
+        Ok(true) => Err(Ended),
+        _ => Ok(()),
+    }
 }
 
 impl Session {
+    /// Whether another session has changed the password since the request arrived.
+    fn has_ended(&self) -> bool {
+        let changes = &self.password_changes;
+        let is_new = changes.has_changed().unwrap_or(false);
+        is_new && *changes.borrow() != Some(self.token_hash)
+    }
+
+    /// Resolves when another session changes the password.
+    pub async fn ended(mut self) {
+        while self.password_changes.changed().await.is_ok() {
+            if *self.password_changes.borrow() != Some(self.token_hash) {
+                return;
+            }
+        }
+    }
+
     /// Notes that the browser has all changes up to `seq` and nothing of its own to send.
-    pub fn set_synced(self, conn: &Connection, seq: i64) -> rusqlite::Result<()> {
+    pub fn set_synced(&self, conn: &Connection, seq: i64) -> rusqlite::Result<()> {
         conn.execute(
             "UPDATE session SET synced_seq = ?2 WHERE token_hash = ?1 AND synced_seq < ?2",
             (self.token_hash, seq),
@@ -116,19 +167,27 @@ impl Session {
     }
 }
 
-/// Lets only signed-in browsers through, and tells the handler which [`Session`] it is.
+/// Lets only signed-in browsers through, and tells the handler which [`Session`] it is. See also [`check_session`].
 pub async fn require_session(
     State(app): State<Arc<App>>,
     mut request: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
-    let signed_out = || ApiError::new(StatusCode::UNAUTHORIZED, "You are signed out.");
     let token = session_token(request.headers()).ok_or_else(signed_out)?;
     let token_hash = hash_token(token);
+    let session = Session {
+        token_hash,
+        // Before the check, so that it misses nothing.
+        password_changes: app.password_changes.subscribe(),
+    };
     let expiry = app.db.call(move |conn| expiry(conn, token_hash)).await?;
     expiry.ok_or_else(signed_out)?;
-    request.extensions_mut().insert(Session { token_hash });
-    Ok(next.run(request).await)
+    request.extensions_mut().insert(session.clone());
+    Ok(SESSION.scope(session, next.run(request)).await)
+}
+
+pub fn signed_out() -> ApiError {
+    ApiError::new(StatusCode::UNAUTHORIZED, "You are signed out.")
 }
 
 /// `POST /api/setup`: chooses the password and signs in.
@@ -140,12 +199,7 @@ pub async fn set_up(
     if app.db.call(|conn| has_owner(conn)).await? {
         return Err(already_set_up());
     }
-    if password.chars().count() < MIN_PASSWORD_LENGTH {
-        return Err(ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!("Use a password with at least {MIN_PASSWORD_LENGTH} characters."),
-        ));
-    }
+    check_length(&password)?;
     count_attempt(&app)?;
     // Comparing hashes hides how many characters were right.
     if hash_token(&normalize_code(&code)) != hash_token(&normalize_code(&app.setup_code)) {
@@ -187,32 +241,76 @@ pub async fn sign_in(
     body: Result<Json<SignIn>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(SignIn { password }) = body?;
-    let password_hash: Option<String> = app
-        .db
-        .call(|conn| {
-            conn.query_row("SELECT password_hash FROM owner", (), |row| row.get(0))
-                .optional()
-        })
-        .await?;
-    let Some(password_hash) = password_hash else {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "Piggy is not set up yet. Reload the page to choose a password.",
-        ));
-    };
-
-    count_attempt(&app)?;
-    if !is_password(&password, &password_hash)? {
-        warn!("wrong password");
-        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Wrong password."));
-    }
-
+    let wrong = || ApiError::new(StatusCode::UNAUTHORIZED, "Wrong password.");
+    let checked = check_password(&app, &password).await?.ok_or_else(wrong)?;
     let token = new_token()?;
     let token_hash = hash_token(&token);
-    app.db
-        .call(move |conn| create_session(conn, token_hash))
+    let created = app
+        .db
+        .call(move |conn| {
+            let transaction = conn.transaction()?;
+            // It can have changed since the check.
+            let is_current = owner_hash(&transaction)? == Some(checked);
+            if is_current {
+                create_session(&transaction, token_hash)?;
+            }
+            transaction.commit()?;
+            Ok(is_current)
+        })
         .await?;
+    if !created {
+        return Err(wrong());
+    }
     Ok(signed_in(&app, &token))
+}
+
+/// `PUT /api/password`: ends all other sessions. Agents have tokens of their own, which the user can revoke one by one.
+pub async fn change_password(
+    State(app): State<Arc<App>>,
+    Extension(session): Extension<Session>,
+    body: Result<Json<ChangePassword>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Json(ChangePassword { current, new }) = body?;
+    check_length(&new)?;
+    // Not 401, because the browser is still signed in.
+    let wrong = || {
+        ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The current password is wrong.",
+        )
+    };
+    let checked = check_password(&app, &current).await?.ok_or_else(wrong)?;
+    let password_hash = hash_password(&new)?;
+    let password_changes = app.password_changes.clone();
+    // All in one call, because a request whose client leaves is dropped, but not its blocking work.
+    let changed = app
+        .db
+        .call(move |conn| {
+            let token_hash = session.token_hash;
+            let transaction = conn.transaction()?;
+            // Another request can have changed it since the check, or ended this session.
+            let changed = transaction.execute(
+                "UPDATE owner SET password_hash = ?1 WHERE password_hash = ?2
+                 AND EXISTS (SELECT 1 FROM session WHERE token_hash = ?3)",
+                (password_hash, checked, token_hash),
+            )? == 1;
+            if changed {
+                let sql = "DELETE FROM session WHERE token_hash <> ?1";
+                transaction.execute(sql, [token_hash])?;
+            }
+            transaction.commit()?;
+            if changed {
+                password_changes.send_replace(Some(token_hash));
+            }
+            Ok(changed)
+        })
+        .await?;
+    if !changed {
+        return Err(wrong());
+    }
+    *lock(&app.rate_limit) = RateLimit::default();
+    info!("password changed");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// `DELETE /api/session`
@@ -244,6 +342,38 @@ fn expiry(conn: &Connection, token_hash: [u8; 32]) -> rusqlite::Result<Option<i6
         |row| row.get(0),
     )
     .optional()
+}
+
+fn owner_hash(conn: &Connection) -> rusqlite::Result<Option<String>> {
+    conn.query_row("SELECT password_hash FROM owner", (), |row| row.get(0))
+        .optional()
+}
+
+/// Returns the stored hash if this is the password of the owner. Counts as an attempt to guess it. The password can change
+/// after this, so whoever acts on it has to look whether that is still the hash.
+async fn check_password(app: &App, password: &str) -> Result<Option<String>, ApiError> {
+    let Some(password_hash) = app.db.call(|conn| owner_hash(conn)).await? else {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "Piggy is not set up yet. Reload the page to choose a password.",
+        ));
+    };
+    count_attempt(app)?;
+    if !is_password(password, &password_hash)? {
+        warn!("wrong password");
+        return Ok(None);
+    }
+    Ok(Some(password_hash))
+}
+
+fn check_length(password: &str) -> Result<(), ApiError> {
+    if password.chars().count() < MIN_PASSWORD_LENGTH {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("Use a password with at least {MIN_PASSWORD_LENGTH} characters."),
+        ));
+    }
+    Ok(())
 }
 
 fn already_set_up() -> ApiError {

@@ -14,7 +14,7 @@ use axum::{
         sse::{Event, KeepAlive},
     },
 };
-use futures_util::stream;
+use futures_util::{StreamExt, stream};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -398,7 +398,10 @@ pub async fn pull(
 }
 
 /// `GET /api/sync/events`: sends the latest seq now and after every change.
-pub async fn events(State(app): State<Arc<App>>) -> impl IntoResponse {
+pub async fn events(
+    State(app): State<Arc<App>>,
+    Extension(session): Extension<Session>,
+) -> impl IntoResponse {
     let mut latest_seq = app.latest_seq.subscribe();
     latest_seq.mark_changed();
     // From now on, somebody wants to know what became of posts.
@@ -409,6 +412,8 @@ pub async fn events(State(app): State<Arc<App>>) -> impl IntoResponse {
         let event = Event::default().data(seq.to_string());
         Some((Ok::<_, Infallible>(event), latest_seq))
     });
+    // The browser asks then what became of its session.
+    let events = events.take_until(session.ended());
     // Without this, nginx holds the events back.
     let headers = [(HeaderName::from_static("x-accel-buffering"), "no")];
     let keep_alive = KeepAlive::new().interval(KEEP_ALIVE);

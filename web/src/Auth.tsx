@@ -1,5 +1,5 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { type ReactNode, type SubmitEvent, useId, useState } from "react";
+import { createContext, type ReactNode, type SubmitEvent, use, useId, useState } from "react";
 import { Refused, setUp, signIn } from "./api";
 import { Card } from "./Card";
 import { changes } from "./changes";
@@ -43,12 +43,7 @@ export function SetUp(props: { onSignedIn: () => void; onAlreadySetUp: () => voi
             autoFocus
           />
         </div>
-        <PasswordField
-          label="Choose a password"
-          hint={`At least ${MIN_PASSWORD_LENGTH} characters.`}
-          minLength={MIN_PASSWORD_LENGTH}
-          autoComplete="new-password"
-        />
+        <NewPasswordField label="Choose a password" />
       </Form>
     </Card>
   );
@@ -82,9 +77,13 @@ export function SignIn({ onSignedIn, problem }: { onSignedIn: () => void; proble
   );
 }
 
-function Form(props: {
+/** Whether the form that a field is in waits for the server. */
+const Busy = createContext(false);
+
+export function Form(props: {
   action: (form: FormData) => Promise<void>;
   submitLabel: string;
+  onCancel?: () => void;
   children: ReactNode;
 }) {
   const [error, setError] = useState("");
@@ -109,19 +108,43 @@ function Form(props: {
     <form onSubmit={submit} aria-busy={busy}>
       {/* Password managers file the password under this name. */}
       <input type="text" name="username" value="owner" autoComplete="username" readOnly hidden />
-      {props.children}
+      <Busy value={busy}>{props.children}</Busy>
       <p role="alert" className="error">
         {error}
       </p>
-      <button type="submit" className="button">
-        {busy ? "One moment…" : props.submitLabel}
-      </button>
+      <div className="actions">
+        <button type="submit" className="button">
+          {busy ? "One moment…" : props.submitLabel}
+        </button>
+        {props.onCancel && (
+          <button
+            type="button"
+            className="button secondary"
+            disabled={busy}
+            onClick={props.onCancel}
+          >
+            Cancel
+          </button>
+        )}
+      </div>
     </form>
   );
 }
 
-function PasswordField(props: {
+export function NewPasswordField({ label }: { label: string }) {
+  return (
+    <PasswordField
+      label={label}
+      hint={`At least ${MIN_PASSWORD_LENGTH} characters.`}
+      minLength={MIN_PASSWORD_LENGTH}
+      autoComplete="new-password"
+    />
+  );
+}
+
+export function PasswordField(props: {
   label: string;
+  name?: string;
   hint?: string;
   minLength?: number;
   autoComplete: "new-password" | "current-password";
@@ -136,7 +159,9 @@ function PasswordField(props: {
       <div className="password">
         <input
           id={id}
-          name="password"
+          name={props.name ?? "password"}
+          // Unlike a disabled one, it keeps the focus.
+          readOnly={use(Busy)}
           type={visible ? "text" : "password"}
           required
           minLength={props.minLength}

@@ -38,6 +38,11 @@ export function signIn(password: string) {
   return write("POST", "/api/session", { password });
 }
 
+/** Signs out all other browsers. */
+export function changePassword(current: string, password: string) {
+  return write("PUT", "/api/password", { current, new: password });
+}
+
 export function signOut() {
   return write("DELETE", "/api/session");
 }

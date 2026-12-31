@@ -38,16 +38,34 @@ export class TestServer {
     return server;
   }
 
-  /** Starts the process. A new one also prints a setup code. */
-  async run({ isNew = false } = {}) {
+  /** A process on this port with the data of this server. */
+  #spawn(port: string, stderr: "pipe" | "inherit") {
     const program = process.env.PIGGY_BIN ?? "../target/debug/piggy";
-    const args = ["--listen", `127.0.0.1:${this.#port}`, "--data-dir", join(this.#dataDir, "data")];
+    const args = ["--listen", `127.0.0.1:${port}`, "--data-dir", join(this.#dataDir, "data")];
     // Missing, unless a test creates them. The tests must never start the real programs.
     args.push("--claude-path", this.#program("claude"), "--codex-path", this.#program("codex"));
-    this.#process = spawn(program, args, {
-      stdio: ["ignore", "pipe", "inherit"],
+    return spawn(program, args, {
+      stdio: ["ignore", "pipe", stderr],
       env: { ...process.env, ...this.#env },
     });
+  }
+
+  /** What another Piggy says that somebody starts by mistake with the same data. */
+  async startAnother() {
+    const another = this.#spawn("0", "pipe");
+    let output = "";
+    another.stderr?.on("data", (chunk) => {
+      output += chunk;
+    });
+    const timer = setTimeout(() => another.kill(), 10_000);
+    const [code] = await once(another, "close");
+    clearTimeout(timer);
+    return { code, output };
+  }
+
+  /** Starts the process. A new one also prints a setup code. */
+  async run({ isNew = false } = {}) {
+    this.#process = this.#spawn(this.#port, "inherit");
     let output = "";
     let setupCode: string | undefined;
     this.#process.stdout?.on("data", (chunk) => {

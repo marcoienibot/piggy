@@ -22,7 +22,7 @@ mod time;
 mod token;
 mod web;
 
-use std::{env, io, sync::Arc, time::Duration};
+use std::{env, io, mem, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use clap::Parser;
@@ -81,13 +81,15 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
-    // Before the database, so that a second Piggy started by mistake fails without migrating it.
     let listener = TcpListener::bind(config.listen)
         .await
         .with_context(|| format!("cannot listen on {}", config.listen))?;
     let address = listener.local_addr()?;
 
     let data_dir = config.data_dir()?;
+    // Before the database, so that a second Piggy started by mistake fails without changing it. The file stays open until
+    // the process ends, because work on the database can go on after `main`.
+    mem::forget(db::lock(&data_dir)?);
     let services = config.services();
     let public_url = config
         .public_url
