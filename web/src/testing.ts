@@ -25,6 +25,18 @@ export function openBrowser() {
   URL.createObjectURL = () => "blob:file";
   URL.revokeObjectURL = () => {};
   Element.prototype.scrollIntoView = () => {};
+  let before: Element | null;
+  HTMLDialogElement.prototype.showModal = function () {
+    before = document.activeElement;
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    if (this.open) {
+      this.open = false;
+      (before as HTMLElement).focus();
+      this.dispatchEvent(new Event("close"));
+    }
+  };
   Object.assign(navigator, {
     locks: { request: (_name: string, _options: object, work: () => unknown) => work() },
   });

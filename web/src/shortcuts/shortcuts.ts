@@ -1,0 +1,49 @@
+import { focusOnPublish } from "../publish/focus";
+import { focusOnSearch } from "../search/focus";
+import { newId } from "../sync/ids";
+
+interface App {
+  go: (to: string) => void;
+  showList: () => void;
+}
+
+interface Shortcut {
+  /** As `nameOf` calls them. With a space between two that are pressed one after the other. */
+  keys: string;
+  /** For the list. */
+  label: string;
+  /** Returns `false` if the page has nothing for it. */
+  run: (app: App) => unknown;
+}
+
+/** All of them, for the keyboard and for the list. */
+export const SHORTCUTS: Shortcut[] = [
+  { keys: "n", label: "New draft", run: ({ go }) => go(`/drafts/${newId()}`) },
+  { keys: "/", label: "Search", run: focusOnSearch },
+  { keys: "Ctrl+Enter", label: "Go to “Publish” in a draft", run: focusOnPublish },
+  { keys: "g d", label: "Go to Drafts", run: ({ go }) => go("/drafts") },
+  { keys: "g s", label: "Go to Scheduled", run: ({ go }) => go("/scheduled") },
+  { keys: "g p", label: "Go to Published", run: ({ go }) => go("/published") },
+  { keys: "g e", label: "Go to Settings", run: ({ go }) => go("/settings") },
+  { keys: "?", label: "Show this list", run: ({ showList }) => showList() },
+];
+
+/** Leaves out Shift, because many keyboards need it for "/". Ctrl also stands for the Cmd of a Mac. */
+export function nameOf({ key, ctrlKey, metaKey }: KeyboardEvent) {
+  return ctrlKey || metaKey ? `Ctrl+${key}` : key.toLowerCase();
+}
+
+const OFF = "piggy.shortcuts-off";
+
+/** Whether single keys work, all but those with Ctrl. Programs that type what somebody says can press them by accident. */
+export function areOn() {
+  return localStorage.getItem(OFF) === null;
+}
+
+export function turnOn(isOn: boolean) {
+  if (isOn) {
+    localStorage.removeItem(OFF);
+  } else {
+    localStorage.setItem(OFF, "1");
+  }
+}

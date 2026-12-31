@@ -120,7 +120,7 @@ export function PublishPanel(props: Props) {
 
   const isShown = hasTried || !targets.every(({ outgoing }) => isBlank(outgoing.segments));
   return (
-    <section className="panel" aria-labelledby={titleId}>
+    <section className="panel publish" aria-labelledby={titleId}>
       <h2 ref={heading} id={titleId} tabIndex={-1}>
         {errors.length > 0 && isShown ? "Before you can publish" : "Publish"}
       </h2>
