@@ -746,7 +746,8 @@ const TOO_LATE: &str = "You wanted to publish this a while ago, but Piggy could 
 const ANOTHER: &str = "Another version of this post is online, and not the one that you see here.";
 const REPLACED: &str = "This post was published again on another device in the meantime. Look at it again before you change it.";
 const NO_ACCOUNT: &str = "A backup was restored that does not have this account. Add the account again in the settings, and then publish the post again.";
-const MISSED: &str = "The time that you chose has passed, and Piggy could not publish the post in time. Choose a new time.";
+const MISSED: &str =
+    "The time that you chose has passed, and Piggy could not publish the post in time.";
 
 fn is_live(state: State, platform: &str) -> String {
     match state {
