@@ -1201,8 +1201,9 @@ test("the user decides about the rest of a thread that stopped", async () => {
 
   await userEvent.click(await button("Leave it like this"));
   await nav.findByRole("link", { name: "Scheduled" });
+  const leave = () => screen.queryByRole("button", { name: "Leave it like this" });
+  await vi.waitFor(() => expect(leave()).toBeNull());
   expect(document.activeElement?.textContent).toContain("Published in part");
-  expect(screen.queryByRole("button", { name: "Leave it like this" })).toBeNull();
 
   // On some networks, nobody knows whether the next one is there.
   screen.getByText(/Look on Mastodon first\./);
