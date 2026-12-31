@@ -37,7 +37,7 @@ else: not the web app, your keys, or the settings. Revoke it in the settings whe
 
 | Tool | |
 |---|---|
-| `list_channels` | The connected channels. |
+| `list_channels` | The connected channels, and which of them seem to be the same account, so that a post does not appear there twice. |
 | `get_channel_rules` | Limits, media and settings of a channel, and the settings you used last. |
 | `create_draft` | A post or a thread, the channels for it, and texts and settings for single channels. |
 | `read_draft` | A post with everything in it, its `version`, and what is wrong on each channel. |

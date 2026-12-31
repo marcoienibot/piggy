@@ -1,12 +1,12 @@
 import { renderHook } from "@testing-library/react";
-import { check, clean, find, form, isOffered } from "piggy-rules";
+import { check, clean, find, form, isOffered, sameAccounts } from "piggy-rules";
 import { expect, test } from "vitest";
 import { named } from "../channels/useChannels";
 import type { Media, Post, Segment, Settings } from "../sync/db";
 import { channelLike } from "./testing";
 import { noteChoice, type Seen, useSeen } from "./useSeen";
 
-const rules = { check, clean, find, form, isOffered };
+const rules = { check, clean, find, form, isOffered, sameAccounts };
 const [X, LINKEDIN, FACEBOOK] = ["twitter", "linkedin", "facebook"].map((platform) =>
   named(platform, channelLike({ platform }), rules),
 ) as [NamedChannel, NamedChannel, NamedChannel];

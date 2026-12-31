@@ -97,7 +97,7 @@ export function PublishPanel(props: Props) {
         {errors.length > 0 && isShown ? "Before you can publish" : "Publish"}
       </h2>
       {isShown && <Findings findings={findings} onGoTo={onGoTo} />}
-      <Duplicates channels={channels} published={published} />
+      <Duplicates rules={rules} channels={channels} published={published} />
       <fieldset>
         <legend>When</legend>
         <label className="check">
@@ -167,9 +167,9 @@ function labelFor(isLater: boolean, isReminder: boolean, channels: NamedChannel[
   return isLater ? `Schedule for ${where}` : `Publish now on ${where}`;
 }
 
-function Duplicates(props: { channels: NamedChannel[]; published: NamedChannel[] }) {
-  const { channels, published } = props;
-  const groups = sameAccounts([...channels, ...published]).filter((group) =>
+function Duplicates(props: { rules: Rules; channels: NamedChannel[]; published: NamedChannel[] }) {
+  const { rules, channels, published } = props;
+  const groups = sameAccounts([...channels, ...published], rules).filter((group) =>
     group.some((channel) => channels.includes(channel)),
   );
   return describeSame(groups).map((sentence) => (

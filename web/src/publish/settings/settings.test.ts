@@ -1,4 +1,13 @@
-import { type Check, catalog, check, clean, find, form, isOffered } from "piggy-rules";
+import {
+  type Check,
+  catalog,
+  check,
+  clean,
+  find,
+  form,
+  isOffered,
+  sameAccounts,
+} from "piggy-rules";
 import { expect, test } from "vitest";
 import { named } from "../../channels/useChannels";
 import type { Channel, Settings } from "../../sync/db";
@@ -7,7 +16,7 @@ import { fieldsFor, initialSettings } from "./fields";
 import { optionsOf } from "./lookups";
 import { changeAt, valueAt } from "./paths";
 
-const rules = { check, clean, find, form, isOffered };
+const rules = { check, clean, find, form, isOffered, sameAccounts };
 
 function fields(channel: Partial<Channel>, settings: Settings = {}, reminder = false) {
   const segments = [{ id: "1", text: "Hello", media_ids: [] }];

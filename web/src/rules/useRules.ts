@@ -1,4 +1,4 @@
-import init, { check, clean, find, form, isOffered } from "piggy-rules";
+import init, { check, clean, find, form, isOffered, sameAccounts } from "piggy-rules";
 import { useSyncExternalStore } from "react";
 
 export type { Check, Field, Post as RulesPost, Problem, TextCount } from "piggy-rules";
@@ -7,7 +7,7 @@ export type { Check, Field, Post as RulesPost, Problem, TextCount } from "piggy-
  * What the platforms accept: the same code as on the server, from crates/rules. This is the only module
  * that knows that it is WebAssembly, which has to be loaded before it can be called.
  */
-const rules = { check, clean, find, form, isOffered };
+const rules = { check, clean, find, form, isOffered, sameAccounts };
 export type Rules = typeof rules;
 
 interface State {

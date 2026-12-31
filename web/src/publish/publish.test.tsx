@@ -2,7 +2,6 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
-import { type NamedChannel, named, sameAccounts } from "../channels/useChannels";
 import {
   type Channel,
   db,
@@ -123,38 +122,6 @@ test("two accounts with the same name can be told apart", async () => {
   await act(() => receive("channel", channelLike({ service: "postiz", platform: "x" })));
   await screen.findByRole("checkbox", { name: "X Acme, @acme_news, via Buffer" });
   await screen.findByRole("checkbox", { name: "X Acme, via Postiz" });
-});
-
-test("Mastodon accounts can only be the same if their servers can be", () => {
-  const mastodon = (service: Channel["service"], handle: string) =>
-    named(newId(), channelLike({ service, platform: "mastodon", handle }));
-  const one = mastodon("direct", "acme@one.example");
-  const two = mastodon("direct", "Acme@two.example");
-  const other = mastodon("direct", "acme.inc@one.example");
-  const twoInBuffer = mastodon("buffer", "@acme@two.example");
-  // Buffer does not say on which server it is.
-  const unclear = mastodon("buffer", "acme");
-  const pairs = (...channels: NamedChannel[]) =>
-    sameAccounts(channels).map((group) => group.map(({ id }) => id).sort());
-
-  expect(pairs(one, two, other)).toEqual([]);
-  expect(pairs(one, twoInBuffer)).toEqual([]);
-  expect(pairs(two, twoInBuffer)).toEqual([[two.id, twoInBuffer.id].sort()]);
-  expect(pairs(unclear, other)).toEqual([]);
-  const unclearToo = mastodon("postiz", "acme");
-  const all = [one, unclear, unclearToo].map(({ id }) => id).sort();
-  expect(pairs(unclear, unclearToo, one)).toEqual([all]);
-  const both = [one, two].map(({ id }) => [id, unclear.id].sort()).sort();
-  for (const order of [
-    [one, two, unclear],
-    [one, unclear, two],
-    [two, one, unclear],
-    [two, unclear, one],
-    [unclear, one, two],
-    [unclear, two, one],
-  ]) {
-    expect(pairs(...order, other).sort()).toEqual(both);
-  }
 });
 
 test("warns once if a Mastodon account can be one of two", async () => {

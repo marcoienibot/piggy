@@ -1,3 +1,4 @@
+import { useRules } from "../rules/useRules";
 import type { Service } from "../sync/db";
 import { ChannelName } from "./ChannelName";
 import {
@@ -11,6 +12,7 @@ import {
 
 /** What Buffer and Postiz can publish to, with what is wrong with it. */
 export function ChannelList() {
+  const { rules } = useRules();
   const channels = [...(useChannels()?.values() ?? [])].filter(({ state }) => state !== "gone");
   const services = (["buffer", "postiz"] as Service[]).filter((service) =>
     channels.some((channel) => channel.service === service),
@@ -22,7 +24,7 @@ export function ChannelList() {
   return (
     <section className="panel" aria-label={`Channels in ${names}`}>
       <h2>Channels in {names}</h2>
-      {describeSame(sameAccounts(channels)).map((sentence) => (
+      {describeSame(sameAccounts(channels, rules)).map((sentence) => (
         <p key={sentence} className="warning">
           {sentence} Choose only one of them for a post, or it appears twice.
         </p>

@@ -1,6 +1,6 @@
 //! The channels that the services and Piggy itself publish to. Browsers only read them.
 
-use piggy_rules::Service;
+use piggy_rules::{Account, Service};
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -167,6 +167,26 @@ pub fn connected(conn: &Connection) -> rusqlite::Result<Vec<Stored>> {
         .collect::<Result<_, _>>()?;
     let is_connected = |stored: &Stored| stored.channel.state != State::Gone;
     Ok(channels.into_iter().filter(is_connected).collect())
+}
+
+/// The groups of channels that seem to publish to the same account in different ways.
+pub fn same_accounts(channels: &[Stored]) -> Vec<Vec<Id>> {
+    let account = |Stored { channel, .. }: &Stored| Account {
+        service: channel.service,
+        platform: channel.platform.clone(),
+        name: channel.name.clone(),
+        handle: channel.handle.clone(),
+    };
+    let accounts: Vec<Account> = channels.iter().map(account).collect();
+    let groups = piggy_rules::same_accounts(&accounts).into_iter();
+    groups
+        .map(|group| {
+            group
+                .into_iter()
+                .map(|index| channels[index].id())
+                .collect()
+        })
+        .collect()
 }
 
 /// All channels of a service, also the ones that are gone.
