@@ -20,7 +20,7 @@ use crate::{
     connection,
     db::{Json, Name},
     id::Id,
-    media,
+    media, person,
     post::{self, Post},
     services::Outlet,
     sync::{self, Entity, Push, touch},
@@ -60,6 +60,9 @@ pub struct Delivery {
     pub url: Option<String>,
     /// Exactly what was handed over.
     pub content: Content,
+    /// The texts of the content as the user wrote them, if there are names from the address book in them.
+    #[serde(default)]
+    pub texts_with_names: Option<Vec<String>>,
     #[serde(skip)]
     pub submitted_at: Option<i64>,
     /// The post at the service. Browsers only keep it for [`restore`].
@@ -184,6 +187,9 @@ struct Request {
     channel: Id,
     #[serde(flatten)]
     content: Content,
+    /// As in [`Delivery`].
+    #[serde(default)]
+    texts_with_names: Option<Vec<String>>,
     reminder: bool,
 }
 
@@ -235,7 +241,7 @@ impl Restore {
 const COLUMNS: &str =
     "post_id, channel_id, request, state, requested_at, due_at, published_at, reminder,
     canceling, error, retry_at, url, content, submitted_at, remote_id, parts, check_at, doubt,
-    key, draft";
+    key, draft, texts_with_names";
 
 fn from_row(row: &rusqlite::Row) -> rusqlite::Result<Delivery> {
     Ok(Delivery {
@@ -259,6 +265,9 @@ fn from_row(row: &rusqlite::Row) -> rusqlite::Result<Delivery> {
         doubt: row.get::<_, Option<Json<_>>>("doubt")?.map(|json| json.0),
         key: row.get("key")?,
         draft: row.get::<_, Option<Json<_>>>("draft")?.map(|json| json.0),
+        texts_with_names: row
+            .get::<_, Option<Json<_>>>("texts_with_names")?
+            .map(|json| json.0),
     })
 }
 
@@ -291,7 +300,7 @@ fn write(conn: &Connection, id: Id, delivery: &Delivery) -> rusqlite::Result<()>
     let sql = format!(
         "INSERT OR REPLACE INTO delivery (id, {COLUMNS})
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-             ?18, ?19, ?20, ?21)"
+             ?18, ?19, ?20, ?21, ?22)"
     );
     conn.execute(
         &sql,
@@ -317,6 +326,7 @@ fn write(conn: &Connection, id: Id, delivery: &Delivery) -> rusqlite::Result<()>
             delivery.doubt.as_ref().map(Json),
             delivery.key,
             delivery.draft.as_ref().map(Json),
+            delivery.texts_with_names.as_ref().map(Json),
         ],
     )
     .map(drop)
@@ -536,6 +546,7 @@ pub fn preview(
     let variant = post.variants.get(&channel_id);
     let reminder = channel.reminder(variant.and_then(|variant| variant.reminder));
     let settings = variant.map_or_else(Map::new, |variant| variant.settings.clone());
+    let people = person::all(conn)?;
     let mut segments = Vec::new();
     for segment in post.segments_for(channel_id) {
         let mut files = Vec::new();
@@ -546,7 +557,7 @@ pub fn preview(
         }
         segments.push(Segment {
             id: segment.id,
-            text: segment.text.clone(),
+            text: piggy_rules::write_out(&segment.text, &channel.platform, &people).text,
             media: files,
         });
     }
@@ -618,6 +629,7 @@ pub fn publish(
         let Request {
             channel: channel_id,
             content,
+            texts_with_names,
             reminder,
         } = request;
         let Some(stored) = channel::read(conn, channel_id)? else {
@@ -692,6 +704,7 @@ pub fn publish(
             retry_at: None,
             url: None,
             content,
+            texts_with_names,
             submitted_at: None,
             remote_id: None,
             parts: Vec::new(),

@@ -143,6 +143,9 @@ impl Delivery {
         };
         self.state = State::Unknown;
         self.draft = attempt.draft.or_else(|| self.leave_draft());
+        if self.content != attempt.content {
+            self.texts_with_names = None;
+        }
         self.content = attempt.content;
         self.reminder = attempt.reminder;
         self.due_at = attempt.due_at;

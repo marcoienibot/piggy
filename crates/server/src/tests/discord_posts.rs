@@ -688,13 +688,18 @@ async fn what_is_shown_is_what_is_online() {
         }
         let (old, new) = (segment(&post, "Fresh bread"), segment(&post, "Fresh cake"));
         browser.push(save(&post, &[old], &[new])).await;
-        browser.retry(&post, "Fresh cake", &setup.channel).await;
+        let mut retry = publish(&post, "Fresh cake", None, &[&setup.channel]);
+        let written = json!(["Fresh cake"]);
+        retry["deliveries"][0]["texts_with_names"] = written.clone();
+        browser.push(retry).await;
         let delivery = setup.wait(&post, "published").await;
-        let text = if has_arrived {
-            "Fresh bread"
+        // Nobody knows any more what the user wrote for the first one.
+        let (text, written) = if has_arrived {
+            ("Fresh bread", Value::Null)
         } else {
-            "Fresh cake"
+            ("Fresh cake", written)
         };
+        assert_eq!(delivery["texts_with_names"], written);
         assert_eq!(delivery["content"]["segments"][0]["text"], text);
         assert_eq!(setup.message_texts(), [text]);
         assert_eq!(delivery["remote_id"], setup.messages()[0].id);

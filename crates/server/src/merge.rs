@@ -5,6 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use piggy_rules::names;
 use similar::{Algorithm, DiffTag, capture_diff_slices_deadline};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -21,9 +22,7 @@ pub fn text(base: &str, theirs: &str, mine: &str) -> Option<String> {
     if theirs == base {
         return Some(mine.to_owned());
     }
-    let base: Vec<&str> = base.split_word_bounds().collect();
-    let theirs: Vec<&str> = theirs.split_word_bounds().collect();
-    let mine: Vec<&str> = mine.split_word_bounds().collect();
+    let (base, theirs, mine) = (words(base), words(theirs), words(mine));
 
     let mut hunks = changes(&base, &theirs);
     hunks.extend(changes(&base, &mine));
@@ -43,6 +42,19 @@ pub fn text(base: &str, theirs: &str, mine: &str) -> Option<String> {
     }
     merged.extend(base[position..].iter().copied());
     Some(merged)
+}
+
+/// A name from the address book is one word. Half of one name and half of another one would be a third person.
+fn words(text: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    let mut at = 0;
+    for (start, name) in names(text) {
+        words.extend(text[at..start].split_word_bounds());
+        at = start + name.len() + "@{}".len();
+        words.push(&text[start..at]);
+    }
+    words.extend(text[at..].split_word_bounds());
+    words
 }
 
 /// Words of the base, and what one side replaced them with.
@@ -171,12 +183,20 @@ mod tests {
             ("a b", "a b\n\nc", "z a b", Some("z a b\n\nc")),
             ("大きい 犬", "大きい 猫", "小さい 犬", Some("小さい 猫")),
             ("Hi 👩‍👩‍👧!", "Hi 👩‍👩‍👧?", "Ho 👩‍👩‍👧!", Some("Ho 👩‍👩‍👧?")),
+            (
+                "Hi @{Alice Rossi}, hello",
+                "Hi @{Alice Russo}, hello",
+                "Hi @{Alice Rossi}, welcome",
+                Some("Hi @{Alice Russo}, welcome"),
+            ),
             // The same words, or the same place.
             ("Good day", "Good night", "Good evening", None),
             ("Good day", "Good", "Good evening", None),
             ("One", "One two", "One three", None),
             ("Big news", "Big announcement today", "Big news now", None),
             ("", "One", "Two", None),
+            // This would be Bob Russo.
+            ("@{Alice Rossi}", "@{Alice Russo}", "@{Bob Rossi}", None),
         ] {
             assert_eq!(
                 text(base, theirs, mine).as_deref(),

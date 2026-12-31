@@ -17,6 +17,7 @@ mod discord_posts;
 mod fake;
 mod mastodon;
 mod media;
+mod people;
 mod posting_times;
 mod publishing;
 mod sync;

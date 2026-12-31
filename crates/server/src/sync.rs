@@ -28,6 +28,7 @@ use crate::{
     http::{ApiError, App},
     id::Id,
     media,
+    person::{self, SavePerson},
     post::{self, DeletePost, SaveChannels, SavePost, SaveSettings, SaveVariant},
     posting_times::{self, SavePostingTimes},
 };
@@ -49,6 +50,7 @@ pub enum Entity {
     AiAction,
     AiSettings,
     PostingTimes,
+    Person,
 }
 
 impl Entity {
@@ -65,6 +67,7 @@ impl Entity {
             Self::AiAction => ai_settings::read_action(conn, id).map(to_json),
             Self::AiSettings => ai_settings::read_synced(conn, id).map(to_json),
             Self::PostingTimes => posting_times::read(conn, id).map(to_json),
+            Self::Person => person::read(conn, id).map(to_json),
         }
     }
 }
@@ -128,6 +131,10 @@ pub enum Change {
     },
     SaveAiSettings(Settings),
     SavePostingTimes(SavePostingTimes),
+    SavePerson(SavePerson),
+    DeletePerson {
+        person: Id,
+    },
 }
 
 /// How a mutation came.
@@ -171,6 +178,8 @@ impl Change {
             }
             Self::SaveAiSettings(changes) => ai_settings::save(conn, changes),
             Self::SavePostingTimes(change) => posting_times::save(conn, change),
+            Self::SavePerson(edit) => person::save(conn, edit),
+            Self::DeletePerson { person } => person::delete(conn, person).map(|()| None),
         }
     }
 
@@ -207,6 +216,9 @@ impl Change {
             Self::SaveAiSettings(_) => return Ok(vec![(Entity::AiSettings, Id::NIL)]),
             Self::SavePostingTimes(_) => {
                 return Ok(vec![(Entity::PostingTimes, Id::POSTING_TIMES)]);
+            }
+            Self::SavePerson(SavePerson { person, .. }) | Self::DeletePerson { person } => {
+                return Ok(vec![(Entity::Person, *person)]);
             }
         };
         Ok(vec![(Entity::Post, post)])
