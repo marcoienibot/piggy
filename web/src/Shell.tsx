@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Navigate, Route, Routes, useLinkClickHandler, useLocation, useMatch } from "react-router";
 import { AiProvider } from "./ai/AiProvider";
 import { DraftList } from "./drafts/DraftList";
@@ -10,6 +11,8 @@ import { ScheduledPage } from "./publish/ScheduledPage";
 import { useAttentionCount, useProgress } from "./publish/usePublishing";
 import { Settings } from "./Settings";
 import { SyncStatus } from "./SyncStatus";
+import { ShortcutList } from "./shortcuts/ShortcutList";
+import { useShortcuts } from "./shortcuts/useShortcuts";
 import { useEngine } from "./sync/useSync";
 
 export function Shell(props: {
@@ -21,6 +24,14 @@ export function Shell(props: {
   const attention = useAttentionCount();
   const post = useMatch("/drafts/:id")?.params.id;
   const { key } = useLocation();
+  /** The page on which the user opened the list of shortcuts. */
+  const [listAt, setListAt] = useState<string>();
+  const showList = () => setListAt(key);
+  if (listAt && listAt !== key) {
+    // Otherwise it would come back together with the page.
+    setListAt(undefined);
+  }
+  useShortcuts(showList);
   return (
     <div className="shell">
       <nav aria-label="Main">
@@ -42,13 +53,20 @@ export function Shell(props: {
               <Route path="/published" element={<PublishedPage key={key} />} />
               <Route
                 path="/settings"
-                element={<Settings stopSync={stopSync} onSignedOut={props.onSignedOut} />}
+                element={
+                  <Settings
+                    stopSync={stopSync}
+                    onSignedOut={props.onSignedOut}
+                    onShortcuts={showList}
+                  />
+                }
               />
               <Route path="*" element={<Navigate to="/drafts" replace />} />
             </Routes>
           </NoticeProvider>
         </AiProvider>
       </main>
+      {listAt && <ShortcutList onClose={() => setListAt(undefined)} />}
     </div>
   );
 }

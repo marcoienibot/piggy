@@ -19,6 +19,8 @@ What it does so far:
 - **Publish** now, later or at your next free posting time, to your own accounts without any other service. Piggy shows
   what became of a post on every channel, does not send it again when an answer gets lost, and asks you before it starts
   to publish something more than 15 minutes late.
+- **Use the keyboard**: `n` starts a new draft, `/` searches, and Ctrl+Enter (Cmd+Enter on a Mac) goes from the text
+  of a draft to “Publish”, without publishing it. `?` shows all shortcuts, and lets you turn off the single keys.
 - **Let AI agents write drafts**, such as Claude Code and Codex, through [MCP](docs/MCP.md). You edit and publish
   them: an agent cannot publish anything.
 

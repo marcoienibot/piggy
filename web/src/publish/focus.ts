@@ -18,6 +18,16 @@ export function focusOnTab() {
   document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
 }
 
+/** Takes the user from the text to the panel that publishes it, and returns whether the page has one. */
+export function focusOnPublish() {
+  const panel = document.querySelector(".publish");
+  // Not the button: a key that is pressed twice, or held down, would publish what nobody has looked at.
+  // Browsers do not count Ctrl+Enter as a reason to show where the focus is.
+  panel?.querySelector("h2")?.focus({ focusVisible: true });
+  panel?.scrollIntoView({ block: "nearest" });
+  return panel !== null;
+}
+
 /** For a button that goes away once it is pressed. What it was about has the focus then, and not the whole page. */
 export function focusAround(button: Element) {
   button.closest<HTMLElement>('[tabindex="-1"]')?.focus();

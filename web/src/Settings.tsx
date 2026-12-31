@@ -19,7 +19,7 @@ interface Props {
   onSignedOut: (problem?: string) => void;
 }
 
-export function Settings(props: Props) {
+export function Settings({ onShortcuts, ...props }: Props & { onShortcuts: () => void }) {
   return (
     <>
       <PageHeading title="Settings" />
@@ -36,6 +36,9 @@ export function Settings(props: Props) {
           Your drafts are also stored in this browser, so that you can write without a connection.
         </p>
         <StorageNote />
+        <button type="button" className="button secondary" onClick={onShortcuts}>
+          Keyboard shortcuts
+        </button>
       </section>
       <ChangePassword />
       <Session {...props} />
