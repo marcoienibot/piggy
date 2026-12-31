@@ -1,8 +1,9 @@
 import { type Channels, channelOf, listed, type NamedChannel } from "../channels/useChannels";
 import { CopyNotice } from "../drafts/CopyNotice";
-import type { Rules } from "../rules/useRules";
+import { NAME } from "../people/names";
+import type { PostRules } from "../people/people";
 import type { Post, Segment } from "../sync/db";
-import { mediaOf, segmentsOf } from "../sync/segments";
+import { asTyped, mediaOf, segmentsOf } from "../sync/segments";
 import { isBlank, isChanged, type MediaById, withAltTexts } from "./content";
 import { isLive, isOpen, type Progress } from "./progress";
 import { lookOf, Texts } from "./Texts";
@@ -22,7 +23,7 @@ export function HiddenTexts(props: {
   progress: Progress[];
   channels: Channels;
   media: MediaById;
-  rules?: Rules;
+  rules?: PostRules;
   /** The channels whose texts can be edited here, like the shared one. `null`: nothing can. */
   tabs: NamedChannel[] | null;
 }) {
@@ -41,8 +42,10 @@ export function HiddenTexts(props: {
   const look = ({ segments }: Text) => lookOf(withAltTexts(segments, media));
   // What failed is only on the page while nothing can be edited.
   const sent = tabs === null ? progress : live;
-  const known = [...sent.map(({ content }) => lookOf(content.segments)), ...here.map(look)];
-  const hidden = others.filter((text) => !isBlank(text.segments) && !known.includes(look(text)));
+  const isShown = (text: Text) =>
+    sent.some((one) => lookOf(asTyped(one)) === look(text)) ||
+    here.some((other) => look(other) === look(text));
+  const hidden = others.filter((text) => !isBlank(text.segments) && !isShown(text));
 
   const labelOf = (channel: string) => channelOf(channels, channel).label;
   const usersOf = (text: Text) =>
@@ -52,11 +55,12 @@ export function HiddenTexts(props: {
   const isOld = (one: Progress) =>
     rules && isChanged(rules, channelOf(channels, one.channel), post, media, one);
   const isOnTheWay = live.some(isOpen);
+  const hasNames = segmentsOf(post).some(({ text }) => NAME.test(text));
   return (
     <>
       {(hidden.some((text) => usersOf(text).length > 0) || live.filter(isOpen).some(isOld)) && (
         <p className="warning">
-          The draft was changed after this. The changes{" "}
+          The draft{hasNames && " or the address book"} was changed after this. The changes{" "}
           {isOnTheWay ? "do not go out" : "were not published"}.
         </p>
       )}
@@ -94,7 +98,7 @@ function textsOf(post: Post): Text[] {
 /** The composer shows those of the texts that are here, and those of texts that nobody has any more. */
 function hiddenCopies(post: Post, progress: Progress[], here: Text[], others: Text[] | null) {
   const [shown, hidden] = [idsIn(here), idsIn(others ?? [])];
-  const published = progress.flatMap(({ content }) => content.segments.map(({ text }) => text));
+  const published = progress.flatMap((one) => asTyped(one).map(({ text }) => text));
   return post.copies.filter(
     ({ of, text }) =>
       !published.includes(text) && !shown.includes(of) && (others === null || hidden.includes(of)),

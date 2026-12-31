@@ -24,6 +24,7 @@ import {
   restorePost,
   restoreSegment,
   saveAltText,
+  savePerson,
   savePost,
   saveSettings,
   saveVariant,
@@ -276,6 +277,41 @@ test("what is written after publishing is sent after it", async () => {
     { type: "save_post", segments: text("a", media) },
     { type: "publish" },
     { type: "save_post", segments: text("b", media) },
+  ]);
+});
+
+test("the address book does not change behind the back of what is published", async () => {
+  const media = await storeFile();
+  await savePost(db, POST, [], text("a", media));
+  await publishNow([X], text("a", media));
+  await savePerson(db, newId(), { texts: { x: "@alice" } });
+  const other = newId();
+  await savePost(db, other, [], text("b"));
+  const segments = [{ id: SEGMENT, text: "b", media: [] }];
+  const deliveries = [{ channel: X, segments, settings: {}, reminder: false }];
+  await publish(db, other, { at: null, deliveries });
+  expect(typesOf(await sendAll())).toEqual(["save_post", "save_post"]);
+  expect(await sendAll()).toEqual([]);
+  await finishUpload(db, wireMedia(media, 3));
+  expect(await sendAll()).toMatchObject([
+    { type: "save_post", segments: text("a", media) },
+    { type: "publish", post: POST },
+    { type: "save_person" },
+    { type: "publish", post: other },
+  ]);
+});
+
+test("a file is added after the text of its post, also if the server has not answered yet", async () => {
+  const [first, second] = [await storeFile(), await storeFile()];
+  await savePost(db, POST, [], text("a", first));
+  await publishNow([X], text("a", first));
+  await savePost(db, newId(), [], text("b", second));
+  const batch = await takeBatch(db, 100);
+  expect(batch).toMatchObject([{ segments: text("a") }, { segments: text("b") }]);
+  await finishUpload(db, wireMedia(second, 3));
+  expect(await takeBatch(db, 100)).toMatchObject([
+    ...batch,
+    { base: text("b"), segments: text("b", second) },
   ]);
 });
 

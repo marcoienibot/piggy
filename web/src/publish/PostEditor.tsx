@@ -3,7 +3,9 @@ import { flushSync } from "react-dom";
 import { type Channels, channelOf, type NamedChannel } from "../channels/useChannels";
 import { Composer } from "../drafts/Composer";
 import { threadOf } from "../drafts/thread";
-import { loadRules, type Rules, useRules } from "../rules/useRules";
+import { PeopleInText } from "../people/PeopleInText";
+import { type PostRules, usePostRules } from "../people/people";
+import { loadRules } from "../rules/useRules";
 import { NO_CHANNELS, type Post, type Row, view } from "../sync/db";
 import { ChannelPicker } from "./ChannelPicker";
 import { ChannelTabs, panelProps } from "./ChannelTabs";
@@ -42,7 +44,7 @@ export function PostEditor(props: {
       ),
     [files, progress],
   );
-  const { rules, error } = useRules();
+  const { rules, error } = usePostRules();
   const live = progress.filter(isLive);
   const shown = progress.filter((one) => isLive(one) || needsAttention(one, post));
   const selected = post.channels.map((channel) => channelOf(channels, channel));
@@ -94,7 +96,7 @@ interface EditorProps {
   /** Those that have it already. */
   published: NamedChannel[];
   media: MediaById;
-  rules?: Rules;
+  rules?: PostRules;
   seen: Seen;
   plan: ReturnType<typeof useWhen>;
 }
@@ -172,6 +174,13 @@ function Editor(props: EditorProps) {
           measure={rules && ((segments) => measure(rules, measured, media, segments))}
           takesThreads={measured.every(({ takesThreads }) => takesThreads)}
         />
+        {rules && (
+          <PeopleInText
+            rules={rules}
+            segments={threadOf(post, tab)}
+            channels={measured.map(({ channel }) => channel)}
+          />
+        )}
         {target && rules && (
           <SettingsForm
             {...{ rules, media }}

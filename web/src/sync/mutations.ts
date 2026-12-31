@@ -13,6 +13,7 @@ import {
   getRow,
   isByAi,
   NO_CHANNELS,
+  type PersonChanges,
   POSTING_TIMES,
   type Post,
   type Publish,
@@ -30,6 +31,7 @@ import {
 import { newId } from "./ids";
 import { publishes, settle } from "./outbox";
 import {
+  asTyped,
   isEqual,
   isSame,
   isText,
@@ -346,11 +348,12 @@ export function startDraft(
 export function copyRest(
   db: Db,
   post: string,
-  { channel, parts = [], content }: Pick<Delivery, "channel" | "parts" | "content">,
+  delivery: Pick<Delivery, "channel" | "parts" | "content" | "texts_with_names">,
 ): Promise<string> {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+    const { channel, parts = [], content } = delivery;
     const id = await startDraft(db, {
-      segments: content.segments
+      segments: asTyped(delivery)
         .slice(parts.length)
         .map(({ id, text, media }) => ({ id, text, media_ids: media.map(({ id }) => id) })),
       channels: [channel],
@@ -517,6 +520,28 @@ function changeTimes(times: Times, add: Times, remove: Times): Times {
     return [time, [...new Set([...left, ...(add[time] ?? [])])].sort()] as const;
   });
   return Object.fromEntries(all.filter(([, days]) => days.length > 0));
+}
+
+/** Adds somebody to the address book, or changes what is in `changes`. */
+export function savePerson(db: Db, person: string, changes: PersonChanges) {
+  return db.transaction("rw", db.rows, db.outbox, async () => {
+    const change = { ...changes, id: newId(), type: "save_person" as const, person };
+    await queue(db, "person", person, change);
+    return updateLocal(db, "person", person, (current) => {
+      const texts = Object.entries({ ...current?.texts, ...changes.texts });
+      return {
+        name: changes.name ?? current?.name ?? "",
+        texts: Object.fromEntries(texts.flatMap(([id, text]) => (text ? [[id, text]] : []))),
+      };
+    });
+  });
+}
+
+export function deletePerson(db: Db, person: string) {
+  return db.transaction("rw", db.rows, db.outbox, async () => {
+    await queue(db, "person", person, { id: newId(), type: "delete_person", person });
+    return updateLocal(db, "person", person, () => ({ name: "", texts: {} }));
+  });
 }
 
 /** A file with what is needed to add it again. */

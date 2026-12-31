@@ -1,4 +1,4 @@
-import type { Post, SavePost, SaveVariant, Segment, Waiting } from "./db";
+import type { Delivery, Post, SavePost, SaveVariant, Segment, Waiting } from "./db";
 
 /** `null` is the text of a channel that has none of its own. */
 type Segments = Segment[] | null;
@@ -48,6 +48,17 @@ export function joined(thread: Segment[], pieces: Piece[]): Segment[] {
 export function segmentsOf(post: Pick<Post, "segments" | "variants"> | null | undefined) {
   const variants = Object.values(post?.variants ?? {});
   return [...(post?.segments ?? []), ...variants.flatMap(({ segments }) => segments ?? [])];
+}
+
+/** What was published, as the user wrote it: with the names of the address book. */
+export function asTyped({
+  content,
+  texts_with_names,
+}: Pick<Delivery, "content" | "texts_with_names">) {
+  return content.segments.map((segment, index) => ({
+    ...segment,
+    text: texts_with_names?.[index] ?? segment.text,
+  }));
 }
 
 export function isText(

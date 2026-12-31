@@ -3,13 +3,13 @@ import { expect, test } from "vitest";
 import { storedImage } from "../testing";
 import { Db, getRow, type Mutation, type Post, type Segment, view, type WireRow } from "./db";
 import { newId } from "./ids";
-import { publish, savePost, saveVariant } from "./mutations";
+import { publish, savePerson, savePost, saveVariant } from "./mutations";
 import { finishPush, finishUpload, nextUpload, takeBatch } from "./outbox";
 import { mediaOf } from "./segments";
 
 const RUNS = 100;
 const STEPS = 25;
-const [POST, OWN, SHARED] = [newId(), newId(), newId()];
+const [POST, OWN, SHARED, ALICE] = [newId(), newId(), newId(), newId()];
 
 test("any order of writing, publishing, uploads and lost answers ends well", async () => {
   for (let seed = 1; seed <= RUNS; seed++) {
@@ -28,6 +28,12 @@ async function run(db: Db, seed: number) {
   const random = randomFrom(seed);
   const server = new FakeServer();
   let asked = 0;
+  let handle = "";
+
+  async function tag() {
+    handle = `@${random(1000)}`;
+    await savePerson(db, ALICE, { texts: { x: handle } });
+  }
 
   async function write() {
     const post = view(await getRow(db, "post", POST));
@@ -55,7 +61,7 @@ async function run(db: Db, seed: number) {
     const before = await db.outbox.count();
     await publish(db, POST, {
       at: null,
-      deliveries: [{ channel, segments, settings: {}, reminder: false }],
+      deliveries: [{ channel, segments, settings: { handle }, reminder: false }],
     });
     asked += (await db.outbox.count()) - before;
   }
@@ -75,7 +81,7 @@ async function run(db: Db, seed: number) {
     }
   }
 
-  const steps = [write, write, ask, upload, () => push(1 + random(4), random(3) === 0)];
+  const steps = [write, write, tag, ask, upload, () => push(1 + random(4), random(3) === 0)];
   for (let step = 0; step < STEPS; step++) {
     await steps[random(steps.length)]?.();
   }
@@ -113,6 +119,7 @@ class FakeServer {
     variants: {},
   };
   published = 0;
+  #handle = "";
   readonly #files = new Set<string>();
   readonly #known = new Set<string>();
   #seq = 0;
@@ -132,7 +139,8 @@ class FakeServer {
 
   #apply(change: Mutation) {
     if (change.type === "publish") {
-      for (const { channel, segments } of change.deliveries) {
+      for (const { channel, segments, settings } of change.deliveries) {
+        expect(settings.handle, "the address book").toBe(this.#handle);
         const texts = segments.map(({ id, text, media }) => ({
           id,
           text,
@@ -141,6 +149,8 @@ class FakeServer {
         expect(texts, "what is published").toEqual(textFor(this.post, channel));
         this.published++;
       }
+    } else if (change.type === "save_person") {
+      this.#handle = change.texts?.x ?? "";
     } else if (change.type === "save_post") {
       this.#expectKnown(change.segments);
       expect(change.base, "the base of a text").toEqual(this.post.segments);

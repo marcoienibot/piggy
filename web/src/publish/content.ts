@@ -1,4 +1,5 @@
 import type { NamedChannel } from "../channels/useChannels";
+import type { PostRules } from "../people/people";
 import type { Problem, Rules, RulesPost } from "../rules/useRules";
 import type { Channel, Content, Media, Post, Publish, Segment, Settings } from "../sync/db";
 import { isEqual } from "../sync/segments";
@@ -10,13 +11,24 @@ export interface Outgoing {
   reminder: boolean;
 }
 
-export function outgoing(post: Post, channel: NamedChannel): Outgoing {
+/** What the user sees and edits for a channel, with the names of the address book as they are. */
+export function draftFor(post: Post, channel: NamedChannel): Outgoing {
   const variant = post.variants[channel.id];
   return {
     segments: variant?.segments ?? post.segments,
     settings: variant?.settings ?? {},
     reminder: isReminder(channel, variant?.reminder ?? null),
   };
+}
+
+/** What the channel gets. The server writes out the names in the same way, and publishes only if it is the same text. */
+export function outgoing(rules: PostRules, post: Post, channel: NamedChannel): Outgoing {
+  const draft = draftFor(post, channel);
+  const segments = draft.segments.map((segment) => ({
+    ...segment,
+    text: rules.writeOut(segment.text, channel.platform).text,
+  }));
+  return { ...draft, segments };
 }
 
 export function isReminder(channel: Channel, choice: boolean | null) {
@@ -109,13 +121,13 @@ export function withoutNewsOfAi(media: MediaById, contents: Content[]): MediaByI
 
 /** Whether the channel would get something else now than what it got, or was asked to get. */
 export function isChanged(
-  rules: Rules,
+  rules: PostRules,
   channel: NamedChannel,
   post: Post,
   media: MediaById,
   before: { content: Content; reminder: boolean },
 ) {
-  const now = outgoing(post, channel);
+  const now = outgoing(rules, post, channel);
   return (
     now.reminder !== before.reminder ||
     !isEqual(contentOf(rules, channel, now, media), before.content)
@@ -123,13 +135,21 @@ export function isChanged(
 }
 
 export function deliveryFor(
-  rules: Rules,
+  rules: PostRules,
   channel: NamedChannel,
-  post: Outgoing,
+  post: Post,
   media: MediaById,
 ): Publish["deliveries"][number] {
-  const { reminder } = post;
-  return { channel: channel.id, ...contentOf(rules, channel, post, media), reminder };
+  const { segments } = draftFor(post, channel);
+  const sent = outgoing(rules, post, channel);
+  return {
+    channel: channel.id,
+    ...contentOf(rules, channel, sent, media),
+    ...(!isEqual(segments, sent.segments) && {
+      texts_with_names: segments.map(({ text }) => text),
+    }),
+    reminder: sent.reminder,
+  };
 }
 
 export function isBlank(segments: Segment[]) {

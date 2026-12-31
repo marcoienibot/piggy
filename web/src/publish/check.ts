@@ -1,7 +1,9 @@
 import type { NamedChannel } from "../channels/useChannels";
 import { SERVICE_NAMES } from "../channels/useChannels";
 import type { Fit } from "../drafts/fit";
-import type { Problem, Rules, TextCount } from "../rules/useRules";
+import { placeIn } from "../people/names";
+import type { PostRules } from "../people/people";
+import type { Problem, TextCount } from "../rules/useRules";
 import type { Post, Segment } from "../sync/db";
 import { checkFor, forRules, type MediaById, type Outgoing, outgoing } from "./content";
 
@@ -20,12 +22,12 @@ export interface Target {
 }
 
 export function targetFor(
-  rules: Rules,
+  rules: PostRules,
   channel: NamedChannel,
   post: Post,
   media: MediaById,
 ): Target {
-  const sent = outgoing(post, channel);
+  const sent = outgoing(rules, post, channel);
   const blank = { id: "", text: "", media_ids: [] };
   const thread = rules.check(forRules(channel, { ...sent, segments: [blank, blank] }, media));
   return {
@@ -52,24 +54,35 @@ function problemsWith({ state, service, platformName, note }: NamedChannel): Obs
 
 /** The tightest limit for every post of a thread, among the channels that get this text. */
 export function measure(
-  rules: Rules,
+  rules: PostRules,
   targets: Target[],
   media: MediaById,
   segments: Segment[],
 ): (Fit | undefined)[] {
-  const all = targets.map(({ channel, outgoing, takesThreads }) => ({
-    name: channel.platformName,
-    label: channel.label,
-    takesThreads,
-    ...rules.check(forRules(channel, { ...outgoing, segments }, media)),
-  }));
+  const all = targets.map(({ channel, outgoing, takesThreads }) => {
+    const written = segments.map(({ text }) => rules.writeOut(text, channel.platform));
+    const sent = segments.map((segment, index) => ({ ...segment, ...written[index] }));
+    return {
+      name: channel.platformName,
+      label: channel.label,
+      takesThreads,
+      written,
+      ...rules.check(forRules(channel, { ...outgoing, segments: sent }, media)),
+    };
+  });
   return segments.map((_, index) => {
     const tooLong = all.filter(({ problems }) =>
       problems.some(({ code, segment }) => code === "text_too_long" && segment === index),
     );
-    const fits = all.flatMap(({ name, counts }) => {
-      const count = counts[index];
-      return count?.limit === undefined ? [] : [{ ...count, limit: count.limit, name }];
+    const fits = all.flatMap(({ name, counts, written }) => {
+      const [count, text] = [counts[index], written[index]];
+      if (count?.limit === undefined || !text) {
+        return [];
+      }
+      const { used, limit, overflow_at } = count;
+      // The user sees the names, and not what the network gets.
+      const overflowAt = overflow_at === undefined ? undefined : placeIn(text, overflow_at);
+      return [{ used, limit, name, overflowAt }];
     });
     const [tightest] = fits.sort((a, b) => a.limit - a.used - (b.limit - b.used));
     // Another platform can be stricter with the same text if it counts in another way.
@@ -78,7 +91,6 @@ export function measure(
       tightest && {
         ...tightest,
         share,
-        overflowAt: tightest.overflow_at,
         isTooLong: tooLong.length > 0,
         splitIn: tooLong.find(({ takesThreads }) => takesThreads)?.label,
       }

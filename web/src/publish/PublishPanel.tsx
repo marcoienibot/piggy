@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { AltTextHint } from "../ai/AltTextHint";
 import { describeSame, listed, type NamedChannel, sameAccounts } from "../channels/useChannels";
 import { useOffline } from "../offline";
+import type { PostRules } from "../people/people";
 import type { Rules } from "../rules/useRules";
 import { db, getRow, type Post, view } from "../sync/db";
 import { inOrder, publish } from "../sync/mutations";
@@ -10,7 +11,7 @@ import { isEqual, mediaOf } from "../sync/segments";
 import { hasUnsaved } from "../sync/unsaved";
 import { useAction } from "../useAction";
 import type { Finding, Target } from "./check";
-import { deliveryFor, isBlank, type MediaById, outgoing, withoutNewsOfAi } from "./content";
+import { deliveryFor, isBlank, type MediaById, withoutNewsOfAi } from "./content";
 import { Findings } from "./Findings";
 import { WEEKS } from "./nextFree";
 import { formatTime, now, timeZone, toLocalInput } from "./time";
@@ -21,7 +22,7 @@ import type { Choice, useWhen } from "./useWhen";
 interface Props {
   id: string;
   post: Post;
-  rules: Rules;
+  rules: PostRules;
   media: MediaById;
   targets: Target[];
   /** The channels that have the post already. */
@@ -73,7 +74,7 @@ export function PublishPanel(props: Props) {
       const contentFor = (post: Post, media: MediaById) =>
         channels
           .filter(({ id }) => post.channels.includes(id))
-          .map((channel) => deliveryFor(rules, channel, outgoing(post, channel), media));
+          .map((channel) => deliveryFor(rules, channel, post, media));
       const shown = contentFor(post, media);
       await inOrder(async () => {
         if (hasUnsaved()) {

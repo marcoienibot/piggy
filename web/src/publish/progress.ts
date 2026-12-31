@@ -23,6 +23,7 @@ export interface Progress extends Asked {
   /** The network has a draft that becomes the post. */
   draft?: Delivery["draft"];
   content: Content;
+  texts_with_names?: Delivery["texts_with_names"];
 }
 
 /** `waiting` are the changes of this post that the server did not answer yet. */
@@ -57,7 +58,7 @@ function withoutPost({ post, ...delivery }: Delivery): Progress {
 
 function progressOfRequest(request: { id: string } & Publish): Progress[] {
   const { id, at, requested_at, deliveries } = request;
-  return deliveries.map(({ channel, reminder, segments, settings }) => ({
+  return deliveries.map(({ channel, reminder, texts_with_names, ...content }) => ({
     channel,
     request: id,
     state: "waiting",
@@ -71,7 +72,8 @@ function progressOfRequest(request: { id: string } & Publish): Progress[] {
     retry_at: null,
     check_at: null,
     url: null,
-    content: { segments, settings },
+    content,
+    texts_with_names,
   }));
 }
 

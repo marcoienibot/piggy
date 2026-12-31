@@ -1,7 +1,8 @@
-import { check, clean, find, form, isOffered, sameAccounts } from "piggy-rules";
+import * as rules from "piggy-rules";
 import { expect, vi } from "vitest";
 import type { NamedChannel } from "../src/channels/useChannels";
-import { deliveryFor, outgoing } from "../src/publish/content";
+import { loadPeople, withPeople } from "../src/people/people";
+import { deliveryFor } from "../src/publish/content";
 import { progressOf } from "../src/publish/progress";
 import { now } from "../src/publish/time";
 import { loadMediaOf } from "../src/publish/usePublishing";
@@ -186,8 +187,8 @@ export async function publishAll(
 ) {
   const post = (await device.post(id)) as Post;
   const media = await loadMediaOf(post, device.db);
-  const rules = { check, clean, find, form, isOffered, sameAccounts };
-  const deliveries = channels.map((one) => deliveryFor(rules, one, outgoing(post, one), media));
+  const known = withPeople(rules, await loadPeople(device.db));
+  const deliveries = channels.map((one) => deliveryFor(known, one, post, media));
   await publish(device.db, id, { at, deliveries });
 }
 

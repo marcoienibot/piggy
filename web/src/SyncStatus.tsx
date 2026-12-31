@@ -129,6 +129,13 @@ function describe(change: Failure["change"]): { what: string; text: string } {
       return { what: "The AI settings were not saved", text: "" };
     case "save_posting_times":
       return { what: "Your posting times were not saved", text: "" };
+    case "save_person": {
+      const { name, texts = {} } = change;
+      const lines = [name, ...Object.values(texts)].filter(Boolean);
+      return { what: "Somebody in the address book was not saved", text: lines.join("\n") };
+    }
+    case "delete_person":
+      return { what: "Somebody was not removed from the address book", text: "" };
     case "save_post":
       return { what: "A draft was not saved completely", text: textOf(change.segments) };
     case "save_channels":

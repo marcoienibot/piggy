@@ -638,6 +638,17 @@ svg {
   min-height: 8rem;
 }
 
+/* Who the channels get */
+.people-in-text {
+  display: grid;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.people-in-text strong {
+  color: var(--text);
+}
+
 /* Channels */
 
 .channels,

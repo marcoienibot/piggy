@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import { loadPeople } from "../people/people";
 import { storedImage } from "../testing";
 import {
   AI_SETTINGS,
@@ -20,6 +21,7 @@ import {
 import { newId } from "./ids";
 import {
   addChannel,
+  deletePerson,
   deletePost,
   filesOf,
   resetAiAction,
@@ -29,6 +31,7 @@ import {
   saveAiAction,
   saveAiSettings,
   saveAltText,
+  savePerson,
   savePost,
   savePostingTimes,
   saveSettings,
@@ -767,26 +770,50 @@ test("the answer to several changes of a post stores it once", async () => {
   expect(put).toHaveBeenCalledOnce();
 });
 
-test("a server that lost changes gets the texts of the AI and the settings again", async () => {
-  const [media, action] = [newId(), newId()];
+test("a server that lost changes gets the texts of the AI, the settings and the address book again", async () => {
+  const [media, action, alice, bob] = [newId(), newId(), newId(), newId()];
+  const person = { name: "Alice Rossi", texts: { x: "@alice" } };
   const rows: WireRow[] = [
     wirePost(1, text("a", media)),
     { entity: "media", id: media, seq: 2, data: storedImage("A pig", "ai") },
     { entity: "ai_action", id: action, seq: 3, data: { label: "Shout", position: 5 } },
     { entity: "ai_settings", id: AI_SETTINGS, seq: 4, data: { model: "claude/opus" } },
+    { entity: "person", id: alice, seq: 5, data: person },
+    { entity: "person", id: bob, seq: 6, data: null },
   ];
-  await finishPull(db, { since: 0 }, { rows, seq: 4 });
+  await finishPull(db, { since: 0 }, { rows, seq: 6 });
   // Changed after that, so it is sent after that.
   await saveAiAction(db, action, { label: "Scream" });
-  await finishPull(db, { since: 4 }, { rows: [], seq: 0 });
+  await savePerson(db, alice, { texts: { x: null } });
+  await finishPull(db, { since: 6 }, { rows: [], seq: 0 });
 
   const batch = await takeBatch(db, 100);
   expect(batch.map(({ id, ...change }) => change).slice(1)).toEqual([
     { type: "save_alt_text", media, post: POST, base: "", text: "A pig", by_ai: true },
     { type: "save_ai_action", action, label: "Shout", position: 5 },
     { type: "save_ai_settings", model: "claude/opus" },
+    { type: "save_person", person: alice, ...person, is_new: true },
     { type: "save_ai_action", action, label: "Scream" },
+    { type: "save_person", person: alice, texts: { x: null } },
   ]);
+});
+
+test("the texts for somebody change one by one, until they are removed", async () => {
+  const alice = newId();
+  const shown = async () => view(await getRow(db, "person", alice));
+  const texts = { x: "@alice", linkedin: "Alice R." };
+  await savePerson(db, alice, { name: "Alice", texts, is_new: true });
+  await savePerson(db, alice, { texts: { x: null, bluesky: "@alice.example" } });
+  expect(await shown()).toEqual({
+    name: "Alice",
+    texts: { linkedin: "Alice R.", bluesky: "@alice.example" },
+  });
+  await deletePerson(db, alice);
+  expect(await loadPeople(db)).toEqual([]);
+  const batch = await takeBatch(db, 100);
+  const row: WireRow = { entity: "person", id: alice, seq: 3, data: null };
+  await finishPush(db, { results: batch.map(({ id }) => accept(id)), rows: [row] });
+  expect(await shown()).toBeNull();
 });
 
 test("a button that was reset is empty until the server has forgotten it", async () => {

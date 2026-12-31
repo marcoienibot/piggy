@@ -1,10 +1,11 @@
 import { useLayoutEffect } from "react";
 import type { NamedChannel } from "../channels/useChannels";
+import type { PostRules } from "../people/people";
 import type { Rules } from "../rules/useRules";
 import { db, getRow, type Post, type Segment, type Settings, view } from "../sync/db";
 import { inOrder } from "../sync/mutations";
 import { isEqual } from "../sync/segments";
-import { contentOf, isReminder, type MediaById, type Outgoing, outgoing } from "./content";
+import { contentOf, draftFor, isReminder, type MediaById, type Outgoing } from "./content";
 
 /**
  * What the user had in front of them the last time, in the pieces in which the page shows it. Only one
@@ -20,7 +21,7 @@ interface Page {
   /** Of the row that the post is from. */
   version: number;
   media: MediaById;
-  rules?: Rules;
+  rules?: PostRules;
   channels: NamedChannel[];
   /** The open tab. `null`: the text that the channels share. */
   tab: string | null;
@@ -67,7 +68,7 @@ function uncovers({ post: shown, media, rules, channels, tab }: Page, post: Post
     return true;
   }
   const countsIn = (post: Post) =>
-    rules && whatCounts(rules, channel, outgoing(post, channel), media).settings;
+    rules && whatCounts(rules, channel, draftFor(post, channel), media).settings;
   return hasHidden(before?.settings, countsIn(shown), countsIn(post));
 }
 
@@ -123,6 +124,9 @@ export function noteChoice(
   const before = post.variants[channel.id];
   if (!before?.segments) {
     seen.set(textOf(channel), seen.get(SHARED_TEXT));
+    if (rules) {
+      seen.set(peopleOf(channel), peopleIn(rules, channel, post.segments));
+    }
   }
   if (rules && !(before && seen.has(settingsOf(channel)))) {
     const reminder = isReminder(channel, null);
@@ -138,8 +142,8 @@ interface Piece {
   /** Whether nobody chose it for this channel. */
   isUsual: boolean;
   /**
-   * The first time, there is nothing to compare it with. The settings come later than the texts, because
-   * the page has to load the rules first. A file and its alt text can always arrive late.
+   * The first time, there is nothing to compare it with. The settings, and who the names in the texts are, come later
+   * than the texts, because the page has to load the rules first. A file and its alt text can always arrive late.
    */
   group: "texts" | "settings" | "alt texts";
 }
@@ -147,10 +151,11 @@ interface Piece {
 const SHARED_TEXT = "text";
 const choiceOf = ({ id }: NamedChannel) => `choice ${id}`;
 const textOf = ({ id }: NamedChannel) => `text ${id}`;
+const peopleOf = ({ id }: NamedChannel) => `people ${id}`;
 const settingsOf = ({ id }: NamedChannel) => `settings ${id}`;
 
 function piecesOf(channel: NamedChannel, { post, media, rules, tab }: Page): Piece[] {
-  const sent = outgoing(post, channel);
+  const sent = draftFor(post, channel);
   const own = post.variants[channel.id];
   const isOpen = tab === channel.id;
   const isTextShown = isOpen || (tab === null && !own?.segments);
@@ -172,8 +177,22 @@ function piecesOf(channel: NamedChannel, { post, media, rules, tab }: Page): Pie
     const isUsual = isEqual(value.settings, {}) && (own?.reminder ?? null) === null;
     const key = settingsOf(channel);
     pieces.push({ key, value, isShown: isOpen, isUsual, group: "settings" });
+    pieces.push({
+      key: peopleOf(channel),
+      value: peopleIn(rules, channel, sent.segments),
+      isShown: isTextShown,
+      isUsual: !own?.segments,
+      group: "settings",
+    });
   }
   return pieces;
+}
+
+/** What the channel gets for each name, which can change while the text stays the same. */
+function peopleIn(rules: PostRules, { platform }: NamedChannel, segments: Segment[]) {
+  return segments.flatMap(({ text }) =>
+    rules.writeOut(text, platform).people.map(({ name, text }) => [name, text]),
+  );
 }
 
 /** Without the settings that mean nothing now, because the form does not show them either. */

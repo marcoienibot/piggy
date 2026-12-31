@@ -1,14 +1,13 @@
 // @vitest-environment node
-import { check, clean, find, form, isOffered, sameAccounts } from "piggy-rules";
+import * as rules from "piggy-rules";
 import { expect, test } from "vitest";
 import { named } from "../channels/useChannels";
+import { withPeople } from "../people/people";
 import { measure, targetFor } from "../publish/check";
 import { channelLike } from "../publish/testing";
-import type { Channel, Post, Segment } from "../sync/db";
+import type { Channel, Person, Post, Segment } from "../sync/db";
 import { storedImage } from "../testing";
 import { canSplit, split } from "./split";
-
-const rules = { check, clean, find, form, isOffered, sameAccounts };
 
 const MASTODON = channelLike({ service: "direct", platform: "mastodon" });
 const BLUESKY = channelLike({ service: "direct", platform: "bluesky" });
@@ -21,14 +20,18 @@ const segment = (text: string, ...media_ids: string[]): Segment => ({ id: "", te
 const media = new Map([["image", storedImage()]]);
 
 /** Measures the parts of the first post of a thread, as the page does. `limit` stands for a small network. */
-function measureFor(channels: Channel[], { files = [] as string[], settings = {} } = {}) {
+function measureFor(
+  channels: Channel[],
+  { files = [] as string[], settings = {}, people = [] as Person[] } = {},
+) {
+  const postRules = withPeople(rules, people);
   const targets = channels.map((channel, index) => {
     const variants = { [index]: { segments: null, settings, reminder: null } };
     const post: Post = { segments: [], copies: [], deleted_at: null, channels: [], variants };
-    return targetFor(rules, named(String(index), channel), post, media);
+    return targetFor(postRules, named(String(index), channel), post, media);
   });
   return (text: string, place: number) =>
-    measure(rules, targets, media, [
+    measure(postRules, targets, media, [
       ...(place > 0 ? [segment("")] : []),
       segment(text, ...(place === 0 ? files : [])),
     ]).at(-1);
