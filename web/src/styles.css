@@ -151,6 +151,12 @@ button {
   font-weight: 600;
 }
 
+a.button {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
 .button:hover {
   filter: brightness(0.92);
 }
@@ -667,9 +673,14 @@ svg {
   font-size: 0.875rem;
 }
 
-.segment > .growing textarea,
-.segment > .growing::after {
+.tagging > .growing textarea,
+.tagging > .growing::after {
   min-height: 8rem;
+}
+
+.tagging {
+  position: relative;
+  width: 100%;
 }
 
 /* Who the channels get */
@@ -859,6 +870,53 @@ svg {
   flex: 1;
   min-width: 8rem;
   max-width: 12rem;
+}
+
+/* Over the field, and what is below it. Only the list itself can be seen or clicked. */
+.people-to-tag {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  display: grid;
+  justify-items: start;
+  pointer-events: none;
+}
+
+.people-to-tag > p {
+  width: 100%;
+  padding: 0.5rem 0.75rem 0.25rem;
+  border: 1px solid transparent;
+  visibility: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.people-to-tag ul {
+  min-width: min(16rem, 100%);
+  max-width: 100%;
+  padding: 0.25rem;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 0.5rem 2rem rgb(0 0 0 / 0.2);
+  pointer-events: auto;
+}
+
+.people-to-tag li > button {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.25rem 0.75rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: none;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.people-to-tag li > button:hover,
+.people-to-tag li > button:focus-visible {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
 }
 
 .tabs {
