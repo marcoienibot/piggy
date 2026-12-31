@@ -792,13 +792,58 @@ test("a change that could not be stored is part of the next one, even if that wa
   const one = segment("Hello");
   const id = await openDraft(one);
   await receive(id, { segments: [one] });
-  vi.spyOn(db.rows, "put").mockRejectedValueOnce(new Error("Quota exceeded"));
   const text = await screen.findByDisplayValue("Hello");
+  vi.spyOn(db.rows, "put").mockImplementationOnce(() => {
+    fireEvent.change(text, { target: { value: "Hello big world" } });
+    throw new Error("Quota exceeded");
+  });
   fireEvent.change(text, { target: { value: "Hello big" } });
-  fireEvent.change(text, { target: { value: "Hello big world" } });
   await expectStored("Hello big world");
   // With "Hello big" as the base, the server would not get to know that "big" is new.
   expect(await db.outbox.toArray()).toMatchObject([{ change: { base: [one] } }]);
+});
+
+test("what is typed after another change is stored after it", async () => {
+  await openDraft(segment("Hello"));
+  const text = screen.getByDisplayValue("Hello");
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  inOrder(() => gate);
+  fireEvent.change(text, { target: { value: "Hello you" } });
+  // Like a tap on "Publish", which must not send words that came later.
+  const seen = inOrder(async () => (await posts())[0]?.segments[0]?.text);
+  fireEvent.change(text, { target: { value: "Hello you two" } });
+  release();
+  expect(await seen).toBe("Hello you");
+  await expectStored("Hello you two");
+});
+
+test("keys that come faster than they can be stored are stored together", async () => {
+  await openDraft(segment("Hello"));
+  const text = screen.getByDisplayValue("Hello");
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  inOrder(() => gate);
+  const put = vi.spyOn(db.rows, "put");
+  for (const value of ["Hello y", "Hello yo", "Hello you"]) {
+    fireEvent.change(text, { target: { value } });
+  }
+  release();
+  await expectStored("Hello you");
+  expect(put).toHaveBeenCalledOnce();
+});
+
+test("a copy that is used right after a key is pressed is gone", async () => {
+  const one = segment("Theirs");
+  const id = await openDraft(one);
+  await receive(id, { segments: [one], copies: [{ id: newId(), of: one.id, text: "Mine" }] });
+  const use = await screen.findByRole("button", { name: "Use this version" });
+  const release = pause();
+  fireEvent.change(screen.getByDisplayValue("Theirs"), { target: { value: "Theirs!" } });
+  fireEvent.click(use);
+  release();
+  await expectStored("Mine");
+  expect(await copyTexts()).toEqual([]);
 });
 
 /** jsdom has no `execCommand`. This one does what the browsers do, and notes the texts. */

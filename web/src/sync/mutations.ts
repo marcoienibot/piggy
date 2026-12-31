@@ -33,9 +33,16 @@ import { isSame, isText, mediaOf, segmentsOf, uses, without } from "./segments";
  */
 
 let lastChange: Promise<unknown> = Promise.resolve();
+let changeCount = 0;
+
+/** Tells an editor whether something else came after its own last change. */
+export function countChanges() {
+  return changeCount;
+}
 
 /** Stores the changes of this tab in the order in which the user made them, one at a time. */
 export function inOrder<T>(change: () => Promise<T>): Promise<T> {
+  changeCount++;
   const result = lastChange.then(change);
   lastChange = result.catch(() => {});
   return result;
