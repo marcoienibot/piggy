@@ -235,6 +235,19 @@ test("the arrow keys go through the tabs", async () => {
   expect((await tab(/^LinkedIn/)).getAttribute("aria-selected")).toBe("true");
 });
 
+test("a problem opens a tab that is out of sight, and brings it into view", async () => {
+  // On a narrow screen, the open tab is where jsdom would not put it.
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const isTab = this.getAttribute("role") === "tab" && this.textContent?.startsWith("Pinterest");
+    return isTab ? new DOMRect(600, 0, 100, 50) : new DOMRect(0, 0, 390, 50);
+  });
+  await open("Hello", X, PINTEREST);
+  const tabs = await screen.findByRole("tablist");
+  expect(tabs.scrollLeft).toBe(0);
+  await userEvent.click(await button(/^Pinterest \(Acme\): Set the board/));
+  expect(tabs.scrollLeft).toBe(310);
+});
+
 test("counts for the channel with the least room, and marks what is too much", async () => {
   await open(`${"a".repeat(280)}too much`, X, LINKEDIN);
   await screen.findByText("8 too many for X");
