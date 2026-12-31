@@ -629,7 +629,8 @@ svg {
 }
 
 .channels li,
-.deliveries li {
+.deliveries li,
+.fate {
   display: grid;
   justify-items: start;
   gap: 0.25rem;

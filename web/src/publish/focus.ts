@@ -18,6 +18,16 @@ export function focusOnTab() {
   document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
 }
 
+/** For a button that goes away once it is pressed. What it was about has the focus then, and not the whole page. */
+export function focusAround(button: Element) {
+  button.closest<HTMLElement>('[tabindex="-1"]')?.focus();
+}
+
+/** For a button that goes away together with what it was about. */
+export function focusOnHeading() {
+  document.querySelector<HTMLElement>("h1")?.focus();
+}
+
 /** What belongs to a setting can be missing in the form, for example the title of a list that is empty. */
 function settingAt(path: string): Element | null {
   const place = document.querySelector(`[data-setting="${path}"]`);

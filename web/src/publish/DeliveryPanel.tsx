@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { ChannelName } from "../channels/ChannelName";
 import {
   type Channels,
@@ -15,6 +15,7 @@ import { inOrder, publish, removeChannel, resolveDelivery, unschedule } from "..
 import { useAction } from "../useAction";
 import { isChanged, type MediaById } from "./content";
 import { describe, obstacleTo, toneOf } from "./describe";
+import { focusAround, focusOnHeading } from "./focus";
 import { useCanLook, useLinkTo } from "./lookup";
 import {
   canTakeBack,
@@ -49,7 +50,7 @@ export function DeliveryPanel({ id, post, progress, channels, media, rules }: Pr
   const stoppable = shown.filter((one) => canTakeBack(one, now));
   const isLocked = shown.some(isOpen);
   return (
-    <section className="panel" aria-label="Where it is">
+    <section className="panel" aria-label="Where it is" tabIndex={-1}>
       <ul className="deliveries">
         {shown.map((one) => (
           <DeliveryItem
@@ -81,11 +82,14 @@ function DeliveryItem(props: ItemProps) {
   const { state, error, url } = progress;
   const obstacle = obstacleTo(progress, channel);
   return (
-    <li>
-      <ChannelName channel={channel} />
-      <p className={`status ${toneOf(progress, channel, now)}`}>
-        {describe(progress, channel, now)}
-      </p>
+    <li tabIndex={-1}>
+      {/* Screen readers say it when it changes, with the name of the channel. */}
+      <div className="fate" aria-live="polite" aria-atomic="true">
+        <ChannelName channel={channel} />
+        <p className={`status ${toneOf(progress, channel, now)}`}>
+          {describe(progress, channel, now)}
+        </p>
+      </div>
       {obstacle ? <p className="error">{obstacle}</p> : error && <p>{error}</p>}
       {url && (
         <a className="post-link" href={url} target="_blank" rel="noreferrer">
@@ -136,7 +140,10 @@ function Failed(props: ItemProps) {
         <button
           type="button"
           className="button secondary"
-          onClick={() => inOrder(() => removeChannel(db, id, channel.id))}
+          onClick={() => {
+            focusOnHeading();
+            inOrder(() => removeChannel(db, id, channel.id));
+          }}
         >
           Leave out {channel.platformName}
         </button>
@@ -153,9 +160,10 @@ function Retry({ id, progress, now }: { id: string; progress: Progress; now: num
     <button
       type="button"
       className="button secondary"
-      onClick={() =>
-        inOrder(() => publish(db, id, { at, deliveries: [{ channel, reminder, ...content }] }))
-      }
+      onClick={({ currentTarget }) => {
+        focusAround(currentTarget);
+        inOrder(() => publish(db, id, { at, deliveries: [{ channel, reminder, ...content }] }));
+      }}
     >
       {at === null ? "Publish it now" : "Schedule it again"}
     </button>
@@ -197,8 +205,10 @@ function Uncertain({ id, progress, channel, now }: ItemProps) {
     );
   }
   const isDue = progress.due_at === null || progress.due_at <= now;
-  const resolve = (published: boolean) =>
+  const resolve = (published: boolean) => (event: MouseEvent) => {
+    focusAround(event.currentTarget);
     action.run(() => inOrder(() => resolveDelivery(db, id, progress, published)));
+  };
   const question = isDue
     ? `Is it on ${channel.label}? If it still waits in ${service}, do nothing here yet, and come back later.`
     : `Is it in ${service}? If it is there, it goes out from there.`;
@@ -220,11 +230,11 @@ function Uncertain({ id, progress, channel, now }: ItemProps) {
       )}
       <AskAgain {...action} isUseful={canLook}>
         {isDue && (
-          <button type="button" className="button secondary" onClick={() => resolve(true)}>
+          <button type="button" className="button secondary" onClick={resolve(true)}>
             It was published
           </button>
         )}
-        <button type="button" className="button secondary" onClick={() => resolve(false)}>
+        <button type="button" className="button secondary" onClick={resolve(false)}>
           {isDue && !isDirect ? "It is in neither place" : "It is not there"}
         </button>
       </AskAgain>
@@ -263,7 +273,8 @@ function TakeBack({ id, progress }: { id: string; progress: Progress[] }) {
   const isOffline = useOffline();
   const isHere = progress.every(({ state }) => state === "waiting");
 
-  async function takeBack() {
+  async function takeBack({ currentTarget }: MouseEvent) {
+    focusAround(currentTarget);
     try {
       const asked = await inOrder(() => unschedule(db, id, progress));
       const isMaybeSent = asked.some(({ state }) => state === "waiting");

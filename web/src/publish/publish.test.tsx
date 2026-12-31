@@ -1160,6 +1160,43 @@ test("a thread that stopped in the middle is only published in part", async () =
   screen.getByText("It stopped.");
 });
 
+test("a button that goes away leaves the focus at the post, and its new state is read out", async () => {
+  const { id, channels } = await open("Hello", X, LINKEDIN, PINTEREST);
+  const [x, linkedin, pinterest] = channels;
+  const [shared = segment("")] = (await storedPost(id))?.segments ?? [];
+  const content = { segments: [{ id: shared.id, text: "Hello", media: [] }], settings: {} };
+  const row = await act(async () => {
+    const failed = { post: id, state: "failed", content } as const;
+    await receive("delivery", deliveryLike({ ...failed, channel: linkedin }));
+    await receive("delivery", deliveryLike({ ...failed, channel: pinterest }));
+    return receive("delivery", deliveryLike({ ...failed, channel: x, state: "unknown" }));
+  });
+  const where = () => within(screen.getByRole("region", { name: "Where it is" }));
+  await button("It is in neither place");
+  await screen.findAllByRole("button", { name: "Publish it now" });
+  const linkedIn = where().getByText("LinkedIn").closest("li") as HTMLElement;
+  await userEvent.click(within(linkedIn).getByRole("button", { name: "Publish it now" }));
+  await within(linkedIn).findByText("Waiting to be sent");
+  expect(document.activeElement).toBe(linkedIn);
+
+  await userEvent.click(await button("Leave out Pinterest"));
+  expect(document.activeElement?.tagName).toBe("H1");
+  await vi.waitFor(() => expect(where().queryByText("Pinterest")).toBeNull());
+
+  await userEvent.click(await button("It is in neither place"));
+  const onX = where().getByText("X", { selector: "strong" }).closest("li") as HTMLElement;
+  expect(document.activeElement).toBe(onX);
+  const live = onX.querySelector("[aria-live]");
+  expect(live?.textContent).toMatch(/Acme.*Piggy does not know if it was published$/);
+  await act(() =>
+    receive("delivery", deliveryLike({ post: id, channel: x, state: "failed", content }), row),
+  );
+  await within(onX).findByText("Not published");
+  // The same element, so that screen readers notice the change.
+  expect(onX.querySelector("[aria-live]")).toBe(live);
+  expect(live?.textContent).toContain("Not published");
+});
+
 test("only offers another look while Piggy finds out whether a post was taken back", async () => {
   const { id, channels } = await open("Hello", X);
   const unknown = deliveryLike({ post: id, channel: channels[0], state: "unknown" });
