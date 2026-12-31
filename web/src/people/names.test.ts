@@ -64,9 +64,16 @@ test.each([
   ["Hi @{Al|ice @Acme} and Bob", "Al", "@{Alice @Acme}"],
   ["Hi @{Alice @Ac|me} and Bob", "Alice @Ac", "@{Alice @Acme}"],
   ["Hi @Al|ice and @{Bob}", "Al", "@Al"],
+  // The user has just deleted some of it.
+  ["Hi @{|}!", "", "@{}"],
+  ["Hi @{Alice |}!", "Alice ", "@{Alice }"],
+  ["Hi @{| Rossi}!", "", "@{ Rossi}"],
+  ["Hi @|{Alice Rossi}!", "", "@{Alice Rossi}"],
   // The bracket at the end belongs to something else.
   ['{ author: "@{Al|", caption: "Keep me" }', "Al", "@{Al"],
   [`{ author: "@{Al|", caption: "${"Keep me".repeat(15)}"}`, "Al", "@{Al"],
+  ['{ author: "@{|" }', "", "@{"],
+  ["{ author: @{Al| }", "Al", "@{Al"],
 ])("in %o, the user is writing %o", (text, typed, part) => {
   const place = startedName(text.replace("|", ""), text.indexOf("|"));
   expect(place?.typed).toBe(typed);

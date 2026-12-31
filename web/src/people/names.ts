@@ -2,7 +2,6 @@ import type { Written } from "../rules/useRules";
 
 /** Somebody in the address book, as a text names them. The same as in `crates/rules`, which not everybody can ask. */
 export const NAME = /@\{[\p{Alphabetic}\p{N}](?:[^{}=\p{Cc}]{0,98}[^{}=\p{Cc}\p{White_Space}])?\}/u;
-const NAME_AT = new RegExp(NAME, "uy");
 
 /** How a text names somebody. */
 export function inText(name: string) {
@@ -27,10 +26,12 @@ export function startedName(text: string, cursor: number) {
     return null;
   }
   const [, inBrackets, typed = inBrackets ?? ""] = match;
-  // Without a name, the next bracket can be the end of something else, such as code.
-  NAME_AT.lastIndex = match.index;
-  const name = NAME_AT.exec(text)?.[0] ?? "";
-  return { typed, start: match.index, end: Math.max(cursor, match.index + name.length) };
+  const start = match.index;
+  const [whole = ""] = /^@\{[^{}=\p{Cc}]*\}/u.exec(text.slice(start)) ?? [];
+  const end = start + whole.length;
+  // The user can have deleted a part of the name. But the bracket can also be the end of something else, such as code.
+  const isName = cursor === end - 1 || NAME.test(whole.replace(/^@\{\s+/, "@{"));
+  return { typed, start, end: isName ? end : cursor };
 }
 
 /** Where a place in the text of a network is in the text of the user. */
