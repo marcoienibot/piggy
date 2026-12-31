@@ -32,6 +32,7 @@ const NEXT_WORD = new RegExp(
 );
 /** The dot of “e.g.”, “J.”, “Dr.” or “1.” at the start of a line. It seldom ends a sentence. */
 const ABBREVIATION = /(?:(?<![\p{L}\p{N}])(?:\p{L}|Dr|Mr|Mrs|Ms|Prof|St|vs)|^\s*\p{N}+)\.$/u;
+const NAME_AT = new RegExp(NAME, "uy");
 /** How much of the text after a cut to look at, to know whether a word or a sentence ends there. */
 const AHEAD = 300;
 
@@ -81,10 +82,10 @@ export function split(text: string, measure: Measure, max: number): Part[] | nul
 
 /** How much of the text fits. Starts with a guess, because it takes long to count all of a long text each time. */
 function roomIn(text: string, guess: number, measure: (text: string) => Fit | undefined): number {
-  let room = Math.min(guess, text.length);
+  let room = afterName(text, Math.min(guess, text.length));
   let fit = measure(text.slice(0, room));
   while (!fit?.isTooLong && room < text.length) {
-    room = Math.min(2 * room, text.length);
+    room = afterName(text, Math.min(2 * room, text.length));
     fit = measure(text.slice(0, room));
   }
   // Each time, it fits for one more channel. If a network has a limit in bytes, nobody knows where that is.
@@ -93,6 +94,14 @@ function roomIn(text: string, guess: number, measure: (text: string) => Fit | un
     fit = measure(text.slice(0, room));
   }
   return room;
+}
+
+/** The end of the name that a place is in, else the place itself. A part of a name can count as more than all of it. */
+function afterName(text: string, at: number): number {
+  NAME_AT.lastIndex = Math.max(text.lastIndexOf("@{", at - 1), 0);
+  // This moves it to the end of the name, or to 0.
+  NAME_AT.test(text);
+  return Math.max(at, NAME_AT.lastIndex);
 }
 
 /** The best cut that leaves a part that fits. 0 if there is none. */

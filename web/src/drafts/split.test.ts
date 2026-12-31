@@ -184,6 +184,11 @@ test("a name from the address book is never cut, and counts as what goes out", (
     `https://a.example/${alice}`,
     "four",
   ]);
+  // A part of the name can be longer than the whole handle.
+  const settings = { spoiler_text: "w".repeat(490) };
+  const people = [{ name: "Alice Rossi", texts: { mastodon: "@alice123" } }];
+  const measureHere = measureFor([MASTODON], { settings, people });
+  expect(textsOf(split(`Hi ${alice}`, measureHere, 100))).toEqual(["Hi", alice]);
 });
 
 test("every network counts in its own way, and for a part of a thread", () => {
