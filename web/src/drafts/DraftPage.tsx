@@ -36,7 +36,7 @@ function Draft({ id }: { id: string }) {
         <PageHeading title="Draft" />
         <div className="empty">
           <h2>This draft was deleted</h2>
-          <p>{previewOf(post)}</p>
+          <p dir="auto">{previewOf(post)}</p>
           <p className="muted">
             Restoring it brings back the text, and the images and videos that were uploaded already.
           </p>

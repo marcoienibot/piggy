@@ -58,7 +58,7 @@ export function GrowingTextarea({ value, onChange, overflowAt, ref, onPaste, ...
       <div className="growing" data-text={value}>
         {overflowAt !== undefined && (
           // Lies behind the text of the field, which cannot have marks itself.
-          <div className="overflow" aria-hidden="true">
+          <div className="overflow" aria-hidden="true" dir="auto">
             {value.slice(0, overflowAt)}
             <mark>{value.slice(overflowAt)}</mark>{" "}
           </div>
@@ -68,6 +68,7 @@ export function GrowingTextarea({ value, onChange, overflowAt, ref, onPaste, ...
           key={initial.key}
           ref={field}
           rows={1}
+          dir="auto"
           onPaste={paste}
           defaultValue={initial.value}
           onChange={(event) => {

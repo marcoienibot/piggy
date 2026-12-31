@@ -23,7 +23,9 @@ export function PostCard(props: {
   return (
     <li className="post-card">
       <Link className="draft-link" to={`/drafts/${row.id}`}>
-        <span className="preview">{text ? shortened(text) : previewOf(post)}</span>
+        <span className="preview" dir="auto">
+          {text ? shortened(text) : previewOf(post)}
+        </span>
       </Link>
       <Thumbnail id={image ?? mediaOf(post.segments)[0] ?? ""} />
       <ul className="deliveries">

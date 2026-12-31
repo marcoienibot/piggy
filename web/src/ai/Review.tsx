@@ -97,7 +97,7 @@ export function Review({ text, measure, onText, onEnd, ...props }: Props) {
   let at = 0;
   return (
     <>
-      <div ref={marks} className="suggestions">
+      <div ref={marks} className="suggestions" dir="auto">
         {edits.map((edit, i) => {
           const before = text.slice(at, edit.at);
           at = edit.at + edit.removed.length;

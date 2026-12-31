@@ -5,7 +5,7 @@ export function CopyNotice(props: { text: string; onUse?: () => void; onDiscard?
       <p>
         <strong>This text was changed on two devices.</strong> The other version is:
       </p>
-      <blockquote>{props.text || "(empty)"}</blockquote>
+      <blockquote dir="auto">{props.text || "(empty)"}</blockquote>
       {props.onUse && (
         <div className="actions">
           <button type="button" className="button secondary" onClick={props.onUse}>

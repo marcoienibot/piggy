@@ -103,6 +103,11 @@ textarea {
   color: inherit;
 }
 
+/* Each paragraph starts at the side where its own script starts. */
+[dir="auto"] {
+  unicode-bidi: plaintext;
+}
+
 button {
   cursor: pointer;
 }

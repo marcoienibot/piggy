@@ -188,6 +188,13 @@ test("a list that is opened by its address starts at the top, and keeps its own 
   expect(scrollTo.mock.calls).toEqual([[0, 700]]);
 });
 
+test("a text starts at the side where its script starts", async () => {
+  await openDraft(segment("مرحبا"));
+  expect(screen.getByRole("textbox", { name: "Text" }).dir).toBe("auto");
+  await userEvent.click(screen.getByRole("link", { name: "Drafts" }));
+  expect((await screen.findByText("مرحبا", { selector: ".preview" })).dir).toBe("auto");
+});
+
 test("deletes a draft and brings it back", async () => {
   await savePost(db, newId(), [], [segment("Hello")]);
   render(<App />);

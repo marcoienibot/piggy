@@ -42,7 +42,6 @@ export function DraftList() {
 
 function DraftItem({ row, post, progress }: PostWithProgress) {
   const deleteDraft = useDeleteDraft();
-  const preview = previewOf(post);
   const mediaId = post.segments.flatMap(({ media_ids }) => media_ids)[0];
   const facts = [dates.format(createdAt(row.id))];
   if (post.segments.length > 1) {
@@ -51,7 +50,9 @@ function DraftItem({ row, post, progress }: PostWithProgress) {
   return (
     <li className="draft">
       <Link className="draft-link" to={`/drafts/${row.id}`}>
-        <span className="preview">{preview}</span>
+        <span className="preview" dir="auto">
+          {previewOf(post)}
+        </span>
         <span className="muted">
           {facts.join(" · ")}
           {post.origin && <span className="badge">With {post.origin}</span>}
