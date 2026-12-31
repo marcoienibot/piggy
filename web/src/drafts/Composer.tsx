@@ -1,4 +1,4 @@
-import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { AiNotice } from "../ai/AiNotice";
 import { UNDO_MS, useNotify } from "../Notice";
@@ -23,6 +23,7 @@ import { MAX_MEDIA, MAX_SEGMENTS, problemWith } from "./limits";
 import { SegmentEditor } from "./SegmentEditor";
 import { blankSegment, saveThread, threadOf } from "./thread";
 import { useEdited } from "./useEdited";
+import { useFileDrop } from "./useFileDrop";
 
 interface Props {
   id: string;
@@ -46,7 +47,8 @@ export function Composer({ id, row, channel = null, measure }: Props) {
       return saveThread(db, id, channel, from, to, dropCopies);
     },
   );
-  const [problems, setProblems] = useState<string[]>([]);
+  /** What is wrong with the files that the user chose last, and the post that they were for. */
+  const [problem, setProblem] = useState({ part: "", text: "" });
   const fields = useRef(new Map<string, HTMLTextAreaElement>());
   const notify = useNotify();
 
@@ -99,19 +101,20 @@ export function Composer({ id, row, channel = null, measure }: Props) {
         );
       }
     }
-    setProblems(problems);
+    setProblem({ part: segmentId, text: problems.join(" ") });
   }
 
-  function drop(event: DragEvent) {
-    if (event.dataTransfer.files.length > 0) {
-      event.preventDefault();
-      const target = (event.target as Element).closest<HTMLElement>("[data-segment]");
-      const segment = segments.find(({ id }) => id === target?.dataset.segment) ?? segments.at(-1);
+  const dropTarget = useFileDrop(
+    segments.map(({ id }) => id),
+    (part, files) => {
+      const segment = segments.find(({ id }) => id === part);
       if (segment) {
-        addFiles(segment, [...event.dataTransfer.files]);
+        addFiles(segment, files);
+        // The user can have dropped them far away from it.
+        document.querySelector(`[data-segment="${part}"]`)?.scrollIntoView({ block: "nearest" });
       }
-    }
-  }
+    },
+  );
 
   function addSegment() {
     const added = blankSegment();
@@ -152,6 +155,8 @@ export function Composer({ id, row, channel = null, measure }: Props) {
   function removeMedia(segment: Segment, index: number, media: string, kind: string) {
     const files = inOrder(() => filesOf(db, [{ ...segment, media_ids: [media] }]));
     keepFilesOnServer(db, UNDO_MS).catch(console.error);
+    // There can be room for another one now.
+    setProblem({ part: "", text: "" });
     const { media_ids } = segment;
     focusOnPart(neighborOf(media_ids, media_ids.indexOf(media)) ?? segment.id);
     edit((segments) =>
@@ -209,19 +214,7 @@ export function Composer({ id, row, channel = null, measure }: Props) {
   const fits = measure?.(segments);
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: the button does the same without a mouse
-    <div
-      className="composer"
-      onDragOver={(event) => {
-        if (event.dataTransfer.types.includes("Files")) {
-          event.preventDefault();
-        }
-      }}
-      onDrop={drop}
-    >
-      <p role="alert" className="error">
-        {problems.join(" ")}
-      </p>
+    <div className="composer">
       {copies
         .filter((copy) => !channel && !known.has(copy.of))
         .map((copy) => (
@@ -240,6 +233,8 @@ export function Composer({ id, row, channel = null, measure }: Props) {
           index={index}
           count={segments.length}
           copies={copies}
+          problem={problem.part === segment.id ? problem.text : ""}
+          isDropTarget={dropTarget === segment.id}
           fit={fits?.[index]}
           measure={
             measure && ((text) => measure(segments.with(index, { ...segment, text }))[index])

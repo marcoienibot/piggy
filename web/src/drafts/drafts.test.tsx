@@ -55,6 +55,8 @@ async function openDraft(...segments: Segment[]) {
   const heading = await screen.findByRole("heading", { level: 1, name: "Draft" });
   // Otherwise it could take the focus away from a field later.
   await vi.waitFor(() => expect(document.activeElement).toBe(heading));
+  // The page listens to dropped files a moment later.
+  await act(async () => {});
   return id;
 }
 
@@ -754,6 +756,46 @@ test("says at once which files cannot be used, and adds the others", async () =>
   expect(alert.textContent).toMatch(/“scan.pdf” cannot be used.*“holiday.mp4” is too large/);
   await screen.findByLabelText("Alt text");
   expect(await db.blobs.count()).toBe(1);
+});
+
+test("says at the post which file cannot be used, until the user chooses another one", async () => {
+  await openDraft(segment("One"), segment("Two"));
+  const second = screen.getByRole("region", { name: "Post 2 of 2" });
+  const choose = (name: string, type: string) =>
+    fireEvent.change(second.querySelector("input[type=file]") as Element, {
+      target: { files: [new File(["x"], name, { type })] },
+    });
+  choose("scan.pdf", "application/pdf");
+  await within(second).findByText(/^“scan.pdf” cannot be used/);
+  choose("pig.png", "image/png");
+  await within(second).findByLabelText("Alt text");
+  expect(screen.queryByText(/cannot be used/)).toBeNull();
+});
+
+test("catches a file that is dropped beside the text, and shows who gets it", async () => {
+  await openDraft(segment("One"), segment("Two"));
+  const first = screen.getByRole("region", { name: "Post 1 of 2" });
+  const last = screen.getByRole("region", { name: "Post 2 of 2" });
+  const heading = screen.getByRole("heading", { level: 1 });
+  const files = [new File(["x"], "pig.png", { type: "image/png" })];
+  const dataTransfer = { types: ["Files"], files };
+  const targets = () => [...document.querySelectorAll(".drop-target")];
+
+  fireEvent.dragOver(within(first).getByRole("textbox"), { dataTransfer });
+  expect(targets()).toEqual([first]);
+  fireEvent.dragLeave(first, { relatedTarget: null });
+  expect(targets()).toEqual([]);
+  // Words can still be moved from one text to another.
+  expect(fireEvent.dragOver(first, { dataTransfer: { types: ["text/plain"], files: [] } })).toBe(
+    true,
+  );
+
+  expect(fireEvent.dragOver(heading, { dataTransfer })).toBe(false);
+  expect(targets()).toEqual([last]);
+  // Otherwise the browser would open the file.
+  expect(fireEvent.drop(heading, { dataTransfer })).toBe(false);
+  expect(targets()).toEqual([]);
+  await within(last).findByLabelText("Alt text");
 });
 
 test("a file that the browser cannot store does not get into the draft", async () => {
