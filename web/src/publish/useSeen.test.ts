@@ -38,7 +38,7 @@ const POST: Post = {
   deleted_at: null,
 };
 
-type Page = Omit<Parameters<typeof useSeen>[1], "id" | "seq" | "channels">;
+type Page = Omit<Parameters<typeof useSeen>[1], "id" | "version" | "channels">;
 
 /** What the page shows, one step after the other. */
 function open(first: Partial<Post>, more: Partial<Page> = {}) {
@@ -48,7 +48,7 @@ function open(first: Partial<Post>, more: Partial<Page> = {}) {
   const channelsOf = ({ channels }: Post) =>
     [X, LINKEDIN, FACEBOOK].filter(({ id }) => channels.includes(id));
   const use = (shown: Page) =>
-    useSeen(seen, { id: "1", seq: 1, channels: channelsOf(shown.post), ...shown });
+    useSeen(seen, { id: "1", version: 1, channels: channelsOf(shown.post), ...shown });
   const { result, rerender } = renderHook(use, { initialProps: page });
   return {
     show(change: Partial<Page>) {

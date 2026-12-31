@@ -13,7 +13,7 @@ import {
 } from "../sync/db";
 import { mediaOf, segmentsOf } from "../sync/segments";
 import type { MediaById } from "./content";
-import { isBlocked, needsAttention, type Progress, progressOf } from "./progress";
+import { hasStopped, isBlocked, needsAttention, type Progress, progressOf } from "./progress";
 
 async function allDeliveries(db: Db) {
   const rows = (await rowsOf(db, "delivery").toArray()) as Row<"delivery">[];
@@ -28,7 +28,9 @@ function waitingFor(db: Db, post: string): Promise<Waiting[]> {
 export function useProgress(post: string): Progress[] | undefined {
   // Two queries, because the outbox changes with every keystroke, and there can be many deliveries.
   const deliveries = useLiveQuery(async () => {
-    return (await allDeliveries(db)).filter((delivery) => delivery.post === post);
+    // The menu asks on every page, and most of them are not about one post.
+    const all = post ? await allDeliveries(db) : [];
+    return all.filter((delivery) => delivery.post === post);
   }, [post]);
   const waiting = useLiveQuery(() => waitingFor(db, post), [post]);
   return useMemo(
@@ -72,7 +74,10 @@ export function useAttentionCount(): number {
       return Boolean(channel && isBlocked(one, channel) && !one.canceling);
     };
     const troubled = (await allDeliveries(db)).filter(
-      (delivery) => ["failed", "unknown"].includes(delivery.state) || cannotGoOut(delivery),
+      (delivery) =>
+        ["failed", "unknown"].includes(delivery.state) ||
+        hasStopped(delivery) ||
+        cannotGoOut(delivery),
     );
     const posts = [...new Set(troubled.map(({ post }) => post))];
     const isTroubled = await Promise.all(

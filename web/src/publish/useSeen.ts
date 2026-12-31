@@ -3,7 +3,8 @@ import type { NamedChannel } from "../channels/useChannels";
 import type { Rules } from "../rules/useRules";
 import { db, getRow, type Post, type Segment, type Settings, view } from "../sync/db";
 import { inOrder } from "../sync/mutations";
-import { contentOf, isEqual, isReminder, type MediaById, type Outgoing, outgoing } from "./content";
+import { isEqual } from "../sync/segments";
+import { contentOf, isReminder, type MediaById, type Outgoing, outgoing } from "./content";
 
 /**
  * What the user had in front of them the last time, in the pieces in which the page shows it. Only one
@@ -16,8 +17,8 @@ interface Page {
   post: Post;
   /** Not before the first word, or while a post is still on its way to this browser. */
   isThere: boolean;
-  /** The version of the server that the post is based on. */
-  seq: number;
+  /** Of the row that the post is from. */
+  version: number;
   media: MediaById;
   rules?: Rules;
   channels: NamedChannel[];
@@ -43,13 +44,42 @@ export function useSeen(seen: Seen, page: Page) {
       inOrder(async () => {
         const row = await getRow(db, "post", page.id);
         const post = view(row);
-        // A newer version of the server can have a change that was never on the page.
-        if (post && row?.seq === page.seq) {
+        // What came from elsewhere since then was never on the page, and neither was what the user has just uncovered.
+        if (post && (row?.news ?? 0) <= page.version && !uncovers(page, post)) {
           note(seen, { ...page, post });
         }
       }).catch(console.error);
     },
   };
+}
+
+/**
+ * Whether the open channel would get something in this version that it had before, but that the page did not show: the
+ * shared text, or settings that meant nothing, for example because of an image or of the type of the post.
+ */
+function uncovers({ post: shown, media, rules, channels, tab }: Page, post: Post) {
+  const channel = channels.find(({ id }) => id === tab);
+  if (!channel) {
+    return false;
+  }
+  const before = shown.variants[channel.id];
+  if (before?.segments && !post.variants[channel.id]?.segments) {
+    return true;
+  }
+  const countsIn = (post: Post) =>
+    rules && whatCounts(rules, channel, outgoing(post, channel), media).settings;
+  return hasHidden(before?.settings, countsIn(shown), countsIn(post));
+}
+
+/** Whether something in `now` is as it was `before`, but was not `shown`. */
+function hasHidden(before: unknown, shown: unknown, now: unknown): boolean {
+  if (typeof now !== "object" || !now) {
+    return now === before && now !== shown;
+  }
+  const [inBefore, inShown] = [before, shown].map((value) => new Map(Object.entries(value ?? {})));
+  return Object.entries(now).some(([key, value]) =>
+    hasHidden(inBefore?.get(key), inShown?.get(key), value),
+  );
 }
 
 function note(seen: Seen, page: Page) {

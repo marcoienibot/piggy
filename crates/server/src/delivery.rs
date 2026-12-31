@@ -275,10 +275,16 @@ pub fn doubt(conn: &Connection, id: Id, attempt: &Attempt) -> rusqlite::Result<(
     conn.execute(sql, (id, Json(attempt))).map(drop)
 }
 
-/// Makes the publisher ask the services about every post that they have, without a new seq, as in [`doubt`].
-pub fn ask_about_scheduled(conn: &Connection, now: i64) -> rusqlite::Result<()> {
-    let sql = "UPDATE delivery SET check_at = ?1 WHERE state = 'scheduled'";
-    conn.execute(sql, [now]).map(drop)
+/// Makes the publisher ask the services about every post that they have, or only about those of a channel, without a new
+/// seq, as in [`doubt`].
+pub fn ask_about_scheduled(
+    conn: &Connection,
+    now: i64,
+    channel: Option<Id>,
+) -> rusqlite::Result<()> {
+    let sql = "UPDATE delivery SET check_at = ?1
+        WHERE state = 'scheduled' AND channel_id = coalesce(?2, channel_id)";
+    conn.execute(sql, (now, channel)).map(drop)
 }
 
 fn write(conn: &Connection, id: Id, delivery: &Delivery) -> rusqlite::Result<()> {
@@ -746,7 +752,8 @@ const TOO_LATE: &str = "You wanted to publish this a while ago, but Piggy could 
 const ANOTHER: &str = "Another version of this post is online, and not the one that you see here.";
 const REPLACED: &str = "This post was published again on another device in the meantime. Look at it again before you change it.";
 const NO_ACCOUNT: &str = "A backup was restored that does not have this account. Add the account again in the settings, and then publish the post again.";
-const MISSED: &str = "The time that you chose has passed, and Piggy could not publish the post in time. Choose a new time.";
+const MISSED: &str =
+    "The time that you chose has passed, and Piggy could not publish the post in time.";
 
 fn is_live(state: State, platform: &str) -> String {
     match state {

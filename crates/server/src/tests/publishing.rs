@@ -908,7 +908,8 @@ async fn nothing_goes_out_later_than_the_user_wanted() {
     let browser = connect(&server, &fake).await;
     let x = browser.channel("twitter").await;
     let late = "You wanted to publish this a while ago, but Piggy could not do it then. Publish it again if you still want to.";
-    let missed = "The time that you chose has passed, and Piggy could not publish the post in time. Choose a new time.";
+    let missed =
+        "The time that you chose has passed, and Piggy could not publish the post in time.";
 
     // An offline phone, whose clock is wrong.
     let post = browser.draft("Fresh bread", &[&x]).await;
@@ -1048,6 +1049,18 @@ async fn a_post_of_an_account_that_is_gone_is_not_reported_as_missing() {
         error,
         "This is still scheduled, because it could not be taken back. Connect the channel again, or delete the post in Buffer."
     );
+
+    // It is back for a moment, so there is nothing to connect any more.
+    fake.service().channels = channels.clone();
+    refresh().await;
+    let events = browser.events().await;
+    browser
+        .wait_until(&post, &x, |x| x["error"].is_null())
+        .await;
+    drop(events);
+    fake.service().channels.clear();
+    refresh().await;
+    fake.take();
     server
         .sql("UPDATE delivery SET due_at = unixepoch() - 60 RETURNING 1")
         .await;
@@ -1185,7 +1198,7 @@ async fn a_service_does_not_get_a_post_whose_upload_took_too_long() {
         let delivery = browser.wait(&post, &channel, "failed").await;
         assert_eq!(
             delivery["error"],
-            "The time that you chose has passed, and Piggy could not publish the post in time. Choose a new time."
+            "The time that you chose has passed, and Piggy could not publish the post in time."
         );
         assert_eq!(fake.take(), [upload]);
     }

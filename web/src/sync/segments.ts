@@ -34,3 +34,16 @@ export function isText(
 ): change is { id: string } & (SavePost | SaveVariant) {
   return change.type === "save_post" || change.type === "save_variant";
 }
+
+/** Like comparing the JSON, but objects can have their keys in any order. */
+export function isEqual(a: unknown, b: unknown): boolean {
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) {
+    return a === b;
+  }
+  const [mine, others] = [Object.entries(a), new Map(Object.entries(b))];
+  return (
+    Array.isArray(a) === Array.isArray(b) &&
+    mine.length === others.size &&
+    mine.every(([key, value]) => others.has(key) && isEqual(value, others.get(key)))
+  );
+}

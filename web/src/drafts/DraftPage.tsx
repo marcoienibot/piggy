@@ -80,8 +80,10 @@ function Draft({ id }: { id: string }) {
 }
 
 function titleFor(progress: Progress[]) {
-  if (progress.some(isOpen)) {
-    return "Scheduled post";
+  const open = progress.filter(isOpen);
+  if (open.length > 0) {
+    // Without a time, it goes out now, or nobody knows whether it did.
+    return open.some(({ due_at }) => due_at !== null) ? "Scheduled post" : "Post";
   }
   return progress.some(isLive) ? "Published post" : "Draft";
 }

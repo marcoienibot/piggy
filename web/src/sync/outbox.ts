@@ -21,7 +21,7 @@ import {
   type WireRow,
 } from "./db";
 import { newId } from "./ids";
-import { isSame, isText, mediaOf, uses, without } from "./segments";
+import { isEqual, isSame, isText, mediaOf, uses, without } from "./segments";
 
 /**
  * What the engine reads from and writes to IndexedDB. Each function is one transaction, so that a
@@ -484,7 +484,7 @@ async function sendAgain(db: Db, entity: Entity, id: string, change: WithoutId<W
 async function forgetServer(db: Db, { entity, id }: Row) {
   const row = await db.rows.get([entity, id]);
   if (row) {
-    await settleRow(db, { ...row, server: null });
+    await settleRow(db, row, { server: null });
   }
 }
 
@@ -524,8 +524,8 @@ async function forgetMedia(db: Db, id: string) {
     await db.outbox.put(entry);
     const row = await getRow(db, "post", entry.row);
     if (row?.local) {
-      row.local = withoutMedia(row.local, media);
-      await putRow(db, row);
+      const local = withoutMedia(row.local, media);
+      await putRow(db, { ...row, local }, !isEqual(local, row.local));
     }
   }
 }
@@ -563,7 +563,7 @@ async function storeRows(db: Db, rows: WireRow[]): Promise<string[]> {
       if (entity === "media" && data) {
         await dropFile(db, id, data as Media);
       }
-      await settleRow(db, { ...row, seq, server: data });
+      await settleRow(db, row, { seq, server: data });
       stored.push(id);
     }
   }
@@ -578,18 +578,25 @@ export async function settle(db: Db, entity: Entity, id: string) {
 }
 
 /** Stores a row, and shows the server's version unless changes of the row are still waiting. */
-async function settleRow(db: Db, row: Row) {
+async function settleRow(db: Db, before: Row, change: Partial<Row> = {}) {
+  const row = { ...before, ...change };
   const { entity, id } = row;
   const waiting = await db.outbox.where("[entity+row]").equals([entity, id]).count();
   if (waiting === 0) {
     row.local = null;
   }
   if (row.server || row.local) {
-    await putRow(db, row);
+    await putRow(db, row, !isEqual(contentOf(before), contentOf(row)));
     return;
   }
   await db.rows.delete([entity, id]);
   if (entity === "media") {
     await db.blobs.delete(id);
   }
+}
+
+/** What the user can change in a post. The server adds more to it, which is no news. */
+function contentOf(row: Row) {
+  const post = row.entity === "post" ? view(row as Row<"post">) : null;
+  return post && [post.segments, post.channels, post.variants];
 }

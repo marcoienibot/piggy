@@ -166,9 +166,9 @@ Otherwise it is `pending`, and `crates/server/src/publisher.rs` takes over:
   `unknown` and stays `canceling`: Piggy asks again after a minute, and goes on from there.
 - It asks what became of posts 20 seconds, 2 minutes, 10 minutes and 1 hour after they were due, while a browser
   is open, and when the user wants to know: `POST /api/deliveries/check`. When the first browser is there after a start,
-  it asks once about everything that is `scheduled`, because the database could be a backup. The only other timers are
-  for the posts of direct accounts, and for `unknown` posts: 30 seconds after the request, and then less and less often
-  while the service cannot be reached.
+  it asks once about everything that is `scheduled`, because the database could be a backup. If a channel was gone and is
+  there again, it asks once about the posts of that channel. The only other timers are for the posts of direct accounts,
+  and for `unknown` posts: 30 seconds after the request, and then less and less often while the service cannot be reached.
 - A post that Postiz reports an error for can be online all the same. It is `published` if it has an address, and
   `unknown` if Postiz does not say what is wrong, if it says that the channel needs to be reconnected, or if the post was
   for several communities or a story of several files, which Postiz publishes one after the other.
@@ -260,7 +260,9 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   was removed or connected again in the meantime, the thread is `published`, and `error` says how much of it is missing. If
   the network only wants Piggy to wait, the thread waits up to a minute, or until Piggy is stopped. If nobody knows
   whether the next one arrived, Piggy looks for that one, also while no browser is open. It never sends the rest by
-  itself.
+  itself. The user can copy the rest to a new draft, or leave the thread as it is. Both take the channel out of the
+  `post`, which tells every device that nobody has to look at the thread any more. The app cannot always know whether the
+  next one is there after all, so it asks the user to look before they publish the copy.
 - Mastodon and Discord know a post by the `key` and its place in the thread, Mastodon for an hour and Discord for a few
   minutes. The key is the id of the `publish`. A retry with the same content keeps it, so if the first attempt was only
   slow, the network answers with that one. If the user has deleted that one there, the retry is `failed`, and `error` says

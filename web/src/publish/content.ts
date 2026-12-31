@@ -1,6 +1,7 @@
 import type { NamedChannel } from "../channels/useChannels";
 import type { Problem, Rules, RulesPost } from "../rules/useRules";
 import type { Channel, Content, Media, Post, Publish, Segment, Settings } from "../sync/db";
+import { isEqual } from "../sync/segments";
 
 /** A post as one channel gets it. */
 export interface Outgoing {
@@ -129,19 +130,6 @@ export function deliveryFor(
 ): Publish["deliveries"][number] {
   const { reminder } = post;
   return { channel: channel.id, ...contentOf(rules, channel, post, media), reminder };
-}
-
-/** Like comparing the JSON, but objects can have their keys in any order. */
-export function isEqual(a: unknown, b: unknown): boolean {
-  if (typeof a !== "object" || typeof b !== "object" || !a || !b) {
-    return a === b;
-  }
-  const [mine, others] = [Object.entries(a), new Map(Object.entries(b))];
-  return (
-    Array.isArray(a) === Array.isArray(b) &&
-    mine.length === others.size &&
-    mine.every(([key, value]) => others.has(key) && isEqual(value, others.get(key)))
-  );
 }
 
 export function isBlank(segments: Segment[]) {

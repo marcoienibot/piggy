@@ -7,7 +7,9 @@ import {
   getRow,
   NO_CHANNELS,
   type Post,
+  type Row,
   type Segment,
+  type Settings,
   view,
   type WireRow,
 } from "./db";
@@ -22,6 +24,7 @@ import {
   saveAiSettings,
   saveAltText,
   savePost,
+  saveSettings,
 } from "./mutations";
 import {
   finishPull,
@@ -447,6 +450,8 @@ test("a refused file is taken out of the post, and the words stay", async () => 
   await saveAltText(db, media, POST, "", "A pig");
   await refuseUpload(db, media, "Not an image.");
   expect((await shown())?.segments).toEqual(text("Look"));
+  const row = await getRow(db, "post", POST);
+  expect(row?.news).toBe(row?.version);
   expect(await takeBatch(db, 100)).toMatchObject([{ segments: text("Look") }]);
   // Their ids can be from the same millisecond, so they have no order.
   const failures = await db.failures.toArray();
@@ -788,4 +793,40 @@ test("what the user writes does not become part of a text of the AI that is sent
     { type: "save_alt_text", media, post: POST, base: "", text: "A pig", by_ai: true },
     { type: "save_alt_text", media, post: POST, base: "A pig", text: "My pig" },
   ]);
+});
+
+test("knows whether a version of a post brought something from elsewhere", async () => {
+  const channel = newId();
+  const change = (settings: Settings) => saveSettings(db, POST, channel, { settings });
+  const row = async () => (await getRow(db, "post", POST)) as Row<"post">;
+  const isNews = async () => (await row()).news === (await row()).version;
+  const answer = async (seq: number, settings: Settings, words = "a") => {
+    const variants = { [channel]: { segments: null, settings, reminder: null } };
+    const data = { ...NO_CHANNELS, segments: text(words), copies: [], deleted_at: null, variants };
+    const results = sent.map(({ id }) => accept(id));
+    const rows = [{ entity: "post", id: POST, seq, data: { ...data, origin: null } } as WireRow];
+    await finishPush(db, { results, rows });
+  };
+  await savePost(db, POST, [], text("a"));
+  await change({ title: "Pigs" });
+  let sent = await takeBatch(db, 100);
+  await change({ level: "none" });
+  // The user has typed more since then, and the server only knows the beginning.
+  await answer(1, { title: "Pigs" });
+  expect(await isNews()).toBe(false);
+  sent = await takeBatch(db, 100);
+  // The server has an order of its own.
+  await answer(2, { level: "none", title: "Pigs" });
+  expect(await row()).toMatchObject({ seq: 2, local: null });
+  expect(await isNews()).toBe(false);
+
+  await savePost(db, POST, text("a"), text("a b"));
+  sent = await takeBatch(db, 100);
+  await answer(3, { level: "all", title: "Pigs" }, "a b");
+  expect(await isNews()).toBe(true);
+  // What the user does after that is no news, but it does not hide what was.
+  const { news } = await row();
+  await change({ title: "Cows" });
+  expect(await row()).toMatchObject({ news });
+  expect(await isNews()).toBe(false);
 });

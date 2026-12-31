@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
+import { useNavigate } from "react-router";
 import { ChannelName } from "../channels/ChannelName";
 import {
   type Channels,
@@ -11,13 +12,22 @@ import { useNotify } from "../Notice";
 import { useOffline } from "../offline";
 import type { Rules } from "../rules/useRules";
 import { db, type Post } from "../sync/db";
-import { inOrder, publish, removeChannel, resolveDelivery, unschedule } from "../sync/mutations";
+import {
+  copyRest,
+  inOrder,
+  publish,
+  removeChannel,
+  resolveDelivery,
+  unschedule,
+} from "../sync/mutations";
 import { useAction } from "../useAction";
 import { isChanged, type MediaById } from "./content";
 import { describe, obstacleTo, toneOf } from "./describe";
+import { focusAround, focusOnHeading } from "./focus";
 import { useCanLook, useLinkTo } from "./lookup";
 import {
   canTakeBack,
+  hasStopped,
   isBeingLookedFor,
   isLive,
   isOpen,
@@ -49,7 +59,7 @@ export function DeliveryPanel({ id, post, progress, channels, media, rules }: Pr
   const stoppable = shown.filter((one) => canTakeBack(one, now));
   const isLocked = shown.some(isOpen);
   return (
-    <section className="panel" aria-label="Where it is">
+    <section className="panel" aria-label="Where it is" tabIndex={-1}>
       <ul className="deliveries">
         {shown.map((one) => (
           <DeliveryItem
@@ -81,11 +91,14 @@ function DeliveryItem(props: ItemProps) {
   const { state, error, url } = progress;
   const obstacle = obstacleTo(progress, channel);
   return (
-    <li>
-      <ChannelName channel={channel} />
-      <p className={`status ${toneOf(progress, channel, now)}`}>
-        {describe(progress, channel, now)}
-      </p>
+    <li tabIndex={-1}>
+      {/* Screen readers say it when it changes, with the name of the channel. */}
+      <div className="fate" aria-live="polite" aria-atomic="true">
+        <ChannelName channel={channel} />
+        <p className={`status ${toneOf(progress, channel, now)}`}>
+          {describe(progress, channel, now)}
+        </p>
+      </div>
       {obstacle ? <p className="error">{obstacle}</p> : error && <p>{error}</p>}
       {url && (
         <a className="post-link" href={url} target="_blank" rel="noreferrer">
@@ -95,6 +108,7 @@ function DeliveryItem(props: ItemProps) {
       {state === "unknown" && <Uncertain {...props} />}
       {(state === "failed" || leavesDraft(progress, post)) && <LeftDraft {...props} />}
       {state === "failed" && <Failed {...props} />}
+      {hasStopped(progress) && <Stopped {...props} />}
     </li>
   );
 }
@@ -136,10 +150,55 @@ function Failed(props: ItemProps) {
         <button
           type="button"
           className="button secondary"
-          onClick={() => inOrder(() => removeChannel(db, id, channel.id))}
+          onClick={() => {
+            focusOnHeading();
+            inOrder(() => removeChannel(db, id, channel.id));
+          }}
         >
           Leave out {channel.platformName}
         </button>
+      </div>
+    </>
+  );
+}
+
+/** Sending the rest later could repeat a post, or answer to one that was deleted. So the user decides. */
+function Stopped({ id, post, progress, channel }: ItemProps) {
+  const navigate = useNavigate();
+  const { busy, error, run } = useAction();
+  return (
+    <>
+      <p className="muted">
+        Piggy does not go on with this thread, but you can publish the missing posts as a new one.
+        Look on {channel.platformName} first. If one of them is there after all, take it out of the
+        copy.
+      </p>
+      <p role="alert" className="error">
+        {error}
+      </p>
+      <div className="actions">
+        <button
+          type="button"
+          className="button secondary"
+          aria-busy={busy}
+          onClick={() =>
+            run(async () => navigate(`/drafts/${await inOrder(() => copyRest(db, id, progress))}`))
+          }
+        >
+          Copy the missing posts to a new draft
+        </button>
+        {needsAttention(progress, post) && (
+          <button
+            type="button"
+            className="button secondary"
+            onClick={({ currentTarget }) => {
+              focusAround(currentTarget);
+              inOrder(() => removeChannel(db, id, channel.id));
+            }}
+          >
+            Leave it like this
+          </button>
+        )}
       </div>
     </>
   );
@@ -153,9 +212,10 @@ function Retry({ id, progress, now }: { id: string; progress: Progress; now: num
     <button
       type="button"
       className="button secondary"
-      onClick={() =>
-        inOrder(() => publish(db, id, { at, deliveries: [{ channel, reminder, ...content }] }))
-      }
+      onClick={({ currentTarget }) => {
+        focusAround(currentTarget);
+        inOrder(() => publish(db, id, { at, deliveries: [{ channel, reminder, ...content }] }));
+      }}
     >
       {at === null ? "Publish it now" : "Schedule it again"}
     </button>
@@ -197,8 +257,10 @@ function Uncertain({ id, progress, channel, now }: ItemProps) {
     );
   }
   const isDue = progress.due_at === null || progress.due_at <= now;
-  const resolve = (published: boolean) =>
+  const resolve = (published: boolean) => (event: MouseEvent) => {
+    focusAround(event.currentTarget);
     action.run(() => inOrder(() => resolveDelivery(db, id, progress, published)));
+  };
   const question = isDue
     ? `Is it on ${channel.label}? If it still waits in ${service}, do nothing here yet, and come back later.`
     : `Is it in ${service}? If it is there, it goes out from there.`;
@@ -220,11 +282,11 @@ function Uncertain({ id, progress, channel, now }: ItemProps) {
       )}
       <AskAgain {...action} isUseful={canLook}>
         {isDue && (
-          <button type="button" className="button secondary" onClick={() => resolve(true)}>
+          <button type="button" className="button secondary" onClick={resolve(true)}>
             It was published
           </button>
         )}
-        <button type="button" className="button secondary" onClick={() => resolve(false)}>
+        <button type="button" className="button secondary" onClick={resolve(false)}>
           {isDue && !isDirect ? "It is in neither place" : "It is not there"}
         </button>
       </AskAgain>
@@ -263,7 +325,8 @@ function TakeBack({ id, progress }: { id: string; progress: Progress[] }) {
   const isOffline = useOffline();
   const isHere = progress.every(({ state }) => state === "waiting");
 
-  async function takeBack() {
+  async function takeBack({ currentTarget }: MouseEvent) {
+    focusAround(currentTarget);
     try {
       const asked = await inOrder(() => unschedule(db, id, progress));
       const isMaybeSent = asked.some(({ state }) => state === "waiting");

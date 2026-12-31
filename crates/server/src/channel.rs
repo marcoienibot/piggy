@@ -8,9 +8,11 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     db::{Json, Name},
+    delivery,
     id::Id,
     services::Outlet,
     sync::{Entity, touch},
+    time::unix_now,
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -213,6 +215,10 @@ pub fn replace(conn: &Connection, service: Service, now: Vec<Stored>) -> rusqlit
 pub fn store(conn: &Connection, mut stored: Stored) -> rusqlite::Result<()> {
     if let Some(before) = read(conn, stored.id())? {
         stored.channel.defaults = before.channel.defaults;
+        if before.channel.state == State::Gone {
+            // Nobody could ask about its posts in the meantime, or take one back.
+            delivery::ask_about_scheduled(conn, unix_now(), Some(stored.id()))?;
+        }
     }
     write(conn, &stored)
 }

@@ -172,6 +172,8 @@ export interface Row<E extends Entity = Entity> {
   seq: number;
   /** Grows with every write, so that an open editor can tell which of two versions is newer. */
   version: number;
+  /** The last version of a post that brought something else than what this browser had. */
+  news?: number;
   server: Entities[E] | null;
   /** Set while the outbox has changes of this row. */
   local: Entities[E] | null;
@@ -396,8 +398,11 @@ export function emptyRow<E extends Entity>(entity: E, id: string): Row<E> {
 }
 
 /** The time keeps versions growing even if a row was removed and comes back. */
-export async function putRow(db: Db, row: Row) {
+export async function putRow(db: Db, row: Row, isNews = false) {
   row.version = Math.max(row.version + 1, Date.now());
+  if (isNews) {
+    row.news = row.version;
+  }
   await db.rows.put(row);
   return row.version;
 }

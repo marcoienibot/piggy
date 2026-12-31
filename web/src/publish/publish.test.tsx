@@ -16,7 +16,15 @@ import {
 } from "../sync/db";
 import { newId } from "../sync/ids";
 import { addChannel, inOrder, savePost, saveSettings } from "../sync/mutations";
-import { closeBrowser, fetchMock, openBrowser, rememberSignedIn, session } from "../testing";
+import { refuseUpload } from "../sync/outbox";
+import {
+  closeBrowser,
+  fetchMock,
+  openBrowser,
+  rememberSignedIn,
+  session,
+  storedImage,
+} from "../testing";
 import { channelLike, deliveryLike, receive, sendAll, storedPost } from "./testing";
 import { now } from "./time";
 
@@ -227,6 +235,19 @@ test("the arrow keys go through the tabs", async () => {
   expect((await tab(/^LinkedIn/)).getAttribute("aria-selected")).toBe("true");
 });
 
+test("a problem opens a tab that is out of sight, and brings it into view", async () => {
+  // On a narrow screen, the open tab is where jsdom would not put it.
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const isTab = this.getAttribute("role") === "tab" && this.textContent?.startsWith("Pinterest");
+    return isTab ? new DOMRect(600, 0, 100, 50) : new DOMRect(0, 0, 390, 50);
+  });
+  await open("Hello", X, PINTEREST);
+  const tabs = await screen.findByRole("tablist");
+  expect(tabs.scrollLeft).toBe(0);
+  await userEvent.click(await button(/^Pinterest \(Acme\): Set the board/));
+  expect(tabs.scrollLeft).toBe(310);
+});
+
 test("counts for the channel with the least room, and marks what is too much", async () => {
   await open(`${"a".repeat(280)}too much`, X, LINKEDIN);
   await screen.findByText("8 too many for X");
@@ -252,7 +273,7 @@ test("a problem leads to its place, and nothing is published before it is solved
 test("publishes exactly what is shown, and locks the post until it is out", async () => {
   const { id, channels } = await open("Hello", X);
   await userEvent.click(await button("Publish now on X"));
-  await screen.findByRole("heading", { level: 1, name: "Scheduled post" });
+  await screen.findByRole("heading", { level: 1, name: "Post" });
   await screen.findByText("Waiting to be sent");
   expect(screen.queryByRole("textbox")).toBeNull();
   const [change] = await published();
@@ -265,6 +286,138 @@ test("publishes exactly what is shown, and locks the post until it is out", asyn
   await userEvent.click(await button("Cancel"));
   await screen.findByRole("textbox", { name: "Text" });
   expect(await published()).toEqual([]);
+});
+
+const later = () => screen.findByRole<HTMLInputElement>("radio", { name: "Later" });
+const time = () => screen.getByLabelText<HTMLInputElement>("Date and time");
+const inSeconds = (time: string) => new Date(time).getTime() / 1000;
+
+test("a post that was taken back starts with the time that it had", async () => {
+  const { id, channels } = await open("Hello", X, LINKEDIN);
+  expect((await later()).checked).toBe(false);
+  // Another device did that while the page was open here.
+  const back = { post: id, state: "canceled", content: content("Hello") } as const;
+  const [first, second] = ["2098-05-01T08:00", "2099-05-01T08:00"].map(inSeconds) as [
+    number,
+    number,
+  ];
+  await act(async () => {
+    const [x, linkedin] = channels;
+    const last = { ...back, channel: x, requested_at: 2, due_at: second };
+    await receive("delivery", deliveryLike(last));
+    await receive(
+      "delivery",
+      deliveryLike({ ...back, channel: linkedin, requested_at: 1, due_at: first }),
+    );
+  });
+  await button("Schedule for 2 channels");
+  expect((await later()).checked).toBe(true);
+  expect(time().value).toBe("2099-05-01T08:00");
+
+  // What the user chooses here stays, whatever arrives.
+  await userEvent.click(await screen.findByRole("radio", { name: "Now" }));
+  const other = { ...back, channel: channels[0], requested_at: 3, due_at: first };
+  await act(() => receive("delivery", deliveryLike(other)));
+  await userEvent.type(textbox(), "!");
+  await button("Publish now on 2 channels");
+  await userEvent.click(await later());
+  fireEvent.change(time(), { target: { value: "2097-05-01T08:00" } });
+  await userEvent.click(await screen.findByRole("radio", { name: "Now" }));
+  await userEvent.click(await later());
+  expect(time().value).toBe("2097-05-01T08:00");
+});
+
+test("a time that has passed is not offered again", async () => {
+  const { id, channels } = await open("Hello", X);
+  const failed = { post: id, channel: channels[0], state: "failed", due_at: now() - 60 } as const;
+  await act(() => receive("delivery", deliveryLike(failed)));
+  await screen.findByText("Not published");
+  await button("Publish now on X");
+});
+
+test("what the user has chosen stays while another device publishes the post", async () => {
+  const { id, channels } = await open("Hello", X);
+  const other = { post: id, channel: channels[0], request: newId(), requested_at: 1 };
+  await userEvent.click(await later());
+  fireEvent.change(time(), { target: { value: "2099-05-01T08:00" } });
+  const due_at = inSeconds("2098-05-01T08:00");
+  const row = await act(() => receive("delivery", deliveryLike({ ...other, due_at })));
+  await screen.findByRole("heading", { level: 1, name: "Scheduled post" });
+  await act(() => receive("delivery", deliveryLike({ ...other, due_at, state: "canceled" }), row));
+  await button("Schedule for X");
+  expect(time().value).toBe("2099-05-01T08:00");
+});
+
+test("a post for later does not become one for now by itself", async () => {
+  const { id, channels } = await open("Hello", X);
+  const own = { post: id, channel: channels[0] };
+  const due_at = inSeconds("2099-05-01T08:00");
+  const back = deliveryLike({ ...own, state: "canceled", requested_at: 1, due_at });
+  const row = await act(() => receive("delivery", back));
+  await button("Schedule for X");
+  const failed = deliveryLike({ ...own, state: "failed", requested_at: 2 });
+  await act(() => receive("delivery", failed, row));
+  await screen.findByText("Not published");
+  await button("Schedule for X");
+  expect(time().value).toBe("2099-05-01T08:00");
+});
+
+test("a post that missed its time gets another one that is still ahead", async () => {
+  const { id, channels } = await open("Hello", X);
+  await userEvent.click(await later());
+  await userEvent.click(await button("Schedule for X"));
+  const [change] = await published();
+  const { id: request, at: due_at = null } = change as Publish & { id: string };
+  await sendAll();
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 86_400_000 });
+  try {
+    const missed = { post: id, channel: channels[0], request, due_at, state: "failed" } as const;
+    await act(() => receive("delivery", deliveryLike(missed)));
+    await screen.findByText("Not published");
+    await button("Schedule for X");
+    expect(inSeconds(time().value)).toBeGreaterThan(now());
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a time that comes back is exactly the same, and the later request of a second counts", async () => {
+  const { id, channels } = await open("Hello", X, LINKEDIN);
+  const [first, second] = [newId(), newId()].sort();
+  const due_at = inSeconds("2099-05-01T08:00") + 42;
+  const back = { post: id, state: "canceled", requested_at: 1 } as const;
+  await act(async () => {
+    const early = { ...back, channel: channels[0], request: first, due_at: due_at - 3600 };
+    await receive("delivery", deliveryLike(early));
+    await receive(
+      "delivery",
+      deliveryLike({ ...back, channel: channels[1], request: second, due_at }),
+    );
+  });
+  await userEvent.click(await button("Schedule for 2 channels"));
+  await vi.waitFor(async () => expect(await published()).toMatchObject([{ at: due_at }]));
+});
+
+test("a post that was never sent keeps its time when it is cancelled", async () => {
+  await open("Hello", X);
+  await userEvent.click(await later());
+  fireEvent.change(time(), { target: { value: "2099-05-01T08:00" } });
+  await userEvent.click(await button("Schedule for X"));
+  await userEvent.click(await button("Cancel"));
+  await button("Schedule for X");
+  expect(time().value).toBe("2099-05-01T08:00");
+});
+
+test("the suggested time is in the future, also if the page is open for a day", async () => {
+  await open("Hello", X);
+  await later();
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 86_400_000 });
+  try {
+    await userEvent.click(await later());
+    expect(inSeconds(time().value)).toBeGreaterThan(now());
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("does not publish what changed after it was shown", async () => {
@@ -461,6 +614,174 @@ test("what the user changes themselves was seen", async () => {
       },
     ]),
   );
+});
+
+test("what the user typed stays seen when the server answers before the page shows it", async () => {
+  await open("Hello", X, LINKEDIN);
+  await userEvent.click(await tab(/^X/));
+  const all = await tab(/^All/);
+  await act(async () => {
+    fireEvent.change(textbox(), { target: { value: "Hello X" } });
+    await inOrder(async () => {});
+    await sendAll();
+    all.click();
+  });
+  await tab(/^X.*Own text/);
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+});
+
+test("what the user typed is seen before Piggy looks for what is not", async () => {
+  await open("Hello", X, LINKEDIN);
+  await userEvent.click(await tab(/^X/));
+  const all = await tab(/^All/);
+  let goOn = () => {};
+  await act(async () => {
+    fireEvent.change(textbox(), { target: { value: "Hello X" } });
+    // On a slow phone, much can wait between the two.
+    inOrder(() => new Promise<void>((resolve) => (goOn = resolve)));
+    all.click();
+  });
+  await tab(/^X.*Own text/);
+  await userEvent.click(await button("Publish now on 2 channels"));
+  goOn();
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+});
+
+const LINK = { linkAttachment: { url: "https://pigs.example" } };
+
+test.each<[string, () => Promise<() => unknown>]>([
+  [
+    "a text that is too long",
+    async () => {
+      await open("Hello", X);
+      return () => fireEvent.change(textbox(), { target: { value: "a".repeat(281) } });
+    },
+  ],
+  [
+    "without an image that was refused",
+    async () => {
+      const { id } = await open("Hello", X);
+      const media = newId();
+      const file = new File(["bytes"], "pig.png", { type: "image/png" });
+      await db.blobs.put({ id: media, blob: file, name: file.name });
+      const segments = (await storedPost(id))?.segments ?? [];
+      const withImage = segments.map((one) => ({ ...one, media_ids: [media] }));
+      await act(() => savePost(db, id, segments, withImage));
+      await button("Remove image");
+      return () => refuseUpload(db, media, "It is broken.");
+    },
+  ],
+  [
+    "to a channel that was taken out",
+    async () => {
+      await open("Hello", X, LINKEDIN);
+      const linkedin = await screen.findByRole("checkbox", { name: /^LinkedIn/ });
+      return () => linkedin.click();
+    },
+  ],
+  [
+    "the shared text again",
+    async () => {
+      const { id, channels } = await open("Hello", X);
+      const own = { segments: [segment("For X")], settings: {}, reminder: null };
+      const post = (await storedPost(id)) ?? NO_POST;
+      await act(() => receive("post", { ...post, variants: { [channels[0] ?? ""]: own } }, id));
+      await userEvent.click(await tab(/^X.*Own text/));
+      const reset = await button("Use the shared text again");
+      return () => reset.click();
+    },
+  ],
+  [
+    "a setting that an image has hidden",
+    async () => {
+      const { id, channels } = await open("Hello", LINKEDIN);
+      const image = await receive("media", storedImage("A pig"));
+      const segments = [{ ...segment("For LinkedIn"), media_ids: [image] }];
+      const own = { segments, settings: LINK, reminder: null };
+      const post = (await storedPost(id)) ?? NO_POST;
+      await act(() => receive("post", { ...post, variants: { [channels[0] ?? ""]: own } }, id));
+      await userEvent.click(await tab(/^LinkedIn.*Own text/));
+      const remove = await button("Remove image");
+      return () => remove.click();
+    },
+  ],
+])("does not publish %s before the page shows it", async (_, open) => {
+  const change = await open();
+  const publish = await button(/^Publish now on/);
+  await act(async () => {
+    change();
+    publish.click();
+  });
+  await screen.findByText(/^The post was changed just now/);
+  expect(await published()).toEqual([]);
+});
+
+const withPig = (text: string) => [{ ...segment(text), media_ids: ["pig"] }];
+
+test.each<[string, Channel, Partial<Variant>, () => Promise<() => unknown>]>([
+  [
+    "the shared text",
+    LINKEDIN,
+    { segments: [segment("For LinkedIn")] },
+    async () => {
+      const reset = await button("Use the shared text again");
+      return () => reset.click();
+    },
+  ],
+  [
+    "a link that an image has hidden",
+    LINKEDIN,
+    { segments: withPig("For LinkedIn"), settings: LINK },
+    async () => {
+      const remove = await button("Remove image");
+      return () => remove.click();
+    },
+  ],
+  [
+    "an offer that the type of the post has hidden",
+    channelLike({ platform: "googlebusiness" }),
+    {
+      segments: [segment("For Google")],
+      settings: {
+        type: "whats_new",
+        detailsOffer: {
+          title: "Free pigs",
+          startDate: "2099-05-01T08:00:00Z",
+          endDate: "2099-05-02T08:00:00Z",
+        },
+      },
+    },
+    async () => {
+      const type = await screen.findByLabelText(/^Post type/);
+      return () => fireEvent.change(type, { target: { value: "offer" } });
+    },
+  ],
+])("does not publish %s if the user left before the tab showed it", async (_, other, own, edit) => {
+  const { id, channels } = await open("Hello", X, other);
+  const [x = "", channel = ""] = channels;
+  await receive("media", storedImage("A pig"), "pig");
+  const post = (await storedPost(id)) ?? NO_POST;
+  const usual = { segments: null, settings: {}, reminder: null };
+  const ofX = { ...usual, segments: [segment("For X")] };
+  await act(() =>
+    receive("post", { ...post, variants: { [x]: ofX, [channel]: { ...usual, ...own } } }, id),
+  );
+  const next = await tab(/^X.*Own text/);
+  await userEvent.click(next);
+  await userEvent.click(await tab(/^(LinkedIn|Google).*Own text/));
+  const change = await edit();
+  await act(async () => {
+    change();
+    next.click();
+  });
+  const publish = await button("Publish now on 2 channels");
+  // Until the page has caught up, it only says that the post was changed.
+  await vi.waitFor(async () => {
+    await userEvent.click(publish);
+    screen.getByText(/^This was changed since you last looked at it/);
+  });
+  expect(await published()).toEqual([]);
 });
 
 test("words that another device wrote replace what is in the field", async () => {
@@ -852,6 +1173,92 @@ test("a thread that stopped in the middle is only published in part", async () =
   screen.getByText("It stopped.");
 });
 
+test("the user decides about the rest of a thread that stopped", async () => {
+  const { id, channels } = await open("One", MASTODON);
+  const [channel = ""] = channels;
+  const image = await receive("media", storedImage("A pig"));
+  const thread = {
+    segments: [
+      { id: newId(), text: "One", media: [] },
+      { id: newId(), text: "Two", media: [{ id: image, alt_text: "A pig" }] },
+      { id: newId(), text: "Three", media: [] },
+    ],
+    settings: { spoiler_text: "Mud" },
+  };
+  const out = { post: id, channel, state: "published", published_at: now() } as const;
+  const stopped = deliveryLike({ ...out, content: thread, parts: ["1"], error: "It stopped." });
+  // Piggy still looks for the next post.
+  const row = await act(() => receive("delivery", { ...stopped, check_at: now() + 30 }));
+  await screen.findByText(/^Published in part/);
+  expect(screen.queryByRole("button", { name: /new draft$/ })).toBeNull();
+  const nav = within(screen.getByRole("navigation"));
+  nav.getByRole("link", { name: "Scheduled" });
+
+  await act(() => receive("delivery", stopped, row));
+  await userEvent.click(await nav.findByRole("link", { name: /^Scheduled.*1/ }));
+  const list = await screen.findByRole("region", { name: "Needs attention" });
+  await userEvent.click(within(list).getByRole("link", { name: "One" }));
+
+  await userEvent.click(await button("Leave it like this"));
+  await nav.findByRole("link", { name: "Scheduled" });
+  expect(document.activeElement?.textContent).toContain("Published in part");
+  expect(screen.queryByRole("button", { name: "Leave it like this" })).toBeNull();
+
+  // On some networks, nobody knows whether the next one is there.
+  screen.getByText(/Look on Mastodon first\./);
+  await sendAll();
+  await userEvent.click(await button("Copy the missing posts to a new draft"));
+  await screen.findByRole("heading", { level: 1, name: "Draft" });
+  const texts = await screen.findAllByRole<HTMLTextAreaElement>("textbox", { name: /^Text/ });
+  expect(texts.map(({ value }) => value)).toEqual(["Two", "Three"]);
+  await tab(/^Mastodon/);
+  const copy = await storedPost(location.pathname.split("/").at(-1) ?? "");
+  expect(copy).toMatchObject({
+    segments: [{ media_ids: [image] }, { media_ids: [] }],
+    channels: [channel],
+    variants: { [channel]: { settings: { spoiler_text: "Mud" } } },
+  });
+  // They were done with the thread before. Another device can have deleted it since.
+  expect((await db.outbox.toArray()).map(({ row }) => row)).not.toContain(id);
+});
+
+test("a button that goes away leaves the focus at the post, and its new state is read out", async () => {
+  const { id, channels } = await open("Hello", X, LINKEDIN, PINTEREST);
+  const [x, linkedin, pinterest] = channels;
+  const [shared = segment("")] = (await storedPost(id))?.segments ?? [];
+  const content = { segments: [{ id: shared.id, text: "Hello", media: [] }], settings: {} };
+  const row = await act(async () => {
+    const failed = { post: id, state: "failed", content } as const;
+    await receive("delivery", deliveryLike({ ...failed, channel: linkedin }));
+    await receive("delivery", deliveryLike({ ...failed, channel: pinterest }));
+    return receive("delivery", deliveryLike({ ...failed, channel: x, state: "unknown" }));
+  });
+  const where = () => within(screen.getByRole("region", { name: "Where it is" }));
+  await button("It is in neither place");
+  await screen.findAllByRole("button", { name: "Publish it now" });
+  const linkedIn = where().getByText("LinkedIn").closest("li") as HTMLElement;
+  await userEvent.click(within(linkedIn).getByRole("button", { name: "Publish it now" }));
+  await within(linkedIn).findByText("Waiting to be sent");
+  expect(document.activeElement).toBe(linkedIn);
+
+  await userEvent.click(await button("Leave out Pinterest"));
+  expect(document.activeElement?.tagName).toBe("H1");
+  await vi.waitFor(() => expect(where().queryByText("Pinterest")).toBeNull());
+
+  await userEvent.click(await button("It is in neither place"));
+  const onX = where().getByText("X", { selector: "strong" }).closest("li") as HTMLElement;
+  expect(document.activeElement).toBe(onX);
+  const live = onX.querySelector("[aria-live]");
+  expect(live?.textContent).toMatch(/Acme.*Piggy does not know if it was published$/);
+  await act(() =>
+    receive("delivery", deliveryLike({ post: id, channel: x, state: "failed", content }), row),
+  );
+  await within(onX).findByText("Not published");
+  // The same element, so that screen readers notice the change.
+  expect(onX.querySelector("[aria-live]")).toBe(live);
+  expect(live?.textContent).toContain("Not published");
+});
+
 test("only offers another look while Piggy finds out whether a post was taken back", async () => {
   const { id, channels } = await open("Hello", X);
   const unknown = deliveryLike({ post: id, channel: channels[0], state: "unknown" });
@@ -1235,6 +1642,27 @@ test("the same problem at two places is two problems", async () => {
   await userEvent.click(problems[1] as HTMLElement);
   const farms = await screen.findByRole("region", { name: "farms" });
   expect(farms.contains(document.activeElement)).toBe(true);
+});
+
+test.each([
+  ["Draft", "Drafts", { state: "failed" }],
+  ["Post", "Scheduled", { state: "unknown" }],
+  ["Scheduled post", "Scheduled", { state: "scheduled", due_at: now() + 7200 }],
+  ["Scheduled post", "Scheduled", { state: "unknown", due_at: now() - 60 }],
+  ["Published post", "Published", { state: "published" }],
+] as const)("the page is called %s, and belongs to %s, for %o", async (title, list, delivery) => {
+  const { id, channels } = await open("Hello", X);
+  const nav = within(screen.getByRole("navigation"));
+  const current = () =>
+    nav.getAllByRole("link").filter((link) => link.getAttribute("aria-current") === "page");
+  await vi.waitFor(() => expect(current().map((link) => link.textContent)).toEqual(["Drafts"]));
+  await act(() =>
+    receive("delivery", deliveryLike({ post: id, channel: channels[0], ...delivery })),
+  );
+  await screen.findByRole("heading", { level: 1, name: title });
+  await vi.waitFor(() =>
+    expect(current().map((link) => link.textContent)).toEqual([expect.stringMatching(`^${list}`)]),
+  );
 });
 
 test("every post is on the page where it belongs", async () => {
