@@ -620,3 +620,12 @@ test("a large upload does not stay in the memory of the server", { timeout: 30_0
   console.log(`Memory of the server: ${before.toFixed(1)} MB, then ${after.toFixed(1)} MB`);
   expect(after - before).toBeLessThan(megabytes / 10);
 });
+
+test("another Piggy with the same data does not start", async () => {
+  const { code, output } = await server.startAnother();
+  expect(code).toBe(1);
+  expect(output).toMatch(/^Error: another Piggy is using the data directory/);
+  // The lock is gone with the process, however it ends.
+  await server.kill("SIGKILL");
+  await server.run();
+});

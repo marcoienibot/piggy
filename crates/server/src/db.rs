@@ -1,6 +1,6 @@
 use std::{
-    fs::{DirBuilder, File, Permissions},
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    fs::{DirBuilder, File, Permissions, TryLockError},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::Path,
     sync::Arc,
 };
@@ -31,8 +31,31 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/007_drafts.sql"),
 ];
 
-/// Opens the database in `data_dir`, and creates both if needed. Only the current user can read them.
-pub fn open(data_dir: &Path) -> anyhow::Result<Connection> {
+/// Keeps every other Piggy out of `data_dir` while the file is open. The system closes it when this process ends, even if
+/// it is killed, and the programs that it starts do not get it.
+pub fn lock(data_dir: &Path) -> anyhow::Result<File> {
+    create_dir(data_dir)?;
+    let path = data_dir.join("piggy.lock");
+    let file = File::options()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(&path)
+        .with_context(|| format!("cannot open {}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => bail!(
+            "another Piggy is using the data directory {}. Stop it first, or choose another directory with --data-dir",
+            data_dir.display()
+        ),
+        Err(TryLockError::Error(error)) => {
+            Err(error).with_context(|| format!("cannot lock {}", path.display()))
+        }
+    }
+}
+
+/// Only the current user can read it.
+fn create_dir(data_dir: &Path) -> anyhow::Result<()> {
     DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -45,7 +68,12 @@ pub fn open(data_dir: &Path) -> anyhow::Result<Connection> {
             data_dir.display()
         );
     }
+    Ok(())
+}
 
+/// Opens the database in `data_dir`, and creates both if needed. Only the current user can read them.
+pub fn open(data_dir: &Path) -> anyhow::Result<Connection> {
+    create_dir(data_dir)?;
     let path = data_dir.join("piggy.db");
     // SQLite gives its -wal and -shm files the mode of the database file.
     File::options()
@@ -158,6 +186,17 @@ mod tests {
         std::fs::set_permissions(data_dir.path(), Permissions::from_mode(0o755)).unwrap();
         assert!(open(data_dir.path()).is_err());
         assert_eq!(mode(data_dir.path()), 0o755);
+    }
+
+    #[test]
+    fn only_one_piggy_can_use_a_data_directory() {
+        let parent = tempfile::tempdir().unwrap();
+        let data_dir = parent.path().join("data");
+        let _first = lock(&data_dir).unwrap();
+        assert_eq!(mode(&data_dir), 0o700);
+        let error = lock(&data_dir).unwrap_err().to_string();
+        assert!(error.starts_with("another Piggy is using"), "{error}");
+        lock(&parent.path().join("other")).unwrap();
     }
 
     #[test]

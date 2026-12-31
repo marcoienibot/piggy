@@ -229,6 +229,10 @@ go on: an older web app does not know what is new, such as the warning about dra
 
 - `sudo journalctl -u piggy -e` shows the log. `Environment=RUST_LOG=debug` makes it longer.
 - **"Piggy does not accept changes from this address"**: `PIGGY_PUBLIC_URL` is not what the address bar shows.
+- **"another Piggy is using the data directory"**: only one at a time can use it. Before you start one by hand, stop the
+  service with `sudo systemctl stop piggy`, or give the new one another `--data-dir`. Leave the file `piggy.lock` alone:
+  it is free again as soon as that Piggy ends, also after a crash. `sqlite3` does not look at it, so always stop Piggy
+  before you change the database.
 - **You forgot the password**: remove it, and Piggy prints a new setup code at the next start. This signs out all browsers,
   and keeps the posts, connections and tokens.
 

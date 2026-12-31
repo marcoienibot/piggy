@@ -249,7 +249,7 @@ Streamable HTTP at `/mcp`, with the official `rmcp` crate and revocable bearer t
 - Writes need an `Origin` header equal to the public URL. Sign-in is rate-limited.
 - A token opens only `/mcp`, and the session cookie does not. Requests of an agent are limited for each token.
 - Uploaded files are served with their sniffed type, `nosniff`, and never as HTML or SVG.
-- The data directory is `0700` and the database `0600`.
+- The data directory is `0700` and the database `0600`. A lock on `piggy.lock` keeps a second Piggy out. It would take posts that the first one is still sending for interrupted ones, and delete its unfinished uploads.
 
 ## Pull requests
 
