@@ -37,6 +37,10 @@ test("links, mentions and hashtags change as a whole", () => {
   expect(suggest("Hi @tom.smith and @tom@social.example!", "Hi @tom and @tom!")).toBe(
     "Hi [@tom.smith|@tom] and [@tom@social.example|@tom]!",
   );
+  // Somebody in the address book.
+  expect(suggest("Hi @{Alice Rossi}, hello", "Hi @{Alice Russo}, hello!")).toBe(
+    "Hi [@{Alice Rossi}|@{Alice Russo}], hello[|!]",
+  );
   expect(suggest("#open_source rocks", "#opensource rocks")).toBe(
     "[#open_source|#opensource] rocks",
   );
@@ -172,6 +176,17 @@ test("an edit goes when its words become a part of a link", () => {
   // An edit of the whole link stays.
   const links = corrections("https://example.com/a", "https://example.com/b");
   expect(follow(links, "https://example.com/a", "https://example.com/a now")).toEqual(links);
+});
+
+test("an edit goes when its words become a part of a name from the address book", () => {
+  const from = "Hi @{Alcie Rossi, look at teh cat";
+  const edits = corrections(from, "Hi @{Alice Rossi, look at the cat");
+  expect(edits).toHaveLength(2);
+  const to = "Hi @{Alcie Rossi}, look at teh cat";
+  expect(show(to, follow(edits, from, to))).toBe("Hi @{Alcie Rossi}, look at [teh|the] cat");
+  // An edit of the whole name stays.
+  const names = corrections("Hi @{Alcie Rossi}", "Hi @{Alice Rossi}");
+  expect(follow(names, "Hi @{Alcie Rossi}", "Hi @{Alcie Rossi} now")).toEqual(names);
 });
 
 test("an edit does not move to the same words in another place", () => {
