@@ -736,7 +736,7 @@ test("text copied from an office app is not pasted as an image", async () => {
   const file = new File(["bytes"], "image.png", { type: "image/png" });
   const text = screen.getByRole("textbox", { name: "Text" });
   const wasHandled = !fireEvent.paste(text, {
-    clipboardData: { files: [file], types: ["text/plain", "Files"] },
+    clipboardData: { files: [file], types: ["text/plain", "Files"], getData: () => "Hi" },
   });
   expect(wasHandled).toBe(false);
   expect(await db.blobs.count()).toBe(0);
@@ -818,6 +818,40 @@ test("images can be put into another order", async () => {
   await order(three, one, two);
   // It is the first one now, so the focus goes to the other arrow.
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move image 1 down" }));
+});
+
+test("says that the end of a text was cut off when it was pasted", async () => {
+  await openDraft(segment("Look "));
+  const text = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Text" });
+  text.focus();
+  text.setSelectionRange(5, 5);
+  await userEvent.paste("a".repeat(99_995));
+  expect(text.value).toHaveLength(100_000);
+  expect(screen.queryByText(/is missing/)).toBeNull();
+  await userEvent.paste("b");
+  screen.getByText("The end of what you pasted is missing: there is room for 100,000 characters.");
+  fireEvent.change(text, { target: { value: "Look" } });
+  expect(screen.queryByText(/is missing/)).toBeNull();
+  // The user has read it by then.
+  fireEvent.change(text, { target: { value: "a".repeat(100_000) } });
+  expect(screen.queryByText(/is missing/)).toBeNull();
+  fireEvent.change(text, { target: { value: "Look" } });
+  await expectStored("Look");
+});
+
+test("says that the end is missing too if there was no room for a whole emoji", async () => {
+  await openDraft(segment("x"));
+  const text = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Text" });
+  text.setSelectionRange(1, 1);
+  const pasted = "🐷".repeat(50_000);
+  fireEvent.paste(text, {
+    clipboardData: { files: [], types: ["text/plain"], getData: () => pasted },
+  });
+  // This is what the browsers make of it.
+  fireEvent.change(text, { target: { value: `x${pasted.slice(0, -2)}` } });
+  screen.getByText(/^The end of what you pasted is missing/);
+  fireEvent.change(text, { target: { value: "Look" } });
+  await expectStored("Look");
 });
 
 test("a file that the browser cannot store does not get into the draft", async () => {
