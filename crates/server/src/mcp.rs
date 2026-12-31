@@ -70,7 +70,9 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         config,
     );
     Router::new()
-        .route_service("/mcp", service)
+        .route_service("/mcp", service.clone())
+        // Some people and programs end every address with a slash.
+        .route_service("/mcp/", service)
         .route_layer(middleware::from_fn_with_state(
             app.clone(),
             token::require_token,

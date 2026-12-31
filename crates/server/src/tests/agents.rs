@@ -773,6 +773,24 @@ async fn other_sites_cannot_reach_the_mcp_server() {
 }
 
 #[tokio::test]
+async fn the_address_can_end_with_a_slash() {
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let agent = browser.agent("Writer").await;
+    for (token, status) in [
+        (&*agent.token, StatusCode::OK),
+        ("piggy_guess", StatusCode::UNAUTHORIZED),
+    ] {
+        let mut request = rpc("tools/list", json!({}))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(rpc_body("tools/list", json!({})))
+            .unwrap();
+        *request.uri_mut() = "/mcp/".parse().unwrap();
+        assert_eq!(server.send(request).await.status(), status);
+    }
+}
+
+#[tokio::test]
 async fn tokens_are_shown_once() {
     let server = Server::new();
     let browser = Browser::first(&server).await;
