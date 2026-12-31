@@ -19,6 +19,8 @@ interface Props {
 
 /** What nobody expects who only sees the text. */
 const NOTES: Record<string, string> = {
+  telegram:
+    "Piggy sends plain text to Telegram. Readers will see any Markdown you type, including the asterisks in **bold**.",
   discord:
     "Discord reads the text as Markdown, so characters such as * and _ can change how it looks. Mentions such as @everyone are shown in the message, but they notify nobody.",
   devto:

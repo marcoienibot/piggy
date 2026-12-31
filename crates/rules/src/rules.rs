@@ -47,6 +47,8 @@ pub struct Rules {
     pub service: Service,
     pub platform: Platform,
     pub counting: Counting,
+    /// How to count the text of a post with media, if it differs from an ordinary post.
+    pub caption_counting: Option<Counting>,
     /// The limit of an ordinary post. A limit reported by the service replaces it.
     pub text_limit: Option<u32>,
     /// The limit of a paid account, for services that report the plan and not the number.
@@ -166,6 +168,8 @@ pub struct Setting {
     /// Completes the sentence "Set the ...".
     pub label: &'static str,
     pub check: Check,
+    /// Whitespace does not count towards the length of this text.
+    pub ignore_spaces: bool,
     /// When the setting means something. The rest of the time it is not checked, because a form can
     /// keep what the user wrote before they changed the type of post.
     pub used: When,
@@ -249,6 +253,7 @@ impl Setting {
             path,
             label,
             check,
+            ignore_spaces: false,
             used: When::Always,
             required,
             rejected: When::Never,

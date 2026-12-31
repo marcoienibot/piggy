@@ -151,6 +151,34 @@ fn a_text_at_the_limit_fits() {
     }
 }
 
+#[test]
+fn telegram_counts_captions_even_in_replies() {
+    // Postiz checks ordinary messages in UTF-16. Telegram counts each 🐷 once.
+    for (service, pigs) in [("direct", 4_096), ("postiz", 2_048)] {
+        let message = "🐷".repeat(pigs);
+        // Each thumbs-up with a skin tone has two code points and four UTF-16 units.
+        let caption = "👍🏽".repeat(512);
+        let mut post = thread(service, "telegram", json!({}));
+        post["reported_limit"] = json!(4_096);
+        post["segments"][0]["text"] = json!(message);
+        post["segments"][1]["text"] = json!(caption);
+        assert_eq!(codes(post.clone()), []);
+
+        post["segments"][0]["text"] = json!(message + "!");
+        post["segments"][1]["text"] = json!(caption + "!");
+        let report = report(post);
+        assert_eq!(report.problems.len(), 2);
+        for (index, limit, offset) in [(0, 4_096, 2 * pigs as u32), (1, 1_024, 2_048)] {
+            let count = report.counts[index];
+            assert_eq!(count.used, limit + 1);
+            assert_eq!(count.limit, Some(limit));
+            assert_eq!(count.overflow_at, Some(offset));
+            assert_eq!(report.problems[index].code, Code::TextTooLong);
+            assert_eq!(report.problems[index].segment, Some(index));
+        }
+    }
+}
+
 /// Postiz publishes them as normal posts.
 #[test]
 fn replies_to_an_article_have_their_own_limits() {

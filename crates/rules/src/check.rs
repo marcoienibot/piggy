@@ -206,7 +206,7 @@ impl<'a> Checker<'a> {
         let mut counts = Vec::new();
         for (index, segment) in segments.iter().enumerate() {
             let limit = self.text_limit(index, &segment.media);
-            let count = self.count(&segment.text, limit);
+            let count = self.count(segment, limit);
             counts.push(count);
             match replies {
                 // The user has to remove it anyway.
@@ -231,7 +231,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Counts the text of a post, together with the setting that counts as text.
-    fn count(&self, text: &str, limit: Option<u32>) -> TextCount {
+    fn count(&self, segment: &Segment, limit: Option<u32>) -> TextCount {
         let setting = self.rules.counted_setting;
         let setting = setting.and_then(|name| self.post.settings.get(name)?.as_str());
         let more = setting.map_or(0, |setting| match setting.trim() {
@@ -239,7 +239,12 @@ impl<'a> Checker<'a> {
             _ => grapheme_length(setting),
         });
         let left = limit.map(|limit| limit.saturating_sub(more));
-        let count = count(text, self.rules.counting, left);
+        let counting = self
+            .rules
+            .caption_counting
+            .filter(|_| !segment.media.is_empty())
+            .unwrap_or(self.rules.counting);
+        let count = count(&segment.text, counting, left);
         TextCount {
             used: count.used + more,
             limit,
@@ -435,10 +440,17 @@ impl<'a> Checker<'a> {
         let mut files = self.post.segments.iter().flat_map(|post| &post.media);
         let has_some = files.any(|file| !file.alt_text.trim().is_empty());
         if self.rules.alt_text_limit == Some(0) && has_some {
-            let message = format!(
-                "{} has no alt texts, so nobody there gets to see the ones of this post.",
-                self.name
-            );
+            let message = if self.rules.service == Service::Postiz {
+                format!(
+                    "Postiz leaves out the alt texts of this post on {}.",
+                    self.name
+                )
+            } else {
+                format!(
+                    "{} has no alt texts, so nobody there gets to see the ones of this post.",
+                    self.name
+                )
+            };
             self.warn(Code::AltTextIgnored, message);
         }
     }
@@ -643,7 +655,11 @@ impl<'a> Checker<'a> {
                 max,
                 forbidden,
             } => {
-                let used = length(value);
+                let used = if setting.ignore_spaces {
+                    text.chars().filter(|c| !c.is_whitespace()).count() as u32
+                } else {
+                    length(value)
+                };
                 if used < min || (min > 0 && is_empty(value)) {
                     return Some((
                         Code::SettingTooShort,

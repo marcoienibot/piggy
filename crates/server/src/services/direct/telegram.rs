@@ -39,6 +39,7 @@ const NO_CHAT: &str = "Enter the name of the channel or group, such as @acmenews
 const NO_ID_YET: &str =
     "Telegram still works on the video of the post before, so nothing can answer that one yet.";
 const INVITATION: &str = "A link with an invitation does not say which chat it is for. Let Piggy find the chat, or enter the link to one of its posts.";
+const TOPIC: &str = "Piggy cannot publish to a specific Telegram topic or thread. To publish to the group, enter its name or let Piggy find it.";
 
 #[derive(Deserialize)]
 pub struct Form {
@@ -257,24 +258,37 @@ fn chat_of(text: &str) -> Result<String, &'static str> {
     let text = text.trim();
     let plain = text.split_once("://").map_or(text, |(_, rest)| rest);
     let sites = ["t.me/", "telegram.me/", "www.t.me/"];
-    let path = sites.iter().find_map(|site| plain.strip_prefix(site));
-    let path = path.map(|path| path.split(['?', '#']).next().unwrap_or_default());
-    let parts: Vec<&str> = path.map_or_else(Vec::new, |path| path.split('/').collect());
-    let name = match parts[..] {
-        ["joinchat", ..] => return Err(INVITATION),
-        [invitation, ..] if invitation.starts_with('+') => return Err(INVITATION),
-        // The link to a post of a private chat.
-        ["c", id, ..] => {
-            let id: i64 = id.parse().map_err(|_| NO_CHAT)?;
+    let name = if let Some(link) = sites.iter().find_map(|site| plain.strip_prefix(site)) {
+        let link = link.split_once('#').map_or(link, |(link, _)| link);
+        let (path, query) = link.split_once('?').unwrap_or((link, ""));
+        let mut parts = path.split('/');
+        let first = parts.next().ok_or(NO_CHAT)?;
+        if first == "joinchat" || first.starts_with('+') {
+            return Err(INVITATION);
+        }
+        // A private chat (c) or a web preview (s).
+        let name = match first {
+            "c" | "s" => parts.next().ok_or(NO_CHAT)?,
+            name => name,
+        };
+        // The thread id can precede the message id or be in the query.
+        // <https://core.telegram.org/api/links#message-links>
+        let is_id = |part: &str| part.parse::<u64>().is_ok();
+        if parts.next().is_some_and(is_id) && parts.next().is_some_and(is_id)
+            || url::form_urlencoded::parse(query.as_bytes()).any(|(key, _)| key == "thread")
+        {
+            return Err(TOPIC);
+        }
+        if first == "c" {
+            let id: i64 = name.parse().map_err(|_| NO_CHAT)?;
             return Ok(FIRST_CHANNEL.checked_sub(id).ok_or(NO_CHAT)?.to_string());
         }
-        // What the website shows of a channel.
-        ["s", name, ..] | [name, ..] => name,
-        [] => text.strip_prefix('@').unwrap_or(text),
+        name
+    } else if text.parse::<i64>().is_ok_and(|id| id < 0) {
+        return Ok(text.to_owned());
+    } else {
+        text.strip_prefix('@').unwrap_or(text)
     };
-    if path.is_none() && name.parse::<i64>().is_ok_and(|id| id < 0) {
-        return Ok(name.to_owned());
-    }
     let is_fine = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
     let is_name = name.starts_with(|first: char| first.is_ascii_alphabetic());
     if is_name && name.bytes().all(is_fine) {
@@ -830,9 +844,16 @@ mod tests {
             (" acme_News1 ", Ok("@acme_News1")),
             ("t.me/acmenews", Ok("@acmenews")),
             ("https://t.me/acmenews/12?single", Ok("@acmenews")),
+            ("https://t.me/acmenews/12/#?thread=5", Ok("@acmenews")),
             ("https://t.me/s/acmenews", Ok("@acmenews")),
+            ("https://t.me/s/acmenews/12/", Ok("@acmenews")),
             ("http://telegram.me/acmenews/", Ok("@acmenews")),
             ("https://t.me/c/1234567890/45", Ok("-1001234567890")),
+            ("t.me/c/1234567890/45/?single", Ok("-1001234567890")),
+            ("https://t.me/acmenews/5/12", Err(TOPIC)),
+            ("https://t.me/c/1234567890/5/45/?single", Err(TOPIC)),
+            ("t.me/acmenews/12?single&thread=5", Err(TOPIC)),
+            ("t.me/c/1234567890/45?thread=5", Err(TOPIC)),
             ("-1001234567890", Ok("-1001234567890")),
             ("-4567", Ok("-4567")),
             // The id of a person.

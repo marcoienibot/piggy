@@ -96,19 +96,20 @@ const BUFFER_FILES: &[FileType] = &[
 ];
 
 /// <https://docs.postiz.com/general/media-library#limits>
+const POSTIZ_IMAGES: FileType = FileType {
+    mimes: &[
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "image/avif",
+        "image/bmp",
+        "image/tiff",
+    ],
+    max_bytes: 10 * MB,
+};
 const POSTIZ_FILES: &[FileType] = &[
-    FileType {
-        mimes: &[
-            "image/jpeg",
-            "image/png",
-            "image/gif",
-            "image/webp",
-            "image/avif",
-            "image/bmp",
-            "image/tiff",
-        ],
-        max_bytes: 10 * MB,
-    },
+    POSTIZ_IMAGES,
     FileType {
         mimes: &["video/mp4"],
         max_bytes: 1024 * MB,
@@ -231,6 +232,7 @@ const fn buffer(platform: Platform, text_limit: Option<u32>, counting: Counting)
         service: Buffer,
         platform,
         counting,
+        caption_counting: None,
         text_limit,
         paid_text_limit: None,
         max_text_limit: None,
@@ -294,6 +296,11 @@ const BLUESKY_FILES: &[FileType] = &[
     },
 ];
 
+/// Telegram checks messages and captions with `utf8_length`, which counts code points.
+/// <https://github.com/tdlib/td/blob/61f2c63ee8aa0020f00d1d937b3eefb47a466767/td/telegram/MessageContent.cpp#L5820>
+/// <https://core.telegram.org/bots/api#sendphoto>
+const TELEGRAM_CAPTION: Cases<u32> = &[(HasMedia, 1_024)];
+
 /// The docs allow 50 MB for a file, but Telegram takes no more than that for the whole request, with all files of a post
 /// and everything else in it. Somebody has measured that:
 /// <https://github.com/yuldashevsardor/telegram-bot/blob/HEAD/docs/architecture/real-bot-load-test.md>
@@ -314,10 +321,20 @@ const TELEGRAM_FILES: &[FileType] = &[
 
 /// Discord takes 25 MB for the whole request, and there is more in it than the files:
 /// <https://docs.discord.com/developers/resources/message#create-message-limitations>
-const DISCORD_BYTES: u64 = 24 * MB;
+const DISCORD_MEDIA: Cases<MediaRule> = &[(
+    Always,
+    MediaRule {
+        // The error 30015: https://docs.discord.com/developers/topics/opcodes-and-status-codes#json
+        max: Some(10),
+        max_documents: Some(0),
+        max_bytes: Some(24 * MB),
+        ..ANY_MEDIA
+    },
+)];
 
 /// Discord takes every file, and shows these as images and videos. A server with boosts takes larger ones, but not in
 /// one request: <https://docs.discord.com/developers/reference#uploading-files>
+const DISCORD_FILE_BYTES: u64 = 20 * MB;
 const DISCORD_FILES: &[FileType] = &[FileType {
     mimes: &[
         "image/jpeg",
@@ -329,7 +346,7 @@ const DISCORD_FILES: &[FileType] = &[FileType {
         "video/quicktime",
         "video/webm",
     ],
-    max_bytes: 20 * MB,
+    max_bytes: DISCORD_FILE_BYTES,
 }];
 
 /// How many pixels Piggy draws again, where it takes out of an image what that says about the user.
@@ -1035,6 +1052,16 @@ pub static CATALOG: &[Rules] = &[
     },
     Rules {
         settings: &[CHANNEL],
+        // Postiz sends one multipart message and supplies its own descriptions ("Picture 0", etc.).
+        media: DISCORD_MEDIA,
+        files: &[
+            POSTIZ_IMAGES,
+            FileType {
+                mimes: &["video/mp4"],
+                max_bytes: DISCORD_FILE_BYTES,
+            },
+        ],
+        alt_text_limit: Some(0),
         ..postiz(DISCORD, Some(1_980))
     },
     Rules {
@@ -1064,7 +1091,10 @@ pub static CATALOG: &[Rules] = &[
         ],
         ..postiz(platform("twitch", "Twitch"), Some(500))
     },
-    postiz(MASTODON, Some(500)),
+    Rules {
+        media: &[(Always, UP_TO_4_IMAGES_OR_ONE_VIDEO)],
+        ..postiz(MASTODON, Some(500))
+    },
     Rules {
         media: &[(Always, UP_TO_4_IMAGES_OR_ONE_VIDEO)],
         ..postiz(BLUESKY, Some(300))
@@ -1111,7 +1141,14 @@ pub static CATALOG: &[Rules] = &[
             Some(800),
         )
     },
-    postiz(TELEGRAM, Some(4_096)),
+    Rules {
+        // Postiz checks 4,096 UTF-16 units even with media. It sends the text as a caption,
+        // so Telegram's lower limit applies.
+        caption_counting: Some(CodePoints),
+        special_text_limits: TELEGRAM_CAPTION,
+        alt_text_limit: Some(0),
+        ..postiz(TELEGRAM, Some(4_096))
+    },
     postiz(platform("nostr", "Nostr"), Some(100_000)),
     postiz(platform("vk", "VK"), Some(2_048)),
     Rules {
@@ -1300,8 +1337,7 @@ pub static CATALOG: &[Rules] = &[
         ..direct(BLUESKY, Some(300), BlueskyShortened, BLUESKY_FILES)
     },
     Rules {
-        // https://core.telegram.org/bots/api#sendphoto
-        special_text_limits: &[(HasMedia, 1_024)],
+        special_text_limits: TELEGRAM_CAPTION,
         media: &[(
             Always,
             MediaRule {
@@ -1327,20 +1363,10 @@ pub static CATALOG: &[Rules] = &[
         ],
         // A bot does not even see what it has written itself.
         shows_posts: false,
-        ..direct(TELEGRAM, Some(4_096), Utf16, TELEGRAM_FILES)
+        ..direct(TELEGRAM, Some(4_096), CodePoints, TELEGRAM_FILES)
     },
     Rules {
-        // https://docs.discord.com/developers/resources/message#create-message
-        media: &[(
-            Always,
-            MediaRule {
-                // The error 30015: https://docs.discord.com/developers/topics/opcodes-and-status-codes#json
-                max: Some(10),
-                max_documents: Some(0),
-                max_bytes: Some(DISCORD_BYTES),
-                ..ANY_MEDIA
-            },
-        )],
+        media: DISCORD_MEDIA,
         alt_text_limit: Some(1_024),
         // The same names as on Telegram. Discord has flags for the first two.
         settings: &[
@@ -1375,8 +1401,11 @@ pub static CATALOG: &[Rules] = &[
             },
         )],
         settings: &[
-            // Dev.to does not count spaces.
-            Setting::required("title", "title", between(1, 128)),
+            // Forem's title_length_based_on_type_of excludes Unicode whitespace.
+            Setting {
+                ignore_spaces: true,
+                ..Setting::required("title", "title", between(1, 128))
+            },
             Setting::optional("tags", "tags", Check::List { max: Some(4) }),
             Setting::optional("tags[]", "tag", Check::Word { max: 30 }),
             // Dev.to wants to know this, and that it is true: https://dev.to/llms.txt
