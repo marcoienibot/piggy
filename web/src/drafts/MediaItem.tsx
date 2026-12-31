@@ -1,7 +1,8 @@
-import { useId, useMemo, useRef } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { AltTextAi } from "../ai/AltTextAi";
 import { Icon } from "../Icon";
 import { useNotify } from "../Notice";
+import { useOffline } from "../offline";
 import { type Copy, db } from "../sync/db";
 import { inOrder, restoreCopyOfAltText, saveAltText } from "../sync/mutations";
 import { CopyNotice } from "./CopyNotice";
@@ -38,10 +39,7 @@ export function MediaItem(props: {
             This image is not on this device yet. It appears when Piggy can be reached.
           </p>
         )}
-        {url && isVideo && (
-          // biome-ignore lint/a11y/useMediaCaption: it is the user's own file, before it is published
-          <video src={url} controls playsInline preload="metadata" />
-        )}
+        {url && isVideo && <Video src={url} />}
         {url && !isVideo && <img src={url} alt={media.alt_text} />}
       </div>
       <div className="media-details">
@@ -96,6 +94,26 @@ export function MediaItem(props: {
         </div>
       </div>
     </li>
+  );
+}
+
+function Video({ src }: { src: string }) {
+  const isOffline = useOffline();
+  const [isBroken, setIsBroken] = useState(false);
+  return isBroken && isOffline ? (
+    <p className="muted">
+      This video is only on the server. You can play it when Piggy can be reached.
+    </p>
+  ) : (
+    // biome-ignore lint/a11y/useMediaCaption: it is the user's own file, before it is published
+    <video
+      src={src}
+      controls
+      playsInline
+      preload="metadata"
+      onError={() => setIsBroken(true)}
+      onLoadedMetadata={() => setIsBroken(false)}
+    />
   );
 }
 

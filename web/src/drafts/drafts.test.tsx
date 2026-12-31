@@ -861,6 +861,22 @@ test("says that the end is missing too if there was no room for a whole emoji", 
   await expectStored("Look");
 });
 
+test("says that a video is only on the server when it does not play", async () => {
+  const media = newId();
+  const data = { ...storedImage(), mime: "video/mp4" };
+  await finishPull(
+    db,
+    { since: 0 },
+    { rows: [{ entity: "media", id: media, seq: 1, data }], seq: 0 },
+  );
+  fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+  await openDraft({ ...segment("Look"), media_ids: [media] });
+  const video = await vi.waitUntil(() => document.querySelector("video"));
+  await screen.findByText(/^Offline/, { selector: ".sync-status" });
+  fireEvent.error(video);
+  screen.getByText(/^This video is only on the server/);
+});
+
 test("a file that the browser cannot store does not get into the draft", async () => {
   await openDraft(segment("Look"));
   vi.spyOn(db.blobs, "bulkPut").mockRejectedValueOnce(new Error("Private window"));
