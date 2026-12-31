@@ -36,7 +36,7 @@ export function LoginForm(props: {
   login: Login;
   /** What the server has already, by the names of the fields. It never sends a secret. */
   known?: object | null;
-  onSubmit: (values: Values) => Promise<void>;
+  onSubmit: (values: Values, signal: AbortSignal) => Promise<void>;
   onCancel: () => void;
 }) {
   const { fields, Steps } = props.login;
@@ -46,6 +46,7 @@ export function LoginForm(props: {
   const { busy, error, run } = useAction();
   const firstSecret = fields.find(({ kind }) => kind === "secret");
   const form = useRef<HTMLFormElement>(null);
+  const attempt = useRef<AbortController>(null);
 
   function read(): Values {
     const entered = new FormData(form.current ?? undefined);
@@ -66,7 +67,15 @@ export function LoginForm(props: {
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    run(() => props.onSubmit(read()));
+    run(() => {
+      attempt.current = new AbortController();
+      return props.onSubmit(read(), attempt.current.signal);
+    });
+  }
+
+  function cancel() {
+    attempt.current?.abort();
+    props.onCancel();
   }
 
   return (
@@ -99,7 +108,7 @@ export function LoginForm(props: {
         <button type="submit" className="button">
           {busy ? "Trying it…" : "Connect"}
         </button>
-        <button type="button" className="button secondary" disabled={busy} onClick={props.onCancel}>
+        <button type="button" className="button secondary" onClick={cancel}>
           Cancel
         </button>
       </div>

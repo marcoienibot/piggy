@@ -91,10 +91,10 @@ function NewAccount(props: { onConnected: (account: Account) => void; onCancel: 
   // It opens below all accounts.
   useEffect(() => heading.current?.focus(), []);
 
-  async function connect(login: Values) {
+  async function connect(login: Values, signal: AbortSignal) {
     setIsTrying(true);
     try {
-      props.onConnected(await connectAccount(network.id, login));
+      props.onConnected(await connectAccount(network.id, login, signal));
     } finally {
       setIsTrying(false);
     }
@@ -166,8 +166,8 @@ function AccountItem(props: {
               <LoginForm
                 login={network}
                 known={account}
-                onSubmit={async (values) => {
-                  onChange(await replaceLogin(account, values));
+                onSubmit={async (values, signal) => {
+                  onChange(await replaceLogin(account, values, signal));
                   close();
                 }}
                 onCancel={close}

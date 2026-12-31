@@ -59,8 +59,8 @@ function ServicePanel(props: {
     <LoginForm
       login={SERVICES[service]}
       known={connection}
-      onSubmit={async (values: Values) => {
-        onChange(await connect(service, values));
+      onSubmit={async (values: Values, signal) => {
+        onChange(await connect(service, values, signal));
         close();
       }}
       onCancel={close}

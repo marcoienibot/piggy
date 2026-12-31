@@ -19,7 +19,7 @@ const login: Login = {
   },
 };
 
-const submitted = vi.fn(async (_: Values) => {});
+const submitted = vi.fn(async (_: Values, _signal: AbortSignal) => {});
 const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
 
 function open(known?: object) {
@@ -37,14 +37,14 @@ test("sends what was entered, without the optional fields that are empty", async
   await userEvent.type(field("Key ID"), "1");
   await userEvent.type(field("Key"), "secret");
   await userEvent.click(screen.getByRole("button", { name: "Connect" }));
-  expect(submitted).toHaveBeenLastCalledWith({ handle: "acme", id: "1", key: "secret" });
+  expect(submitted.mock.lastCall?.[0]).toEqual({ handle: "acme", id: "1", key: "secret" });
   expect([field("Handle"), field("Server (optional)")].map(({ required }) => required)).toEqual([
     true,
     false,
   ]);
   await userEvent.type(field("Server (optional)"), "example.social{Enter}");
   const server = "example.social";
-  expect(submitted).toHaveBeenLastCalledWith({ handle: "acme", server, id: "1", key: "secret" });
+  expect(submitted.mock.lastCall?.[0]).toEqual({ handle: "acme", server, id: "1", key: "secret" });
 });
 
 test("explains the secrets once, and keeps them out of the page", async () => {

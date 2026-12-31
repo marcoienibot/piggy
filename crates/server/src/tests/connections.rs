@@ -4,6 +4,7 @@ use std::sync::Mutex;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::FutureExt;
+use tokio::sync::oneshot;
 
 use super::{
     fake::{Fake, KEY, Reaction, buffer_channel, postiz_channel},
@@ -568,4 +569,31 @@ async fn nothing_is_asked_while_nobody_needs_it() {
     let _events = browser.events().await;
     browser.wait(&post, &x, "published").await;
     assert_eq!(fake.take(), ["Statuses"]);
+}
+
+#[tokio::test]
+async fn a_login_has_a_limit_for_each_request_and_one_for_all() {
+    let seconds = Duration::from_secs_f32;
+    for (answer, all, expected) in [(0.5, 20.0, 1.0..10.0), (20.0, 2.0, 2.0..4.0)] {
+        let fake = Fake::start().await;
+        let server = Server::with_services(services::Options {
+            login_answer_timeout: seconds(answer),
+            login_timeout: seconds(all),
+            ..fake.options()
+        });
+        let browser = Browser::first(&server).await;
+        // Postiz can be at two addresses.
+        let mut silent = Vec::new();
+        for _ in 0..2 {
+            let (never, ready) = oneshot::channel();
+            silent.push(never);
+            fake.next("GET ", Reaction::Wait(ready));
+        }
+        let start = Instant::now();
+        let body = json!({ "url": fake.url.as_str(), "api_key": KEY });
+        let response = browser.connect("postiz", body).await;
+        assert_eq!(error(response).await, "Postiz did not answer in time.");
+        let time = start.elapsed().as_secs_f32();
+        assert!(expected.contains(&time), "{time}");
+    }
 }

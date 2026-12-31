@@ -164,6 +164,39 @@ async fn a_login_that_does_not_work_is_not_stored() {
 }
 
 #[tokio::test]
+async fn a_login_does_not_wait_as_long_as_a_post() {
+    let fake = Fake::start().await;
+    let login_timeout = Duration::from_millis(500);
+    let server = Server::with_services(services::Options {
+        login_timeout,
+        ..fake.options()
+    });
+    let browser = Browser::first(&server).await;
+    let late = "Mastodon did not answer in time.";
+    let start = Instant::now();
+    fake.next("GET /api/v2/instance", Reaction::Silent);
+    let response = browser.add_account(fake.url.as_str(), KEY).await;
+    assert_eq!(error(response).await, late);
+    let channel = browser.connect_mastodon(&fake, KEY).await;
+    fake.next("GET /api/v2/instance", Reaction::Silent);
+    let mut refreshed = browser.refresh_account(&channel).await;
+    assert_eq!(json_body(&mut refreshed).await["error"], late);
+    assert!(start.elapsed() < Duration::from_secs(5));
+
+    server.publisher();
+    let (go_on, ready) = oneshot::channel();
+    fake.next("POST /api/v1/statuses", Reaction::Wait(ready));
+    let post = browser.draft("Fresh bread", &[&channel]).await;
+    browser
+        .push(publish(&post, "Fresh bread", None, &[&channel]))
+        .await;
+    fake.until("POST /api/v1/statuses").await;
+    tokio::time::sleep(2 * login_timeout).await;
+    go_on.send(None).unwrap();
+    browser.wait(&post, &channel, "published").await;
+}
+
+#[tokio::test]
 async fn an_access_token_is_not_sent_to_another_server() {
     let (fake, other) = (Fake::start().await, Fake::start().await);
     let location: &'static str = String::leak(format!("{}api/v2/instance", other.url));

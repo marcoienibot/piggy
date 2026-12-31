@@ -139,6 +139,21 @@ test("follows what another device connects and removes", async () => {
   expect(requests).toEqual([]);
 });
 
+test("a login can be given up while the server tries it", async () => {
+  openSettings({ buffer: null, postiz: null });
+  const buffer = await panel("Buffer");
+  await userEvent.click(buffer.getByRole("button", { name: "Connect Buffer" }));
+  await userEvent.type(buffer.getByLabelText("API key"), "key");
+  answer = () => new Promise(() => {});
+  await userEvent.click(buffer.getByRole("button", { name: "Connect" }));
+  await buffer.findByText("Trying it…");
+  const [, init] = fetchMock.mock.calls.find(([path]) => path === "/api/connections/buffer") ?? [];
+  await userEvent.click(buffer.getByRole("button", { name: "Cancel" }));
+  expect(init?.signal?.aborted).toBe(true);
+  buffer.getByRole("button", { name: "Connect Buffer" });
+  expect(document.activeElement?.textContent).toBe("Buffer");
+});
+
 test("warns about what is still on its way before a connection is removed", async () => {
   const channel = await receive("channel", channelLike({}));
   await receive("delivery", deliveryLike({ channel, due_at: 4_000_000_000 }));
@@ -176,7 +191,6 @@ test("nothing else can be done to a connection while the server works on it", as
   expect(isDisabled("Cancel")).toBe(false);
   await userEvent.type(buffer.getByLabelText("API key"), "new");
   await userEvent.click(buffer.getByRole("button", { name: "Connect" }));
-  expect(isDisabled("Cancel")).toBe(true);
   finish();
 
   await userEvent.click(await buffer.findByRole("button", { name: "Remove" }));

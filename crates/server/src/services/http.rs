@@ -7,7 +7,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use axum::body::Bytes;
@@ -44,6 +44,35 @@ const SLOWEST_UPLOAD: u64 = 50 * 1024;
 /// In characters, for an error of a service.
 const MAX_REASON: usize = 500;
 pub const NO_TYPE: &str = "An image or video of this post has no valid type.";
+
+tokio::task_local! {
+    static HURRY: Hurry;
+}
+
+/// Limits for the time of requests that replace their own ones. See [`Services::hurry`](super::Services::hurry).
+#[derive(Clone, Copy)]
+pub struct Hurry {
+    /// How long each answer can take.
+    pub answer_timeout: Duration,
+    /// When the last one has to be there.
+    pub deadline: Instant,
+}
+
+impl Hurry {
+    pub async fn scope<T>(self, work: impl Future<Output = T>) -> T {
+        HURRY.scope(self, work).await
+    }
+
+    fn timeout(&self) -> Duration {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        self.answer_timeout.min(left)
+    }
+}
+
+/// Whether requests have less time than usual at the moment.
+pub fn is_hurried() -> bool {
+    HURRY.try_with(|_| ()).is_ok()
+}
 
 #[derive(Default)]
 pub struct Http(OnceCell<Client>);
@@ -142,6 +171,10 @@ pub async fn exchange(
     request: RequestBuilder,
 ) -> Result<Answer, Failure> {
     let lost = |error: reqwest::Error| lost(service, &error);
+    let request = match HURRY.try_with(Hurry::timeout) {
+        Ok(timeout) => request.timeout(timeout),
+        Err(_) => request,
+    };
     let mut response = request.send().await.map_err(lost)?;
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(lost)? {
