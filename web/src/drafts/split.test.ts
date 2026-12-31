@@ -188,7 +188,9 @@ test("a name from the address book is never cut, and counts as what goes out", (
   const settings = { spoiler_text: "w".repeat(490) };
   const people = [{ name: "Alice Rossi", texts: { mastodon: "@alice123" } }];
   const measureHere = measureFor([MASTODON], { settings, people });
-  expect(textsOf(split(`Hi ${alice}`, measureHere, 100))).toEqual(["Hi", alice]);
+  for (const start of ["Hi", "Hello"]) {
+    expect(textsOf(split(`${start} ${alice}`, measureHere, 100))).toEqual([start, alice]);
+  }
 });
 
 test("every network counts in its own way, and for a part of a thread", () => {
