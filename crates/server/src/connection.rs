@@ -232,6 +232,8 @@ pub async fn refresh(
         Ok(())
     })
     .await?;
+    // A channel can be there again.
+    app.publisher.wake();
     answer(&app, service).await
 }
 

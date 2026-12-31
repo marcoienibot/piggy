@@ -166,9 +166,9 @@ Otherwise it is `pending`, and `crates/server/src/publisher.rs` takes over:
   `unknown` and stays `canceling`: Piggy asks again after a minute, and goes on from there.
 - It asks what became of posts 20 seconds, 2 minutes, 10 minutes and 1 hour after they were due, while a browser
   is open, and when the user wants to know: `POST /api/deliveries/check`. When the first browser is there after a start,
-  it asks once about everything that is `scheduled`, because the database could be a backup. The only other timers are
-  for the posts of direct accounts, and for `unknown` posts: 30 seconds after the request, and then less and less often
-  while the service cannot be reached.
+  it asks once about everything that is `scheduled`, because the database could be a backup. If a channel was gone and is
+  there again, it asks once about the posts of that channel. The only other timers are for the posts of direct accounts,
+  and for `unknown` posts: 30 seconds after the request, and then less and less often while the service cannot be reached.
 - A post that Postiz reports an error for can be online all the same. It is `published` if it has an address, and
   `unknown` if Postiz does not say what is wrong, if it says that the channel needs to be reconnected, or if the post was
   for several communities or a story of several files, which Postiz publishes one after the other.

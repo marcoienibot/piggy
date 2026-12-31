@@ -1049,6 +1049,18 @@ async fn a_post_of_an_account_that_is_gone_is_not_reported_as_missing() {
         error,
         "This is still scheduled, because it could not be taken back. Connect the channel again, or delete the post in Buffer."
     );
+
+    // It is back for a moment, so there is nothing to connect any more.
+    fake.service().channels = channels.clone();
+    refresh().await;
+    let events = browser.events().await;
+    browser
+        .wait_until(&post, &x, |x| x["error"].is_null())
+        .await;
+    drop(events);
+    fake.service().channels.clear();
+    refresh().await;
+    fake.take();
     server
         .sql("UPDATE delivery SET due_at = unixepoch() - 60 RETURNING 1")
         .await;

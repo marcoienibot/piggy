@@ -275,10 +275,16 @@ pub fn doubt(conn: &Connection, id: Id, attempt: &Attempt) -> rusqlite::Result<(
     conn.execute(sql, (id, Json(attempt))).map(drop)
 }
 
-/// Makes the publisher ask the services about every post that they have, without a new seq, as in [`doubt`].
-pub fn ask_about_scheduled(conn: &Connection, now: i64) -> rusqlite::Result<()> {
-    let sql = "UPDATE delivery SET check_at = ?1 WHERE state = 'scheduled'";
-    conn.execute(sql, [now]).map(drop)
+/// Makes the publisher ask the services about every post that they have, or only about those of a channel, without a new
+/// seq, as in [`doubt`].
+pub fn ask_about_scheduled(
+    conn: &Connection,
+    now: i64,
+    channel: Option<Id>,
+) -> rusqlite::Result<()> {
+    let sql = "UPDATE delivery SET check_at = ?1
+        WHERE state = 'scheduled' AND channel_id = coalesce(?2, channel_id)";
+    conn.execute(sql, (now, channel)).map(drop)
 }
 
 fn write(conn: &Connection, id: Id, delivery: &Delivery) -> rusqlite::Result<()> {

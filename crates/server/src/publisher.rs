@@ -110,7 +110,7 @@ enum Job {
 pub fn recover(conn: &mut Connection, lookup_delay: i64) -> rusqlite::Result<()> {
     let transaction = conn.transaction()?;
     // Somebody may have taken them back since.
-    delivery::ask_about_scheduled(&transaction, unix_now())?;
+    delivery::ask_about_scheduled(&transaction, unix_now(), None)?;
     // It may have been sent already.
     for (id, delivery) in delivery::in_state(&transaction, State::Pending)? {
         let channel = channel::read(&transaction, delivery.channel)?;
