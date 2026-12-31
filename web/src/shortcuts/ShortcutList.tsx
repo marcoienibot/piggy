@@ -67,9 +67,8 @@ export function ShortcutList({ onClose }: { onClose: () => void }) {
         Use single keys as shortcuts
       </label>
       <p className="muted">
-        Turn this off if they get in the way, for example when you speak instead of typing.{" "}
-        {`${CTRL}+Enter`} still works. This browser remembers it. You find this list in the settings
-        too.
+        Turn this off if they get in the way, for example when you speak instead of typing. Those
+        with {CTRL} still work. This browser remembers it. You find this list in the settings too.
       </p>
     </dialog>
   );

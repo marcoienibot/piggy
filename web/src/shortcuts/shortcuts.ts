@@ -1,6 +1,7 @@
 import { focusOnPublish } from "../publish/focus";
 import { focusOnSearch } from "../search/focus";
 import { newId } from "../sync/ids";
+import { undoNewest } from "../undo";
 
 interface App {
   go: (to: string) => void;
@@ -21,6 +22,7 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "n", label: "New draft", run: ({ go }) => go(`/drafts/${newId()}`) },
   { keys: "/", label: "Search", run: focusOnSearch },
   { keys: "Ctrl+Enter", label: "Go to “Publish” in a draft", run: focusOnPublish },
+  { keys: "Ctrl+Z", label: "Press the newest “Undo”", run: undoNewest },
   { keys: "g d", label: "Go to Drafts", run: ({ go }) => go("/drafts") },
   { keys: "g s", label: "Go to Scheduled", run: ({ go }) => go("/scheduled") },
   { keys: "g p", label: "Go to Published", run: ({ go }) => go("/published") },
@@ -28,9 +30,16 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "?", label: "Show this list", run: ({ showList }) => showList() },
 ];
 
-/** Leaves out Shift, because many keyboards need it for "/". Ctrl also stands for the Cmd of a Mac. */
-export function nameOf({ key, ctrlKey, metaKey }: KeyboardEvent) {
-  return ctrlKey || metaKey ? `Ctrl+${key}` : key.toLowerCase();
+/** Leaves out Shift for single keys, because many keyboards need it for "/". Ctrl also stands for the Cmd of a Mac. */
+export function nameOf({ key, ctrlKey, metaKey, shiftKey }: KeyboardEvent) {
+  if (!ctrlKey && !metaKey) {
+    return key.toLowerCase();
+  }
+  if (key.length > 1) {
+    return `Ctrl+${key}`;
+  }
+  // With Ctrl, Shift makes another key of a letter. The letter itself does not tell, because of Caps Lock.
+  return `Ctrl+${shiftKey ? "Shift+" : ""}${key.toUpperCase()}`;
 }
 
 const OFF = "piggy.shortcuts-off";

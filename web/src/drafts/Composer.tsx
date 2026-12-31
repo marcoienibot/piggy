@@ -201,6 +201,8 @@ export function Composer({ id, row, channel = null, measure, takesThreads }: Pro
       undo: async () => {
         const editNow = editors.get(key);
         if (editNow) {
+          // The post that has the focus can be one of those that go away.
+          focusOnPart(segment.id);
           // At once, like the split, because the user can go on typing.
           editNow((segments) => joined(segments, pieces));
         } else {

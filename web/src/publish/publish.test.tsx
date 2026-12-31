@@ -375,6 +375,19 @@ test.each([false, true])(
   },
 );
 
+test("undoing a split with the keyboard leads to the post that stays", async () => {
+  const { id } = await open(LONG, BLUESKY);
+  await userEvent.click(await button(SPLIT));
+  await userEvent.click(await button("Remove post 1"));
+  await expectTexts(id, [TWO, THREE] as string[]);
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await expectTexts(id, [ONE, TWO, THREE] as string[]);
+  await vi.waitFor(() => expect(screen.queryByText("Post 1 removed from the thread")).toBeNull());
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await expectTexts(id, [LONG]);
+  expect(document.activeElement).toBe(await screen.findByRole("region", { name: "Post" }));
+});
+
 test("a split can be undone from another tab", async () => {
   const { id } = await open(LONG, BLUESKY);
   await userEvent.click(await button(SPLIT));

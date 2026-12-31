@@ -1,11 +1,11 @@
 import { createEvent, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { App } from "../App";
 import { channelLike, receive } from "../publish/testing";
 import { db } from "../sync/db";
 import { newId } from "../sync/ids";
-import { addChannel, savePost } from "../sync/mutations";
+import { addChannel, inOrder, savePost } from "../sync/mutations";
 import { closeBrowser, fetchMock, openBrowser, rememberSignedIn, session } from "../testing";
 
 beforeEach(() => {
@@ -307,6 +307,87 @@ test("Ctrl+Enter is left to the browser on a link, and where there is nothing to
   expect(document.activeElement).toBe(await textbox());
 });
 
+const link = (name: string) => screen.findByRole("link", { name: new RegExp(`^${name}`) });
+const undoButtons = () => screen.queryAllByRole<HTMLButtonElement>("button", { name: "Undo" });
+const drafts = () =>
+  [...document.querySelectorAll(".preview")].map(({ textContent }) => textContent).sort();
+
+/** Opens the list with these drafts, and deletes some of them. */
+async function deleteDrafts(texts: string[], deleted: string[]) {
+  for (const text of texts) {
+    await savePost(db, newId(), [], [{ id: newId(), text, media_ids: [] }]);
+  }
+  show("/drafts");
+  for (const text of deleted) {
+    (await screen.findByRole("button", { name: `Delete draft: ${text}` })).focus();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(drafts()).not.toContain(text));
+  }
+  expect(undoButtons()).toHaveLength(deleted.length);
+}
+
+test.each<[string, string, KeyboardEventInit]>([
+  ["Ctrl+Z", "z", { ctrlKey: true }],
+  ["Cmd+Z", "z", { metaKey: true }],
+  ["Ctrl+Z with Caps Lock", "Z", { ctrlKey: true }],
+])("%s brings back what was deleted, one after the other", async (_, key, init) => {
+  await deleteDrafts(["A", "B", "C", "D"], ["B", "C", "D"]);
+  const left = await link("A");
+  expect(document.activeElement).toBe(left);
+  for (const there of [
+    ["A", "D"],
+    ["A", "C", "D"],
+    ["A", "B", "C", "D"],
+  ]) {
+    expect(press(key, init)).toBe(false);
+    await vi.waitFor(() => expect(drafts()).toEqual(there));
+    await vi.waitFor(() => expect(undoButtons()).toHaveLength(4 - there.length));
+    // What had the focus before the older ones is gone, but this is still there.
+    expect(document.activeElement).toBe(left);
+  }
+  // The browser can have something to undo when there is nothing here.
+  expect(press(key, init)).toBe(true);
+});
+
+test("Ctrl+Z only undoes once while it is held down or busy", async () => {
+  await deleteDrafts(["A", "B", "C"], ["B", "C"]);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  inOrder(() => gate);
+  onTestFinished(release);
+  expect(press("z", { ctrlKey: true, code: "KeyZ" })).toBe(false);
+  expect(undoButtons().map(({ disabled }) => disabled)).toEqual([false, true]);
+  // The browser would undo a text, also if another key goes down in between.
+  expect(press("z", { ctrlKey: true, code: "KeyZ", repeat: true })).toBe(false);
+  press("Shift", { ctrlKey: true, shiftKey: true, code: "ShiftLeft" });
+  expect(press("z", { ctrlKey: true, code: "KeyZ", repeat: true })).toBe(false);
+  expect(press("z", { ctrlKey: true })).toBe(false);
+  release();
+  await vi.waitFor(() => expect(undoButtons()).toHaveLength(1));
+  expect(press("z", { ctrlKey: true, repeat: true })).toBe(false);
+  await inOrder(async () => {});
+  expect(undoButtons().map(({ disabled }) => disabled)).toEqual([false]);
+  expect(drafts()).toEqual(["A", "C"]);
+});
+
+test("Ctrl+Z is left to the browser in a field, with Shift, with Alt and behind the list", async () => {
+  await deleteDrafts(["A", "B"], ["B"]);
+  (await screen.findByRole("searchbox")).focus();
+  expect(press("z", { ctrlKey: true })).toBe(true);
+  expect(press("z", { ctrlKey: true, repeat: true })).toBe(true);
+  (await link("A")).focus();
+  // A Mac says "z" for Shift+Cmd+Z, and so does Caps Lock with Shift.
+  expect(press("z", { metaKey: true, shiftKey: true })).toBe(true);
+  expect(press("Z", { ctrlKey: true, shiftKey: true })).toBe(true);
+  expect(press("z", { ctrlKey: true, altKey: true })).toBe(true);
+  press("?");
+  await list();
+  expect(press("z", { ctrlKey: true })).toBe(true);
+  await userEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(undoButtons().map(({ disabled }) => disabled)).toEqual([false]);
+  expect(drafts()).toEqual(["A"]);
+});
+
 test("? shows all shortcuts, and nothing else works until the list is closed", async () => {
   show("/drafts");
   await heading("Drafts");
@@ -318,6 +399,7 @@ test("? shows all shortcuts, and nothing else works until the list is closed", a
     "New draftn",
     "Search/",
     "Go to “Publish” in a draftCtrl+Enter",
+    "Press the newest “Undo”Ctrl+Z",
     "Go to Draftsg then d",
     "Go to Scheduledg then s",
     "Go to Publishedg then p",
@@ -390,6 +472,10 @@ test("single keys can be turned off, and the settings still show them", async ()
   await screen.findByRole("button", { name: "Publish now on Mastodon" });
   (await textbox()).focus();
   expect(press("Enter", { ctrlKey: true })).toBe(false);
+  await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+  await screen.findByRole("button", { name: "Undo" });
+  expect(press("z", { ctrlKey: true })).toBe(false);
+  await link("Hello");
 
   screen.getByRole("link", { name: "Settings" }).click();
   await open();
