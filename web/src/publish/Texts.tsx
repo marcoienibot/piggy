@@ -23,7 +23,8 @@ export function Texts(props: {
             <ul className="chips">
               {media.map(({ id, alt_text }) => (
                 <li key={id}>
-                  <Thumbnail id={id} />
+                  {/* The text is below it, also on a device that does not have the image. */}
+                  <Thumbnail id={id} alt="" />
                   {alt_text && (
                     <span className="muted" dir="auto">
                       {alt_text}

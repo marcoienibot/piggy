@@ -1,6 +1,7 @@
 import { useMedia } from "./useMedia";
 
-export function Thumbnail({ id }: { id: string }) {
+/** `alt` is for when the image goes out, or went out, with another text than the one that it has now. */
+export function Thumbnail({ id, alt }: { id: string; alt?: string }) {
   const { media, url, isVideo } = useMedia(id);
   if (!url) {
     return null;
@@ -8,6 +9,6 @@ export function Thumbnail({ id }: { id: string }) {
   return isVideo ? (
     <video src={url} muted playsInline preload="metadata" className="thumbnail" />
   ) : (
-    <img src={url} alt={media?.alt_text} className="thumbnail" />
+    <img src={url} alt={alt ?? media?.alt_text} className="thumbnail" />
   );
 }

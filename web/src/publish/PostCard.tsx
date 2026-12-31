@@ -1,9 +1,8 @@
 import { memo } from "react";
 import { Link } from "react-router";
 import { type Channels, channelOf, listed } from "../channels/useChannels";
-import { previewOf, shortened } from "../drafts/preview";
+import { shortened } from "../drafts/preview";
 import { Thumbnail } from "../drafts/Thumbnail";
-import { mediaOf } from "../sync/segments";
 import { describe, obstacleTo, toneOf } from "./describe";
 import type { Progress } from "./progress";
 import { formatTime } from "./time";
@@ -17,19 +16,19 @@ interface Props {
 
 /** A post in a list, with what became of it on some channels. A search keeps the cards that it finds. */
 export const PostCard = memo(function PostCard({ entry, channels, now }: Props) {
-  const { row, post, progress } = entry;
+  const { row, progress } = entry;
   // What went out can be different from the draft by now.
-  const text = progress[0]?.content.segments.find(({ text }) => text.trim())?.text;
-  const sent = progress[0]?.content.segments.flatMap(({ media }) => media)[0]?.id;
-  const image = sent ?? mediaOf(post.segments)[0];
+  const segments = progress.flatMap(({ content }) => content.segments);
+  const text = segments.find(({ text }) => text.trim())?.text ?? "No text";
+  const image = segments.flatMap(({ media }) => media)[0];
   return (
     <li className="post-card">
       <Link className="draft-link" to={`/drafts/${row.id}`}>
         <span className="preview" dir="auto">
-          {text ? shortened(text) : previewOf(post)}
+          {shortened(text)}
         </span>
       </Link>
-      {image && <Thumbnail id={image} />}
+      {image && <Thumbnail id={image.id} alt={image.alt_text} />}
       <ul className="deliveries">
         {groupByFate(progress, channels, now).map((group) => {
           const [one] = group;

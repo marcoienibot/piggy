@@ -15,7 +15,7 @@ export function useDuplicate(id: string, progress: Progress[]) {
 
   async function copy() {
     if (hasUnsaved()) {
-      throw new Error("This browser could not store what you see.");
+      throw new Error("This browser could not store your last change.");
     }
     // The last words of the user can have been on their way until now, so they are not on the page yet.
     const post = view(await getRow(db, "post", id));

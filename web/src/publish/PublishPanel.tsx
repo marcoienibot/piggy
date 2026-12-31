@@ -78,7 +78,7 @@ export function PublishPanel(props: Props) {
       await inOrder(async () => {
         if (hasUnsaved()) {
           throw new Error(
-            "This was not published, because this browser could not store what you see.",
+            "This was not published, because this browser could not store your last change.",
           );
         }
         const latest = view(await getRow(db, "post", id)) ?? post;
