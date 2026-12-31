@@ -496,6 +496,8 @@ test("shows the text that lost, and can put it back", async () => {
   await receive(id, { segments: [one], copies });
   const notice = within(await screen.findByRole("complementary", { name: "Other version" }));
   notice.getByText("Mine");
+  // The other side can be an AI agent, which is no device.
+  notice.getByText("This text was changed in two places.");
   await userEvent.click(notice.getByRole("button", { name: "Use this version" }));
   await expectStored("Mine");
   await vi.waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());

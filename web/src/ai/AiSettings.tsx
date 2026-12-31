@@ -50,7 +50,9 @@ function Providers() {
       <ul className="ai-providers">
         {status?.providers.map(({ name, problem, models }) => (
           <li key={name}>
-            <strong>{name}</strong>: {problem ?? `ready, with ${models.length} models`}
+            <strong>{name}</strong>:{" "}
+            {problem ??
+              `ready, with ${models.length === 1 ? "1 model" : `${models.length} models`}`}
           </li>
         ))}
       </ul>

@@ -103,6 +103,12 @@ textarea {
   color: inherit;
 }
 
+/* The browsers make it too pale. */
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
 /* Each paragraph starts at the side where its own script starts. */
 [dir="auto"] {
   unicode-bidi: plaintext;

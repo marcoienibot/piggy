@@ -114,7 +114,12 @@ select {
 
 .choices .button {
   flex: 1;
-  padding-inline: 0.5rem;
+  padding-inline: 0.25rem;
+}
+
+/* The arrows have enough room around them, and the words of the buttons need it on a small phone. */
+.choices .icon-button {
+  margin-inline: -0.5rem;
 }
 
 .ai-alt-text {
@@ -146,6 +151,13 @@ select {
 .ai-buttons li > strong {
   flex: 1;
   overflow-wrap: anywhere;
+}
+
+/* Beside the icons, there would not be room for one long word. */
+@media (max-width: 24rem) {
+  .ai-buttons li > strong {
+    flex-basis: 100%;
+  }
 }
 
 .ai-buttons form {

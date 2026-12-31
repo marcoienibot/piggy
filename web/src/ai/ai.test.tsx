@@ -856,6 +856,9 @@ test("the settings show what can be used, and what to do otherwise", async () =>
   await openSettings();
   await screen.findByText(/ready, with 2 models/);
   await screen.findByText(/Install it/);
+  status = { ...READY, providers: [{ ...CLAUDE, models: CLAUDE.models.slice(0, 1) }, NO_CODEX] };
+  await press("Check again");
+  await screen.findByText(/ready, with 1 model$/);
   status = SIGNED_OUT;
   await press("Check again");
   await screen.findByText(/Claude is signed out/);
