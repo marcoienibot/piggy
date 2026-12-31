@@ -17,6 +17,7 @@ import {
   addChannel,
   deletePost,
   filesOf,
+  joinSegments,
   publish,
   removeChannel,
   resolveDelivery,
@@ -541,6 +542,54 @@ test("a post of a thread comes back in the channel that it was removed from", as
     segments: text("a"),
     variants: { [X]: { segments: [first, second] } },
   });
+});
+
+test("the posts that a text was split into become one again, with what was written since", async () => {
+  const [image, later] = [await storeFile(), await storeFile()];
+  const part = (text: string, space = "", ...media_ids: string[]) => {
+    return { id: newId(), text, media_ids, space };
+  };
+  const [one, two, three] = [part("One.", "\n\n", image), part("Two.", " "), part("Three.", "\n")];
+  const stored = ({ id, text, media_ids }: Segment): Segment => ({ id, text, media_ids });
+  const rest = { id: newId(), text: "The rest", media_ids: [] };
+  const joinFrom = async (...now: Segment[]) => {
+    await savePost(db, POST, (await shown())?.segments ?? [], [...now.map(stored), rest]);
+    await joinSegments(db, POST, [one, two, three]);
+    const segments = (await shown())?.segments ?? [];
+    expect(segments.at(-1)).toEqual(rest);
+    return segments.slice(0, -1);
+  };
+  const joined = { id: one.id, text: "One.\n\nTwo. Three.\n", media_ids: [image] };
+  expect(await joinFrom(one, two, three)).toEqual([joined]);
+
+  const edited = { ...two, text: "Two, and more.", media_ids: [later] };
+  expect(await joinFrom(one, edited, three)).toEqual([
+    { ...joined, text: "One.\n\nTwo, and more. Three.\n", media_ids: [image, later] },
+  ]);
+  // Another device moved one, or removed some of them. Their words do not come back.
+  expect(await joinFrom(three, one, two)).toEqual([joined]);
+  expect(await joinFrom(one, three)).toEqual([{ ...joined, text: "One.\n\nThree.\n" }]);
+  expect(await joinFrom(two, three)).toEqual([
+    { id: two.id, text: "Two. Three.\n", media_ids: [] },
+  ]);
+  expect(await joinFrom(one)).toEqual([stored(one)]);
+  expect(await joinFrom()).toEqual([]);
+});
+
+test("a text that was split for one channel becomes one again there", async () => {
+  const [first, second] = [...ownText("one"), { id: newId(), text: "two", media_ids: [] }];
+  const pieces = [first, second].map((piece) => ({ ...(piece as Segment), space: " " }));
+  await savePost(db, POST, [], text("a"));
+  await saveVariant(db, POST, X, null, [first, second] as Segment[]);
+  await joinSegments(db, POST, pieces, X);
+  const variants = { [X]: { segments: ownText("one two ") } };
+  expect(await shown()).toMatchObject({ segments: text("a"), variants });
+  // The channel got the shared text back, and then another one, whose first post has the same id again.
+  for (const segments of [null, ownText("new")]) {
+    await saveVariant(db, POST, X, ownText("one two "), segments);
+    await joinSegments(db, POST, pieces, X);
+    expect(await shown()).toMatchObject({ segments: text("a"), variants: { [X]: { segments } } });
+  }
 });
 
 test("a server that lost everything gets channels, texts, settings and what is published", async () => {

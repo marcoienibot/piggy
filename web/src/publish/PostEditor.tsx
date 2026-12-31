@@ -170,6 +170,7 @@ function Editor(props: EditorProps) {
           row={row}
           channel={tab}
           measure={rules && ((segments) => measure(rules, measured, media, segments))}
+          takesThreads={measured.every(({ takesThreads }) => takesThreads)}
         />
         {target && rules && (
           <SettingsForm

@@ -14,6 +14,7 @@ export interface Target {
   outgoing: Outgoing;
   /** It has a text of its own. */
   isOwn: boolean;
+  takesThreads: boolean;
   counts: TextCount[];
   problems: Obstacle[];
 }
@@ -25,10 +26,13 @@ export function targetFor(
   media: MediaById,
 ): Target {
   const sent = outgoing(post, channel);
+  const blank = { id: "", text: "", media_ids: [] };
+  const thread = rules.check(forRules(channel, { ...sent, segments: [blank, blank] }, media));
   return {
     channel,
     outgoing: sent,
     isOwn: Boolean(post.variants[channel.id]?.segments),
+    takesThreads: !thread.problems.some(({ code }) => code === "replies_unsupported"),
     counts: rules.check(forRules(channel, sent, media)).counts,
     problems: [...problemsWith(channel), ...checkFor(rules, channel, sent, media)],
   };
@@ -53,11 +57,16 @@ export function measure(
   media: MediaById,
   segments: Segment[],
 ): (Fit | undefined)[] {
-  const all = targets.map(({ channel, outgoing }) => ({
+  const all = targets.map(({ channel, outgoing, takesThreads }) => ({
     name: channel.platformName,
-    counts: rules.check(forRules(channel, { ...outgoing, segments }, media)).counts,
+    label: channel.label,
+    takesThreads,
+    ...rules.check(forRules(channel, { ...outgoing, segments }, media)),
   }));
   return segments.map((_, index) => {
+    const tooLong = all.filter(({ problems }) =>
+      problems.some(({ code, segment }) => code === "text_too_long" && segment === index),
+    );
     const fits = all.flatMap(({ name, counts }) => {
       const count = counts[index];
       return count?.limit === undefined ? [] : [{ ...count, limit: count.limit, name }];
@@ -65,7 +74,15 @@ export function measure(
     const [tightest] = fits.sort((a, b) => a.limit - a.used - (b.limit - b.used));
     // Another platform can be stricter with the same text if it counts in another way.
     const share = Math.min(...fits.map(({ used, limit }) => limit / used));
-    return tightest && { ...tightest, share, overflowAt: tightest.overflow_at };
+    return (
+      tightest && {
+        ...tightest,
+        share,
+        overflowAt: tightest.overflow_at,
+        isTooLong: tooLong.length > 0,
+        splitIn: tooLong.find(({ takesThreads }) => takesThreads)?.label,
+      }
+    );
   });
 }
 

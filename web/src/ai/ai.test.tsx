@@ -639,6 +639,20 @@ test("an edit in one post of a thread leaves the others alone", async () => {
   );
 });
 
+test("the suggestions for the first part stay when a text is split, and the others go", async () => {
+  const [one, two] = [`Teh first. ${"a".repeat(200)}`, `Teh second. ${"b".repeat(200)}`];
+  const { id } = await openFor([X], segment(`${one}\n\n${two}`));
+  const run = await start();
+  run.done(run.request.post.replaceAll("Teh", "The"));
+  await screen.findByText(/^Edit 1 of 2/);
+  await press("Split into several posts");
+  await screen.findByText(/^Edit 1 of 1/);
+  await press("Accept");
+  await vi.waitFor(async () =>
+    expect((await textsOf(id)).all).toBe([one.replace("Teh", "The"), two].join()),
+  );
+});
+
 test("asks for a text that fits where the open one goes", async () => {
   const { id, channels } = await openFor([X, LINKEDIN], segment("a".repeat(300)));
   const [x = ""] = channels;

@@ -7,13 +7,14 @@ import { newId } from "../sync/ids";
 import {
   filesOf,
   inOrder,
+  joinSegments,
   restoreCopies,
   restoreCopyOfText,
   restoreMedia,
   restoreSegment,
 } from "../sync/mutations";
 import { keepFilesOnServer } from "../sync/outbox";
-import { segmentsOf } from "../sync/segments";
+import { joined, segmentsOf } from "../sync/segments";
 import { keepStorage } from "../sync/useSync";
 import { CopyNotice } from "./CopyNotice";
 import { changeField } from "./changeField";
@@ -21,6 +22,7 @@ import type { Fit } from "./fit";
 import { focusOnPart, neighborOf } from "./focus";
 import { MAX_MEDIA, MAX_SEGMENTS, problemWith } from "./limits";
 import { SegmentEditor } from "./SegmentEditor";
+import { canSplit, split } from "./split";
 import { blankSegment, saveThread, threadOf } from "./thread";
 import { useEdited } from "./useEdited";
 import { useFileDrop } from "./useFileDrop";
@@ -32,10 +34,16 @@ interface Props {
   channel?: string | null;
   /** How long each post of the thread may be. */
   measure?: (segments: Segment[]) => (Fit | undefined)[];
+  /** All channels that get this text take a thread. */
+  takesThreads?: boolean;
 }
 
+type Edit = (change: (segments: Segment[]) => Segment[]) => void;
+/** Those that are open, by post and channel. An undo can come after the user has left the tab and come back. */
+const editors = new Map<string, Edit>();
+
 /** Edits a draft. There is nothing to save by hand: every change is stored when it happens. */
-export function Composer({ id, row, channel = null, measure }: Props) {
+export function Composer({ id, row, channel = null, measure, takesThreads }: Props) {
   const stored = useMemo(
     () => ({ value: threadOf(view(row), channel), version: row?.version ?? 0 }),
     [row, channel],
@@ -47,6 +55,13 @@ export function Composer({ id, row, channel = null, measure }: Props) {
       return saveThread(db, id, channel, from, to, dropCopies);
     },
   );
+  const key = `${id}/${channel}`;
+  useEffect(() => {
+    editors.set(key, edit);
+    return () => {
+      editors.delete(key);
+    };
+  });
   /** What is wrong with the files that the user chose last, and the post that they were for. */
   const [problem, setProblem] = useState({ part: "", text: "" });
   const fields = useRef(new Map<string, HTMLTextAreaElement>());
@@ -150,6 +165,51 @@ export function Composer({ id, row, channel = null, measure }: Props) {
     );
   }
 
+  /** How a text would fit into one of the posts that this one is split into. */
+  function measurePart(segment: Segment, index: number) {
+    const blank = blankSegment();
+    return (text: string, place: number) => {
+      const part = { ...(place === 0 ? segment : blank), text };
+      // The rules only ask whether a post is the first one.
+      return measure?.(index + place === 0 ? [part] : [blank, part]).at(-1);
+    };
+  }
+
+  /** How many posts can take the place of one. */
+  const maxParts = MAX_SEGMENTS - segments.length + 1;
+
+  function splitSegment(segment: Segment, index: number) {
+    const parts = split(segment.text, measurePart(segment, index), maxParts);
+    if (!parts) {
+      notify({
+        text: `This text cannot be split: the thread would have more than ${MAX_SEGMENTS} posts, or a link, a mention or a hashtag does not fit into one.`,
+      });
+      return;
+    }
+    // The files stay with the first one.
+    const pieces = parts.map((part, place) => ({ ...(place ? blankSegment() : segment), ...part }));
+    const added = pieces.map(({ id, text, media_ids }) => ({ id, text, media_ids }));
+    focusOnPart(segment.id);
+    flushSync(() =>
+      edit((segments) => segments.flatMap((other) => (other.id === segment.id ? added : [other]))),
+    );
+    // The button was at the end of a text that can be much longer than the screen.
+    document.querySelector(`[data-segment="${segment.id}"]`)?.scrollIntoView({ block: "nearest" });
+    notify({
+      text: `Split into ${parts.length} posts`,
+      draft: id,
+      undo: async () => {
+        const editNow = editors.get(key);
+        if (editNow) {
+          // At once, like the split, because the user can go on typing.
+          editNow((segments) => joined(segments, pieces));
+        } else {
+          await inOrder(() => joinSegments(db, id, pieces, channel));
+        }
+      },
+    });
+  }
+
   function removeSegment(removed: Segment, index: number) {
     const files = inOrder(() => filesOf(db, [removed]));
     if (removed.media_ids.length > 0) {
@@ -226,6 +286,22 @@ export function Composer({ id, row, channel = null, measure }: Props) {
   const known = new Set(everywhere.flatMap(({ id, media_ids }) => [id, ...media_ids]));
   const fits = measure?.(segments);
 
+  /** What the post says about a split, if its text is too long. */
+  function splitOf(segment: Segment, index: number) {
+    const fit = fits?.[index];
+    if (!fit?.isTooLong || maxParts < 2 || !canSplit(segment.text, measurePart(segment, index))) {
+      return {};
+    }
+    if (takesThreads) {
+      return { onSplit: () => splitSegment(segment, index) };
+    }
+    return {
+      splitProblem:
+        fit.splitIn &&
+        `Not every channel takes a thread. To split this text, open the tab of ${fit.splitIn}.`,
+    };
+  }
+
   return (
     <div className="composer">
       {copies
@@ -241,6 +317,7 @@ export function Composer({ id, row, channel = null, measure }: Props) {
       {segments.map((segment, index) => (
         <SegmentEditor
           key={segment.id}
+          {...splitOf(segment, index)}
           post={id}
           segment={segment}
           index={index}

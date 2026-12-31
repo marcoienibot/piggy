@@ -28,7 +28,7 @@ import {
 } from "./db";
 import { newId } from "./ids";
 import { publishes, settle } from "./outbox";
-import { isSame, isText, mediaOf, segmentsOf, uses, without } from "./segments";
+import { isSame, isText, joined, mediaOf, type Piece, segmentsOf, uses, without } from "./segments";
 
 /**
  * Every change the user makes goes through one of these functions. Each stores the change where the
@@ -591,6 +591,17 @@ export function restoreSegment(
     const to = now.map((other) => (other === there ? { ...there, text, media_ids } : other));
     if (!isSame(from, to)) {
       await save(from, to);
+    }
+  });
+}
+
+/** Puts the posts that a text was split into together again. */
+export function joinSegments(db: Db, id: string, pieces: Piece[], channel: string | null = null) {
+  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+    const now = (await textOf(db, id, channel)) ?? [];
+    const to = joined(now, pieces);
+    if (to !== now) {
+      await saveText(db, id, channel, now, to);
     }
   });
 }
