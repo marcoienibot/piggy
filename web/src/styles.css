@@ -1086,8 +1086,34 @@ body:has(.update-banner) main {
 }
 
 /* The update can wait, undoing something cannot. */
-.notice {
+.notices {
   z-index: 3;
+  display: block;
+  max-height: 60dvh;
+  padding-block: 0;
+  overflow-y: auto;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.notice + .notice {
+  border-top: 1px solid var(--border);
+}
+
+.notice .button {
+  flex: none;
+}
+
+/* Without this, a second tap would mark the text around the button. */
+.notice .button:disabled {
+  pointer-events: auto;
 }
 
 @media (min-width: 48rem) {

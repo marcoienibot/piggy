@@ -122,13 +122,12 @@ export function Composer({ id, row, channel = null, measure }: Props) {
       keepFilesOnServer(db, UNDO_MS).catch(console.error);
     }
     edit((segments) => segments.filter(({ id }) => id !== removed.id));
-    if (removed.text || removed.media_ids.length > 0) {
-      notify({
-        text: "Post removed from the thread",
-        undo: () =>
-          inOrder(async () => restoreSegment(db, id, removed, index, await files, channel)),
-      });
-    }
+    // Also for a blank one, because the undo before this one can be about it.
+    notify({
+      text: `Post ${index + 1} removed from the thread`,
+      draft: id,
+      undo: () => inOrder(async () => restoreSegment(db, id, removed, index, await files, channel)),
+    });
   }
 
   function applyCopy(copy: Copy) {

@@ -66,7 +66,7 @@ function Draft({ id }: { id: string }) {
                 row,
                 progress.some(isLive)
                   ? "Deleted here. The platforms still have the post."
-                  : "Draft deleted",
+                  : undefined,
               );
             }}
           >

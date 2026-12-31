@@ -4,7 +4,7 @@ import { PageHeading } from "../PageHeading";
 import { isLive, needsAttention } from "../publish/progress";
 import { type PostWithProgress, usePosts } from "../publish/usePublishing";
 import { createdAt, newId } from "../sync/ids";
-import { previewOf } from "./preview";
+import { nameOf, previewOf } from "./preview";
 import { Thumbnail } from "./Thumbnail";
 import { useDeleteDraft } from "./useDeleteDraft";
 
@@ -66,11 +66,20 @@ function DraftItem({ row, post, progress }: PostWithProgress) {
       <button
         type="button"
         className="icon-button"
-        aria-label={`Delete draft: ${preview.slice(0, 60)}`}
-        onClick={() => deleteDraft(row)}
+        aria-label={`Delete draft: ${nameOf(post)}`}
+        onClick={({ currentTarget }) => {
+          focusBeside(currentTarget.closest("li"));
+          deleteDraft(row);
+        }}
       >
         <Icon path="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v5M14 11v5" />
       </button>
     </li>
   );
+}
+
+/** The item is about to go away, and the focus must not go with it. */
+function focusBeside(item: Element | null) {
+  const beside = item?.nextElementSibling ?? item?.previousElementSibling;
+  (beside?.querySelector("a") ?? document.querySelector("h1"))?.focus();
 }

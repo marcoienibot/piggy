@@ -1,4 +1,16 @@
-import { createContext, type ReactNode, use, useEffect, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  use,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
+import { db } from "./sync/db";
+import { newId } from "./sync/ids";
+import { keepFilesOnServer } from "./sync/outbox";
 
 /** How long an undo is offered. */
 export const UNDO_MS = 10_000;
@@ -6,9 +18,22 @@ export const UNDO_MS = 10_000;
 interface Notice {
   text: string;
   undo?: () => Promise<unknown>;
+  /** The draft that it is about. Its changes can only be undone one after the other, the newest one first. */
+  draft?: string;
 }
 
-const NoticeContext = createContext<(notice: Notice) => void>(() => {});
+interface Shown extends Notice {
+  id: string;
+  /** What had the focus when it happened. An undo brings the user back there. */
+  place: Element | null;
+  /** The undo has started. */
+  isBusy?: boolean;
+}
+
+/** Returns a function that puts another notice in the same place. */
+type Notify = (notice: Notice) => (instead: Notice) => void;
+
+const NoticeContext = createContext<Notify>(() => () => {});
 
 /** Returns a function that shows a message at the bottom of the page, with a way to undo what happened. */
 export function useNotify() {
@@ -16,39 +41,166 @@ export function useNotify() {
 }
 
 export function NoticeProvider({ children }: { children: ReactNode }) {
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const [notices, setNotices] = useState<Shown[]>([]);
 
-  useEffect(() => {
-    if (notice) {
-      const timer = setTimeout(() => setNotice(null), UNDO_MS);
-      return () => clearTimeout(timer);
-    }
-  }, [notice]);
+  const show = useCallback((notice: Shown) => {
+    setNotices((notices) => {
+      const index = notices.findIndex(({ id }) => id === notice.id);
+      return index < 0 ? [...notices, notice] : notices.with(index, notice);
+    });
+  }, []);
 
-  async function undo() {
-    setNotice(null);
+  const notify = useCallback(
+    (notice: Notice) => {
+      const shown = { id: newId(), place: document.activeElement };
+      show({ ...notice, ...shown });
+      return (instead: Notice) => show({ ...instead, ...shown });
+    },
+    [show],
+  );
+
+  function close({ id }: Shown) {
+    setNotices((notices) => notices.filter((notice) => notice.id !== id));
+  }
+
+  async function undo(notice: Shown) {
+    const { place } = notice;
+    const isThere = place?.isConnected && place !== document.body;
+    // The button goes away. The page only scrolls to what had the focus, because the heading can be far above.
+    const target = isThere ? (place as HTMLElement) : document.querySelector("h1");
+    target?.focus({ preventScroll: !isThere });
+    // Until it is undone, nobody can undo what is older.
+    show({ ...notice, isBusy: true });
     try {
-      await notice?.undo?.();
+      await notice.undo?.();
+      close(notice);
     } catch (error) {
-      setNotice({ text: `That did not work. ${error}` });
+      show({ ...notice, text: `That did not work. ${error}` });
     }
   }
 
   return (
-    <NoticeContext value={setNotice}>
+    <NoticeContext value={notify}>
       {children}
-      <div role="status">
-        {notice && (
-          <div className="floating notice">
-            {notice.text}
-            {notice.undo && (
-              <button type="button" className="button" onClick={undo}>
-                Undo
-              </button>
-            )}
-          </div>
-        )}
+      {/* Not atomic: only the new one is read out. */}
+      <div role="status" aria-atomic={false}>
+        {notices.length > 0 && <Notices notices={notices} onClose={close} onUndo={undo} />}
       </div>
     </NoticeContext>
   );
+}
+
+interface Props {
+  notices: Shown[];
+  onClose: (notice: Shown) => void;
+  onUndo: (notice: Shown) => void;
+}
+
+/** The newest one is the last, so that the others keep their place when an old one goes away. */
+function Notices({ notices, onClose, onUndo }: Props) {
+  const [hasFocus, setHasFocus] = useState(false);
+  const [hasPointer, setHasPointer] = useState(false);
+  const isHeld = hasFocus || hasPointer;
+
+  const list = useRef<HTMLUListElement>(null);
+  const newest = notices.at(-1)?.id;
+  const showNewest = useEffectEvent(() => {
+    // The user can be busy with an older one.
+    if (list.current && !isHeld) {
+      list.current.scrollTop = list.current.scrollHeight;
+    }
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new one can be out of view
+  useEffect(() => showNewest(), [newest]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a button that goes away does not say that it loses the focus
+  useEffect(() => {
+    setHasFocus(Boolean(list.current?.contains(document.activeElement)));
+  }, [notices]);
+
+  useEffect(() => {
+    // If a notice goes away under the pointer, the browser does not always say that the pointer leaves the list.
+    const follow = ({ target }: Event) =>
+      setHasPointer(Boolean(list.current?.contains(target as Node)));
+    document.addEventListener("pointerover", follow);
+    return () => document.removeEventListener("pointerover", follow);
+  }, []);
+
+  useEffect(() => {
+    if (isHeld) {
+      const keep = () => keepFiles(2 * UNDO_MS);
+      keep();
+      const timer = setInterval(keep, UNDO_MS);
+      return () => clearInterval(timer);
+    }
+  }, [isHeld]);
+
+  return (
+    <ul
+      ref={list}
+      className="floating notices"
+      onFocus={() => setHasFocus(true)}
+      onBlur={() => setHasFocus(false)}
+      onPointerLeave={() => setHasPointer(false)}
+    >
+      {notices.map((notice) => (
+        <Item
+          key={notice.id}
+          notice={notice}
+          isHeld={isHeld}
+          canUndo={
+            Boolean(notice.undo) &&
+            (!notice.draft || notices.findLast(({ draft }) => draft === notice.draft) === notice)
+          }
+          onClose={() => onClose(notice)}
+          onUndo={() => onUndo(notice)}
+        />
+      ))}
+    </ul>
+  );
+}
+
+function Item(props: {
+  notice: Shown;
+  /** The user is about to press a button, so nothing goes away. */
+  isHeld: boolean;
+  canUndo: boolean;
+  onClose: () => void;
+  onUndo: () => void;
+}) {
+  const { notice, isHeld, canUndo, onUndo } = props;
+  const { isBusy } = notice;
+  const onClose = useEffectEvent(props.onClose);
+  // The time starts again when the button comes back.
+  useEffect(() => {
+    if (!isHeld && !isBusy) {
+      if (canUndo) {
+        keepFiles(UNDO_MS);
+      }
+      const timer = setTimeout(onClose, UNDO_MS);
+      return () => clearTimeout(timer);
+    }
+  }, [isHeld, isBusy, canUndo]);
+
+  return (
+    <li className="notice">
+      <span id={notice.id}>{notice.text}</span>
+      {canUndo && (
+        <button
+          type="button"
+          className="button"
+          aria-describedby={notice.id}
+          disabled={isBusy}
+          onClick={onUndo}
+        >
+          Undo
+        </button>
+      )}
+    </li>
+  );
+}
+
+/** An undo can need files that only the server has. */
+function keepFiles(ms: number) {
+  keepFilesOnServer(db, ms).catch(console.error);
 }
