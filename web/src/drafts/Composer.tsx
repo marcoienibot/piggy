@@ -1,4 +1,4 @@
-import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { AiNotice } from "../ai/AiNotice";
 import { UNDO_MS, useNotify } from "../Notice";
@@ -23,6 +23,7 @@ import { MAX_MEDIA, MAX_SEGMENTS, problemWith } from "./limits";
 import { SegmentEditor } from "./SegmentEditor";
 import { blankSegment, saveThread, threadOf } from "./thread";
 import { useEdited } from "./useEdited";
+import { useFileDrop } from "./useFileDrop";
 
 interface Props {
   id: string;
@@ -46,7 +47,8 @@ export function Composer({ id, row, channel = null, measure }: Props) {
       return saveThread(db, id, channel, from, to, dropCopies);
     },
   );
-  const [problems, setProblems] = useState<string[]>([]);
+  /** What is wrong with the files that the user chose last, and the post that they were for. */
+  const [problem, setProblem] = useState({ part: "", text: "" });
   const fields = useRef(new Map<string, HTMLTextAreaElement>());
   const notify = useNotify();
 
@@ -99,19 +101,20 @@ export function Composer({ id, row, channel = null, measure }: Props) {
         );
       }
     }
-    setProblems(problems);
+    setProblem({ part: segmentId, text: problems.join(" ") });
   }
 
-  function drop(event: DragEvent) {
-    if (event.dataTransfer.files.length > 0) {
-      event.preventDefault();
-      const target = (event.target as Element).closest<HTMLElement>("[data-segment]");
-      const segment = segments.find(({ id }) => id === target?.dataset.segment) ?? segments.at(-1);
+  const dropTarget = useFileDrop(
+    segments.map(({ id }) => id),
+    (part, files) => {
+      const segment = segments.find(({ id }) => id === part);
       if (segment) {
-        addFiles(segment, [...event.dataTransfer.files]);
+        addFiles(segment, files);
+        // The user can have dropped them far away from it.
+        document.querySelector(`[data-segment="${part}"]`)?.scrollIntoView({ block: "nearest" });
       }
-    }
-  }
+    },
+  );
 
   function addSegment() {
     const added = blankSegment();
@@ -122,16 +125,29 @@ export function Composer({ id, row, channel = null, measure }: Props) {
     fields.current.get(added.id)?.focus();
   }
 
-  function moveSegment(segmentId: string, by: -1 | 1) {
+  /** For the two arrows of a post or an image. */
+  function move(by: -1 | 1, change: (segments: Segment[]) => Segment[]) {
     const button = document.activeElement;
-    flushSync(() => {
-      edit((segments) => moved(segments, segmentId, by));
-    });
+    flushSync(() => edit(change));
     // Moving an element in the page takes the focus away from it.
     if (button instanceof HTMLButtonElement) {
       const other = by === 1 ? button.previousElementSibling : button.nextElementSibling;
       (button.disabled ? (other as HTMLElement) : button).focus();
     }
+  }
+
+  function moveSegment(segmentId: string, by: -1 | 1) {
+    move(by, (segments) => moved(segments, ({ id }) => id === segmentId, by));
+  }
+
+  function moveMedia(segmentId: string, media: string, by: -1 | 1) {
+    move(by, (segments) =>
+      segments.map((segment) =>
+        segment.id === segmentId
+          ? { ...segment, media_ids: moved(segment.media_ids, (id) => id === media, by) }
+          : segment,
+      ),
+    );
   }
 
   function removeSegment(removed: Segment, index: number) {
@@ -152,6 +168,8 @@ export function Composer({ id, row, channel = null, measure }: Props) {
   function removeMedia(segment: Segment, index: number, media: string, kind: string) {
     const files = inOrder(() => filesOf(db, [{ ...segment, media_ids: [media] }]));
     keepFilesOnServer(db, UNDO_MS).catch(console.error);
+    // There can be room for another one now.
+    setProblem({ part: "", text: "" });
     const { media_ids } = segment;
     focusOnPart(neighborOf(media_ids, media_ids.indexOf(media)) ?? segment.id);
     edit((segments) =>
@@ -209,19 +227,7 @@ export function Composer({ id, row, channel = null, measure }: Props) {
   const fits = measure?.(segments);
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: the button does the same without a mouse
-    <div
-      className="composer"
-      onDragOver={(event) => {
-        if (event.dataTransfer.types.includes("Files")) {
-          event.preventDefault();
-        }
-      }}
-      onDrop={drop}
-    >
-      <p role="alert" className="error">
-        {problems.join(" ")}
-      </p>
+    <div className="composer">
       {copies
         .filter((copy) => !channel && !known.has(copy.of))
         .map((copy) => (
@@ -240,6 +246,8 @@ export function Composer({ id, row, channel = null, measure }: Props) {
           index={index}
           count={segments.length}
           copies={copies}
+          problem={problem.part === segment.id ? problem.text : ""}
+          isDropTarget={dropTarget === segment.id}
           fit={fits?.[index]}
           measure={
             measure && ((text) => measure(segments.with(index, { ...segment, text }))[index])
@@ -256,6 +264,7 @@ export function Composer({ id, row, channel = null, measure }: Props) {
           onReplaceText={(text) => replaceText(segment.id, text)}
           onFiles={(files) => addFiles(segment, files)}
           onRemoveMedia={(media, kind) => removeMedia(segment, index, media, kind)}
+          onMoveMedia={(media, by) => moveMedia(segment.id, media, by)}
           onUseCopy={(copy) => applyCopy(copy, segment)}
           onDropCopy={dropCopy}
           onMove={(by) => moveSegment(segment.id, by)}
@@ -272,8 +281,8 @@ export function Composer({ id, row, channel = null, measure }: Props) {
   );
 }
 
-function moved(segments: Segment[], id: string, by: -1 | 1) {
-  const index = segments.findIndex((segment) => segment.id === id);
-  const segment = segments[index];
-  return segment ? segments.toSpliced(index, 1).toSpliced(index + by, 0, segment) : segments;
+function moved<T>(items: T[], isIt: (item: T) => boolean, by: -1 | 1) {
+  const index = items.findIndex(isIt);
+  const item = items[index];
+  return item === undefined ? items : items.toSpliced(index, 1).toSpliced(index + by, 0, item);
 }

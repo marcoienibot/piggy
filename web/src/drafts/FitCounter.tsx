@@ -5,10 +5,10 @@ export function FitCounter({ id, fit }: { id: string; fit: Fit }) {
   const over = used - limit;
   return (
     <p id={id} className={over > 0 ? "fit error" : "fit muted"}>
-      {over > 0 ? `${over.toLocaleString()} too many for ${name}` : name}
+      {over > 0 ? `${over.toLocaleString("en")} too many for ${name}` : name}
       <span>
         {" "}
-        {used.toLocaleString()} / {limit.toLocaleString()}
+        {used.toLocaleString("en")} / {limit.toLocaleString("en")}
       </span>
     </p>
   );

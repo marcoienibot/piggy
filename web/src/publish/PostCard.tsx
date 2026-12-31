@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import { type Channels, channelOf, listed } from "../channels/useChannels";
-import { previewOf } from "../drafts/preview";
+import { previewOf, shortened } from "../drafts/preview";
 import { Thumbnail } from "../drafts/Thumbnail";
 import { mediaOf } from "../sync/segments";
 import { describe, obstacleTo, toneOf } from "./describe";
@@ -23,7 +23,9 @@ export function PostCard(props: {
   return (
     <li className="post-card">
       <Link className="draft-link" to={`/drafts/${row.id}`}>
-        <span className="preview">{text ?? previewOf(post)}</span>
+        <span className="preview" dir="auto">
+          {text ? shortened(text) : previewOf(post)}
+        </span>
       </Link>
       <Thumbnail id={image ?? mediaOf(post.segments)[0] ?? ""} />
       <ul className="deliveries">

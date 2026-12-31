@@ -55,6 +55,8 @@ async function openDraft(...segments: Segment[]) {
   const heading = await screen.findByRole("heading", { level: 1, name: "Draft" });
   // Otherwise it could take the focus away from a field later.
   await vi.waitFor(() => expect(document.activeElement).toBe(heading));
+  // The page listens to dropped files a moment later.
+  await act(async () => {});
   return id;
 }
 
@@ -184,6 +186,13 @@ test("a list that is opened by its address starts at the top, and keeps its own 
   await vi.waitFor(() => expect(location.search).toBe(""));
   await visit(700);
   expect(scrollTo.mock.calls).toEqual([[0, 700]]);
+});
+
+test("a text starts at the side where its script starts", async () => {
+  await openDraft(segment("مرحبا"));
+  expect(screen.getByRole("textbox", { name: "Text" }).dir).toBe("auto");
+  await userEvent.click(screen.getByRole("link", { name: "Drafts" }));
+  expect((await screen.findByText("مرحبا", { selector: ".preview" })).dir).toBe("auto");
 });
 
 test("deletes a draft and brings it back", async () => {
@@ -487,6 +496,8 @@ test("shows the text that lost, and can put it back", async () => {
   await receive(id, { segments: [one], copies });
   const notice = within(await screen.findByRole("complementary", { name: "Other version" }));
   notice.getByText("Mine");
+  // The other side can be an AI agent, which is no device.
+  notice.getByText("This text was changed in two places.");
   await userEvent.click(notice.getByRole("button", { name: "Use this version" }));
   await expectStored("Mine");
   await vi.waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
@@ -734,7 +745,7 @@ test("text copied from an office app is not pasted as an image", async () => {
   const file = new File(["bytes"], "image.png", { type: "image/png" });
   const text = screen.getByRole("textbox", { name: "Text" });
   const wasHandled = !fireEvent.paste(text, {
-    clipboardData: { files: [file], types: ["text/plain", "Files"] },
+    clipboardData: { files: [file], types: ["text/plain", "Files"], getData: () => "Hi" },
   });
   expect(wasHandled).toBe(false);
   expect(await db.blobs.count()).toBe(0);
@@ -754,6 +765,118 @@ test("says at once which files cannot be used, and adds the others", async () =>
   expect(alert.textContent).toMatch(/“scan.pdf” cannot be used.*“holiday.mp4” is too large/);
   await screen.findByLabelText("Alt text");
   expect(await db.blobs.count()).toBe(1);
+});
+
+test("says at the post which file cannot be used, until the user chooses another one", async () => {
+  await openDraft(segment("One"), segment("Two"));
+  const second = screen.getByRole("region", { name: "Post 2 of 2" });
+  const choose = (name: string, type: string) =>
+    fireEvent.change(second.querySelector("input[type=file]") as Element, {
+      target: { files: [new File(["x"], name, { type })] },
+    });
+  choose("scan.pdf", "application/pdf");
+  await within(second).findByText(/^“scan.pdf” cannot be used/);
+  choose("pig.png", "image/png");
+  await within(second).findByLabelText("Alt text");
+  expect(screen.queryByText(/cannot be used/)).toBeNull();
+});
+
+test("catches a file that is dropped beside the text, and shows who gets it", async () => {
+  await openDraft(segment("One"), segment("Two"));
+  const first = screen.getByRole("region", { name: "Post 1 of 2" });
+  const last = screen.getByRole("region", { name: "Post 2 of 2" });
+  const heading = screen.getByRole("heading", { level: 1 });
+  const files = [new File(["x"], "pig.png", { type: "image/png" })];
+  const dataTransfer = { types: ["Files"], files };
+  const targets = () => [...document.querySelectorAll(".drop-target")];
+
+  fireEvent.dragOver(within(first).getByRole("textbox"), { dataTransfer });
+  expect(targets()).toEqual([first]);
+  fireEvent.dragLeave(first, { relatedTarget: null });
+  expect(targets()).toEqual([]);
+  // Words can still be moved from one text to another.
+  expect(fireEvent.dragOver(first, { dataTransfer: { types: ["text/plain"], files: [] } })).toBe(
+    true,
+  );
+
+  expect(fireEvent.dragOver(heading, { dataTransfer })).toBe(false);
+  expect(targets()).toEqual([last]);
+  // Otherwise the browser would open the file.
+  expect(fireEvent.drop(heading, { dataTransfer })).toBe(false);
+  expect(targets()).toEqual([]);
+  await within(last).findByLabelText("Alt text");
+});
+
+test("images can be put into another order", async () => {
+  const media = [newId(), newId(), newId()];
+  for (const id of media) {
+    await db.blobs.put({ id, blob: new File(["bytes"], "pig.png", { type: "image/png" }) });
+  }
+  await openDraft({ ...segment("Look"), media_ids: media });
+  const [one, two, three] = media;
+  const order = (...ids: (string | undefined)[]) =>
+    vi.waitFor(async () => expect((await posts())[0]?.segments[0]?.media_ids).toEqual(ids));
+  // Every image has its own names.
+  await screen.findByRole("textbox", { name: "Alt text of image 3" });
+  screen.getByRole("button", { name: "Remove image 3" });
+
+  await userEvent.click(screen.getByRole("button", { name: "Move image 3 up" }));
+  await order(one, three, two);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move image 2 up" }));
+  await userEvent.click(screen.getByRole("button", { name: "Move image 2 up" }));
+  await order(three, one, two);
+  // It is the first one now, so the focus goes to the other arrow.
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move image 1 down" }));
+});
+
+test("says that the end of a text was cut off when it was pasted", async () => {
+  await openDraft(segment("Look "));
+  const text = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Text" });
+  text.focus();
+  text.setSelectionRange(5, 5);
+  await userEvent.paste("a".repeat(99_995));
+  expect(text.value).toHaveLength(100_000);
+  expect(screen.queryByText(/is missing/)).toBeNull();
+  await userEvent.paste("b");
+  screen.getByText("The end of what you pasted is missing: there is room for 100,000 characters.");
+  fireEvent.change(text, { target: { value: "Look" } });
+  expect(screen.queryByText(/is missing/)).toBeNull();
+  // The user has read it by then.
+  fireEvent.change(text, { target: { value: "a".repeat(100_000) } });
+  expect(screen.queryByText(/is missing/)).toBeNull();
+  fireEvent.change(text, { target: { value: "Look" } });
+  await expectStored("Look");
+});
+
+test("says that the end is missing too if there was no room for a whole emoji", async () => {
+  await openDraft(segment("x"));
+  const text = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Text" });
+  text.setSelectionRange(1, 1);
+  const pasted = "🐷".repeat(50_000);
+  fireEvent.paste(text, {
+    clipboardData: { files: [], types: ["text/plain"], getData: () => pasted },
+  });
+  // This is what the browsers make of it.
+  fireEvent.change(text, { target: { value: `x${pasted.slice(0, -2)}` } });
+  screen.getByText(/^The end of what you pasted is missing/);
+  fireEvent.change(text, { target: { value: "Look" } });
+  await expectStored("Look");
+});
+
+test("says that a video is only on the server when it does not play", async () => {
+  const media = newId();
+  const data = { ...storedImage(), mime: "video/mp4" };
+  await finishPull(
+    db,
+    { since: 0 },
+    { rows: [{ entity: "media", id: media, seq: 1, data }], seq: 0 },
+  );
+  fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+  await openDraft({ ...segment("Look"), media_ids: [media] });
+  const video = await vi.waitUntil(() => document.querySelector("video"));
+  await screen.findByText(/^Offline/, { selector: ".sync-status" });
+  fireEvent.error(video);
+  screen.getByText(/^This video is only on the server/);
 });
 
 test("a file that the browser cannot store does not get into the draft", async () => {

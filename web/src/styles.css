@@ -103,6 +103,17 @@ textarea {
   color: inherit;
 }
 
+/* The browsers make it too pale. */
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+/* Each paragraph starts at the side where its own script starts. */
+[dir="auto"] {
+  unicode-bidi: plaintext;
+}
+
 button {
   cursor: pointer;
 }
@@ -996,6 +1007,13 @@ button.finding::after {
 .media-item {
   display: grid;
   gap: 0.75rem;
+}
+
+/* Files that are dragged go here. */
+.segment.drop-target {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 
 /* Focused by script when something in them goes away. */

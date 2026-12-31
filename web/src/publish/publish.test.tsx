@@ -302,6 +302,22 @@ test("counts for the channel with the least room, and marks what is too much", a
   expect(document.querySelector(".overflow mark")?.textContent).toBe("too much");
 });
 
+test("a browser in another language groups the digits like the problems do", async () => {
+  const format = Number.prototype.toLocaleString;
+  vi.spyOn(Number.prototype, "toLocaleString").mockImplementation(function (
+    this: number,
+    locale = "de",
+  ) {
+    return format.call(this, locale);
+  });
+  await open("a".repeat(2_016), X, LINKEDIN);
+  await screen.findByText("1,736 too many for X");
+  await screen.findByText(/2,016 \/ 280/);
+  expect((await tab(/^X/)).textContent).toContain("1,736 too many");
+  expect((await tab(/^LinkedIn/)).textContent).toContain("984 left");
+  await screen.findByText(/1,736 characters over the limit/);
+});
+
 test("a problem leads to its place, and nothing is published before it is solved", async () => {
   await open("Hello", X, PINTEREST);
   await userEvent.click(await button("Publish now on 2 channels"));

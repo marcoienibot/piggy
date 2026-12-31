@@ -450,7 +450,7 @@ fn messages() {
         (
             post("direct", "bluesky", &"👨‍👩‍👧".repeat(200), &[], json!({})),
             TextTooLong,
-            "This text needs 3600 bytes, and Bluesky takes at most 3000. Emoji and accents need more than other letters.",
+            "This text needs 3,600 bytes, and Bluesky takes at most 3,000. Emoji and accents need more than other letters.",
         ),
         (
             post(
@@ -643,7 +643,7 @@ fn messages() {
                 json!({ "post_type": "post" }),
             ),
             AltTextTooLong,
-            "This alt text is 1 character over the limit of 1000 on Instagram.",
+            "This alt text is 1 character over the limit of 1,000 on Instagram.",
         ),
         (
             post("postiz", "discord", "Hi", &[], json!({})),
@@ -799,7 +799,7 @@ fn articles_have_their_own_rules_for_the_text() {
     }
     let long = article(&"ä".repeat(400_001));
     assert_eq!(long[0].0, Code::TextTooLong);
-    assert!(long[0].1.contains("at most 800000"), "{long:?}");
+    assert!(long[0].1.contains("at most 800,000"), "{long:?}");
     // A picture alone is no article.
     assert_eq!(article(" ")[0].0, Code::TextMissing);
 }

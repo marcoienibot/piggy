@@ -68,6 +68,7 @@ function Control(props: ControlProps): ReactNode {
         <input
           id={id}
           type={isReadable(field.kind, text) ? field.kind : "text"}
+          dir="auto"
           value={text}
           onChange={({ currentTarget }) => change(currentTarget.value || null)}
         />

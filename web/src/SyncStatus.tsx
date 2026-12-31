@@ -69,7 +69,7 @@ function FailurePanel({ failure }: { failure: Failure }) {
     <section className="panel failure">
       <h2>{what}</h2>
       <p>{failure.error}</p>
-      {text && <blockquote>{text}</blockquote>}
+      {text && <blockquote dir="auto">{text}</blockquote>}
       <div className="actions">
         {text && (
           <button type="button" className="button secondary" onClick={copy}>

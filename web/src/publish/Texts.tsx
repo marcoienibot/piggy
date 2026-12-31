@@ -15,16 +15,20 @@ export function Texts(props: {
     <section className="panel" aria-label={name}>
       {title && <h2>{title}</h2>}
       {note && <p className="muted">{note}</p>}
-      {headline && <h3>{headline}</h3>}
+      {headline && <h3 dir="auto">{headline}</h3>}
       {segments.map(({ id, text, media }) => (
         <div key={id} className="outgoing">
-          <p>{text}</p>
+          <p dir="auto">{text}</p>
           {media.length > 0 && (
             <ul className="chips">
               {media.map(({ id, alt_text }) => (
                 <li key={id}>
                   <Thumbnail id={id} />
-                  {alt_text && <span className="muted">{alt_text}</span>}
+                  {alt_text && (
+                    <span className="muted" dir="auto">
+                      {alt_text}
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>

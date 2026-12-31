@@ -15,6 +15,10 @@ interface Props {
   index: number;
   count: number;
   copies: Copy[];
+  /** What is wrong with the files that were chosen for this post. */
+  problem: string;
+  /** Files that the user is dragging would go here. */
+  isDropTarget: boolean;
   fit?: Fit;
   /** How long another text would be in the place of this one. */
   measure?: (text: string) => Fit | undefined;
@@ -25,6 +29,7 @@ interface Props {
   onFiles: (files: File[]) => void;
   /** `kind` is "Image" or "Video". */
   onRemoveMedia: (id: string, kind: string) => void;
+  onMoveMedia: (id: string, by: -1 | 1) => void;
   onUseCopy: (copy: Copy) => void;
   onDropCopy: (copy: Copy) => void;
   onMove: (by: -1 | 1) => void;
@@ -33,7 +38,7 @@ interface Props {
 
 /** One post of the thread. */
 export function SegmentEditor(props: Props) {
-  const { segment, index, count, copies, fit } = props;
+  const { segment, index, count, copies, fit, isDropTarget } = props;
   const fitId = useId();
   const picker = useRef<HTMLInputElement>(null);
   const name = count > 1 ? `Post ${index + 1} of ${count}` : "Post";
@@ -48,7 +53,12 @@ export function SegmentEditor(props: Props) {
   }
 
   return (
-    <section className="panel segment" aria-label={name} data-segment={segment.id} tabIndex={-1}>
+    <section
+      className={isDropTarget ? "panel segment drop-target" : "panel segment"}
+      aria-label={name}
+      data-segment={segment.id}
+      tabIndex={-1}
+    >
       {count > 1 && (
         <header>
           <h2>{name}</h2>
@@ -105,13 +115,16 @@ export function SegmentEditor(props: Props) {
         ))}
       {segment.media_ids.length > 0 && (
         <ul className="media">
-          {segment.media_ids.map((id) => (
+          {segment.media_ids.map((id, index) => (
             <MediaItem
               key={id}
               id={id}
               post={props.post}
               copies={copies.filter((copy) => copy.of === id)}
+              index={index}
+              count={segment.media_ids.length}
               onRemove={(kind) => props.onRemoveMedia(id, kind)}
+              onMove={(by) => props.onMoveMedia(id, by)}
               onDropCopy={props.onDropCopy}
             />
           ))}
@@ -129,6 +142,9 @@ export function SegmentEditor(props: Props) {
           currentTarget.value = "";
         }}
       />
+      <p role="alert" className="error">
+        {props.problem}
+      </p>
       <button type="button" className="button secondary" onClick={() => picker.current?.click()}>
         Add images or videos
       </button>
