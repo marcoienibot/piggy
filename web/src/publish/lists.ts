@@ -1,3 +1,4 @@
+import { editedAt } from "../sync/db";
 import { isLive, isOpen, needsAttention, type Progress } from "./progress";
 import type { PostWithProgress } from "./usePublishing";
 
@@ -12,7 +13,10 @@ export function listsOf(posts: PostWithProgress[]): Lists {
 }
 
 function drafts(posts: PostWithProgress[]) {
-  return posts.filter(({ progress }) => !progress.some(isLive));
+  const lastEdit = ({ row, post }: PostWithProgress) => editedAt(row.id, post);
+  return posts
+    .filter(({ progress }) => !progress.some(isLive))
+    .sort((a, b) => lastEdit(b) - lastEdit(a));
 }
 
 function scheduled(posts: PostWithProgress[]) {

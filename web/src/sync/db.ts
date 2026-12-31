@@ -1,4 +1,5 @@
 import { Dexie, type EntityTable, type Table } from "dexie";
+import { createdAt } from "./ids";
 
 /** One post of a thread. A draft with a single segment is a normal post. */
 export interface Segment {
@@ -17,6 +18,8 @@ export interface Copy {
 export interface Post {
   segments: Segment[];
   copies: Copy[];
+  /** In Unix seconds, by the clock of the server. See `editedAt`. */
+  edited_at?: number | null;
   deleted_at: number | null;
   /** The channels it is for, in the order in which the user added them. */
   channels: string[];
@@ -410,6 +413,12 @@ export async function getRow<E extends Entity>(db: Db, entity: E, id: string) {
 
 export function rowsOf<E extends Entity>(db: Db, entity: E) {
   return db.rows.where("[entity+id]").between([entity, Dexie.minKey], [entity, Dexie.maxKey]);
+}
+
+/** When the user or an agent last changed something in a post, in Unix seconds. */
+export function editedAt(id: string, { edited_at }: Post) {
+  // Nobody knows it if that was before Piggy kept it.
+  return edited_at ?? Math.floor(createdAt(id).getTime() / 1000);
 }
 
 /** The server still has a text of the AI, or can get it again. So it is not worth much here. */

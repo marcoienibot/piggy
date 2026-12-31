@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { storedImage } from "../testing";
 import {
   AI_SETTINGS,
@@ -19,6 +19,7 @@ import {
 } from "./db";
 import { newId } from "./ids";
 import {
+  addChannel,
   deletePost,
   filesOf,
   resetAiAction,
@@ -866,6 +867,28 @@ test("what the user writes does not become part of a text of the AI that is sent
     { type: "save_alt_text", media, post: POST, base: "", text: "A pig", by_ai: true },
     { type: "save_alt_text", media, post: POST, base: "A pig", text: "My pig" },
   ]);
+});
+
+test("an edit of a post counts at once, and never moves its time back", async () => {
+  onTestFinished(() => void vi.useRealTimers());
+  const at = (seconds: number) => vi.useFakeTimers({ toFake: ["Date"], now: seconds * 1000 });
+  const data = { ...NO_CHANNELS, segments: text("a"), copies: [], edited_at: 2_000 };
+  const row = { entity: "post", id: POST, seq: 1, data: { ...data, deleted_at: null } } as const;
+  await finishPull(db, { since: 0 }, { rows: [row], seq: 1 });
+  const edited = async () => (await shown())?.edited_at;
+
+  // The clock of this device is behind that of the server.
+  at(1_000);
+  await savePost(db, POST, text("a"), text("ab"));
+  expect(await edited()).toBe(2_000);
+  at(3_000);
+  await addChannel(db, POST, newId(), { title: "Pigs" });
+  expect(await edited()).toBe(3_000);
+  // To delete a draft and to bring it back is no edit.
+  at(4_000);
+  await deletePost(db, POST, { segments: text("ab"), copies: [] });
+  await restorePost(db, POST, text("ab"), []);
+  expect(await edited()).toBe(3_000);
 });
 
 test("knows whether a version of a post brought something from elsewhere", async () => {

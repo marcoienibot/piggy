@@ -230,6 +230,8 @@ pub fn save_alt_text(
     let is_new = alt_text != media.alt_text || !is_by_user;
     if is_new || post != before {
         post.deleted_at = None;
+        // The user writes it in the post, and it goes out with it.
+        post.note_edit();
     }
     if post != before {
         post::write(conn, post_id, &post)?;

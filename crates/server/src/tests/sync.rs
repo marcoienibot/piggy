@@ -4,8 +4,13 @@ use std::slice::from_ref;
 
 use futures_util::{FutureExt, StreamExt};
 
-use super::{media::upload_png, *};
-use crate::{id::Id, sync::apply};
+use super::{
+    fake::Fake,
+    media::upload_png,
+    publishing::{connect, later, publish},
+    *,
+};
+use crate::{id::Id, sync::apply, time::unix_now};
 
 impl Server {
     pub fn browser(&self, cookie: &str) -> Browser<'_> {
@@ -136,6 +141,7 @@ async fn a_post_reaches_the_other_browser() {
         "channels": [],
         "variants": {},
         "origin": null,
+        "edited_at": row["data"]["edited_at"],
         "deleted_at": null,
     });
     assert_eq!(
@@ -240,6 +246,71 @@ async fn a_text_that_cannot_be_merged_becomes_a_copy() {
     let (error, row) = phone.push(restore).await;
     assert_eq!(error, Value::Null);
     assert_eq!(texts(&row), (vec!["Good night all"], vec![]));
+}
+
+/// Makes the last edit of all posts one from long ago, and returns when that was.
+pub async fn forget_edits(server: &Server) -> i64 {
+    let forget =
+        |conn: &mut rusqlite::Connection| conn.execute("UPDATE post SET edited_at = 1000", ());
+    server.app.db.call(forget).await.unwrap();
+    1000
+}
+
+#[tokio::test]
+async fn only_what_the_user_changes_in_a_post_is_an_edit() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    let channel = browser.channel("twitter").await;
+    let [post, own, image, other] = [id(), id(), id(), id()];
+    for image in [&image, &other] {
+        upload_png(&browser, image).await;
+    }
+    let shown = json!({ "id": post, "text": "Hi", "media_ids": [image, other] });
+    let shown = [shown];
+    let change = |kind: &str, fields: Value| {
+        let mut change = with_id(json!({ "type": kind, "post": post, "channel": channel }));
+        change
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        change
+    };
+    let add = json!({ "add": [channel], "remove": [] });
+    let text = json!({ "base": null, "segments": [segment(&own, "Ho")] });
+    let settings = json!({ "settings": { "title": "Pig" } });
+    let alt_text = json!({ "media": image, "base": "", "text": "A pig" });
+    let by_ai = json!({ "media": other, "base": "", "text": "A cow", "by_ai": true });
+    let seen = json!({
+        "segments": shown, "variants": { &channel: [segment(&own, "Ho")] }, "alt_texts": { &image: "A pig" },
+    });
+    for (what, change, is_edit) in [
+        ("a new post", save(&post, &[], &shown), true),
+        ("the same text", save(&post, &shown, &shown), false),
+        ("a channel", change("save_channels", add.clone()), true),
+        ("the same channel", change("save_channels", add), false),
+        ("the text of a channel", change("save_variant", text), true),
+        ("a setting", change("save_settings", settings), true),
+        ("an alt text", change("save_alt_text", alt_text), true),
+        ("one of the AI", change("save_alt_text", by_ai), false),
+        ("a deletion", change("delete_post", seen), false),
+        ("its undo", save(&post, &shown, &shown), false),
+        (
+            "publishing",
+            publish(&post, "Ho", later(), &[&channel]),
+            false,
+        ),
+    ] {
+        let long_ago = forget_edits(&server).await;
+        let before = unix_now();
+        let answer = browser.push_all(&[change]).await;
+        assert_eq!(answer["results"][0]["error"], Value::Null, "{what}");
+        let (_, data) = browser.rows("post").await.remove(0);
+        let edited_at = data["edited_at"].as_i64().unwrap();
+        assert_eq!(edited_at != long_ago, is_edit, "{what}");
+        assert!(!is_edit || edited_at >= before, "{what}");
+        assert_eq!(data["deleted_at"].is_null(), what != "a deletion");
+    }
 }
 
 #[tokio::test]

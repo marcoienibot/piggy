@@ -13,7 +13,7 @@ use super::{
     fake::{Fake, KEY, postiz_channel},
     media::{MP4, PNG, upload_png},
     publishing::{connect, later, publish},
-    sync::{Browser, delete, id, save, segment, with_id},
+    sync::{Browser, delete, forget_edits, id, save, segment, with_id},
     *,
 };
 use crate::{delivery, id::Id};
@@ -1007,9 +1007,14 @@ async fn a_draft_of_the_user_says_when_an_agent_worked_on_it() {
     // Reading is no change.
     assert_eq!(agents().await, [Value::Null, Value::Null, Value::Null]);
 
+    let long_ago = forget_edits(&server).await;
     first.edit(&drafts[0], "Hi there").await.unwrap();
     let channels = json!({ "channels": [{ "id": x }] });
     second.update(&drafts[1], channels).await.unwrap();
+    for (draft, is_edited) in drafts.iter().zip([true, true, false]) {
+        let edited_at = browser.post_of(draft).await["edited_at"].take();
+        assert_eq!(edited_at != long_ago, is_edited);
+    }
     let draft = second.attach(json!({ "draft": drafts[2]["id"] })).await;
     assert_eq!(draft["agent"], "Second");
     first.edit(&draft, "Hello").await.unwrap();

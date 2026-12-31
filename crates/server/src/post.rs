@@ -33,6 +33,9 @@ pub struct Post {
     pub variants: BTreeMap<Id, Variant>,
     /// The name of the first token with which an agent wrote in it. `None` if only the user did.
     pub origin: Option<String>,
+    /// When the user or an agent last changed something in it, by the clock of the server. `None` if that was before
+    /// Piggy kept it.
+    pub edited_at: Option<i64>,
     pub deleted_at: Option<i64>,
 }
 
@@ -167,6 +170,10 @@ impl Post {
         self.media_ids().any(|id| id == media)
     }
 
+    pub fn note_edit(&mut self) {
+        self.edited_at = Some(unix_now());
+    }
+
     /// The text to use after an edit from `base` to `mine`. If that cannot be merged, it is `theirs`,
     /// and mine becomes a copy.
     pub fn merge_text(&mut self, of: Id, base: &str, theirs: &str, mine: &str) -> String {
@@ -240,7 +247,7 @@ impl Post {
 
 pub fn read(conn: &Connection, id: Id) -> rusqlite::Result<Option<Post>> {
     conn.query_row(
-        "SELECT segments, copies, channels, variants, origin, deleted_at FROM post WHERE id = ?1",
+        "SELECT segments, copies, channels, variants, origin, edited_at, deleted_at FROM post WHERE id = ?1",
         [id],
         |row| {
             Ok(Post {
@@ -249,7 +256,8 @@ pub fn read(conn: &Connection, id: Id) -> rusqlite::Result<Option<Post>> {
                 channels: row.get::<_, Json<_>>(2)?.0,
                 variants: row.get::<_, Json<_>>(3)?.0,
                 origin: row.get(4)?,
-                deleted_at: row.get(5)?,
+                edited_at: row.get(5)?,
+                deleted_at: row.get(6)?,
             })
         },
     )
@@ -258,10 +266,10 @@ pub fn read(conn: &Connection, id: Id) -> rusqlite::Result<Option<Post>> {
 
 pub fn write(conn: &Connection, id: Id, post: &Post) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO post (id, segments, copies, channels, variants, deleted_at, origin)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        "INSERT INTO post (id, segments, copies, channels, variants, deleted_at, origin, edited_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT (id) DO UPDATE
-         SET segments = ?2, copies = ?3, channels = ?4, variants = ?5, deleted_at = ?6, origin = ?7",
+         SET segments = ?2, copies = ?3, channels = ?4, variants = ?5, deleted_at = ?6, origin = ?7, edited_at = ?8",
         (
             id,
             Json(&post.segments),
@@ -270,12 +278,33 @@ pub fn write(conn: &Connection, id: Id, post: &Post) -> rusqlite::Result<()> {
             Json(&post.variants),
             post.deleted_at,
             &post.origin,
+            post.edited_at,
         ),
     )?;
     for media_id in post.media_ids() {
         media::mark_used(conn, media_id)?;
     }
     touch(conn, Entity::Post, id)
+}
+
+/// Writes what a change made of a post, if it did anything. To bring back a deleted post is no edit.
+fn write_edit(
+    conn: &Connection,
+    id: Id,
+    before: Option<Post>,
+    mut post: Post,
+) -> rusqlite::Result<()> {
+    if before.as_ref() == Some(&post) {
+        return Ok(());
+    }
+    let unchanged = Post {
+        deleted_at: None,
+        ..before.unwrap_or_default()
+    };
+    if post != unchanged {
+        post.note_edit();
+    }
+    write(conn, id, &post)
 }
 
 /// Notes that an agent wrote in the post, so that the user reads it before they publish it.
@@ -320,9 +349,7 @@ pub fn save(conn: &Connection, edit: SavePost) -> rusqlite::Result<Option<String
         return Ok(Some(problem));
     }
     let missing = drop_missing_media(conn, &mut post.segments)?;
-    if before.as_ref() != Some(&post) {
-        write(conn, id, &post)?;
-    }
+    write_edit(conn, id, before, post)?;
     Ok(missing.then(left_out))
 }
 
@@ -359,9 +386,7 @@ pub fn save_channels(conn: &Connection, edit: SaveChannels) -> rusqlite::Result<
             post.channels.push(id);
         }
     }
-    if post != before {
-        write(conn, edit.post, &post)?;
-    }
+    write_edit(conn, edit.post, Some(before), post)?;
     Ok(missing.then(|| "A channel was left out, because it is not connected any more.".into()))
 }
 
@@ -434,9 +459,7 @@ pub fn save_variant(conn: &Connection, edit: SaveVariant) -> rusqlite::Result<Op
         post.variants.entry(edit.channel).or_default().segments = Some(segments);
     }
     post.forget_empty_variant(edit.channel);
-    if post != before {
-        write(conn, edit.post, &post)?;
-    }
+    write_edit(conn, edit.post, Some(before), post)?;
     Ok(error)
 }
 
@@ -462,9 +485,7 @@ pub fn save_settings(conn: &Connection, edit: SaveSettings) -> rusqlite::Result<
         variant.reminder = reminder;
     }
     post.forget_empty_variant(edit.channel);
-    if post != before {
-        write(conn, edit.post, &post)?;
-    }
+    write_edit(conn, edit.post, Some(before), post)?;
     Ok(None)
 }
 

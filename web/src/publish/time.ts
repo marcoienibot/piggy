@@ -47,6 +47,22 @@ export function weekdays() {
   return Array.from({ length: 7 }, (_, index) => ((first - 1 + index) % 7) + 1);
 }
 
+const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
+/** How long ago something was. Up to a day, so that midnight and time zones make no difference. */
+export function formatAgo(seconds: number, now: number) {
+  const minutes = Math.floor((now - seconds) / 60);
+  if (minutes < 1) {
+    // Also if the clock of this device is behind that of the server.
+    return "just now";
+  }
+  if (minutes < 60) {
+    return `${minutes} min ago`;
+  }
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours} h ago` : dates.format(seconds * 1000);
+}
+
 export function timeZone() {
   return Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll("_", " ");
 }

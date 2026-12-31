@@ -64,7 +64,8 @@ export function PageHeading({ title, isReady = false }: { title: string; isReady
     if (place) {
       scrollTo(0, place.y);
       const links = [...(heading.current?.closest("main")?.querySelectorAll("a") ?? [])];
-      links.find(({ href }) => href === place.next)?.focus({ preventScroll: true });
+      // It can be somewhere else by now, for example at the top after an edit. Then the browser scrolls there.
+      links.find(({ href }) => href === place.next)?.focus();
     }
     const store = () => storePlace(key);
     // Also when the app goes into the background.
