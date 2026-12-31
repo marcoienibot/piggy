@@ -20,12 +20,12 @@ interface Notice {
   undo?: () => Promise<unknown>;
   /** The draft that it is about. Its changes can only be undone one after the other, the newest one first. */
   draft?: string;
+  /** An undo puts the focus back there: on what had it when it happened, or on the heading for `null`. */
+  place?: Element | null;
 }
 
 interface Shown extends Notice {
   id: string;
-  /** What had the focus when it happened. An undo brings the user back there. */
-  place: Element | null;
   /** The undo has started. */
   isBusy?: boolean;
 }
@@ -52,7 +52,8 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
 
   const notify = useCallback(
     (notice: Notice) => {
-      const shown = { id: newId(), place: document.activeElement };
+      const { place = document.activeElement } = notice;
+      const shown = { id: newId(), place };
       show({ ...notice, ...shown });
       return (instead: Notice) => show({ ...instead, ...shown });
     },

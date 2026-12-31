@@ -998,6 +998,12 @@ button.finding::after {
   gap: 0.75rem;
 }
 
+/* Focused by script when something in them goes away. */
+.segment:focus,
+.media-item:focus {
+  outline: none;
+}
+
 .media-frame {
   display: grid;
   place-items: center;

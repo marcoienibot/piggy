@@ -236,6 +236,26 @@ test("what comes after the undo of a reset is stored after it, also on a slow de
   expect(await own()).toBeNull();
 });
 
+test("an image of a channel comes back even if the channel got the shared text after it", async () => {
+  const { id, channels } = await open("Hello", X);
+  await userEvent.click(await tab(/^X/));
+  const files = [new File(["bytes"], "pig.png", { type: "image/png" })];
+  fireEvent.paste(textbox(), { clipboardData: { files, types: ["Files"] } });
+  await userEvent.click(await button("Remove image"));
+  const own = async () => (await storedPost(id))?.variants[channels[0] ?? ""]?.segments;
+  await vi.waitFor(async () => expect(await own()).toMatchObject([{ media_ids: [] }]));
+  await userEvent.click(await button("Use the shared text again"));
+  await vi.waitFor(async () => expect(await own()).toBeNull());
+  await screen.findByText("X has the shared text again");
+  await userEvent.click(await button("Undo"));
+  await vi.waitFor(async () => expect(await own()).toMatchObject([{ media_ids: [] }]));
+  await vi.waitFor(() => expect(screen.queryByText("X has the shared text again")).toBeNull());
+  await userEvent.click(await button("Undo"));
+  await vi.waitFor(async () =>
+    expect(await own()).toMatchObject([{ media_ids: [expect.any(String)] }]),
+  );
+});
+
 test("a deletion tells the server which texts of the channels were seen", async () => {
   const { id, channels } = await open("Hello", X);
   await userEvent.click(await tab(/^X/));

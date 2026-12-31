@@ -99,7 +99,9 @@ export function takeBatch(db: Db, maxCount: number): Promise<Pushed[]> {
         const onlyAddsFiles =
           isSame(rest, change.segments) &&
           isSame(segments, change.base) &&
-          !("drop_copies" in change && change.drop_copies.length > 0);
+          !(
+            change.type === "save_post" && change.add_copies.length + change.drop_copies.length > 0
+          );
         incomplete.add(post);
         if (onlyAddsFiles && !isDeleted) {
           continue;

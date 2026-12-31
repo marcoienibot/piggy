@@ -1,8 +1,10 @@
 import { useId, useMemo } from "react";
 import { AltTextAi } from "../ai/AltTextAi";
+import { useNotify } from "../Notice";
 import { type Copy, db } from "../sync/db";
-import { saveAltText } from "../sync/mutations";
+import { inOrder, restoreCopyOfAltText, saveAltText } from "../sync/mutations";
 import { CopyNotice } from "./CopyNotice";
+import { focusOnPart } from "./focus";
 import { GrowingTextarea } from "./GrowingTextarea";
 import { MAX_TEXT } from "./limits";
 import { useEdited } from "./useEdited";
@@ -12,8 +14,8 @@ export function MediaItem(props: {
   id: string;
   post: string;
   copies: Copy[];
-  onRemove: () => void;
-  onDropCopy: (id: string) => void;
+  onRemove: (kind: string) => void;
+  onDropCopy: (copy: Copy) => void;
 }) {
   const { row, media, url, isVideo, isUploaded, isMissing } = useMedia(props.id);
   if (!row || !media) {
@@ -21,7 +23,7 @@ export function MediaItem(props: {
   }
   const kind = isVideo ? "video" : "image";
   return (
-    <li className="media-item" data-media={props.id}>
+    <li className="media-item" data-media={props.id} tabIndex={-1}>
       <div className="media-frame">
         {isMissing && (
           <p className="muted">
@@ -47,7 +49,11 @@ export function MediaItem(props: {
           </>
         )}
         <div className="actions">
-          <button type="button" className="button secondary" onClick={props.onRemove}>
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => props.onRemove(isVideo ? "Video" : "Image")}
+          >
             Remove {kind}
           </button>
           {!isUploaded && <span className="muted">Waiting to be uploaded</span>}
@@ -63,7 +69,7 @@ function AltText(props: {
   text: string;
   version: number;
   copies: Copy[];
-  onDropCopy: (id: string) => void;
+  onDropCopy: (copy: Copy) => void;
 }) {
   const { id, post, text, version } = props;
   const stored = useMemo(() => ({ value: text, version }), [text, version]);
@@ -71,6 +77,17 @@ function AltText(props: {
     saveAltText(db, id, post, from, to, dropCopies),
   );
   const fieldId = useId();
+  const notify = useNotify();
+
+  function applyCopy(copy: Copy) {
+    focusOnPart(id);
+    edit(() => copy.text, [copy.id]);
+    notify({
+      text: "The other version is used now",
+      draft: post,
+      undo: () => inOrder(() => restoreCopyOfAltText(db, post, copy, value)),
+    });
+  }
 
   return (
     <>
@@ -88,8 +105,8 @@ function AltText(props: {
         <CopyNotice
           key={copy.id}
           text={copy.text}
-          onUse={() => edit(() => copy.text, [copy.id])}
-          onDiscard={() => props.onDropCopy(copy.id)}
+          onUse={() => applyCopy(copy)}
+          onDiscard={() => props.onDropCopy(copy)}
         />
       ))}
     </>

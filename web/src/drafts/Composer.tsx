@@ -4,12 +4,20 @@ import { AiNotice } from "../ai/AiNotice";
 import { UNDO_MS, useNotify } from "../Notice";
 import { type Copy, db, type Row, type Segment, view } from "../sync/db";
 import { newId } from "../sync/ids";
-import { filesOf, inOrder, restoreSegment } from "../sync/mutations";
+import {
+  filesOf,
+  inOrder,
+  restoreCopies,
+  restoreCopyOfText,
+  restoreMedia,
+  restoreSegment,
+} from "../sync/mutations";
 import { keepFilesOnServer } from "../sync/outbox";
 import { segmentsOf } from "../sync/segments";
 import { keepStorage } from "../sync/useSync";
 import { CopyNotice } from "./CopyNotice";
 import type { Fit } from "./fit";
+import { focusOnPart, neighborOf } from "./focus";
 import { MAX_MEDIA, MAX_SEGMENTS, problemWith } from "./limits";
 import { SegmentEditor } from "./SegmentEditor";
 import { blankSegment, saveThread, threadOf } from "./thread";
@@ -121,6 +129,7 @@ export function Composer({ id, row, channel = null, measure }: Props) {
     if (removed.media_ids.length > 0) {
       keepFilesOnServer(db, UNDO_MS).catch(console.error);
     }
+    focusOnPart(neighborOf(segments, index)?.id);
     edit((segments) => segments.filter(({ id }) => id !== removed.id));
     // Also for a blank one, because the undo before this one can be about it.
     notify({
@@ -130,12 +139,58 @@ export function Composer({ id, row, channel = null, measure }: Props) {
     });
   }
 
-  function applyCopy(copy: Copy) {
-    editSegment(copy.of, { text: copy.text }, [copy.id]);
+  function removeMedia(segment: Segment, index: number, media: string, kind: string) {
+    const files = inOrder(() => filesOf(db, [{ ...segment, media_ids: [media] }]));
+    keepFilesOnServer(db, UNDO_MS).catch(console.error);
+    const { media_ids } = segment;
+    focusOnPart(neighborOf(media_ids, media_ids.indexOf(media)) ?? segment.id);
+    edit((segments) =>
+      segments.map((other) =>
+        other.id === segment.id
+          ? { ...other, media_ids: other.media_ids.filter((id) => id !== media) }
+          : other,
+      ),
+    );
+    notify({
+      text: `${kind} removed`,
+      draft: id,
+      undo: () =>
+        inOrder(async () => restoreMedia(db, id, segment, index, media, await files, channel)),
+    });
   }
 
-  function dropCopy(copyId: string) {
-    edit((segments) => segments, [copyId]);
+  function applyCopy(copy: Copy, { id: segment, text: before }: Segment) {
+    focusOnPart(segment);
+    editSegment(segment, { text: copy.text }, [copy.id]);
+    offerUndoOfCopy(copy, segment, before);
+  }
+
+  /** The post that it belongs to is gone. */
+  function addCopy(copy: Copy) {
+    const added = { ...blankSegment(), text: copy.text };
+    flushSync(() => edit((segments) => [...segments, added], [copy.id]));
+    focusOnPart(added.id);
+    // The undo takes the new post away again, and also the button that was pressed.
+    offerUndoOfCopy(copy, added.id, "", null);
+  }
+
+  function offerUndoOfCopy(copy: Copy, segment: string, before: string, place?: null) {
+    notify({
+      text: "The other version is used now",
+      draft: id,
+      place,
+      undo: () => inOrder(() => restoreCopyOfText(db, id, copy, { segment, before, channel })),
+    });
+  }
+
+  function dropCopy(copy: Copy) {
+    focusOnPart(known.has(copy.of) ? copy.of : segments[0]?.id);
+    edit((segments) => segments, [copy.id]);
+    notify({
+      text: "Other version discarded",
+      draft: id,
+      undo: () => inOrder(() => restoreCopies(db, id, copy)),
+    });
   }
 
   const copies = view(row)?.copies ?? [];
@@ -163,10 +218,8 @@ export function Composer({ id, row, channel = null, measure }: Props) {
           <CopyNotice
             key={copy.id}
             text={copy.text}
-            onUse={() =>
-              edit((segments) => [...segments, { ...blankSegment(), text: copy.text }], [copy.id])
-            }
-            onDiscard={() => dropCopy(copy.id)}
+            onUse={() => addCopy(copy)}
+            onDiscard={() => dropCopy(copy)}
           />
         ))}
       {segments.map((segment, index) => (
@@ -191,12 +244,8 @@ export function Composer({ id, row, channel = null, measure }: Props) {
           }}
           onText={(text) => editSegment(segment.id, { text })}
           onFiles={(files) => addFiles(segment, files)}
-          onRemoveMedia={(mediaId) =>
-            editSegment(segment.id, {
-              media_ids: segment.media_ids.filter((id) => id !== mediaId),
-            })
-          }
-          onUseCopy={applyCopy}
+          onRemoveMedia={(media, kind) => removeMedia(segment, index, media, kind)}
+          onUseCopy={(copy) => applyCopy(copy, segment)}
           onDropCopy={dropCopy}
           onMove={(by) => moveSegment(segment.id, by)}
           onRemove={() => removeSegment(segment, index)}
