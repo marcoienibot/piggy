@@ -27,6 +27,10 @@ interface Props {
   /** The text comes from a button. */
   onReplaceText: (text: string) => void;
   onFiles: (files: File[]) => void;
+  /** Missing if the text fits, or if it cannot be split. */
+  onSplit?: () => void;
+  /** Why it cannot be split here. */
+  splitProblem?: string;
   /** `kind` is "Image" or "Video". */
   onRemoveMedia: (id: string, kind: string) => void;
   onMoveMedia: (id: string, by: -1 | 1) => void;
@@ -102,6 +106,12 @@ export function SegmentEditor(props: Props) {
         aria-describedby={fit && fitId}
       />
       {fit && <FitCounter id={fitId} fit={fit} />}
+      {props.onSplit && (
+        <button type="button" className="button secondary" onClick={props.onSplit}>
+          Split into several posts
+        </button>
+      )}
+      {props.splitProblem && <p className="muted">{props.splitProblem}</p>}
       <AiEditor text={segment.text} measure={props.measure} onText={props.onReplaceText} />
       {copies
         .filter((copy) => copy.of === segment.id)

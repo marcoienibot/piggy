@@ -2,7 +2,13 @@ import { Dexie } from "dexie";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Db, getRow, NO_CHANNELS, POSTING_TIMES, view, wipe } from "../src/sync/db";
 import { newId } from "../src/sync/ids";
-import { saveAltText, savePost, savePostingTimes, startDraft } from "../src/sync/mutations";
+import {
+  joinSegments,
+  saveAltText,
+  savePost,
+  savePostingTimes,
+  startDraft,
+} from "../src/sync/mutations";
 import { mediaOf, without } from "../src/sync/segments";
 import { runInOneTab } from "../src/sync/tabs";
 import { Device, expectSoon, TestServer } from "./harness";
@@ -113,6 +119,51 @@ test("two devices change the same word offline: the losing text is kept as a cop
     expect(await laptop.texts(id)).toEqual(["Meet me on Friday"]);
     expect((await laptop.post(id))?.copies).toEqual([]);
   });
+});
+
+/** Splits the only post while the device is offline, like the composer does. Returns what an undo needs. */
+async function splitOffline(device: Device, id: string, ...texts: string[]) {
+  device.goOffline();
+  await device.write(id, ...texts);
+  return ((await device.post(id))?.segments ?? []).map((piece) => ({ ...piece, space: " " }));
+}
+
+test("a text is split while the other device writes: no words are lost, also after an undo", async () => {
+  const { phone, laptop, id } = await twoDevicesWith("One pig. Two pigs. Three pigs.");
+  const pieces = await splitOffline(phone, id, "One pig.", "Two pigs.", "Three pigs.");
+  laptop.goOffline();
+  await laptop.write(id, "One big pig. Two pigs. Three pigs.");
+  for (const device of [phone, laptop]) {
+    device.goOnline();
+    await device.sent();
+  }
+  const split = ["One big pig.", "Two pigs.", "Three pigs."];
+  for (const device of [phone, laptop]) {
+    await expectSoon(async () => expect(await device.texts(id)).toEqual(split));
+  }
+
+  await joinSegments(phone.db, id, pieces);
+  await expectSoon(async () => expect(await laptop.texts(id)).toEqual([`${split.join(" ")} `]));
+});
+
+test("two devices split the same text offline: parts can be there twice, but no word is lost", async () => {
+  const { phone, laptop, id } = await twoDevicesWith("One pig. Two pigs. Three pigs.");
+  await splitOffline(phone, id, "One pig.", "Two pigs.", "Three pigs.");
+  await splitOffline(laptop, id, "One pig. Two pigs.", "Three pigs.");
+  for (const device of [phone, laptop]) {
+    device.goOnline();
+    await device.sent();
+  }
+  for (const device of [phone, laptop]) {
+    await expectSoon(async () =>
+      expect(await device.texts(id)).toEqual([
+        "One pig.",
+        "Three pigs.",
+        "Two pigs.",
+        "Three pigs.",
+      ]),
+    );
+  }
 });
 
 test("an edit survives that the other device deleted the draft", async () => {

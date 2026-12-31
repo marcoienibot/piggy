@@ -23,6 +23,27 @@ export function without<T extends Segments>(segments: T, media: Set<string>): T 
   return (rest ?? null) as T;
 }
 
+/** One of the posts that a text was split into, with the white space that was after it. */
+export type Piece = Pick<Segment, "id"> & { space: string };
+
+/**
+ * The thread after its pieces became one post again, with what they say now. Those that are gone stay gone. If there
+ * are not two of them any more, it is the same thread.
+ */
+export function joined(thread: Segment[], pieces: Piece[]): Segment[] {
+  const there = pieces.flatMap(({ id }) => thread.find((segment) => segment.id === id) ?? []);
+  const [first, ...rest] = there;
+  if (!first || rest.length === 0) {
+    return thread;
+  }
+  const spaces = new Map(pieces.map(({ id, space }) => [id, space]));
+  const text = there.map(({ id, text }) => text + spaces.get(id)).join("");
+  const post = { ...first, text, media_ids: [...new Set(mediaOf(there))] };
+  return thread.flatMap((segment) =>
+    segment === first ? [post] : rest.includes(segment) ? [] : [segment],
+  );
+}
+
 /** Those of the post, and those that only a channel has. */
 export function segmentsOf(post: Pick<Post, "segments" | "variants"> | null | undefined) {
   const variants = Object.values(post?.variants ?? {});

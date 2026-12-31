@@ -42,9 +42,14 @@ export function useEdited<T, Extra extends unknown[]>(
 
   function edit(change: (current: T) => T, ...extra: Extra) {
     const now = latest.current;
-    now.value = change(now.value);
-    setValue(now.value);
+    const value = change(now.value);
     const isPlain = extra.every((value) => value === undefined);
+    // Unless it is another try to store it.
+    if (isPlain && value === now.value && value === now.saved) {
+      return;
+    }
+    now.value = value;
+    setValue(value);
     if (isPlain && now.next?.count === countChanges()) {
       // A slow device can take longer to store a text than the user to press a key.
       now.next.to = now.value;

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { App } from "../App";
@@ -59,6 +59,8 @@ const REDDIT = channelLike({
 });
 
 const MASTODON = channelLike({ service: "direct", platform: "mastodon", name: "Bakery" });
+const BLUESKY = channelLike({ service: "direct", platform: "bluesky", name: "Bakery" });
+const DEVTO = channelLike({ service: "direct", platform: "devto", name: "Bakery" });
 const TELEGRAM = channelLike({
   service: "direct",
   platform: "telegram",
@@ -314,6 +316,149 @@ test("counts for the channel with the least room, and marks what is too much", a
   expect(document.querySelector(".overflow mark")?.textContent).toBe("too much");
 });
 
+/** Checks the texts of a post, or of one channel of it, as they are stored. */
+function expectTexts(id: string, texts: string[], channel?: string) {
+  return vi.waitFor(async () => {
+    const post = await storedPost(id);
+    const segments = channel ? post?.variants[channel]?.segments : post?.segments;
+    expect(segments?.map(({ text }) => text)).toEqual(texts);
+  });
+}
+
+const SPLIT = "Split into several posts";
+const [ONE, TWO, THREE] = ["One", "Two", "Three"].map(
+  (word) => `${word} pigs.${" Oink!".repeat(30)}`,
+);
+const LONG = `${ONE}\n\n${TWO}\n\n${THREE}`;
+
+test("splits a text that is too long into posts that fit, and puts them together again", async () => {
+  const { id } = await open(ONE as string, MASTODON, BLUESKY);
+  const media = await receive("media", storedImage());
+  const [first] = (await storedPost(id))?.segments ?? [];
+  const rest = segment("The end");
+  await act(() => savePost(db, id, [], [{ ...first, media_ids: [media] } as Segment, rest]));
+  const field = await screen.findByRole("textbox", { name: "Text of post 1" });
+  expect(screen.queryByRole("button", { name: SPLIT })).toBeNull();
+  fireEvent.change(field, { target: { value: LONG } });
+  await userEvent.click(await button(SPLIT));
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: "Post 1 of 4" }));
+  expect(screen.queryByRole("button", { name: SPLIT })).toBeNull();
+  await screen.findByText("Split into 3 posts");
+  await expectTexts(id, [ONE, TWO, THREE, "The end"] as string[]);
+  const segments = (await storedPost(id))?.segments;
+  expect(segments?.map(({ media_ids }) => media_ids)).toEqual([[media], [], [], []]);
+  expect(segments?.[0]?.id).toBe(first?.id);
+
+  await userEvent.type(screen.getByRole("textbox", { name: "Text of post 2" }), " And more.");
+  await userEvent.click(await button("Undo"));
+  await expectTexts(id, [`${ONE}\n\n${TWO} And more.\n\n${THREE}`, "The end"]);
+  expect((await storedPost(id))?.segments[0]).toMatchObject({ id: first?.id, media_ids: [media] });
+  expect(document.activeElement).toBe(await screen.findByRole("region", { name: "Post 1 of 2" }));
+});
+
+test.each([false, true])(
+  "an undo of a split comes before what is written after it, also on a slow device (tab left: %s)",
+  async (hasLeft) => {
+    const { id } = await open(LONG, BLUESKY);
+    await userEvent.click(await button(SPLIT));
+    await expectTexts(id, [ONE, TWO, THREE] as string[]);
+    if (hasLeft) {
+      await userEvent.click(await tab(/^Bluesky/));
+      await userEvent.click(await tab(/^All/));
+    }
+    const release = pause();
+    await userEvent.click(await button("Undo"));
+    await vi.waitFor(() => expect(textbox().value).toBe(LONG));
+    await userEvent.type(textbox(), " The end.");
+    release();
+    await expectTexts(id, [`${LONG} The end.`]);
+  },
+);
+
+test("a split can be undone from another tab", async () => {
+  const { id } = await open(LONG, BLUESKY);
+  await userEvent.click(await button(SPLIT));
+  await expectTexts(id, [ONE, TWO, THREE] as string[]);
+  await userEvent.click(await tab(/^Bluesky/));
+  await userEvent.click(await button("Undo"));
+  await expectTexts(id, [LONG]);
+});
+
+test("an undo of a split that could not be stored leaves the page and the data alike", async () => {
+  const { id } = await open(LONG, BLUESKY);
+  const put = vi.spyOn(db.rows, "put").mockRejectedValue(new Error("Quota exceeded"));
+  await userEvent.click(await button(SPLIT));
+  await screen.findByText(/^Your last change is not saved/);
+  await userEvent.click(await button("Undo"));
+  await vi.waitFor(() => expect(textbox().value).toBe(LONG));
+  await expectTexts(id, [LONG]);
+
+  // What was written since then is not lost, once there is room for it.
+  await userEvent.click(await button(SPLIT));
+  fireEvent.change(screen.getByRole("textbox", { name: "Text of post 3" }), {
+    target: { value: `${THREE} The end.` },
+  });
+  await inOrder(async () => {});
+  await expectTexts(id, [LONG]);
+  put.mockRestore();
+  await userEvent.click(await button("Undo"));
+  await vi.waitFor(() => expect(textbox().value).toBe(`${LONG} The end.`));
+  await expectTexts(id, [`${LONG} The end.`]);
+  expect(screen.queryByText(/^Your last change is not saved/)).toBeNull();
+});
+
+test("only offers to split a text where every channel takes a thread", async () => {
+  const { id, channels } = await open(LONG, DEVTO, BLUESKY);
+  await screen.findByText(
+    "Not every channel takes a thread. To split this text, open the tab of Bluesky (Bakery).",
+  );
+  expect(screen.queryByRole("button", { name: SPLIT })).toBeNull();
+  await userEvent.click(await tab(/^Bluesky/));
+  await userEvent.click(await button(SPLIT));
+  await expectTexts(id, [ONE, TWO, THREE] as string[], channels[1]);
+  await expectTexts(id, [LONG]);
+  await userEvent.click(await button("Undo"));
+  await expectTexts(id, [LONG], channels[1]);
+});
+
+test("names a channel where a split helps, in any order and for any reason", async () => {
+  const hint = async () =>
+    (await screen.findByText(/^Not every channel takes a thread/)).textContent;
+  // Both have the same limit, but only Mastodon takes a thread.
+  await open(`${LONG} The end.`, PINTEREST, { ...MASTODON, text_limit: 500 });
+  expect(await hint()).toContain("Mastodon (Bakery)");
+  cleanup();
+  // The same platform in two services.
+  const linkedin = { platform: "linkedin", name: "Acme" };
+  await open(
+    "word ".repeat(700),
+    channelLike(linkedin),
+    channelLike({ ...linkedin, service: "postiz" }),
+  );
+  expect(await hint()).toContain("LinkedIn (Acme, via Postiz)");
+  cleanup();
+  // Bluesky has room for 300 characters, but not for the bytes of these. Pinterest has less room left.
+  await open("👩‍👩‍👧‍👦".repeat(200), PINTEREST, BLUESKY);
+  expect(await hint()).toContain("Bluesky (Bakery)");
+  cleanup();
+  // No channel that needs it takes a thread.
+  await open("word ".repeat(110), PINTEREST, TELEGRAM);
+  await screen.findByText(/too many for Pinterest$/);
+  expect(screen.queryByText(/takes a thread/)).toBeNull();
+});
+
+test("says so if a text cannot be split", async () => {
+  const { id } = await open("Hello", BLUESKY);
+  // Only one word fits into each post here.
+  const text = `${"a".repeat(151)} `.repeat(110).trim();
+  fireEvent.change(textbox(), { target: { value: text } });
+  await userEvent.click(await button(SPLIT));
+  await screen.findByText(
+    "This text cannot be split: the thread would have more than 100 posts, or a link, a mention or a hashtag does not fit into one.",
+  );
+  await expectTexts(id, [text]);
+});
+
 test("a browser in another language groups the digits like the problems do", async () => {
   const format = Number.prototype.toLocaleString;
   vi.spyOn(Number.prototype, "toLocaleString").mockImplementation(function (
@@ -530,6 +675,20 @@ test("does not publish while the page shows something that could not be stored",
   await userEvent.click(await button("Publish now on X"));
   await screen.findByText("Waiting to be sent");
   expect(await published()).toMatchObject([{ deliveries: [{ segments: [{ text: "Hello!!" }] }] }]);
+});
+
+test("tries again to store a setting, also if it is the same number", async () => {
+  const schema = { properties: { days: { type: "integer" } }, required: ["days"] };
+  const { id, channels } = await open("Hello", { ...X, service: "postiz", schema });
+  await userEvent.click(await tab(/^X/));
+  const field = await screen.findByRole("spinbutton");
+  vi.spyOn(db.rows, "put").mockRejectedValueOnce(new Error("Quota exceeded"));
+  fireEvent.change(field, { target: { value: "1" } });
+  await screen.findByText(/^Your last change is not saved/);
+  fireEvent.change(field, { target: { value: "01" } });
+  await vi.waitFor(async () =>
+    expect((await storedPost(id))?.variants[channels[0] ?? ""]?.settings).toEqual({ days: 1 }),
+  );
 });
 
 test("does not publish a text or a setting that only another device has shown", async () => {
@@ -1538,7 +1697,7 @@ test("the user decides about the rest of a thread that stopped", async () => {
   expect((await db.outbox.toArray()).map(({ row }) => row)).not.toContain(id);
 });
 
-const DEVTO = channelLike({ service: "direct", platform: "devto", name: "Acme" });
+const ARTICLES = channelLike({ service: "direct", platform: "devto", name: "Acme" });
 const idOnPage = () => location.pathname.split("/").at(-1) ?? "";
 
 /** Presses "Duplicate" and waits for the page of the copy. */
@@ -1550,7 +1709,7 @@ async function duplicate(id: string) {
 }
 
 test("a copy of a published post is a draft for the same channels", async () => {
-  const { id, channels } = await open("Hello", DEVTO, X);
+  const { id, channels } = await open("Hello", ARTICLES, X);
   const [devto = "", x = ""] = channels;
   const settings = { title: "Mud", ai_disclosure_level: "no_ai" };
   await saveSettings(db, id, devto, { settings });

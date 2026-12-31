@@ -6,6 +6,10 @@ export interface Fit {
   share: number;
   /** Where the text gets too long, as an offset into the string. */
   overflowAt?: number;
+  /** The rules refuse it on one of the platforms. That can also be because of its bytes, which nobody counts here. */
+  isTooLong: boolean;
+  /** A channel that refuses it because of that, but takes a thread. */
+  splitIn?: string;
   /** The platform with that limit. */
   name: string;
 }
