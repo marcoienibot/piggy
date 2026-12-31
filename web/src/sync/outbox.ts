@@ -8,6 +8,7 @@ import {
   isByAi,
   type Media,
   type Mutation,
+  POSTING_TIMES,
   type Post,
   type Publish,
   putRow,
@@ -373,6 +374,7 @@ async function sendDraftsAgain(db: Db) {
   }
   await sendDeliveriesAgain(db);
   await sendAiAgain(db);
+  await sendPostingTimesAgain(db);
   // As new changes, because one that was sent can get other files now.
   for (const { entity, row, change, sent } of waiting) {
     if (change.type === "publish" && sent) {
@@ -416,6 +418,14 @@ async function sendAiAgain(db: Db) {
   const settings = (await getRow(db, "ai_settings", AI_SETTINGS))?.server;
   if (settings) {
     await sendAgain(db, "ai_settings", AI_SETTINGS, { ...settings, type: "save_ai_settings" });
+  }
+}
+
+async function sendPostingTimesAgain(db: Db) {
+  const server = (await getRow(db, "posting_times", POSTING_TIMES))?.server;
+  if (server) {
+    const change = { type: "save_posting_times" as const, add: server.times, remove: {} };
+    await sendAgain(db, "posting_times", POSTING_TIMES, change);
   }
 }
 

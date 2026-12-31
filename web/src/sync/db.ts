@@ -66,6 +66,14 @@ export interface AiSettings {
   describe_images?: boolean;
 }
 
+/** By the time on the clock, like `09:00`: the weekdays, from 1 for Monday to 7 for Sunday. */
+export type Times = Record<string, number[]>;
+
+/** When the user usually posts, on the clock of whichever device they use. */
+export interface PostingTimes {
+  times: Times;
+}
+
 /** Who publishes a post. `direct` is Piggy itself. */
 export type Service = "buffer" | "postiz" | "direct";
 
@@ -151,9 +159,13 @@ export interface Entities {
   ai_action: ActionChanges;
   /** Only one row, with the id `AI_SETTINGS`. */
   ai_settings: AiSettings;
+  /** Only one row, with the id `POSTING_TIMES`. */
+  posting_times: PostingTimes;
 }
 
 export const AI_SETTINGS = "00000000-0000-0000-0000-000000000000";
+/** Not the same, because the outbox often names a row by its id alone. */
+export const POSTING_TIMES = "00000000-0000-0000-0000-000000000001";
 
 export type Entity = keyof Entities;
 
@@ -228,6 +240,13 @@ export interface ResetAiAction {
 
 export interface SaveAiSettings extends AiSettings {
   type: "save_ai_settings";
+}
+
+/** Names only what the user changed, so that two devices can change different days. */
+export interface SavePostingTimes {
+  type: "save_posting_times";
+  add: Times;
+  remove: Times;
 }
 
 export interface SaveChannels {
@@ -315,7 +334,12 @@ export type PostChange =
 
 export type AiChange = SaveAiAction | ResetAiAction | SaveAiSettings;
 
-export type Mutation = { id: string } & (PostChange | RestoreDelivery | AiChange);
+export type Mutation = { id: string } & (
+  | PostChange
+  | RestoreDelivery
+  | AiChange
+  | SavePostingTimes
+);
 
 export interface Waiting {
   n: number;

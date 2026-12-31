@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from "react";
+import { Link } from "react-router";
 import { AltTextHint } from "../ai/AltTextHint";
 import { describeSame, listed, type NamedChannel, sameAccounts } from "../channels/useChannels";
 import { useOffline } from "../offline";
@@ -11,9 +12,11 @@ import { useAction } from "../useAction";
 import type { Finding, Target } from "./check";
 import { deliveryFor, isBlank, type MediaById, outgoing, withoutNewsOfAi } from "./content";
 import { Findings } from "./Findings";
-import { now, timeZone, toLocalInput } from "./time";
+import { WEEKS } from "./nextFree";
+import { formatTime, now, timeZone, toLocalInput } from "./time";
+import { loadNextFree, useNextFree } from "./useNextFree";
 import { loadMediaOf } from "./usePublishing";
-import type { useWhen } from "./useWhen";
+import type { Choice, useWhen } from "./useWhen";
 
 interface Props {
   id: string;
@@ -32,10 +35,12 @@ interface Props {
 
 export function PublishPanel(props: Props) {
   const { id, post, rules, media, targets, published, findings, plan, onGoTo, showUnseen } = props;
-  const { isLater, time, due } = plan;
+  const { choice, time, due } = plan;
+  const isLater = choice !== "now";
+  const next = useNextFree(id);
   // Nobody has to be told that a draft is empty while they start to write it.
   const [hasTried, setHasTried] = useState(false);
-  const { busy, error, run } = useAction();
+  const { busy, error, run, clearError } = useAction();
   const heading = useRef<HTMLHeadingElement>(null);
   const [titleId, timeId] = [useId(), useId()];
   const isOffline = useOffline();
@@ -51,6 +56,12 @@ export function PublishPanel(props: Props) {
   const limit = kept.length === channels.length ? "more than 15 minutes after" : "after";
   const deadline = isLater ? `${limit} the time you chose` : "more than 15 minutes from now";
 
+  function choose(choice: Choice, agreed?: number) {
+    // It can be a question about the time that was chosen before.
+    clearError();
+    plan.choose(choice, agreed);
+  }
+
   function submit() {
     setHasTried(true);
     if (errors.length > 0) {
@@ -58,7 +69,7 @@ export function PublishPanel(props: Props) {
       return;
     }
     run(async () => {
-      const at = isLater ? secondsOf(time, due) : null;
+      const chosen = choice === "later" ? secondsOf(time, due) : null;
       const contentFor = (post: Post, media: MediaById) =>
         channels
           .filter(({ id }) => post.channels.includes(id))
@@ -80,6 +91,7 @@ export function PublishPanel(props: Props) {
               : "The post was changed just now. Look at it again before you publish it.",
           );
         }
+        const at = choice === "next" ? await agreedTime() : chosen;
         // Not before it is the turn of this, because the last words of the user count as seen by then.
         if (showUnseen()) {
           return;
@@ -88,6 +100,21 @@ export function PublishPanel(props: Props) {
         plan.forget();
       });
     });
+  }
+
+  /** The time that the user has chosen, if the page still shows it and it is still the next free one. */
+  async function agreedTime() {
+    const free = await loadNextFree(db, id);
+    if (free === undefined) {
+      throw new Error("None of your posting times is free. Choose another time.");
+    }
+    if (free !== plan.agreed || free !== next?.due) {
+      plan.agree(free);
+      throw new Error(
+        `The next free time is now ${formatTime(free)}. Press the button again if that is fine.`,
+      );
+    }
+    return free;
   }
 
   const isShown = hasTried || !targets.every(({ outgoing }) => isBlank(outgoing.segments));
@@ -101,27 +128,58 @@ export function PublishPanel(props: Props) {
       <fieldset>
         <legend>When</legend>
         <label className="check">
-          <input type="radio" name="when" checked={!isLater} onChange={() => plan.choose(false)} />
+          <input
+            type="radio"
+            name="when"
+            checked={choice === "now"}
+            onChange={() => choose("now")}
+          />
           Now
         </label>
+        {/* It stays if another device has removed the last posting time. */}
+        {(next?.hasTimes || choice === "next") && (
+          <label className="check">
+            <input
+              type="radio"
+              name="when"
+              checked={choice === "next"}
+              onChange={() => choose("next", next?.due)}
+            />
+            Next free time
+            {next && `: ${next.due ? formatTime(next.due) : `none in the next ${WEEKS} weeks`}`}
+          </label>
+        )}
         <label className="check">
-          <input type="radio" name="when" checked={isLater} onChange={() => plan.choose(true)} />
+          <input
+            type="radio"
+            name="when"
+            checked={choice === "later"}
+            onChange={() => choose("later")}
+          />
           Later
         </label>
       </fieldset>
+      {choice === "later" && (
+        <div className="field">
+          <label htmlFor={timeId}>Date and time</label>
+          <input
+            id={timeId}
+            type="datetime-local"
+            value={time}
+            min={toLocalInput(new Date())}
+            onChange={({ currentTarget }) => plan.setTime(currentTarget.value)}
+          />
+          <p className="muted">In the time zone of this device: {timeZone()}.</p>
+          {next && !next.hasTimes && (
+            <p className="muted">
+              Do you post at the same times each week? Add them in the{" "}
+              <Link to="/settings">settings</Link>, and Piggy finds the next free one for you.
+            </p>
+          )}
+        </div>
+      )}
       {isLater && (
         <>
-          <div className="field">
-            <label htmlFor={timeId}>Date and time</label>
-            <input
-              id={timeId}
-              type="datetime-local"
-              value={time}
-              min={toLocalInput(new Date())}
-              onChange={({ currentTarget }) => plan.setTime(currentTarget.value)}
-            />
-            <p className="muted">In the time zone of this device: {timeZone()}.</p>
-          </div>
           <Slots channels={channels} />
           {kept.length > 0 && (
             <p>Piggy publishes to {itself} by itself, so it has to be running at that time.</p>
@@ -139,7 +197,14 @@ export function PublishPanel(props: Props) {
       <p role="alert" className="error">
         {error}
       </p>
-      <button type="button" className="button" onClick={submit} aria-busy={busy}>
+      <button
+        type="button"
+        className="button"
+        // The end of a double click, and a key that is held down, come before anybody has read an answer.
+        onClick={({ detail }) => detail < 2 && submit()}
+        onKeyDown={(event) => event.key === "Enter" && event.repeat && event.preventDefault()}
+        aria-busy={busy}
+      >
         {labelFor(isLater, isReminder, channels)}
       </button>
     </section>

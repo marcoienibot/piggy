@@ -13,6 +13,7 @@ mod mcp;
 mod media;
 mod merge;
 mod post;
+mod posting_times;
 mod publisher;
 mod services;
 mod sync;

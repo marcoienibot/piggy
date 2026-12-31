@@ -8,6 +8,7 @@ import { ChannelList } from "./channels/ChannelList";
 import { Accounts } from "./connections/Accounts";
 import { Connections } from "./connections/Connections";
 import { PageHeading } from "./PageHeading";
+import { PostingTimes } from "./publish/PostingTimes";
 import { db, unsavedChanges, wipe } from "./sync/db";
 import { Tokens } from "./tokens/Tokens";
 
@@ -24,6 +25,7 @@ export function Settings(props: Props) {
       <Accounts />
       <Connections />
       <ChannelList />
+      <PostingTimes />
       <AiSettings />
       <Tokens />
       <section className="panel">

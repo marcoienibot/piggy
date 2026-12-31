@@ -15,7 +15,7 @@ import { mediaOf, segmentsOf } from "../sync/segments";
 import type { MediaById } from "./content";
 import { hasStopped, isBlocked, needsAttention, type Progress, progressOf } from "./progress";
 
-async function allDeliveries(db: Db) {
+export async function allDeliveries(db: Db) {
   const rows = (await rowsOf(db, "delivery").toArray()) as Row<"delivery">[];
   return rows.map(view).filter((delivery) => delivery !== null);
 }
@@ -99,14 +99,19 @@ export function useAttentionCount(): number {
   return count ?? 0;
 }
 
+export function byPost<T>(list: T[], postOf: (item: T) => string) {
+  const posts = new Map<string, T[]>();
+  for (const item of list) {
+    posts.set(postOf(item), [...(posts.get(postOf(item)) ?? []), item]);
+  }
+  return posts;
+}
+
 /** Every post that is not deleted, the newest first. */
 export function usePosts(): PostWithProgress[] | undefined {
   return useLiveQuery(async () => {
     const rows = (await rowsOf(db, "post").reverse().toArray()) as Row<"post">[];
-    const deliveries = new Map<string, Delivery[]>();
-    for (const delivery of await allDeliveries(db)) {
-      deliveries.set(delivery.post, [...(deliveries.get(delivery.post) ?? []), delivery]);
-    }
+    const deliveries = byPost(await allDeliveries(db), ({ post }) => post);
     const waiting = await db.outbox.where("entity").equals("post").toArray();
     return rows.flatMap((row) => {
       const post = view(row);
