@@ -719,7 +719,8 @@ export function saveWithFiles(db: Db, id: string, files: KeptFile[], save: () =>
       }
       // The file can have reached the server without its alt text. Then the AI may have written one.
       const now = view(row);
-      if (!now?.alt_text || isByAi(now)) {
+      // The user can also have cleared it since.
+      if (now?.alt_source !== "user" && (!now?.alt_text || isByAi(now))) {
         texts.push([file.id, alt_text]);
       }
     }

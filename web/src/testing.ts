@@ -2,6 +2,7 @@ import { File } from "node:buffer";
 import { cleanup } from "@testing-library/react";
 import { vi } from "vitest";
 import { db, type Media } from "./sync/db";
+import { forgetLost } from "./sync/unsaved";
 
 /** Answers what the app asks the server. Sync has tests of its own and waits for an answer until it stops. */
 export const fetchMock = vi.fn<(path: string, init: RequestInit) => Promise<Response>>();
@@ -31,6 +32,7 @@ export function openBrowser() {
 
 export async function closeBrowser() {
   cleanup();
+  forgetLost();
   await Promise.all(db.tables.map((table) => table.clear()));
   vi.restoreAllMocks();
 }

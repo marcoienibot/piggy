@@ -32,6 +32,7 @@ import {
   savePost,
   savePostingTimes,
   saveSettings,
+  startDraft,
 } from "./mutations";
 import {
   finishPull,
@@ -450,6 +451,20 @@ test("an undo brings back the alt text of an image that arrived on the server wi
   await restorePost(db, POST, text("a", media), files);
   expect((await shown())?.segments).toEqual(text("a", media));
   expect(view(await getRow(db, "media", media))?.alt_text).toBe("A pig");
+});
+
+test("an undo does not bring back an alt text that the user has cleared since", async () => {
+  const media = newId();
+  const image: WireRow = { entity: "media", id: media, seq: 2, data: storedImage("A pig") };
+  await finishPull(db, { since: 0 }, { rows: [wirePost(1, text("a", media)), image], seq: 2 });
+  await db.blobs.put({ id: media, blob: new Blob(["bytes"], { type: "image/png" }) });
+  const copy = await startDraft(db, (await shown()) as Post);
+  const files = await filesOf(db, text("a", media));
+  await deletePost(db, POST, { segments: text("a", media), copies: [] });
+  // A copy has the same image.
+  await saveAltText(db, media, copy, "A pig", "");
+  await restorePost(db, POST, text("a", media), files);
+  expect(view(await getRow(db, "media", media))?.alt_text).toBe("");
 });
 
 test("a refused file is taken out of the post, and the words stay", async () => {

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { countChanges, inOrder } from "../sync/mutations";
-import { setUnsaved } from "../sync/unsaved";
+import { openEditor, setUnsaved } from "../sync/unsaved";
 
 interface Stored<T> {
   value: T;
@@ -38,7 +38,7 @@ export function useEdited<T, Extra extends unknown[]>(
     }
   }, [stored]);
 
-  useEffect(() => () => setUnsaved(latest.current, null), []);
+  useEffect(() => openEditor(latest.current), []);
 
   function edit(change: (current: T) => T, ...extra: Extra) {
     const now = latest.current;

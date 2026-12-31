@@ -677,6 +677,26 @@ test("does not publish while the page shows something that could not be stored",
   expect(await published()).toMatchObject([{ deliveries: [{ segments: [{ text: "Hello!!" }] }] }]);
 });
 
+test("does not publish after a change was lost, until the user knows it", async () => {
+  await open("Hello", X);
+  await userEvent.click(await tab(/^X/));
+  const release = pause();
+  vi.spyOn(db.rows, "put").mockRejectedValueOnce(new Error("Quota exceeded"));
+  await userEvent.type(textbox(), "!");
+  await userEvent.click(await tab(/^All/));
+  await userEvent.type(textbox(), "?");
+  await userEvent.click(await button("Publish now on X"));
+  release();
+  await screen.findByText(/^This was not published, because this browser could not store/);
+  await screen.findByRole("heading", { name: "Your last change is lost" });
+  expect(await published()).toEqual([]);
+
+  await userEvent.click(await button("Dismiss"));
+  await userEvent.click(await button("Publish now on X"));
+  await screen.findByText("Waiting to be sent");
+  expect(await published()).toMatchObject([{ deliveries: [{ segments: [{ text: "Hello?" }] }] }]);
+});
+
 test("tries again to store a setting, also if it is the same number", async () => {
   const schema = { properties: { days: { type: "integer" } }, required: ["days"] };
   const { id, channels } = await open("Hello", { ...X, service: "postiz", schema });
@@ -1807,7 +1827,7 @@ test("nothing is copied, and the page stays, while it shows something that could
   await screen.findByText(/^Your last change is not saved/);
   put.mockRestore();
   await userEvent.click(await button("Duplicate"));
-  await screen.findByText(/^The post was not duplicated\..*could not store what you see/);
+  await screen.findByText(/^The post was not duplicated\..*could not store your last change/);
   expect(idOnPage()).toBe(id);
   expect(textbox().value).toBe("Hello!");
   expect(await rowsOf(db, "post").count()).toBe(1);

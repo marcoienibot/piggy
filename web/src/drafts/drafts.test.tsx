@@ -942,6 +942,24 @@ test("warns loudly when the browser cannot store a change, and stores it with th
   await vi.waitFor(() => expect(screen.queryByText(/^Your last change is not saved/)).toBeNull());
 });
 
+test("says that a change is lost if its page was closed before that, until the user knows it", async () => {
+  await openDraft(segment("a"));
+  const release = pause();
+  vi.spyOn(db.rows, "put").mockRejectedValueOnce(new Error("Quota exceeded"));
+  fireEvent.change(screen.getByRole("textbox", { name: "Text" }), { target: { value: "ab" } });
+  await userEvent.click(screen.getByRole("link", { name: "Drafts" }));
+  release();
+  await screen.findByText(/Quota exceeded/);
+
+  // Another change that is stored says nothing about it.
+  await userEvent.click(await screen.findByRole("button", { name: "New draft" }));
+  await userEvent.type(await screen.findByRole("textbox", { name: "Text" }), "b");
+  await vi.waitFor(async () => expect(await db.rows.count()).toBe(2));
+  screen.getByRole("heading", { name: "Your last change is lost" });
+  await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByText(/Quota exceeded/)).toBeNull();
+});
+
 test("a change that could not be stored is part of the next one, even if that was typed already", async () => {
   const one = segment("Hello");
   const id = await openDraft(one);

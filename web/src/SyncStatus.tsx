@@ -1,18 +1,20 @@
 import { useState } from "react";
 import { changes } from "./changes";
 import { db, type Failure } from "./sync/db";
-import { useUnsaved } from "./sync/unsaved";
+import { forgetLost, useLost, useUnsaved } from "./sync/unsaved";
 import { useSyncState } from "./sync/useSync";
 
 /** Tells whether the user's work has reached the server, and what became of the work that cannot. */
 export function SyncStatus({ offline }: { offline: boolean }) {
   const state = useSyncState();
   const unsaved = useUnsaved();
+  const lost = useLost();
   if (!state) {
     // Holds the place, so that the page does not jump under a finger when the text appears.
     return <p className="sync-status saving">&nbsp;</p>;
   }
   const { waiting, trouble, failures } = state;
+  const failed = failures.length + (lost ? 1 : 0);
 
   let kind = "saved";
   let text = "Saved on the server";
@@ -28,9 +30,9 @@ export function SyncStatus({ offline }: { offline: boolean }) {
     } else if (trouble) {
       text = `${kept}. ${trouble}`;
     }
-  } else if (failures.length > 0) {
+  } else if (failed > 0) {
     kind = "failed";
-    text = `${changes(failures.length, "was", "were")} not saved. The top of this page says why.`;
+    text = `${changes(failed, "was", "were")} not saved. The top of this page says why.`;
   } else if (offline) {
     kind = "waiting";
     text = "Offline: everything you wrote so far is on the server.";
@@ -48,6 +50,20 @@ export function SyncStatus({ offline }: { offline: boolean }) {
           : waiting > 0 && trouble}
       </p>
       <div role="status" className="failures">
+        {lost && (
+          <section className="panel failure">
+            <h2>Your last change is lost</h2>
+            <p>
+              This browser could not store it. Look at what you changed last before you publish it.
+              ({lost})
+            </p>
+            <div className="actions">
+              <button type="button" className="button secondary" onClick={forgetLost}>
+                Dismiss
+              </button>
+            </div>
+          </section>
+        )}
         {failures.map((failure) => (
           <FailurePanel key={failure.id} failure={failure} />
         ))}
@@ -128,6 +144,10 @@ function describe(change: Failure["change"]): { what: string; text: string } {
         what: "The server does not know any more that this was published",
         text: textOf(change.delivery.content.segments),
       };
+    default:
+      // Another version of the app can have left it here.
+      change satisfies never;
+      return { what: "A change was not saved", text: "" };
   }
 }
 
