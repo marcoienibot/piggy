@@ -49,7 +49,7 @@ Root `Cargo.toml` is a workspace with `members = ["crates/*"]`.
 
 All ids are UUIDv7 made by whoever creates the row, so the browser can create rows offline. Only the id of a channel is a hash of its service and remote id, so a channel stays the same after it was connected again or a backup was restored. For a direct account, the remote id is made of the network, the server and the id of the account there, of the chat on Telegram, or of the channel and the bot on Discord. [SYNC.md](SYNC.md) has the fields that browsers see.
 
-- `post`: shared content as an ordered list of segments (`id`, `text`, `media_ids`; more than one segment is a thread), selected channel ids, variants, `origin` (the name of the token of the first agent that worked on it, or `null`), `deleted_at`. Whether it is a draft, scheduled or published follows from its deliveries.
+- `post`: shared content as an ordered list of segments (`id`, `text`, `media_ids`; more than one segment is a thread), selected channel ids, variants, `origin` (the name of the token of the first agent that worked on it, or `null`), `edited_at`, `deleted_at`. Whether it is a draft, scheduled or published follows from its deliveries.
 - Variant, inside the post, by channel: content override (`null` means "follow the shared text") and the platform settings, such as a subreddit or a YouTube title.
 - `connection`: `service` (`buffer` | `postiz`), API key, address. The key is stored on the server only and is never sent back to a client.
 - `account`: the login of a direct account as JSON, by its channel, and why the last check failed. The login goes to the network and nowhere else.

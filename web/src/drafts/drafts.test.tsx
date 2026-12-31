@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { App } from "../App";
+import { formatAgo } from "../publish/time";
 import { SyncStatus } from "../SyncStatus";
 import {
   type Copy,
@@ -106,20 +107,50 @@ test("a new draft is stored while it is written, and an empty one is not", async
   );
 });
 
-test("lists the newest draft first", async () => {
-  for (const [age, text] of [
-    [2, "Second"],
-    [1, "Newest"],
-    [3, "Oldest"],
+test("lists the draft that was edited last first, and says when that was", async () => {
+  const hour = 3_600;
+  const now = Math.floor(Date.now() / 1000);
+  for (const [text, created, edited] of [
+    ["Yesterday", 1, 30],
+    ["Hours", 50, 2],
+    ["Minutes", 40, 0.1],
+    // From before Piggy kept the time.
+    ["Old", 1_000, null],
   ] as const) {
-    await savePost(db, newId(Date.now() - age * 1000), [], [segment(text), segment("")]);
+    const id = newId((now - created * hour) * 1000);
+    const edited_at = edited && now - edited * hour;
+    await receive(id, { segments: [segment(text), segment("")], edited_at });
   }
   render(<App />);
-  await screen.findByText("Newest");
-  const items = screen.getAllByRole("listitem").map((item) => item.textContent);
-  expect(items[0]).toMatch(/^Newest.*2 posts/);
-  expect(items[1]).toMatch(/^Second/);
-  expect(items[2]).toMatch(/^Oldest/);
+  const items = () => screen.getAllByRole("listitem").map((item) => item.textContent);
+  await screen.findByText("Hours");
+  const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+  expect(items()).toEqual([
+    "MinutesEdited 6 min ago · 2 posts",
+    "HoursEdited 2 h ago · 2 posts",
+    `YesterdayEdited ${date.format((now - 30 * hour) * 1000)} · 2 posts`,
+    `OldEdited ${date.format((now - 1_000 * hour) * 1000)} · 2 posts`,
+  ]);
+
+  await userEvent.click(screen.getByText("Yesterday"));
+  const [text] = await screen.findAllByRole("textbox", { name: "Text of post 1" });
+  await userEvent.type(text as HTMLElement, "!");
+  await userEvent.click(screen.getByRole("link", { name: "Drafts" }));
+  await screen.findByText("Yesterday!");
+  expect(items()[0]).toMatch(/^Yesterday!Edited just now · 2 posts/);
+});
+
+test.each([
+  [-300, "just now"],
+  [59, "just now"],
+  [60, "1 min ago"],
+  [3_599, "59 min ago"],
+  [3_600, "1 h ago"],
+  [86_399, "23 h ago"],
+])("%s seconds ago is “%s”, whatever day it is", (seconds, text) => {
+  const midnight = new Date(2026, 2, 10).getTime() / 1000;
+  expect(formatAgo(midnight - seconds, midnight)).toBe(text);
+  expect(formatAgo(midnight - 86_400, midnight)).toMatch(/2026/);
 });
 
 test("going back to the list leads to the old place, and a new visit to the top", async () => {
@@ -137,8 +168,8 @@ test("going back to the list leads to the old place, and a new visit to the top"
   await screen.findByRole("heading", { level: 1, name: "Drafts" });
   await screen.findByText("Far down");
   expect(scrollTo.mock.calls).toEqual([[0, 700]]);
-  expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
-  // The one that was opened, and not the heading far above.
+  // The one that was opened, and not the heading far above. If an edit moved it, the browser scrolls to it.
+  expect(focus.mock.calls.slice(-2)).toEqual([[{ preventScroll: true }], []]);
   expect(document.activeElement?.textContent).toMatch(/^Far down/);
 
   await userEvent.click(screen.getByRole("link", { name: "Settings" }));

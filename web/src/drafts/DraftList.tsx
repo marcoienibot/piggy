@@ -3,20 +3,21 @@ import { Link, useNavigate } from "react-router";
 import { Icon } from "../Icon";
 import { PageHeading } from "../PageHeading";
 import { needsAttention } from "../publish/progress";
+import { formatAgo, useNow } from "../publish/time";
 import type { PostWithProgress } from "../publish/usePublishing";
 import { Search } from "../search/Search";
 import { useSearch } from "../search/useSearch";
-import { createdAt, newId } from "../sync/ids";
+import { editedAt } from "../sync/db";
+import { newId } from "../sync/ids";
 import { nameOf, previewOf } from "./preview";
 import { Thumbnail } from "./Thumbnail";
 import { useDeleteDraft } from "./useDeleteDraft";
-
-const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
 export function DraftList() {
   const search = useSearch("drafts");
   const { all, shown } = search;
   const navigate = useNavigate();
+  const now = useNow();
 
   return (
     <>
@@ -36,7 +37,11 @@ export function DraftList() {
         <Search {...search}>
           <ul className="drafts">
             {shown?.map((entry) => (
-              <DraftItem key={entry.row.id} {...entry} />
+              <DraftItem
+                key={entry.row.id}
+                {...entry}
+                edited={formatAgo(editedAt(entry.row.id, entry.post), now)}
+              />
             ))}
           </ul>
         </Search>
@@ -45,11 +50,16 @@ export function DraftList() {
   );
 }
 
+interface Props extends PostWithProgress {
+  /** Such as "5 min ago". */
+  edited: string;
+}
+
 /** A search keeps those that it finds. */
-const DraftItem = memo(function DraftItem({ row, post, progress }: PostWithProgress) {
+const DraftItem = memo(function DraftItem({ row, post, progress, edited }: Props) {
   const deleteDraft = useDeleteDraft();
   const mediaId = post.segments.flatMap(({ media_ids }) => media_ids)[0];
-  const facts = [dates.format(createdAt(row.id))];
+  const facts = [`Edited ${edited}`];
   if (post.segments.length > 1) {
     facts.push(`${post.segments.length} posts`);
   }

@@ -8,6 +8,7 @@ import {
   type Delivery,
   type Entities,
   type Entity,
+  editedAt,
   emptyRow,
   getRow,
   isByAi,
@@ -28,7 +29,17 @@ import {
 } from "./db";
 import { newId } from "./ids";
 import { publishes, settle } from "./outbox";
-import { isSame, isText, joined, mediaOf, type Piece, segmentsOf, uses, without } from "./segments";
+import {
+  isEqual,
+  isSame,
+  isText,
+  joined,
+  mediaOf,
+  type Piece,
+  segmentsOf,
+  uses,
+  without,
+} from "./segments";
 
 /**
  * Every change the user makes goes through one of these functions. Each stores the change where the
@@ -791,11 +802,18 @@ async function lastUnsent(db: Db, entity: Entity, row: string) {
   return last?.sent ? undefined : last;
 }
 
-/** Every change of a post brings it back if it was deleted. */
+/** Every change of a post brings it back if it was deleted. That alone is no edit, and neither is the deletion. */
 function updatePost(db: Db, id: string, update: (post: Post) => Post) {
-  return updateLocal(db, "post", id, (post) =>
-    update({ segments: [], copies: [], ...NO_CHANNELS, ...post, deleted_at: null }),
-  );
+  return updateLocal(db, "post", id, (post) => {
+    const before = { segments: [], copies: [], ...NO_CHANNELS, ...post, deleted_at: null };
+    const after = update(before);
+    if (isEqual({ ...after, deleted_at: null }, before)) {
+      return after;
+    }
+    // Until the server says when it got the edit. The clock of this device can be behind.
+    const edited_at = Math.max(editedAt(id, before), Math.floor(Date.now() / 1000));
+    return { ...after, edited_at };
+  });
 }
 
 function updateVariant(db: Db, id: string, channel: string, update: (variant: Variant) => Variant) {
