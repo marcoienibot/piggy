@@ -13,10 +13,13 @@ import { SERVICES } from "./services";
 export function Connections() {
   const { value: known, error, load, change } = useLoaded(getConnections, useChannelStates());
   const titleId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
 
   return (
     <section className="services" aria-labelledby={titleId}>
-      <h2 id={titleId}>Other networks (optional)</h2>
+      <h2 ref={heading} id={titleId} tabIndex={-1}>
+        Other networks (optional)
+      </h2>
       <p className="muted">
         Piggy cannot publish to X, LinkedIn, Instagram and some others by itself. Buffer and Postiz
         can, and Piggy can hand your posts to them. For the accounts above, you need neither.
@@ -32,7 +35,7 @@ export function Connections() {
         ))}
       {(!known || error) && (
         <div className="panel">
-          <Loading error={error} onRetry={load} />
+          <Loading error={error} heading={heading} onRetry={load} />
         </div>
       )}
     </section>

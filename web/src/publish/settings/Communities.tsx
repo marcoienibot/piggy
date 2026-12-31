@@ -3,6 +3,7 @@ import type { NamedChannel } from "../../channels/useChannels";
 import { lookUp } from "../../connections/api";
 import type { Settings } from "../../sync/db";
 import { useAction } from "../../useAction";
+import { focusAround } from "../focus";
 import type { Field } from "./fields";
 import { hasTool } from "./lookups";
 import { Select } from "./Select";
@@ -56,7 +57,9 @@ export function Communities({ field, itemFields, channel, place, hasMedia }: Pro
   // biome-ignore lint/correctness/useExhaustiveDependencies: the new one appears after it was stored
   useLayoutEffect(() => {
     const { activeElement: focused, body } = document;
-    if (hasNew.current && (focused === body || focused?.matches(".search *"))) {
+    // Safari does not focus a button on a click, but what is around it.
+    const isAround = focused === body || focused === list.current;
+    if (hasNew.current && (isAround || focused?.matches(".search *"))) {
       const added = [...(list.current?.querySelectorAll(".community") ?? [])].at(-1);
       const field = added?.querySelector<HTMLElement>("input, select, textarea");
       (field ?? list.current?.querySelector<HTMLElement>(".search input"))?.focus();
@@ -65,7 +68,7 @@ export function Communities({ field, itemFields, channel, place, hasMedia }: Pro
   }, [items.length]);
 
   return (
-    <fieldset ref={list} data-setting={field.path}>
+    <fieldset ref={list} data-setting={field.path} tabIndex={-1}>
       <legend>{field.label}</legend>
       {items.map((item, index) => {
         const path = `${field.path}.${index}.value`;
@@ -80,7 +83,8 @@ export function Communities({ field, itemFields, channel, place, hasMedia }: Pro
               <button
                 type="button"
                 className="button secondary"
-                onClick={() => {
+                onClick={({ currentTarget }) => {
+                  focusAround(currentTarget);
                   const rest = items.filter((other) => other !== item);
                   change(rest.length > 0 ? rest : null);
                 }}

@@ -5,9 +5,11 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { showFocused } from "./keyboard";
 import { db } from "./sync/db";
 import { newId } from "./sync/ids";
 import { keepFilesOnServer } from "./sync/outbox";
@@ -109,6 +111,26 @@ function Notices({ notices, onClose, onUndo }: Props) {
   const isHeld = hasFocus || hasPointer;
 
   const list = useRef<HTMLUListElement>(null);
+  // For the style sheet, which keeps what has the focus out from under them.
+  useLayoutEffect(() => {
+    const { style } = document.documentElement;
+    let height = 0;
+    const observer = new ResizeObserver(() => {
+      const before = height;
+      height = list.current?.offsetHeight ?? 0;
+      style.setProperty("--notices", `${height}px`);
+      // Only then can they cover something else.
+      if (height > before) {
+        showFocused();
+      }
+    });
+    observer.observe(list.current as Element);
+    return () => {
+      observer.disconnect();
+      style.removeProperty("--notices");
+    };
+  }, []);
+
   const newest = notices.at(-1)?.id;
   const showNewest = useEffectEvent(() => {
     // The user can be busy with an older one.

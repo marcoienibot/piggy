@@ -293,6 +293,24 @@ test("the arrow keys go through the tabs", async () => {
   await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
   expect(document.activeElement).toBe(await tab(/^LinkedIn/));
   expect((await tab(/^LinkedIn/)).getAttribute("aria-selected")).toBe("true");
+  await userEvent.keyboard("{Home}");
+  expect(document.activeElement).toBe(await tab(/^All/));
+  await userEvent.keyboard("{End}");
+  expect(document.activeElement).toBe(await tab(/^LinkedIn/));
+  // This one is for the browser, which goes back to the last page.
+  expect(fireEvent.keyDown(await tab(/^LinkedIn/), { key: "ArrowLeft", altKey: true })).toBe(true);
+  expect(document.activeElement).toBe(await tab(/^LinkedIn/));
+});
+
+test("the keyboard brings the whole channel into view", async () => {
+  await open("Hello", X, LINKEDIN);
+  const channel = await screen.findByRole("checkbox", { name: /^LinkedIn/ });
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  await userEvent.click(await screen.findByRole("checkbox", { name: /^X/ }));
+  await userEvent.tab({ shift: true });
+  expect(document.activeElement).toBe(channel);
+  expect(scroll.mock.contexts.at(-1)).toBe(channel.closest("label"));
+  expect(scroll).toHaveBeenLastCalledWith({ block: "nearest", inline: "nearest" });
 });
 
 test("a problem opens a tab that is out of sight, and brings it into view", async () => {
@@ -2332,6 +2350,62 @@ test("the same problem at two places is two problems", async () => {
   await userEvent.click(problems[1] as HTMLElement);
   const farms = await screen.findByRole("region", { name: "farms" });
   expect(farms.contains(document.activeElement)).toBe(true);
+});
+
+test("the focus follows into a new subreddit in Safari too", async () => {
+  await open("Hello", REDDIT);
+  let answer = (_: Response) => {};
+  fetchMock.mockImplementation(async (path, init) => {
+    if (!path.endsWith("/lookup")) {
+      return session("signed_in");
+    }
+    return JSON.parse(String(init.body)).tool === "subreddits"
+      ? Response.json({ output: [{ id: "1", name: "pigs" }] })
+      : new Promise((resolve) => {
+          answer = resolve;
+        });
+  });
+  await userEvent.click(await tab(/^Reddit/));
+  await userEvent.type(await screen.findByLabelText("Find one"), "pigs");
+  await userEvent.click(await button("Search"));
+  const pigs = await button("pigs");
+  await userEvent.click(pigs);
+  // It does not focus a button on a click, but what is around it.
+  act(() => pigs.closest("fieldset")?.focus());
+  await act(async () => answer(Response.json({ output: { allow: ["self"] } })));
+  const community = await screen.findByRole("region", { name: "pigs" });
+  expect(document.activeElement?.tagName).toBe("INPUT");
+  expect(community.contains(document.activeElement)).toBe(true);
+});
+
+test("the focus stays at the subreddits when one is removed", async () => {
+  const { id, channels } = await open("Hello", REDDIT);
+  const subreddit = ["pigs", "farms"].map((name) => ({ value: { subreddit: name, type: "self" } }));
+  await act(() => saveSettings(db, id, channels[0] ?? "", { settings: { subreddit } }));
+  await userEvent.click(await tab(/^Reddit/));
+  for (const name of ["pigs", "farms"]) {
+    const community = await screen.findByRole("region", { name });
+    await userEvent.click(within(community).getByRole("button", { name: "Remove" }));
+    await vi.waitFor(() => expect(screen.queryByRole("region", { name })).toBeNull());
+    expect(document.activeElement?.tagName).toBe("FIELDSET");
+    expect(document.activeElement?.contains(screen.getByRole("searchbox"))).toBe(true);
+  }
+});
+
+test("the focus goes to the choice when the user asks for its list again", async () => {
+  const tools = [{ name: "boards", description: "", params: [] }];
+  await open("Hello", channelLike({ service: "postiz", platform: "pinterest", tools }));
+  let answer = Response.json({ error: "Postiz is busy." }, { status: 502 });
+  fetchMock.mockImplementation(async (path) =>
+    path.endsWith("/lookup") ? answer : session("signed_in"),
+  );
+  await userEvent.click(await tab(/^Pinterest/));
+  await screen.findByText("Postiz is busy.");
+  answer = Response.json({ output: [{ id: "1", name: "Barns" }] });
+  await userEvent.click(await button("Try again"));
+  const board = screen.getByLabelText("Board");
+  expect(document.activeElement).toBe(board);
+  await within(board).findByRole("option", { name: "Barns" });
 });
 
 test.each([

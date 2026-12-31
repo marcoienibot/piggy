@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { PlatformMark } from "../channels/ChannelName";
 import { type Channels, channelOf, type NamedChannel } from "../channels/useChannels";
+import { showFocused } from "../keyboard";
 import type { Rules } from "../rules/useRules";
 import { db, type Post, type Settings } from "../sync/db";
 import { addChannel, inOrder, removeChannel } from "../sync/mutations";
@@ -38,7 +39,7 @@ export function ChannelPicker(props: {
   }
 
   return (
-    <fieldset>
+    <fieldset onFocus={showFocused}>
       <legend>Channels</legend>
       <div className="picker">
         {all.map((channel) => {

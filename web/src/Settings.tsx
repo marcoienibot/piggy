@@ -1,5 +1,6 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { AiSettings } from "./ai/AiSettings";
 import { signOut, Unreachable } from "./api";
 import { ChangePassword } from "./ChangePassword";
@@ -7,6 +8,7 @@ import { changes } from "./changes";
 import { ChannelList } from "./channels/ChannelList";
 import { Accounts } from "./connections/Accounts";
 import { Connections } from "./connections/Connections";
+import { showFocused } from "./keyboard";
 import { PageHeading } from "./PageHeading";
 import { AddressBook } from "./people/AddressBook";
 import { PostingTimes } from "./publish/PostingTimes";
@@ -77,7 +79,9 @@ function Session({ stopSync, onSignedOut }: Props) {
       return;
     }
     if (!asking && (await unsavedChanges(db)).length > 0) {
-      setAsking(true);
+      flushSync(() => setAsking(true));
+      // The warning pushes the button down, and now it deletes something.
+      showFocused();
       return;
     }
     setBusy(true);

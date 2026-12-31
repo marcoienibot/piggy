@@ -65,6 +65,18 @@ test("nobody has to connect Buffer or Postiz", async () => {
   }
 });
 
+test("the focus stays near when the connections are loaded again", async () => {
+  openSettings({ buffer: null, postiz: null });
+  const load = list;
+  list = () => Response.json({ error: "Something went wrong." }, { status: 500 });
+  const services = await panel("Other networks (optional)");
+  await services.findByText("Something went wrong.");
+  list = load;
+  await userEvent.click(services.getByRole("button", { name: "Try again" }));
+  expect(document.activeElement?.textContent).toBe("Other networks (optional)");
+  await services.findByRole("button", { name: "Connect Buffer" });
+});
+
 test("connects Buffer, and explains why a key does not work", async () => {
   openSettings({ buffer: null, postiz: null });
   const buffer = await panel("Buffer");

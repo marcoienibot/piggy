@@ -76,7 +76,7 @@ class Run {
   }
 }
 
-let status: Status;
+let status: Status | Promise<Status>;
 let runs: Run[];
 let isOffline: boolean;
 /** The images for which the AI was asked to write a text. */
@@ -95,7 +95,7 @@ beforeEach(() => {
     }
     switch (path) {
       case "/api/ai":
-        return Response.json(status);
+        return Response.json(await status);
       case "/api/ai/edit": {
         const run = new Run(init);
         runs.push(run);
@@ -436,6 +436,17 @@ test("a button that was removed does not come back without its instruction", asy
   await open(segment("Hello"));
   await screen.findByRole("button", { name: "Fix grammar" });
   expect(screen.queryByRole("button", { name: "Shout" })).toBeNull();
+});
+
+test("the keyboard brings the whole button into view", async () => {
+  await open(segment("Hello"));
+  await screen.findByRole("button", { name: "Fix grammar" });
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  act(() => button("Fix grammar").focus());
+  await userEvent.tab();
+  expect(document.activeElement).toBe(button("Simplify"));
+  expect(scroll.mock.contexts.at(-1)).toBe(document.activeElement);
+  expect(scroll).toHaveBeenLastCalledWith({ block: "nearest", inline: "nearest" });
 });
 
 test("has no buttons that cannot work", async () => {
@@ -878,6 +889,26 @@ test("the settings show what can be used, and what to do otherwise", async () =>
   await screen.findByText(/Claude is signed out/);
 });
 
+test("the button that checks again keeps the focus, and checks once at a time", async () => {
+  await openSettings();
+  const again = await screen.findByRole<HTMLButtonElement>("button", { name: "Check again" });
+  const checks = () => fetchMock.mock.calls.filter(([path]) => path === "/api/ai").length;
+  const before = checks();
+  let finish = (_: Status) => {};
+  status = new Promise((resolve) => {
+    finish = resolve;
+  });
+  await userEvent.click(again);
+  expect(again.textContent).toBe("Checking…");
+  // A browser takes the focus away from a disabled button.
+  expect(again.disabled).toBe(false);
+  await userEvent.keyboard("{Enter}");
+  expect(checks()).toBe(before + 1);
+  finish(SIGNED_OUT);
+  await screen.findByText(/Claude is signed out/);
+  expect(document.activeElement).toBe(again);
+});
+
 test("says so when the server does not answer what can be used", async () => {
   status = {} as Status;
   await openSettings();
@@ -924,6 +955,16 @@ test("saving a button changes only what the user edited", async () => {
   });
 });
 
+test("the page stays where it is when another device moves the AI buttons", async () => {
+  await openSettings();
+  const [first, second, ...others] = await buttonNames();
+  act(() => screen.getByRole("textbox", { name: "Name of the agent" }).focus());
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  await act(() => saveAiAction(db, "00000000-0000-7000-8000-000000000001", { position: 2.5 }));
+  await vi.waitFor(async () => expect(await buttonNames()).toEqual([second, first, ...others]));
+  expect(scroll).not.toHaveBeenCalled();
+});
+
 test("the AI buttons can be edited, moved, removed, added and reset", async () => {
   await openSettings();
   expect(await buttonNames()).toEqual([
@@ -944,10 +985,12 @@ test("the AI buttons can be edited, moved, removed, added and reset", async () =
   await screen.findByText("Plain words");
   expect(document.activeElement).toBe(button("Edit Plain words"));
 
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
   await press("Move Plain words up");
   await vi.waitFor(async () => expect((await buttonNames())[0]).toBe("Plain words"));
   // It cannot go up any further, so the focus goes to the other arrow.
   expect(document.activeElement).toBe(button("Move Plain words down"));
+  expect(scroll.mock.contexts.at(-1)).toBe(document.activeElement);
 
   await press("Remove Make it punchier");
   // It was the last one, so the one before it gets the focus.

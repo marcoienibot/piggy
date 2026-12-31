@@ -14,6 +14,8 @@
   --saved: #2e7d32;
   --overflow: #ffc9c2;
   --tab-bar: 3.75rem;
+  /* The room that a banner or notices take above the tab bar. */
+  --floating: 0rem;
   --radius: 0.75rem;
   font:
     1rem / 1.5 system-ui,
@@ -21,9 +23,9 @@
   color: var(--text);
   background: var(--background);
   -webkit-text-size-adjust: 100%;
-  /* Keeps the control that has the focus out from under the status line and the tab bar. */
+  /* Keeps the control that has the focus out from under the status line, the tab bar and what floats above it. */
   scroll-padding: calc(env(safe-area-inset-top) + 3.5rem) 0
-    calc(var(--tab-bar) + env(safe-area-inset-bottom) + 0.5rem);
+    calc(var(--tab-bar) + env(safe-area-inset-bottom) + max(0.5rem, var(--floating)));
 }
 
 @media (prefers-color-scheme: dark) {
@@ -329,8 +331,9 @@ main:not(.card-page) {
   width: 100%;
   max-width: 48rem;
   margin: 0 auto;
+  /* There is always room for a notice of two lines, so that nothing moves when it goes away. More of them need more. */
   padding: calc(1.5rem + env(safe-area-inset-top)) 1.25rem
-    calc(var(--tab-bar) + env(safe-area-inset-bottom) + 1.5rem);
+    calc(var(--tab-bar) + env(safe-area-inset-bottom) + max(7rem, var(--floating)));
 }
 
 nav {
@@ -752,6 +755,7 @@ svg {
   /* Room for the outline, and up to the edge of the screen. */
   margin: 0 -1.25rem;
   padding: 0.25rem 1.25rem;
+  scroll-padding: 1.25rem;
 }
 
 .chips {
@@ -891,7 +895,8 @@ svg {
   overflow-wrap: anywhere;
 }
 
-.people-to-tag ul {
+.people-to-tag [role="listbox"] {
+  display: grid;
   min-width: min(16rem, 100%);
   max-width: 100%;
   padding: 0.25rem;
@@ -902,8 +907,7 @@ svg {
   pointer-events: auto;
 }
 
-.people-to-tag li > button {
-  width: 100%;
+.people-to-tag [role="option"] {
   min-height: 2.75rem;
   padding: 0.25rem 0.75rem;
   border: 0;
@@ -913,10 +917,16 @@ svg {
   overflow-wrap: anywhere;
 }
 
-.people-to-tag li > button:hover,
-.people-to-tag li > button:focus-visible {
+.people-to-tag [role="option"]:hover,
+.people-to-tag [aria-selected="true"] {
   background: var(--accent-soft);
   color: var(--on-accent-soft);
+}
+
+/* The text field keeps the focus, so this shows where the arrow keys are. */
+.people-to-tag [aria-selected="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .tabs {
@@ -1245,12 +1255,17 @@ button.finding::after {
 }
 
 :root:has(.update-banner) {
-  scroll-padding-bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom) + 6rem);
+  --floating: 6rem;
 }
 
-/* Room to scroll whatever the banner covers into view. */
-body:has(.update-banner) main {
-  padding-bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom) + 6rem);
+/* They can be lower than the banner behind them. */
+:root:has(.notices) {
+  --floating: max(6rem, 2rem + var(--notices, 0px));
+}
+
+/* Room to scroll whatever the banner covers into view. The other pages always have it. */
+body:has(.update-banner) .card-page {
+  padding-bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom) + var(--floating));
 }
 
 .floating {
@@ -1270,6 +1285,11 @@ body:has(.update-banner) main {
   border-radius: 1.25rem;
   background: var(--surface);
   box-shadow: 0 0.5rem 2rem rgb(0 0 0 / 0.2);
+}
+
+/* What floats takes no room in the page, so it must not add a gap there either. */
+[role="status"]:has(> .floating) {
+  position: absolute;
 }
 
 /* The update can wait, undoing something cannot. */
@@ -1304,6 +1324,11 @@ body:has(.update-banner) main {
 }
 
 @media (min-width: 48rem) {
+  :root {
+    /* The menu is at the side here. */
+    --tab-bar: 0rem;
+  }
+
   .shell {
     grid-template-columns: auto minmax(0, 1fr);
   }
@@ -1357,7 +1382,8 @@ body:has(.update-banner) main {
   }
 
   main:not(.card-page) {
-    padding: 2.5rem;
+    padding-top: 2.5rem;
+    padding-inline: 2.5rem;
   }
 
   .sync-status {

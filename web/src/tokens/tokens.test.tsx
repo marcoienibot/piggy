@@ -111,6 +111,7 @@ test("loads the tokens again after an error", async () => {
   await agents.findByText("Something went wrong.");
   tokens = () => Response.json([token]);
   await userEvent.click(agents.getByRole("button", { name: "Try again" }));
+  expect(focused()).toBe("AI agents");
   expect(await nameOf(agents)).toBe("Claude Code");
 });
 

@@ -5,9 +5,9 @@ import { areOn, nameOf, SHORTCUTS } from "./shortcuts";
 /** How long the first of two keys waits for the second one. */
 const WAIT_MS = 1_500;
 
-/** Where letters and an undo are for the field itself. The people to tag belong to the text field above them. */
+/** Where letters and an undo are for the field itself. */
 const FIELDS = `input:not([type="checkbox"], [type="radio"]), textarea, select,
-  [contenteditable]:not([contenteditable="false"]), .people-to-tag`;
+  [contenteditable]:not([contenteditable="false"])`;
 
 export function useShortcuts(showList: () => void) {
   const navigate = useNavigate();

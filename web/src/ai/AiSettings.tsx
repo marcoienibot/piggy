@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useId, useLayoutEffect, useRef, useState } f
 import { flushSync } from "react-dom";
 import { GrowingTextarea } from "../drafts/GrowingTextarea";
 import { Icon } from "../Icon";
+import { showFocused } from "../keyboard";
 import { useNotify } from "../Notice";
 import { type AiSettings as Changes, db } from "../sync/db";
 import { inOrder, saveAiSettings } from "../sync/mutations";
@@ -63,7 +64,13 @@ function Providers() {
           <p role="status" className="error">
             {!isChecking && problem}
           </p>
-          <button type="button" className="button secondary" disabled={isChecking} onClick={check}>
+          <button
+            type="button"
+            className="button secondary"
+            // Unlike a disabled one, it keeps the focus.
+            aria-busy={isChecking}
+            onClick={() => isChecking || check()}
+          >
             {isChecking ? "Checking…" : "Check again"}
           </button>
         </>
@@ -116,11 +123,15 @@ function Buttons() {
   useLayoutEffect(() => {
     // Moving an element in the page takes the focus away from it.
     const button = arrow.current;
+    if (!button) {
+      return;
+    }
     arrow.current = null;
-    const other = button?.nextElementSibling?.matches("[data-arrow]")
+    const other = button.nextElementSibling?.matches("[data-arrow]")
       ? button.nextElementSibling
-      : button?.previousElementSibling;
-    (button?.disabled ? (other as HTMLElement) : button)?.focus();
+      : button.previousElementSibling;
+    (button.disabled ? (other as HTMLElement) : button).focus();
+    showFocused();
   }, [order]);
 
   function move(button: HTMLButtonElement, index: number, by: -1 | 1) {

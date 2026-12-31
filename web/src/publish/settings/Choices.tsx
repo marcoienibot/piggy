@@ -86,7 +86,7 @@ export function ChoicesFromTool(props: ControlProps) {
   );
 }
 
-function useOptions({ field, channel, place }: ControlProps): {
+function useOptions({ id, field, channel, place }: ControlProps): {
   options: Option[];
   problem: ReactNode;
 } {
@@ -98,7 +98,12 @@ function useOptions({ field, channel, place }: ControlProps): {
   const options = field.options ?? optionsOf(output);
   let problem: ReactNode = null;
   if (error) {
-    problem = <LookupError error={error} onRetry={retry} />;
+    const retryFromSelect = () => {
+      // The button goes away.
+      document.getElementById(id)?.focus();
+      retry();
+    };
+    problem = <LookupError error={error} onRetry={retryFromSelect} />;
   } else if (tool && isReady && output === undefined) {
     problem = <p className="muted">Loading the choices…</p>;
   } else if (isReady && options.length === 0) {
