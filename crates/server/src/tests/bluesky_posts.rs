@@ -597,6 +597,44 @@ async fn a_thread_goes_out_at_once_or_not_at_all() {
 }
 
 #[tokio::test]
+async fn the_limit_of_a_thread_includes_who_can_reply() {
+    for (settings, limit) in [(json!({}), 200), (json!({ "replies": "nobody" }), 199)] {
+        let setup = Setup::bluesky().await;
+        let texts = vec!["One"; limit + 1];
+        let post = setup.publish_with(&texts, settings.clone()).await;
+        let delivery = setup.browser().outcome(&post, &setup.channel).await;
+        assert_eq!(delivery["state"], "failed");
+        assert_eq!(
+            delivery["error"],
+            format!(
+                "This thread can have at most {limit} posts on Bluesky. Split it into shorter threads."
+            )
+        );
+        assert_eq!(setup.fake.count(POST), 0);
+
+        let post = setup.publish_with(&texts[..limit], settings).await;
+        assert_eq!(setup.error(&post, "published").await, Value::Null);
+        assert_eq!(setup.fake.count(POST), 1);
+        assert_eq!(setup.out().len(), limit);
+    }
+}
+
+#[tokio::test]
+async fn a_thread_that_is_too_large_for_one_request_stays_here() {
+    let setup = Setup::bluesky().await;
+    // The text fits, but each hashtag adds its place and its name to the request.
+    let tags = "#a ".repeat(100);
+    let post = setup.publish_thread(&[tags.as_str(); 110]).await;
+    let delivery = setup.browser().outcome(&post, &setup.channel).await;
+    assert_eq!(delivery["state"], "failed");
+    assert_eq!(
+        delivery["error"],
+        "This thread is too large to publish on Bluesky in one request. Shorten long links or split the thread."
+    );
+    assert_eq!(setup.fake.count(POST), 0);
+}
+
+#[tokio::test]
 async fn a_session_is_renewed_and_kept() {
     let setup = Setup::bluesky().await;
     setup.fake.service().bluesky.expire();

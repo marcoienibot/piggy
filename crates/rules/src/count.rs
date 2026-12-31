@@ -28,7 +28,7 @@ pub enum Counting {
     MastodonGraphemes,
     /// Graphemes, and a link counts as its host plus up to 16 more characters.
     Bluesky,
-    /// Graphemes, with links as short as [`crate::bluesky`] makes them.
+    /// Graphemes after trimming, with links as short as [`crate::bluesky`] makes them.
     BlueskyShortened,
     /// X's weighted count: links are 23, emoji are 2, and so are most non-European letters.
     X,
@@ -46,10 +46,16 @@ pub struct TextCount {
     pub overflow_at: Option<u32>,
 }
 
-pub fn count(text: &str, counting: Counting, limit: Option<u32>) -> TextCount {
+pub fn count(mut text: &str, counting: Counting, limit: Option<u32>) -> TextCount {
     let mut used = 0;
     let mut at = 0;
     let mut offset = 0;
+    if counting == Counting::BlueskyShortened {
+        // Piggy trims the text before sending it. The editor still has the leading spaces.
+        let rest = text.trim_start();
+        offset = utf16_length(&text[..text.len() - rest.len()]);
+        text = rest.trim_end();
+    }
     let mut overflow_at = None;
     // A link can end in the middle of a character: X ends `a.co/1️⃣` after the 1. The text can only
     // be cut where a character starts.
@@ -134,7 +140,7 @@ pub(crate) fn grapheme_length(text: &str) -> u32 {
 /// The length in UTF-8, as the text is sent.
 pub(crate) fn byte_length(text: &str, counting: Counting) -> u32 {
     let sent = match counting {
-        Counting::BlueskyShortened => bluesky::rich_text(text).text.len(),
+        Counting::BlueskyShortened => bluesky::rich_text(text.trim()).text.len(),
         _ => text.len(),
     };
     sent as u32

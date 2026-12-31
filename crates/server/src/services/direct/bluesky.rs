@@ -41,6 +41,10 @@ pub const NAME: &str = "Bluesky";
 const SECRET: &str = "app password";
 const POST: &str = "app.bsky.feed.post";
 const REPLIES: &str = "app.bsky.feed.threadgate";
+/// A whole thread, including who can reply, goes in one request.
+/// <https://github.com/bluesky-social/atproto/blob/83c6d6cf4d458fd9154f98f46eb08ecb2514d65d/packages/pds/src/api/com/atproto/repo/applyWrites.ts>
+const MAX_WRITES: usize = 200;
+const MAX_REQUEST_BYTES: usize = 1_000_000;
 /// A post cannot have more images in the way that every app knows.
 const FEW_IMAGES: usize = 4;
 /// The most that Bluesky takes for an image, in bytes. Piggy makes larger ones smaller.
@@ -495,9 +499,21 @@ impl<'a> Bluesky<'a> {
         let has_rule = self.has_rule(&keys).await?;
         let now = unix_now_ms();
         let writes = self.writes(submission, &keys, now, has_rule)?;
+        if writes.len() > MAX_WRITES {
+            // Setting or removing the rule takes the place of one post.
+            let limit = MAX_WRITES - (writes.len() - keys.len());
+            return Err(Failure::refused(format!(
+                "This thread can have at most {limit} posts on Bluesky. Split it into shorter threads."
+            )));
+        }
         let account = self.login().account;
-        let body = json!({ "repo": account, "validate": true, "writes": writes });
-        let body = Some(("application/json", body.to_string().into()));
+        let body = json!({ "repo": account, "validate": true, "writes": writes }).to_string();
+        if body.len() > MAX_REQUEST_BYTES {
+            return Err(Failure::refused(
+                "This thread is too large to publish on Bluesky in one request. Shorten long links or split the thread.",
+            ));
+        }
+        let body = Some(("application/json", body.into()));
         let method = "com.atproto.repo.applyWrites";
         may_go.await?;
         // Nothing here waits for another session, because the user can remove the account in the meantime.

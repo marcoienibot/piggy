@@ -1,10 +1,11 @@
 use std::time::{Duration, Instant};
 
 use piggy_rules::{
-    Counting,
+    Code, Counting,
     bluesky::{Target, rich_text},
-    count,
+    check, count,
 };
+use serde_json::json;
 
 /// What the post shows for each link, mention and hashtag, and where it leads to.
 fn found(text: &str) -> Vec<(String, String)> {
@@ -183,15 +184,33 @@ fn links_get_shorter() {
 fn the_count_is_the_length_of_what_is_sent() {
     for text in [
         "",
+        "  \t\n",
         "Hello 👨‍👩‍👧 cafe\u{301}\r\n",
+        "  https://example.com/   ",
         "https://example.com/a/very/long/link\u{301} and (https://example.com/),",
         "#tag @a.com example.com/a/very/long/link/without/https",
         "https://example.com/👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧",
     ] {
-        let sent = count(&rich_text(text).text, Counting::Bluesky, None);
+        let sent = count(&rich_text(text.trim()).text, Counting::Bluesky, None);
         let counted = count(text, Counting::BlueskyShortened, None);
         assert_eq!(counted.used, sent.used, "{text}");
     }
+}
+
+#[test]
+fn spaces_around_a_post_do_not_count_towards_either_limit() {
+    let text = "👩‍💻".repeat(200) + &"👍🏽".repeat(100);
+    assert_eq!(text.len(), 3_000);
+    // One more accent adds bytes, but no graphemes.
+    let post = json!({
+        "service": "direct", "platform": "bluesky",
+        "segments": [{ "text": format!("  {text}\n") }, { "text": format!("{text}\u{301}") }],
+    });
+    let report = check(&serde_json::from_value(post).unwrap());
+    assert!(report.counts.iter().all(|count| count.used == 300));
+    assert_eq!(report.problems.len(), 1);
+    assert_eq!(report.problems[0].code, Code::TextTooLong);
+    assert_eq!(report.problems[0].segment, Some(1));
 }
 
 /// The web app counts at every key.
