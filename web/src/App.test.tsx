@@ -172,6 +172,8 @@ test("warns before signing out with changes that only this browser has", async (
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
   await screen.findByText(/^1 change is not saved on the server/);
   await userEvent.click(screen.getByRole("button", { name: "Stay signed in" }));
+  // The button is gone, and the focus has to stay near.
+  expect(document.activeElement?.textContent).toBe("Session");
   expect(await db.rows.count()).toBe(1);
 
   fetchMock.mockResolvedValue(done());

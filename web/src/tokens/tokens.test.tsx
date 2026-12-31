@@ -37,6 +37,11 @@ function openSettings(tokens: () => Response) {
 }
 
 const panel = async () => within(await screen.findByRole("region", { name: "AI agents" }));
+type Panel = Awaited<ReturnType<typeof panel>>;
+/** The name of the only token. The instructions have headings too. */
+const nameOf = async (agents: Panel) =>
+  within(await agents.findByRole("listitem")).getByRole("heading").textContent;
+const focused = () => document.activeElement?.textContent;
 
 beforeEach(() => {
   openBrowser();
@@ -73,7 +78,8 @@ test("shows a new token once, with the commands that need it", async () => {
 
   await userEvent.click(agents.getByRole("button", { name: "Done" }));
   expect(agents.queryByText(/piggy_123/)).toBeNull();
-  agents.getByText("Claude Code", { selector: "strong" });
+  expect(focused()).toBe("AI agents");
+  expect(await nameOf(agents)).toBe("Claude Code");
   agents.getByText(/Never used/);
 });
 
@@ -82,8 +88,11 @@ test("revokes a token after asking", async () => {
   openSettings(() => Response.json(tokens));
   const agents = await panel();
   await agents.findByText(/Last used/);
+  // Each button goes away, and the focus has to stay near.
   await userEvent.click(agents.getByRole("button", { name: "Revoke Claude Code" }));
+  expect(focused()).toBe("Claude Code");
   await userEvent.click(agents.getByRole("button", { name: "Keep it" }));
+  expect(focused()).toBe("Claude Code");
   expect(requests).toEqual([]);
 
   answer = () => new Response(null, { status: 204 });
@@ -92,8 +101,7 @@ test("revokes a token after asking", async () => {
   await userEvent.click(agents.getByRole("button", { name: "Revoke Claude Code" }));
   await vi.waitFor(() => expect(agents.queryByText(/Last used/)).toBeNull());
   expect(requests).toEqual([["DELETE /api/tokens/1", undefined]]);
-  // The button is gone, and the focus has to stay near.
-  expect(document.activeElement?.textContent).toBe("AI agents");
+  expect(focused()).toBe("AI agents");
 });
 
 test("loads the tokens again after an error", async () => {
@@ -103,7 +111,7 @@ test("loads the tokens again after an error", async () => {
   await agents.findByText("Something went wrong.");
   tokens = () => Response.json([token]);
   await userEvent.click(agents.getByRole("button", { name: "Try again" }));
-  await agents.findByText("Claude Code", { selector: "strong" });
+  expect(await nameOf(agents)).toBe("Claude Code");
 });
 
 test("a draft of an agent says so, and nothing of it is published unseen", async () => {

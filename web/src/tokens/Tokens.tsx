@@ -36,6 +36,12 @@ export function Tokens() {
     });
   }
 
+  /** The button goes away, and the focus must not get lost with it. */
+  function close() {
+    setSecret(undefined);
+    heading.current?.focus();
+  }
+
   return (
     <section className="panel" aria-label="AI agents" aria-busy={busy}>
       <h2 ref={heading} tabIndex={-1}>
@@ -54,7 +60,7 @@ export function Tokens() {
           </p>
           <Copyable label="Token" text={secret} />
           <Instructions token={secret} />
-          <button type="button" className="button secondary" onClick={() => setSecret(undefined)}>
+          <button type="button" className="button secondary" onClick={close}>
             Done
           </button>
         </div>
@@ -97,28 +103,32 @@ export function Tokens() {
 function TokenItem(props: { token: Token; busy: boolean; onRevoke: () => void }) {
   const { token, busy, onRevoke } = props;
   const [isAsking, setIsAsking] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
   const { name, created_at, last_used_at } = token;
+
+  /** The button that was used goes away here too. */
+  function ask(isAsking: boolean) {
+    setIsAsking(isAsking);
+    heading.current?.focus();
+  }
+
   return (
     <li>
-      <p>
-        <strong>{name}</strong>
-        <br />
-        <span className="muted">
+      <div>
+        <h3 ref={heading} tabIndex={-1}>
+          {name}
+        </h3>
+        <p className="muted">
           Created {formatTime(created_at)}.{" "}
           {last_used_at ? `Last used ${formatTime(last_used_at)}.` : "Never used."}
-        </span>
-      </p>
+        </p>
+      </div>
       {isAsking ? (
         <div className="actions">
           <button type="button" className="button secondary" disabled={busy} onClick={onRevoke}>
             Revoke {name}
           </button>
-          <button
-            type="button"
-            className="button"
-            disabled={busy}
-            onClick={() => setIsAsking(false)}
-          >
+          <button type="button" className="button" disabled={busy} onClick={() => ask(false)}>
             Keep it
           </button>
         </div>
@@ -127,7 +137,7 @@ function TokenItem(props: { token: Token; busy: boolean; onRevoke: () => void })
           type="button"
           className="button secondary"
           aria-label={`Revoke ${name}`}
-          onClick={() => setIsAsking(true)}
+          onClick={() => ask(true)}
         >
           Revoke
         </button>
