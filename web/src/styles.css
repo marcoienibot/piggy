@@ -908,6 +908,11 @@ button.finding::after {
   width: 100%;
 }
 
+.panel > h3 {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .outgoing > p {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
