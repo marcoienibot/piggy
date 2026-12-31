@@ -258,7 +258,8 @@ fn chat_of(text: &str) -> Result<String, &'static str> {
     let text = text.trim();
     let plain = text.split_once("://").map_or(text, |(_, rest)| rest);
     let sites = ["t.me/", "telegram.me/", "www.t.me/"];
-    let name = if let Some(link) = sites.iter().find_map(|site| plain.strip_prefix(site)) {
+    let path = sites.iter().find_map(|site| plain.strip_prefix(site));
+    let name = if let Some(link) = path {
         let link = link.split_once('#').map_or(link, |(link, _)| link);
         let (path, query) = link.split_once('?').unwrap_or((link, ""));
         let mut parts = path.split('/');
@@ -284,11 +285,12 @@ fn chat_of(text: &str) -> Result<String, &'static str> {
             return Ok(FIRST_CHANNEL.checked_sub(id).ok_or(NO_CHAT)?.to_string());
         }
         name
-    } else if text.parse::<i64>().is_ok_and(|id| id < 0) {
-        return Ok(text.to_owned());
     } else {
         text.strip_prefix('@').unwrap_or(text)
     };
+    if path.is_none() && name.parse::<i64>().is_ok_and(|id| id < 0) {
+        return Ok(name.to_owned());
+    }
     let is_fine = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
     let is_name = name.starts_with(|first: char| first.is_ascii_alphabetic());
     if is_name && name.bytes().all(is_fine) {
@@ -856,6 +858,7 @@ mod tests {
             ("t.me/c/1234567890/45?thread=5", Err(TOPIC)),
             ("-1001234567890", Ok("-1001234567890")),
             ("-4567", Ok("-4567")),
+            ("@-4567", Ok("-4567")),
             // The id of a person.
             ("4567", Err(NO_CHAT)),
             ("", Err(NO_CHAT)),
