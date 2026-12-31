@@ -1,8 +1,11 @@
+import { memo } from "react";
 import { Link, useNavigate } from "react-router";
 import { Icon } from "../Icon";
 import { PageHeading } from "../PageHeading";
-import { isLive, needsAttention } from "../publish/progress";
-import { type PostWithProgress, usePosts } from "../publish/usePublishing";
+import { needsAttention } from "../publish/progress";
+import type { PostWithProgress } from "../publish/usePublishing";
+import { Search } from "../search/Search";
+import { useSearch } from "../search/useSearch";
 import { createdAt, newId } from "../sync/ids";
 import { nameOf, previewOf } from "./preview";
 import { Thumbnail } from "./Thumbnail";
@@ -11,36 +14,39 @@ import { useDeleteDraft } from "./useDeleteDraft";
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
 export function DraftList() {
-  // The other pages have what is on its way or published.
-  const drafts = usePosts()?.filter(({ progress }) => !progress.some(isLive));
+  const search = useSearch("drafts");
+  const { all, shown } = search;
   const navigate = useNavigate();
 
   return (
     <>
       <div className="page-header">
-        <PageHeading title="Drafts" isReady={drafts !== undefined} />
+        <PageHeading title="Drafts" isReady={shown !== undefined} />
         <button type="button" className="button" onClick={() => navigate(`/drafts/${newId()}`)}>
           New draft
         </button>
       </div>
-      {drafts?.length === 0 && (
+      {all?.length === 0 && (
         <div className="empty">
           <h2>No drafts yet</h2>
           <p>Posts you are working on will be listed here.</p>
         </div>
       )}
-      {drafts && drafts.length > 0 && (
-        <ul className="drafts">
-          {drafts.map((entry) => (
-            <DraftItem key={entry.row.id} {...entry} />
-          ))}
-        </ul>
+      {all && all.length > 0 && (
+        <Search {...search}>
+          <ul className="drafts">
+            {shown?.map((entry) => (
+              <DraftItem key={entry.row.id} {...entry} />
+            ))}
+          </ul>
+        </Search>
       )}
     </>
   );
 }
 
-function DraftItem({ row, post, progress }: PostWithProgress) {
+/** A search keeps those that it finds. */
+const DraftItem = memo(function DraftItem({ row, post, progress }: PostWithProgress) {
   const deleteDraft = useDeleteDraft();
   const mediaId = post.segments.flatMap(({ media_ids }) => media_ids)[0];
   const facts = [dates.format(createdAt(row.id))];
@@ -77,7 +83,7 @@ function DraftItem({ row, post, progress }: PostWithProgress) {
       </button>
     </li>
   );
-}
+});
 
 /** The item is about to go away, and the focus must not go with it. */
 function focusBeside(item: Element | null) {

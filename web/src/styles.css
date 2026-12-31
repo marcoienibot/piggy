@@ -220,6 +220,11 @@ textarea {
   background: var(--background);
 }
 
+/* Otherwise Safari draws a field of its own. */
+[type="search"] {
+  appearance: textfield;
+}
+
 /* A row that is easy to hit with a finger. */
 .check {
   display: flex;

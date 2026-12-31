@@ -1,4 +1,4 @@
-import { Link, Navigate, Route, Routes, useLocation, useMatch } from "react-router";
+import { Navigate, Route, Routes, useLinkClickHandler, useLocation, useMatch } from "react-router";
 import { AiProvider } from "./ai/AiProvider";
 import { DraftList } from "./drafts/DraftList";
 import { DraftPage } from "./drafts/DraftPage";
@@ -20,6 +20,7 @@ export function Shell(props: {
   const stopSync = useEngine(props.offline, props.onTrouble);
   const attention = useAttentionCount();
   const post = useMatch("/drafts/:id")?.params.id;
+  const { key } = useLocation();
   return (
     <div className="shell">
       <nav aria-label="Main">
@@ -34,10 +35,11 @@ export function Shell(props: {
         <AiProvider offline={props.offline}>
           <NoticeProvider>
             <Routes>
-              <Route path="/drafts" element={<DraftList />} />
+              {/* With a key, a link from a search to the whole list opens it like any other page. */}
+              <Route path="/drafts" element={<DraftList key={key} />} />
               <Route path="/drafts/:id" element={<DraftPage />} />
-              <Route path="/scheduled" element={<ScheduledPage />} />
-              <Route path="/published" element={<PublishedPage />} />
+              <Route path="/scheduled" element={<ScheduledPage key={key} />} />
+              <Route path="/published" element={<PublishedPage key={key} />} />
               <Route
                 path="/settings"
                 element={<Settings stopSync={stopSync} onSignedOut={props.onSignedOut} />}
@@ -81,8 +83,18 @@ function Tab(props: {
   attention?: number;
   isOpen: boolean;
 }) {
+  const open = useLinkClickHandler<HTMLAnchorElement>(props.to, { replace: false });
+  const openAgain = useLinkClickHandler<HTMLAnchorElement>(props.to, { replace: true });
   return (
-    <Link to={props.to} aria-current={props.isOpen ? "page" : undefined}>
+    <a
+      href={props.to}
+      aria-current={props.isOpen ? "page" : undefined}
+      onClick={(event) => {
+        // The router would compare it with the address that it knows, which is without a search.
+        const isHere = location.href === event.currentTarget.href;
+        (isHere ? openAgain : open)(event);
+      }}
+    >
       <Icon path={props.icon} />
       {props.label}
       {Boolean(props.attention) && (
@@ -91,6 +103,6 @@ function Tab(props: {
           <span className="visually-hidden"> need your attention</span>
         </span>
       )}
-    </Link>
+    </a>
   );
 }

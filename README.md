@@ -9,8 +9,8 @@ person, runs as a single small binary, and installs on your phone and your compu
 
 What it does so far:
 
-- **Write** drafts with threads, images and videos on all your devices, also offline. One button splits a long text into
-  a thread, and another one copies a post to a new draft.
+- **Write** drafts with threads, images and videos on all your devices, also offline, and search all your posts. One
+  button splits a long text into a thread, and another one copies a post to a new draft.
 - **Let an AI help**: buttons such as “Fix grammar” and “Shorten to fit” suggest edits that you accept or
   reject one by one, and images get alt texts. This uses your own Claude or ChatGPT plan.
 - **Choose channels** and see for each one how much room is left, what does not fit and what is missing.
