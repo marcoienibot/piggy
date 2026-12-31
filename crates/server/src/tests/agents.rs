@@ -12,6 +12,7 @@ use super::{
     ai::{SUBSCRIPTION, says},
     fake::{Fake, KEY, postiz_channel},
     media::{MP4, PNG, upload_png},
+    people::add_person,
     publishing::{connect, later, publish},
     sync::{Browser, delete, forget_edits, id, save, segment, with_id},
     *,
@@ -1648,4 +1649,34 @@ async fn an_agent_writes_for_an_account_that_piggy_publishes_to_by_itself() {
     // No access token, and nothing went out.
     assert!(!channels.to_string().contains(KEY) && !rules.to_string().contains(KEY));
     assert_eq!(fake.take(), [""; 0]);
+}
+
+#[tokio::test]
+async fn an_agent_hears_whether_somebody_is_in_the_address_book() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = Browser::first(&server).await;
+    let channel = browser.connect_mastodon(&fake, KEY).await;
+    let handle = json!({ "mastodon": "@alice@example.social" });
+    let alice = json!({ "name": "Alice", "texts": handle });
+    browser.push(add_person(&id(), alice)).await;
+
+    let agent = browser.agent("Writer").await;
+    let draft = json!({
+        "posts": [{ "text": "Hi @{Alice}" }, { "text": "Hi @{Bob}" }],
+        "channels": [{ "id": channel }],
+    });
+    let draft = agent.call("create_draft", draft).await.unwrap();
+    // The agent goes on with what it wrote, and hears how long it is there.
+    assert_eq!(texts(&draft["posts"]), ["Hi @{Alice}", "Hi @{Bob}"]);
+    let channel = &draft["channels"][0];
+    // Mastodon does not count the server.
+    assert_eq!(channel["characters"][0]["used"], 9);
+    let problems = channel["problems"].as_array().unwrap();
+    let [problem] = &problems[..] else {
+        panic!("{problems:?}");
+    };
+    assert_eq!(problem["severity"], "warning");
+    let message = problem["message"].as_str().unwrap();
+    assert!(message.contains("is called “Bob”"), "{message}");
 }

@@ -1,12 +1,16 @@
 import { renderHook } from "@testing-library/react";
-import { check, clean, find, form, isOffered, sameAccounts } from "piggy-rules";
+import * as piggyRules from "piggy-rules";
 import { expect, test } from "vitest";
 import { named } from "../channels/useChannels";
+import { withPeople } from "../people/people";
 import type { Media, Post, Segment, Settings } from "../sync/db";
 import { channelLike } from "./testing";
 import { noteChoice, type Seen, useSeen } from "./useSeen";
 
-const rules = { check, clean, find, form, isOffered, sameAccounts };
+const withAlice = (texts: Record<string, string>) =>
+  withPeople(piggyRules, [{ name: "Alice", texts }]);
+const rules = withAlice({ x: "@alice" });
+
 const [X, LINKEDIN, FACEBOOK] = ["twitter", "linkedin", "facebook"].map((platform) =>
   named(platform, channelLike({ platform }), rules),
 ) as [NamedChannel, NamedChannel, NamedChannel];
@@ -170,5 +174,32 @@ test("what the user chooses was seen", () => {
   page.change({ variants: { [LINKEDIN.id]: variant(null, { firstComment: "Old" }) } });
   page.choose(LINKEDIN, {});
   page.change({ channels: [X.id, LINKEDIN.id] });
+  expect(page.unseen()).toBe(LINKEDIN.id);
+});
+
+test("a handle can change while its text is not in front of the user", () => {
+  const variants = { [X.id]: variant(segments("Hi @{Alice}")) };
+  const page = open({ segments: segments("Bye @{Alice}"), variants });
+  expect(page.unseen()).toBeUndefined();
+  // This one is.
+  page.show({ rules: withAlice({ x: "@alice", linkedin: "Alice from Acme" }) });
+  expect(page.unseen()).toBeUndefined();
+  page.show({ rules: withAlice({ x: "@rossi" }) });
+  expect(page.unseen()).toBe(X.id);
+  page.show({ tab: X.id });
+  page.show({ tab: null });
+  expect(page.unseen()).toBeUndefined();
+  // The settings are another page, and this one opens again after that.
+  const again = open({ variants }, { rules: withAlice({ x: "@bob" }) });
+  expect(again.unseen()).toBeUndefined();
+});
+
+test("who somebody is on a channel is no news when the user chooses it", () => {
+  const page = open({ segments: segments("Hi @{Alice}"), channels: [X.id] });
+  page.show({ tab: X.id });
+  page.choose(LINKEDIN, {});
+  page.change({ channels: [X.id, LINKEDIN.id] });
+  expect(page.unseen()).toBeUndefined();
+  page.show({ rules: withAlice({ x: "@alice", linkedin: "Alice from Acme" }) });
   expect(page.unseen()).toBe(LINKEDIN.id);
 });

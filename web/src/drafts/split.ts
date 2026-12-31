@@ -1,3 +1,4 @@
+import { NAME } from "../people/names";
 import type { Fit } from "./fit";
 
 /** A post of the thread that a long text becomes. */
@@ -16,9 +17,12 @@ const NO_BREAK = /^[\u00A0\u2007\u202F\uFEFF]+$/;
 const NO_SPACES = String.raw`[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}\uFF00-\uFFEF]`;
 /** A letter of a domain. Without spaces, a domain in such a language would start with the words before it. */
 const LETTER = String.raw`(?!${NO_SPACES})[\p{L}\p{M}\p{N}_-]`;
-/** Links, mentions and hashtags, up to where a network can end them. They have no white space. */
+/**
+ * Links, mentions and hashtags, up to where a network can end them. They have no white space, except in a name from the
+ * address book.
+ */
 const WHOLE = new RegExp(
-  String.raw`(?:https?://|www\.|[@#＠＃]|(?<!${LETTER}|\.)(?:${LETTER})+(?:\.(?:${LETTER})+)+[/?#:])[^\s<>"“”«»\u200B\u3000-\u3003\u3008-\u3011！（），：；？]*(?<![.,:;!?…])`,
+  String.raw`${NAME.source}|(?:https?://|www\.|[@#＠＃]|(?<!${LETTER}|\.)(?:${LETTER})+(?:\.(?:${LETTER})+)+[/?#:])(?:${NAME.source}|[^\s<>"“”«»\u200B\u3000-\u3003\u3008-\u3011！（），：；？])*(?<![.,:;!?…])`,
   "giu",
 );
 /** Where a new post can start next to such a letter: not with a comma. */
@@ -28,6 +32,7 @@ const NEXT_WORD = new RegExp(
 );
 /** The dot of “e.g.”, “J.”, “Dr.” or “1.” at the start of a line. It seldom ends a sentence. */
 const ABBREVIATION = /(?:(?<![\p{L}\p{N}])(?:\p{L}|Dr|Mr|Mrs|Ms|Prof|St|vs)|^\s*\p{N}+)\.$/u;
+const NAME_AT = new RegExp(NAME, "uy");
 /** How much of the text after a cut to look at, to know whether a word or a sentence ends there. */
 const AHEAD = 300;
 
@@ -77,10 +82,10 @@ export function split(text: string, measure: Measure, max: number): Part[] | nul
 
 /** How much of the text fits. Starts with a guess, because it takes long to count all of a long text each time. */
 function roomIn(text: string, guess: number, measure: (text: string) => Fit | undefined): number {
-  let room = Math.min(guess, text.length);
+  let room = afterName(text, Math.min(guess, text.length));
   let fit = measure(text.slice(0, room));
   while (!fit?.isTooLong && room < text.length) {
-    room = Math.min(2 * room, text.length);
+    room = afterName(text, Math.min(2 * room, text.length));
     fit = measure(text.slice(0, room));
   }
   // Each time, it fits for one more channel. If a network has a limit in bytes, nobody knows where that is.
@@ -89,6 +94,14 @@ function roomIn(text: string, guess: number, measure: (text: string) => Fit | un
     fit = measure(text.slice(0, room));
   }
   return room;
+}
+
+/** The end of the name that a place is in, else the place itself. A part of a name can count as more than all of it. */
+function afterName(text: string, at: number): number {
+  NAME_AT.lastIndex = Math.max(text.lastIndexOf("@{", at - 1), 0);
+  // This moves it to the end of the name, or to 0.
+  NAME_AT.test(text);
+  return Math.max(at, NAME_AT.lastIndex);
 }
 
 /** The best cut that leaves a part that fits. 0 if there is none. */

@@ -15,6 +15,7 @@ What it does so far:
   reject one by one, and images get alt texts. This uses your own Claude or ChatGPT plan.
 - **Choose channels** and see for each one how much room is left, what does not fit and what is missing.
   A channel can have a text and settings of its own.
+- **Tag people** with one name for all networks. An [address book](#tag-people) knows their handle on each of them.
 - **Publish** now, later or at your next free posting time, to your own accounts without any other service. Piggy shows
   what became of a post on every channel, does not send it again when an answer gets lost, and asks you before it starts
   to publish something more than 15 minutes late.
@@ -87,6 +88,32 @@ both:
 
 The tokens, app passwords and keys stay on your server, and no browser gets them back. When you add an account to Buffer or
 Postiz, use “Test and refresh” in the settings to see it in Piggy.
+
+## Tag people
+
+A handle in a text, such as `@alice`, goes out as you wrote it, and most networks make a tag out of it. But people have
+another handle on every network, and none on some. For that, the settings of Piggy have an address book. For everybody in
+it, you write what each network gets: their handle, or other words. Where you write nothing, it gets the name.
+
+In a post, write `@` and choose somebody. `@{Alice Rossi}` then stands for them, and Piggy shows below the text what
+becomes of it on each channel, and counts the characters of that. A post that is scheduled already keeps the handles that
+it had. If nobody has the name, Piggy warns you, and the text goes out as it is.
+
+The address book does not check handles. Only where Piggy publishes to Bluesky by itself, it looks them up, and one that
+nobody has stays normal text. Piggy can only send text, so this is what a network makes of it:
+
+| Network | |
+|---|---|
+| X, Instagram, Threads, TikTok | A handle such as `@alice` is a tag. |
+| Mastodon | The handle needs the server, as in `@alice@mastodon.social`. Without it, it means somebody on your own server. |
+| Bluesky | The handle has to be complete, as in `@alice.bsky.social`. |
+| Discord | Where Piggy publishes by itself, `<@123456789012345678>` with the id of a user shows their name, but notifies nobody. |
+| Telegram | A username such as `@alice` is a link to them. |
+| Dev.to | A username such as `@alice` is a link to them, but not in code. |
+| YouTube | It has tags for channels, but its help only says how to choose them in YouTube itself. So a handle may stay text. |
+| LinkedIn, Facebook, Pinterest, Google Business Profile, WordPress | **No tags.** They show whatever you write as normal text, so a name is better than a handle. |
+
+Titles, first comments, content warnings, excerpts and alt texts are not changed: `@{Alice Rossi}` stays there as it is.
 
 ## AI
 

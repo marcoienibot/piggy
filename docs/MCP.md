@@ -68,6 +68,10 @@ failed, or if you took the post back, it is a draft again.
 settings that you have not opened before it publishes them. While a draft is open, it does the same for every channel and
 text that changes in another tab.
 
+**An agent can tag somebody in your address book** with their name, as in `@{Alice Rossi}`, but it cannot list who is in
+it. If there is nobody with a name, the problems of each channel say so. So an agent can find out whether somebody is in
+it.
+
 ## Images
 
 `attach_file` does not take the image itself. It answers with an address that works once, for 15 minutes, and the agent

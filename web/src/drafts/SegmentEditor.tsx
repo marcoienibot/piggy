@@ -1,6 +1,9 @@
 import { type ClipboardEvent, type RefCallback, useId, useRef } from "react";
+import { Link } from "react-router";
 import { AiEditor } from "../ai/AiEditor";
 import { Icon } from "../Icon";
+import { Suggestions } from "../people/Suggestions";
+import { useTagging } from "../people/useTagging";
 import type { Copy, Segment } from "../sync/db";
 import { CopyNotice } from "./CopyNotice";
 import { FitCounter } from "./FitCounter";
@@ -45,6 +48,7 @@ export function SegmentEditor(props: Props) {
   const { segment, index, count, copies, fit, isDropTarget } = props;
   const fitId = useId();
   const picker = useRef<HTMLInputElement>(null);
+  const tagging = useTagging(props.onReplaceText);
   const name = count > 1 ? `Post ${index + 1} of ${count}` : "Post";
 
   function paste(event: ClipboardEvent) {
@@ -94,17 +98,24 @@ export function SegmentEditor(props: Props) {
           </button>
         </header>
       )}
-      <GrowingTextarea
-        ref={props.fieldRef}
-        aria-label={count > 1 ? `Text of post ${index + 1}` : "Text"}
-        value={segment.text}
-        onChange={props.onText}
-        onPaste={paste}
-        maxLength={MAX_TEXT}
-        placeholder={index === 0 ? "What do you want to say?" : "And then?"}
-        overflowAt={fit?.overflowAt}
-        aria-describedby={fit && fitId}
-      />
+      <div className="tagging" {...tagging.box}>
+        <GrowingTextarea
+          ref={props.fieldRef}
+          aria-label={count > 1 ? `Text of post ${index + 1}` : "Text"}
+          value={segment.text}
+          onChange={props.onText}
+          onPaste={paste}
+          maxLength={MAX_TEXT}
+          placeholder={index === 0 ? "What do you want to say?" : "And then?"}
+          overflowAt={fit?.overflowAt}
+          aria-describedby={fit && fitId}
+        />
+        <Suggestions
+          before={tagging.before}
+          people={tagging.suggestions}
+          onChoose={tagging.choose}
+        />
+      </div>
       {fit && <FitCounter id={fitId} fit={fit} />}
       {props.onSplit && (
         <button type="button" className="button secondary" onClick={props.onSplit}>
@@ -155,9 +166,20 @@ export function SegmentEditor(props: Props) {
       <p role="alert" className="error">
         {props.problem}
       </p>
-      <button type="button" className="button secondary" onClick={() => picker.current?.click()}>
-        Add images or videos
-      </button>
+      <div className="actions">
+        <button type="button" className="button secondary" onClick={() => picker.current?.click()}>
+          Add images or videos
+        </button>
+        {tagging.isEmpty ? (
+          <Link className="button secondary" to="/settings#address-book">
+            Tag somebody
+          </Link>
+        ) : (
+          <button type="button" className="button secondary" onClick={tagging.start}>
+            Tag somebody
+          </button>
+        )}
+      </div>
     </section>
   );
 }

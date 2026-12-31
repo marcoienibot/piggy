@@ -2,7 +2,7 @@ use serde::Deserialize;
 #[cfg(target_arch = "wasm32")]
 use tsify::Tsify;
 
-use crate::Service;
+use crate::{Service, people::network};
 
 /// What a channel tells about its account.
 #[derive(Clone, Debug, Deserialize)]
@@ -46,16 +46,10 @@ pub fn same_accounts(channels: &[Account]) -> Vec<Vec<usize>> {
 impl Account {
     /// The same for every service, such as `x/acme`.
     fn address(&self) -> String {
-        let platform = match self.platform.as_str() {
-            "twitter" => "x",
-            "googlebusiness" => "gmb",
-            "linkedin-page" => "linkedin",
-            "instagram-standalone" => "instagram",
-            other => other,
-        };
+        let network = network(&self.platform);
         let account = self.handle.as_ref().unwrap_or(&self.name);
         let account = account.strip_prefix('@').unwrap_or(account);
-        format!("{platform}/{}", account.to_lowercase())
+        format!("{network}/{}", account.to_lowercase())
     }
 }
 

@@ -26,10 +26,11 @@ A browser shows its own copy, works offline, and catches up later.
 | `post` | `segments`: list of `{ id, text, media_ids }`<br>`copies`: list of `{ id, of, text }`, where `of` is the segment or image that the text belongs to<br>`channels`: ids of the selected channels<br>`variants`: `{ segments, settings, reminder }` by channel id, only for channels that differ. `segments` is `null` for the shared text, and otherwise has segments with ids of their own. `reminder` is `null` for the default of the channel.<br>`origin`: the name of the first agent that worked on the post, or `null`<br>`edited_at`: when the user or an agent last changed the text, the files, the channels, the settings or an alt text, or `null` if that was before Piggy kept it. Browsers show when the post was created then, which is in its `id`. An edit counts from the moment it arrives, also if it was made offline, or is sent again after a backup was restored. To publish, to delete or to bring back a post is no edit, and what the AI writes is none.<br>`deleted_at`: Unix seconds or `null` |
 | `media` | `mime`, `size`, `width`, `height` (`null` when unknown), `alt_text`<br>`alt_source`: who wrote the alt text, `none`, `ai` or `user`, or `pending` while the AI is writing it. What an agent wrote counts as `user`.<br>`alt_problem`: why the AI wrote none, or `null` |
 | `channel` | Where to publish, and what Buffer, Postiz or the network say about it. The fields are in `crates/server/src/channel.rs`. `service` is `buffer`, `postiz`, or `direct` if Piggy publishes there by itself. `platform` is the network. `state` is `ready`, `reconnect` or `gone`: a channel that the service does not have any more, or a direct account that the user removed, stays as a row. `defaults` are the settings of the last post that was handed over. |
-| `delivery` | What became of a post on a channel. There is one for each pair, and a retry uses it again.<br>`post`, `channel`, `state`, `requested_at`, `due_at` (`null` to publish now), `published_at`, `url`, `reminder`, `canceling`<br>`request`: the id of the `publish` that it is about<br>`error`: a sentence for the user, in any state<br>`retry_at`: when the limit of the service ends<br>`check_at`: when Piggy asks the service about it again, or `null` if it only does that when the user wants to know. For a `pending` one: when Piggy sends it, or `null` if it goes on at once. For a `scheduled` or `published` post this can be old, because a change of it alone gets no new seq.<br>`remote_id`: the post at the service, which browsers only keep for `restore_delivery`<br>`parts`: the id of each post that is out, on a direct account. If a `published` thread has fewer than `content`, the rest is missing, or Piggy still looks for it.<br>`key`: what a network recognizes the post by. Browsers have none for a `publish` that no server has answered.<br>`draft`: the draft at the network that becomes the post, on Dev.to and WordPress, or `null`. `{ id, url, content }`, where `url` can be `null`, and `content` is what is in the draft if that is not the `content` of the delivery<br>`doubt`: an earlier attempt that may have arrived, or `null`. Browsers only keep it for `restore_delivery` too.<br>`content`: `segments` as `{ id, text, media: [{ id, alt_text }] }` and `settings`, exactly as they were handed over |
+| `delivery` | What became of a post on a channel. There is one for each pair, and a retry uses it again.<br>`post`, `channel`, `state`, `requested_at`, `due_at` (`null` to publish now), `published_at`, `url`, `reminder`, `canceling`<br>`request`: the id of the `publish` that it is about<br>`error`: a sentence for the user, in any state<br>`retry_at`: when the limit of the service ends<br>`check_at`: when Piggy asks the service about it again, or `null` if it only does that when the user wants to know. For a `pending` one: when Piggy sends it, or `null` if it goes on at once. For a `scheduled` or `published` post this can be old, because a change of it alone gets no new seq.<br>`remote_id`: the post at the service, which browsers only keep for `restore_delivery`<br>`parts`: the id of each post that is out, on a direct account. If a `published` thread has fewer than `content`, the rest is missing, or Piggy still looks for it.<br>`key`: what a network recognizes the post by. Browsers have none for a `publish` that no server has answered.<br>`draft`: the draft at the network that becomes the post, on Dev.to and WordPress, or `null`. `{ id, url, content }`, where `url` can be `null`, and `content` is what is in the draft if that is not the `content` of the delivery<br>`doubt`: an earlier attempt that may have arrived, or `null`. Browsers only keep it for `restore_delivery` too.<br>`content`: `segments` as `{ id, text, media: [{ id, alt_text }] }` and `settings`, exactly as they were handed over<br>`texts_with_names`: the text of each of these segments as the user wrote it, if there are names from the address book in them. Otherwise `null`, or missing in a browser |
 | `ai_action` | What the user changed about an AI button, all optional: `label`, `prompt`, `model`, `position`, `removed`. The web app has the default buttons. |
 | `ai_settings` | What the user chose, all optional: `model`, `describe_images`. There is one row, with an id of zeros. |
 | `posting_times` | `times`: when the user usually posts. By the time on the clock, like `09:00`, the days of the week from 1 for Monday to 7 for Sunday. They count in the time zone of the device that looks at them. There is one row, with an id of zeros and a 1 at the end: browsers often name a row by its id alone, so no two rows can have the same. |
+| `person` | Somebody in the address book: `name`, and `texts`, which has what to write instead of `@{name}`, by network. A network without a text gets the name. The ids of the networks come from `network` in `crates/rules`. |
 
 Browsers never change channels and deliveries themselves. All times are Unix seconds.
 
@@ -43,7 +44,7 @@ Browsers never change channels and deliveries themselves. All times are Unix sec
 | `save_channels` | `post`, `add`, `remove` | Selects channels, or takes them away. Brings a deleted post back. |
 | `save_variant` | `post`, `channel`, `base`, `segments`, `alt_texts` | The text of one channel, merged like a `save_post`. `null` is the shared text. |
 | `save_settings` | `post`, `channel`, `settings`, `reminder` | The settings of one channel. Only what changed: the last write wins for each key, and `null` removes one. Without the field `reminder`, that stays as it is. |
-| `publish` | `post`, `at`, `requested_at`, `deliveries` | Publishes the post, now or `at` a time. `requested_at` is the clock of the device in milliseconds. `deliveries` is what the user saw for each channel: `{ channel, segments, settings, reminder }`. See [Publishing](#publishing). |
+| `publish` | `post`, `at`, `requested_at`, `deliveries` | Publishes the post, now or `at` a time. `requested_at` is the clock of the device in milliseconds. `deliveries` is what the user saw for each channel: `{ channel, segments, settings, reminder }`, and `texts_with_names` as in a `delivery`. See [Publishing](#publishing). |
 | `unschedule` | `post`, `deliveries` | Takes the post back, unless a service publishes it within a minute. `deliveries` is what the user saw: a list of `{ channel, request }`. |
 | `resolve_delivery` | `post`, `channel`, `request`, `published` | The user looked at the service themselves, because Piggy does not know what became of the post. Refused if it knows, or if the post is there but not due yet. |
 | `restore_delivery` | `delivery` | What a browser knows about a delivery that the server may have lost: its `data` with its `id`. |
@@ -51,6 +52,8 @@ Browsers never change channels and deliveries themselves. All times are Unix sec
 | `reset_ai_action` | `action` | Removes the row: a default button is what it was, another one is gone. |
 | `save_ai_settings` | Any field of the row | Changes those fields. The last change of a field wins. |
 | `save_posting_times` | `add`, `remove` | Both are like `times` of the row, and name only the days that the user changed, or all seven to remove a time. So changes of two devices are both kept. `remove` comes first. Refused if a time or a day does not exist, or if there would be more than 50 times. |
+| `save_person` | `person`, `name`, `texts`, `is_new` | Changes somebody in the address book. Only what changed: the last write wins for the name and for each text, and `null` removes one. With `is_new`, which is optional, it has everything, and also adds them. Without it, it is refused if the person was removed. Also refused if somebody else has the name. |
+| `delete_person` | `person` | Removes the row. From then on, their name goes out as it is in the texts, such as `@{Alice Rossi}`. |
 
 If the post was published again since the user saw it, `request` is another one, and `unschedule` and
 `resolve_delivery` are refused.
@@ -70,6 +73,7 @@ Only the server merges. It compares both texts with the base, word by word.
   `copies` of the post. The user can put it back or discard it. If the same browser goes on editing
   the losing text, the copy is replaced by one with the new text and a new id.
 - Texts that both sides added at the same place count as the same words.
+- `@{Alice Rossi}` is one word. Otherwise two edits of a name could make it the name of a third person.
 - A copy that is made again gets a new id. So discarding the old one does not discard it.
 - Segments and media are merged by id. A segment that one side removed goes away, unless the other side
   edited it: an edit wins over a removal. The same goes for an image whose alt text changed. If both sides changed the order, the later one wins.
@@ -114,10 +118,10 @@ cursor. The browser asks again until `rows` is empty.
 An empty page with a `seq` lower than one that the browser knows, from any answer, means that the server lost
 changes, for example because a backup was restored. The browser then starts over from 0. It first sends what
 the server had once more: every draft as a `save_post` with an empty `base`, its alt texts, the files that
-the server no longer has, every delivery as a `restore_delivery`, the AI buttons and settings, and the posting
-times. So missing drafts are created, and texts that differ become copies. What was removed after the backup was
-made comes back, also an alt text that the user cleared. What was waiting in the outbox follows after that. To
-notice the loss in time, the browser pulls before it pushes or uploads anything after every interruption. It
+the server no longer has, every delivery as a `restore_delivery`, the AI buttons and settings, the posting times,
+and the address book. So missing drafts are created, and texts that differ become copies. What was removed after the
+backup was made comes back, also an alt text that the user cleared. What was waiting in the outbox follows after
+that. To notice the loss in time, the browser pulls before it pushes or uploads anything after every interruption. It
 cannot notice it once the server has made as many changes again.
 
 `GET /api/sync/events` streams the latest seq: once on connecting and after every change. So a browser that
@@ -142,8 +146,8 @@ or `unknown` already, or where the channel was taken out of the post. Everywhere
 
 - it is too late: `at` has passed, for a direct account by more than 15 minutes, or it is for now and older than
   15 minutes,
-- the server has something else for this channel than what the user saw: another text, order, alt text of the user,
-  setting or kind of reminder,
+- the server has something else for this channel than what the user saw: another text, also because of the address
+  book, or another order, alt text of the user, setting or kind of reminder,
 - the channel is not ready, or the post breaks a rule of `crates/rules`.
 
 If the `publish` is `resent`, it is `unknown` in these cases, until Piggy has looked whether it is there already.
@@ -325,7 +329,9 @@ Server code can ask `delivery::preview` what a channel would get, and what is wr
 `PUT /api/media/<id>` with the bytes as body → the new `media` row. Sending it again changes nothing. A new
 file waits in the outbox as an `upload`, which never goes through push. Until it is done, posts are sent
 without the file, and a second `save_post` adds it. So words never wait for a video, and the server never
-has a post with a missing file. A draft that is deleted before its file was uploaded is sent without the file.
+has a post with a missing file. A `publish` waits for its files, and so does everything that would change what it is about:
+later changes of the post and of the address book, and what is published after a change of the address book. A draft that
+is deleted before its file was uploaded is sent without the file.
 
 A copy of a post uses the same files, so both have the same alt texts. If one changes in the copy while the `publish` of
 the post waits for a file, the server refuses that `publish`, because the user saw another one. Only a file that waits

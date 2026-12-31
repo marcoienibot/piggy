@@ -3,7 +3,7 @@
 use tsify::{Ts, Tsify};
 use wasm_bindgen::prelude::*;
 
-use crate::{Account, CATALOG, Field, Post, Report, Rules, Service};
+use crate::{Account, CATALOG, Field, Person, Post, Report, Rules, Service, Written};
 
 #[derive(serde::Serialize, Tsify)]
 pub struct Catalog(&'static [Rules]);
@@ -20,6 +20,19 @@ pub struct Groups(Vec<Vec<usize>>);
 #[derive(serde::Serialize, Tsify)]
 #[tsify(hashmap_as_object)]
 pub struct Settings(#[tsify(type = "Record<string, unknown>")] serde_json::Value);
+
+#[derive(serde::Deserialize, Tsify)]
+pub struct People(Vec<Person>);
+
+#[derive(serde::Serialize, Tsify)]
+pub struct Network {
+    /// Of the texts that the address book has for it.
+    id: String,
+    /// `undefined` if the catalog does not have it.
+    name: Option<&'static str>,
+    /// What tags somebody there, for example. `undefined` if a text cannot do that.
+    example_tag: Option<&'static str>,
+}
 
 /// Counts the text of a post and finds everything that is wrong with it.
 #[wasm_bindgen]
@@ -62,4 +75,29 @@ pub fn find(service: Ts<Service>, platform: &str) -> Result<Option<Ts<Rules>>, J
 #[wasm_bindgen]
 pub fn catalog() -> Result<Ts<Catalog>, JsError> {
     Ok(Catalog(CATALOG).into_ts()?)
+}
+
+/// Puts what the address book has for a platform in the place of each name in a text.
+#[wasm_bindgen(js_name = writeOut)]
+pub fn write_out(text: &str, platform: &str, people: Ts<People>) -> Result<Ts<Written>, JsError> {
+    Ok(crate::write_out(text, platform, &people.to_rust()?.0).into_ts()?)
+}
+
+/// Whether somebody in the address book can be called this.
+#[wasm_bindgen(js_name = isName)]
+pub fn is_name(text: &str) -> bool {
+    crate::is_name(text)
+}
+
+/// The network of a platform, which is the same for every service.
+#[wasm_bindgen]
+pub fn network(platform: &str) -> Result<Ts<Network>, JsError> {
+    let id = crate::network(platform);
+    let mut known = CATALOG.iter().map(|rules| rules.platform);
+    let network = Network {
+        id: id.into(),
+        name: known.find(|known| known.id == id).map(|known| known.name),
+        example_tag: crate::example_tag(id),
+    };
+    Ok(network.into_ts()?)
 }

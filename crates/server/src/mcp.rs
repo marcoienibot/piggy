@@ -251,7 +251,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Creates a draft for the user to read, edit and publish. This does not publish or schedule anything, and no other tool does: give the user the `url` of the draft. The answer has the ids of its posts, and the `problems` on each channel.",
+        description = "Creates a draft for the user to read, edit and publish. This does not publish or schedule anything, and no other tool does: give the user the `url` of the draft. The answer has the ids of its posts, and the `problems` on each channel. `@{Alice Rossi}` in a text stands for somebody in the address book of the user, and becomes their handle there, or other words, on each channel. Only use a name that the user told you to tag.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -293,7 +293,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Changes a draft. Read it first, and send the `version` that you read. For the next change, take the `version` of the answer. What the user changed in the meantime is merged. If you both changed the same words, theirs stay, and yours is in `other_versions`. This cannot publish, schedule or delete a draft, and it fails for a post that is scheduled, published or may be on its way: tell the user to open it in Piggy.",
+        description = "Changes a draft. Read it first, and send the `version` that you read. For the next change, take the `version` of the answer. What the user changed in the meantime is merged. If you both changed the same words, theirs stay, and yours is in `other_versions`. This cannot publish, schedule or delete a draft, and it fails for a post that is scheduled, published or may be on its way: tell the user to open it in Piggy. `@{Alice Rossi}` in a text stands for somebody in the address book of the user, and becomes their handle there, or other words, on each channel. Keep it as it is.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,

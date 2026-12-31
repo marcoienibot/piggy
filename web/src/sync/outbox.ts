@@ -62,15 +62,24 @@ export function takeBatch(db: Db, maxCount: number): Promise<Pushed[]> {
     const incomplete = new Set<string>();
     /** The posts that wait to be published. What comes after that would change what is published. */
     const held = new Set<string>();
-    /** What has to stay behind the changes that add files later, by post. */
-    const moved = new Map<string, Waiting[]>();
+    /** The address book waits for those too, and what is published after that waits for the address book. */
+    let holdsPeople = false;
+    /** From here on, everything has to stay behind the changes that add files later. */
+    let moved = Number.POSITIVE_INFINITY;
     for (const [index, entry] of waiting.entries()) {
       const { change } = entry;
       const post = postOf(entry);
       if (change.type === "upload" || uploading.has(entry.row) || held.has(post)) {
         continue;
       }
-      if (change.type === "publish" && (incomplete.has(post) || publishes(change, uploading))) {
+      if (entry.entity === "person" && held.size > 0) {
+        holdsPeople = true;
+        continue;
+      }
+      if (
+        change.type === "publish" &&
+        (holdsPeople || incomplete.has(post) || publishes(change, uploading))
+      ) {
         held.add(post);
         continue;
       }
@@ -113,7 +122,7 @@ export function takeBatch(db: Db, maxCount: number): Promise<Pushed[]> {
           if (later.type === "save_post") {
             Object.assign(later, { add_copies: [], drop_copies: [] });
           }
-          moved.set(post, fromPublish);
+          moved = Math.min(moved, fromPublish[0]?.n ?? moved);
         }
       }
 
@@ -137,7 +146,7 @@ export function takeBatch(db: Db, maxCount: number): Promise<Pushed[]> {
         }
       }
     }
-    await moveToEnd(db, [...moved.values()].flat());
+    await moveToEnd(db, moved, waiting.at(-1)?.n ?? 0);
     return batch;
   });
 }
@@ -167,8 +176,10 @@ function splitAtPublish(entries: Waiting[]): [before: Waiting[], from: Waiting[]
   return index < 0 ? [entries, []] : [entries.slice(0, index), entries.slice(index)];
 }
 
-async function moveToEnd(db: Db, entries: Waiting[]) {
-  for (const { n, ...entry } of entries) {
+/** Without what was sent, because more of it can be at the end already. */
+async function moveToEnd(db: Db, first: number, last: number) {
+  const entries = db.outbox.where("n").between(first, last, true, true);
+  for (const { n, ...entry } of await entries.filter(({ sent }) => !sent).toArray()) {
     await db.outbox.delete(n);
     await db.outbox.add(entry);
   }
@@ -375,6 +386,7 @@ async function sendDraftsAgain(db: Db) {
   await sendDeliveriesAgain(db);
   await sendAiAgain(db);
   await sendPostingTimesAgain(db);
+  await sendPeopleAgain(db);
   // As new changes, because one that was sent can get other files now.
   for (const { entity, row, change, sent } of waiting) {
     if (change.type === "publish" && sent) {
@@ -429,6 +441,19 @@ async function sendPostingTimesAgain(db: Db) {
   }
 }
 
+async function sendPeopleAgain(db: Db) {
+  for (const { id, server } of (await rowsOf(db, "person").toArray()) as Row<"person">[]) {
+    if (server) {
+      await sendAgain(db, "person", id, {
+        ...server,
+        type: "save_person",
+        person: id,
+        is_new: true,
+      });
+    }
+  }
+}
+
 /** Without these, a server that lost them would publish the same post once more. */
 async function sendDeliveriesAgain(db: Db) {
   for (const row of (await rowsOf(db, "delivery").toArray()) as Row<"delivery">[]) {
@@ -452,7 +477,7 @@ async function restoreSentDeliveries(
   db: Db,
   { id: request, post, at, requested_at, deliveries }: { id: string } & Publish,
 ) {
-  for (const { channel, reminder, ...content } of deliveries) {
+  for (const { channel, reminder, texts_with_names, ...content } of deliveries) {
     const id = newId();
     const local: Delivery = {
       post,
@@ -473,6 +498,7 @@ async function restoreSentDeliveries(
       remote_id: null,
       // There is no `key`. That tells the server that this `publish` may never have arrived.
       content,
+      texts_with_names,
     };
     await putRow(db, { ...emptyRow("delivery", id), local });
     await sendAgain(db, "delivery", id, {

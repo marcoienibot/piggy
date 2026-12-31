@@ -1,4 +1,5 @@
 import { diffArrays } from "diff";
+import { NAME } from "../people/names";
 
 /** Replaces `removed`, which starts at `at`, with `added`. */
 export interface Edit {
@@ -21,9 +22,10 @@ const MENTION =
 const HASHTAG = /#[\p{L}\p{N}_][\p{L}\p{N}\p{M}_]*/u;
 /** What a network gives a meaning. A change of it is never shown as a change of a part of it. */
 const SPECIAL = new RegExp(
-  `${LINK_START.source}${LINK_REST.source}|${MENTION.source}|${HASHTAG.source}`,
+  [LINK_START.source + LINK_REST.source, NAME.source, MENTION.source, HASHTAG.source].join("|"),
   "giu",
 );
+const NAMES = new RegExp(NAME, "gu");
 const WORD = /[\p{L}\p{N}]/u;
 /** Two long texts without anything in common take seconds. They are best shown as one edit anyway. */
 const MAX_DIFF_MS = 300;
@@ -131,8 +133,8 @@ export function shift(edits: Edit[], others: Edit[]): Edit[] {
 
 /**
  * The same edits after somebody else changed their text. An edit is dropped if its words may be a part of
- * the change, or if the edit would change a link that is new. Call this for every change: it takes all
- * between the first and the last difference for one.
+ * the change, or if the edit would change a part of a link or a name that is new. Call this for every
+ * change: it takes all between the first and the last difference for one.
  */
 export function follow(edits: Edit[], from: string, to: string): Edit[] {
   if (from === to) {
@@ -162,7 +164,16 @@ export function follow(edits: Edit[], from: string, to: string): Edit[] {
     }
     return [];
   });
-  return followed.filter((edit) => isApartFromLinks(edit, to));
+  // Unlike a link, a name can have spaces.
+  const names = [...to.matchAll(NAMES)].map(
+    (match): Edit => ({ at: match.index, removed: match[0], added: "" }),
+  );
+  const isInName = (edit: Edit) =>
+    names.some(
+      (name) =>
+        edit.at < end(name) && end(edit) > name.at && (edit.at > name.at || end(edit) < end(name)),
+    );
+  return followed.filter((edit) => isApartFromLinks(edit, to) && !isInName(edit));
 }
 
 /** Whether the edit changes no link, mention or hashtag around it. */

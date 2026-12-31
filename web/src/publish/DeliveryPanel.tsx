@@ -10,7 +10,7 @@ import {
 import { checkDeliveries } from "../connections/api";
 import { useNotify } from "../Notice";
 import { useOffline } from "../offline";
-import type { Rules } from "../rules/useRules";
+import type { PostRules } from "../people/people";
 import { db, type Post } from "../sync/db";
 import {
   copyRest,
@@ -44,7 +44,7 @@ interface Props {
   progress: Progress[];
   channels: Channels;
   media: MediaById;
-  rules?: Rules;
+  rules?: PostRules;
 }
 
 /** What became of the post on every channel, and what the user can do about it. */
@@ -206,7 +206,8 @@ function Stopped({ id, post, progress, channel }: ItemProps) {
 
 /** Hands over the same again. To change something, the user has to unschedule the other channels. */
 function Retry({ id, progress, now }: { id: string; progress: Progress; now: number }) {
-  const { channel, content, reminder, due_at } = progress;
+  const { channel, content, texts_with_names, reminder, due_at } = progress;
+  const delivery = { channel, reminder, ...content, texts_with_names };
   const at = due_at !== null && due_at > now ? due_at : null;
   return (
     <button
@@ -214,7 +215,7 @@ function Retry({ id, progress, now }: { id: string; progress: Progress; now: num
       className="button secondary"
       onClick={({ currentTarget }) => {
         focusAround(currentTarget);
-        inOrder(() => publish(db, id, { at, deliveries: [{ channel, reminder, ...content }] }));
+        inOrder(() => publish(db, id, { at, deliveries: [delivery] }));
       }}
     >
       {at === null ? "Publish it now" : "Schedule it again"}

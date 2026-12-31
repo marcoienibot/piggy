@@ -132,12 +132,15 @@ test("finds a published post by what went out, and where", async () => {
   const mastodon = await receive("channel", channelLike({ platform: "mastodon" }));
   const bluesky = await receive("channel", channelLike({ platform: "bluesky" }));
   const channels = [mastodon, bluesky];
-  const before = { ...PUBLISHED, content: content("Bread for sale") };
+  const texts_with_names = ["Bread for @{Alice Rossi}"];
+  const before = { ...PUBLISHED, content: content("Bread for sale"), texts_with_names };
   await send(postLike("Rolls", { channels }), mastodon, before);
   await send(postLike("Cake", { channels }), bluesky, PUBLISHED);
 
   show("/published");
   await look("rolls sale");
+  await expectListed("Bread");
+  await look("alice rossi");
   await expectListed("Bread");
   await look("");
   await expectListed("Cake", "Bread");

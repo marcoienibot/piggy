@@ -1,14 +1,13 @@
 // @vitest-environment node
-import { check, clean, find, form, isOffered, sameAccounts } from "piggy-rules";
+import * as rules from "piggy-rules";
 import { expect, test } from "vitest";
 import { named } from "../channels/useChannels";
+import { withPeople } from "../people/people";
 import { measure, targetFor } from "../publish/check";
 import { channelLike } from "../publish/testing";
-import type { Channel, Post, Segment } from "../sync/db";
+import type { Channel, Person, Post, Segment } from "../sync/db";
 import { storedImage } from "../testing";
 import { canSplit, split } from "./split";
-
-const rules = { check, clean, find, form, isOffered, sameAccounts };
 
 const MASTODON = channelLike({ service: "direct", platform: "mastodon" });
 const BLUESKY = channelLike({ service: "direct", platform: "bluesky" });
@@ -21,14 +20,18 @@ const segment = (text: string, ...media_ids: string[]): Segment => ({ id: "", te
 const media = new Map([["image", storedImage()]]);
 
 /** Measures the parts of the first post of a thread, as the page does. `limit` stands for a small network. */
-function measureFor(channels: Channel[], { files = [] as string[], settings = {} } = {}) {
+function measureFor(
+  channels: Channel[],
+  { files = [] as string[], settings = {}, people = [] as Person[] } = {},
+) {
+  const postRules = withPeople(rules, people);
   const targets = channels.map((channel, index) => {
     const variants = { [index]: { segments: null, settings, reminder: null } };
     const post: Post = { segments: [], copies: [], deleted_at: null, channels: [], variants };
-    return targetFor(rules, named(String(index), channel), post, media);
+    return targetFor(postRules, named(String(index), channel), post, media);
   });
   return (text: string, place: number) =>
-    measure(rules, targets, media, [
+    measure(postRules, targets, media, [
       ...(place > 0 ? [segment("")] : []),
       segment(text, ...(place === 0 ? files : [])),
     ]).at(-1);
@@ -162,6 +165,34 @@ test("a link, a mention or a hashtag is never cut", () => {
   expect(split(`${`${"a".repeat(55)}.`.repeat(4)}café.fr/files`, limit(120), 100)).toBeNull();
 });
 
+test("a name from the address book is never cut, and counts as what goes out", () => {
+  const alice = "@{Alice Rossi}";
+  const parts = (text: string, handle: string, text_limit: number) => {
+    const people = [{ name: "Alice Rossi", texts: { linkedin: handle } }];
+    return textsOf(split(text, measureFor([{ ...LINKEDIN, text_limit }], { people }), 100));
+  };
+  const text = `One two three ${alice}, four`;
+  const [long, short] = ["Alice Maria Rossi-Bianchi", "Al"];
+  expect(parts(text, long, 40)).toEqual([`One two three ${alice},`, "four"]);
+  expect(parts(text, long, 39)).toEqual(["One two three", `${alice}, four`]);
+  expect(parts(text, long, 38)).toEqual(["One two three", `${alice}, four`]);
+  expect(parts(text, short, 17)).toEqual([`One two three ${alice},`, "four"]);
+  expect(parts(text, short, 16)).toEqual(["One two three", `${alice}, four`]);
+  // There is no post that it fits into.
+  expect(parts(text, long, 24)).toBeUndefined();
+  expect(parts(`https://a.example/${alice} four`, short, 20)).toEqual([
+    `https://a.example/${alice}`,
+    "four",
+  ]);
+  // A part of the name can be longer than the whole handle.
+  const settings = { spoiler_text: "w".repeat(490) };
+  const people = [{ name: "Alice Rossi", texts: { mastodon: "@alice123" } }];
+  const measureHere = measureFor([MASTODON], { settings, people });
+  for (const start of ["Hi", "Hello"]) {
+    expect(textsOf(split(`${start} ${alice}`, measureHere, 100))).toEqual([start, alice]);
+  }
+});
+
 test("every network counts in its own way, and for a part of a thread", () => {
   const link = `https://example.com/${"a".repeat(200)}`;
   // A link counts as 23 on X, and has 220 characters on Telegram.
@@ -218,13 +249,19 @@ function randomNumbers(state: number) {
 
 const LINK = "https://example.com/some/path?with=a&query=1";
 /** The links, mentions and hashtags of the random texts. */
-const WHOLE = /(?:https:\/\/|example\.com\/|[@#])[^\s<>“”「」、。]*/g;
+const WHOLE = /@\{[^}]*\}|(?:https:\/\/|example\.com\/|[@#])(?:@\{[^}]*\}|[^\s<>“”「」、。])*/g;
+const everywhere = (text: string) =>
+  Object.fromEntries(["mastodon", "bluesky", "x", "linkedin", "telegram"].map((id) => [id, text]));
+const PEOPLE = [
+  { name: "Alice Rossi", texts: everywhere("@alice.maria.rossi-bianchi@mastodon.example") },
+  { name: "Bob of the bakery", texts: everywhere("@bob") },
+];
 const WORDS =
   `a I word longer-word e.g. Dr. J. 3.14 don't Supercalifragilistic ${"x".repeat(90)} שלום עולם مرحبا بالعالم עִבְרִית
   今天天气很好。我们去公园 日本語、テスト สวัสดีครับ 한국어 é n̈ 👩‍👩‍👧‍👦 👍🏽 🇮🇹🇫🇷 1️⃣ ❤️‍🔥 🎉🎉🎉 ${LINK} example.com/path
-  @user@mastodon.example @acme.example #hashtag #日本語タグ (https://example.com/a_(b)) “quoted” end. what? wow! 「はい」`.split(
-    /\s+/,
-  );
+  @user@mastodon.example @acme.example #hashtag #日本語タグ (https://example.com/a_(b)) “quoted” end. what? wow! 「はい」`
+    .split(/\s+/)
+    .concat("@{Alice Rossi}", "@{Bob of the bakery}", "@{Nobody I know}");
 const SPACES = [" ", " ", " ", " ", " ", " ", "\n", "\n\n", "  ", " \n \n ", "\u00A0", ""];
 
 test("no random text loses anything, and every part fits", () => {
@@ -235,7 +272,7 @@ test("no random text loses anything, and every part fits", () => {
     [X],
     [{ ...LINKEDIN, text_limit: 120 }, X],
     [{ ...TELEGRAM, text_limit: 100 }],
-  ].map((channels) => measureFor(channels as Channel[]));
+  ].map((channels) => measureFor(channels as Channel[], { people: PEOPLE }));
   let [cuts, nothing] = [0, 0];
   for (let run = 0; run < 200; run++) {
     const measureHere = measures[run % measures.length] as (typeof measures)[number];
@@ -255,7 +292,7 @@ test("no random text loses anything, and every part fits", () => {
     }
     expect(parts.map(({ text, space }) => text + space).join(""), context).toBe(text);
     const starts = new Set(Array.from(graphemes.segment(text), ({ index }) => index));
-    const words = [...text.matchAll(/\S+/g)];
+    const words = [...text.matchAll(/(?:@\{[^}]*\}|\S)+/g)];
     let at = 0;
     for (const [place, part] of parts.entries()) {
       expect(part.text.trim(), context).not.toBe("");

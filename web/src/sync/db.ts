@@ -112,6 +112,13 @@ export interface Tool {
   params: { key: string; description: string }[];
 }
 
+/** Somebody in the address book. */
+export interface Person {
+  name: string;
+  /** What to write instead of the name, by network: a handle, or other words. */
+  texts: Record<string, string>;
+}
+
 /** What became of a post on one channel. Only the server writes it. See docs/SYNC.md. */
 export interface Delivery {
   post: string;
@@ -146,12 +153,16 @@ export interface Delivery {
   doubt?: object | null;
   /** Exactly what went to the service. */
   content: Content;
+  texts_with_names?: TextsWithNames;
 }
 
 export interface Content {
   segments: { id: string; text: string; media: { id: string; alt_text: string }[] }[];
   settings: Settings;
 }
+
+/** The texts of a `Content` as the user wrote them, if there are names from the address book in them. */
+type TextsWithNames = string[] | null;
 
 /** Everything that syncs, by its name on the wire. */
 export interface Entities {
@@ -164,6 +175,7 @@ export interface Entities {
   ai_settings: AiSettings;
   /** Only one row, with the id `POSTING_TIMES`. */
   posting_times: PostingTimes;
+  person: Person;
 }
 
 export const AI_SETTINGS = "00000000-0000-0000-0000-000000000000";
@@ -252,6 +264,25 @@ export interface SavePostingTimes {
   remove: Times;
 }
 
+/** Only what changes. */
+export interface PersonChanges {
+  name?: string;
+  /** `null` removes a text. */
+  texts?: Record<string, string | null>;
+  /** Everything is here, so that this can add them. Somebody who was removed in the meantime does not come back otherwise. */
+  is_new?: boolean;
+}
+
+export interface SavePerson extends PersonChanges {
+  type: "save_person";
+  person: string;
+}
+
+export interface DeletePerson {
+  type: "delete_person";
+  person: string;
+}
+
 export interface SaveChannels {
   type: "save_channels";
   post: string;
@@ -288,7 +319,11 @@ export interface Publish {
   at: number | null;
   /** When the user pressed the button, in milliseconds. */
   requested_at: number;
-  deliveries: (Content & { channel: string; reminder: boolean })[];
+  deliveries: (Content & {
+    channel: string;
+    texts_with_names?: TextsWithNames;
+    reminder: boolean;
+  })[];
 }
 
 /** Names a delivery as the user saw it. Another device can have published the post again since then. */
@@ -337,11 +372,14 @@ export type PostChange =
 
 export type AiChange = SaveAiAction | ResetAiAction | SaveAiSettings;
 
+export type PersonChange = SavePerson | DeletePerson;
+
 export type Mutation = { id: string } & (
   | PostChange
   | RestoreDelivery
   | AiChange
   | SavePostingTimes
+  | PersonChange
 );
 
 export interface Waiting {

@@ -18,9 +18,8 @@ export function textOf(
 ) {
   const segments = segmentsOf(post);
   // What went out can be different from the post by now. What did not is of no use once the user is done with it.
-  const contents = progress
-    .filter((one) => isLive(one) || needsAttention(one, post))
-    .map(({ content }) => content);
+  const deliveries = progress.filter((one) => isLive(one) || needsAttention(one, post));
+  const contents = deliveries.map(({ content }) => content);
   const sent = contents.flatMap(({ segments }) => segments);
   const settings = [...Object.values(post.variants), ...contents].map(({ settings }) => settings);
   const isOut = progress.some(isLive);
@@ -30,6 +29,7 @@ export function textOf(
     ...post.copies.map(({ text }) => text),
     ...mediaOf(segments).map((id) => altTexts.get(id)),
     ...sent.flatMap(({ text, media }) => [text, ...media.map(({ alt_text }) => alt_text)]),
+    ...deliveries.flatMap(({ texts_with_names }) => texts_with_names ?? []),
     ...settings.flatMap(titlesIn),
     ...ids.flatMap((id) => namesOf(channels.get(id))),
   ];

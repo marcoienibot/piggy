@@ -12,6 +12,7 @@ mod id;
 mod mcp;
 mod media;
 mod merge;
+mod person;
 mod post;
 mod posting_times;
 mod publisher;

@@ -1,13 +1,4 @@
-import {
-  type Check,
-  catalog,
-  check,
-  clean,
-  find,
-  form,
-  isOffered,
-  sameAccounts,
-} from "piggy-rules";
+import * as rules from "piggy-rules";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { named } from "../../channels/useChannels";
 import type { Channel, Settings } from "../../sync/db";
@@ -15,8 +6,6 @@ import { channelLike } from "../testing";
 import { fieldsFor, initialSettings, settingsForCopy } from "./fields";
 import { optionsOf } from "./lookups";
 import { changeAt, valueAt } from "./paths";
-
-const rules = { check, clean, find, form, isOffered, sameAccounts };
 
 function fields(channel: Partial<Channel>, settings: Settings = {}, reminder = false) {
   const segments = [{ id: "1", text: "Hello", media_ids: [] }];
@@ -106,10 +95,10 @@ test("shows what only the schema of Postiz has", () => {
 
 test("shows every setting that an agent can choose", () => {
   // Whoever publishes the post would not notice another one. The server refuses those from agents.
-  const isInside = (check: Check) =>
+  const isInside = (check: rules.Check) =>
     typeof check === "object" && "object" in check && check.object.length === 0;
   const ofCommunity = ["subreddit", "id", "is_flair_required", "flair"];
-  for (const { service, platform, settings } of catalog()) {
+  for (const { service, platform, settings } of rules.catalog()) {
     // Some mean something only for one kind of post.
     const kinds = settings.flatMap(({ path, check }) =>
       typeof check === "object" && "one_of" in check && !path.includes(".")
@@ -127,7 +116,7 @@ test("shows every setting that an agent can choose", () => {
     );
     const hidden = settings.filter(
       ({ path, check }) =>
-        isOffered(path) &&
+        rules.isOffered(path) &&
         !isInside(check) &&
         !path.endsWith("[]") &&
         !ofCommunity.includes(path.replace("subreddit[].value.", "")) &&

@@ -55,10 +55,11 @@ All ids are UUIDv7 made by whoever creates the row, so the browser can create ro
 - `account`: the login of a direct account as JSON, by its channel, and why the last check failed. The login goes to the network and nowhere else.
 - `channel`: `service` (`buffer` | `postiz` | `direct`), remote id, platform, name, the limits the service reported, settings schema, state.
 - `media`: mime, size, dimensions, sha256, `alt_text`, `alt_source` (`none` | `pending` | `ai` | `user`), why the AI wrote none. Bytes live on disk, not in SQLite.
-- `delivery` (`post_id`, `channel_id`): state, time, exactly what was handed over, remote id, the posts of a thread that are out, what a network recognizes the post by, an earlier attempt that may have arrived, public URL, error.
+- `delivery` (`post_id`, `channel_id`): state, time, exactly what was handed over, the texts as the user wrote them if they have names from the address book, remote id, the posts of a thread that are out, what a network recognizes the post by, an earlier attempt that may have arrived, public URL, error.
 - `ai_action`: what the user changed about an AI button (label, prompt, model, position, removed). The defaults are in the web app, so they can still get better.
 - `ai_settings`: default model, whether images get alt texts.
 - `posting_times`: when the user usually posts, as times on the clock with their days of the week.
+- `person`: somebody in the address book, with a name and what to write for them on each network.
 - `token`: name, hash, when it was created and last used, to five minutes.
 - `seen_draft`: what agents read, as the base for merging what they write. Kept for a week.
 - `setting`: key and value.
@@ -217,6 +218,8 @@ Counting differs per network (UTF-16 units, code points, graphemes, X's weighted
 - Threads: a button adds a post. Another one appears at a text that is too long, and splits it into posts that fit every channel of the open tab. It cuts between paragraphs, else between lines, sentences or words, and never in a link, a mention or a hashtag. An undo puts the posts together again, with what was written in them since. A text that a platform without threads gets too can only be split in the tab of another channel.
 - Every post can be copied to a new draft, whatever became of it. The user has to say again what has to be true each time: how much AI wrote, and where the text was first.
 - Images: paste, drop, or pick, with an alt text field.
+- `@{Alice Rossi}` stands for somebody in the address book. `crates/rules` puts their handle, or other words, in its place for each channel, so the counters, the checks and the server agree on what goes out. The brackets keep it apart from a handle that the user writes. Most of what code has there is no name, as in `@{ a = 1 }`. Some of it looks like one, as in `HEAD@{1}`. So a name that nobody has goes out as it is, with a warning.
+- A post keeps the name, also when it is split or copied, and a delivery has the text that goes out. So a new handle counts for every draft, and for no post that is scheduled or published.
 - It has to be comfortable on a phone.
 
 ## AI
@@ -230,7 +233,7 @@ Counting differs per network (UTF-16 units, code points, graphemes, X's weighted
   - Two things cannot be turned off. `claude` tells the model the email address of the account, so Piggy refuses an answer that has it, unless the author wrote it. `codex` adds the owner's own `~/.codex/AGENTS.md` to the prompt, if there is one. A post could still get them out in other words, so the user should read an answer before publishing it.
 - Every run is a process group. It is stopped on cancel, on timeout and at shutdown, with everything it started. It gets two seconds for that, because it could be renewing its sign-in.
 - Default buttons: Fix grammar, Simplify, Shorten to fit, Make it punchier. The user can edit, reorder, remove, add, and reset them, and choose a default model, a model per button, or a model for one run.
-- The model returns the whole new text. Piggy computes the edits itself, so offsets cannot be wrong, and groups them, so that one correction is one decision. Links, mentions, hashtags and line breaks change as a whole or not at all. The user accepts or rejects each edit, or all of them. If the text changed in the meantime, the edits move with it, and those whose words changed are dropped.
+- The model returns the whole new text. Piggy computes the edits itself, so offsets cannot be wrong, and groups them, so that one correction is one decision. Links, mentions, names of the address book, hashtags and line breaks change as a whole or not at all. The user accepts or rejects each edit, or all of them. If the text changed in the meantime, the edits move with it, and those whose words changed are dropped.
 - The buttons work on the text of the open tab, and an accepted edit is saved like typing there. So in the tab of a channel only that channel gets it.
 - "Shorten to fit" knows the limit of the open tab, and in the tab "All" the tightest one of the channels that use the shared text. Models count characters and platforms do not, because of links and emoji for example, so the limit is converted for this text. The answer is counted by `crates/rules`, and the user sees if it is still too long, also before they accept it.
 - Alt text: when an image arrives on the server without one and the setting is on, the server describes it. The CLI gets the original file and scales it down itself, so Piggy does not decode it. Images over 50 MB or 64 megapixels are left out, because the CLI needs up to 10 bytes of memory per pixel. What the user writes always wins. AI alt text is marked so the user can check it, and can be written again.

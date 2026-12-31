@@ -81,7 +81,7 @@ impl Browser<'_> {
 }
 
 impl Setup {
-    async fn bluesky() -> Self {
+    pub async fn bluesky() -> Self {
         let connect = async |browser: &Browser<'_>, fake: &Fake| {
             browser.connect_bluesky(fake, HANDLE, PASSWORD).await
         };
