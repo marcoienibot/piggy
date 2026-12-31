@@ -36,7 +36,7 @@ Browsers never change channels and deliveries themselves. All times are Unix sec
 
 | Type | Fields | Effect |
 |---|---|---|
-| `save_post` | `post`, `base`, `segments`, `alt_texts`, `drop_copies`, `add_copies` | Creates the post, or merges `segments` into it. `base` is the segments the edit started from. Brings a deleted post back. `alt_texts` is what the user saw as the alt texts of the images that the edit removes, by id. `drop_copies` are ids of copies the user is done with. `add_copies` are copies that the server may have lost, or that the user brings back. `origin` is optional, because the server may have lost that too, and only counts if the post has none. |
+| `save_post` | `post`, `base`, `segments`, `alt_texts`, `drop_copies`, `add_copies` | Creates the post, or merges `segments` into it. `base` is the segments the edit started from. Brings a deleted post back. `alt_texts` is what the user saw as the alt texts of the images that the edit removes, by id. `drop_copies` are ids of copies the user is done with. `add_copies` are copies that the server may have lost, or that the user brings back. `origin` is optional: the server may have lost that too, or the post is a copy of one that has it. It only counts if the post has none. |
 | `delete_post` | `post`, `segments`, `variants`, `alt_texts`, `copies` | Marks the post as deleted. `segments`, `variants` (the segments of single channels, by channel id), `alt_texts` and `copies` (ids) are what the user saw. If the post has another text, file, alt text or copy by now, the server refuses, so that nobody deletes what they never saw. |
 | `save_alt_text` | `media`, `post`, `base`, `text`, `by_ai` | Merges the alt text. `post` gets the copy if there is a conflict. Brings a deleted post back. Refused if the image was removed from the post. With `by_ai`, it only puts a text of the AI back that the server may have lost. |
 | `save_channels` | `post`, `add`, `remove` | Selects channels, or takes them away. Brings a deleted post back. |
@@ -324,6 +324,10 @@ Server code can ask `delivery::preview` what a channel would get, and what is wr
 file waits in the outbox as an `upload`, which never goes through push. Until it is done, posts are sent
 without the file, and a second `save_post` adds it. So words never wait for a video, and the server never
 has a post with a missing file. A draft that is deleted before its file was uploaded is sent without the file.
+
+A copy of a post uses the same files, so both have the same alt texts. If one changes in the copy while the `publish` of
+the post waits for a file, the server refuses that `publish`, because the user saw another one. Only a file that waits
+for its upload belongs to a single post, because the changes that add it do. So the copy gets a file of its own then.
 
 An image that arrives starts as `pending` if the AI is to describe it. The browser adds `?describe=false` if
 the image has an alt text already, which can only follow after the image. An upload waits for any

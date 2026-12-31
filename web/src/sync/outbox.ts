@@ -151,7 +151,7 @@ function isSameText(a: Waiting, b: Waiting) {
   return a.row === b.row && isText(a.change) && channelOf(a) === channelOf(b);
 }
 
-function publishes({ deliveries }: Publish, media: Set<string>) {
+export function publishes({ deliveries }: Publish, media: Set<string>) {
   const segments = deliveries.flatMap(({ segments }) => segments);
   return segments.some((segment) => segment.media.some(({ id }) => media.has(id)));
 }

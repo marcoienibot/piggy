@@ -26,6 +26,7 @@ import {
   savePost,
   saveSettings,
   saveVariant,
+  startDraft,
   unschedule,
 } from "./mutations";
 import {
@@ -88,13 +89,18 @@ async function lastRequest() {
   return (await changes()).findLast(({ type }) => type === "publish")?.id ?? "";
 }
 
-function publishNow(channels: string[], segments: Segment[], at: number | null = null) {
+function publishNow(
+  channels: string[],
+  segments: Segment[],
+  at: number | null = null,
+  post = POST,
+) {
   const content = segments.map(({ id, text, media_ids }) => ({
     id,
     text,
     media: media_ids.map((id) => ({ id, alt_text: "" })),
   }));
-  return publish(db, POST, {
+  return publish(db, post, {
     at,
     deliveries: channels.map((channel) => ({
       channel,
@@ -286,6 +292,131 @@ test("an alt text does not change behind the back of what is published", async (
     "save_alt_text",
   ]);
 });
+
+test("an alt text is still collected behind a post that is published without the image", async () => {
+  const media = newId();
+  await finishPull(db, { since: 0 }, { rows: [wireMedia(media, 1)], seq: 1 });
+  await savePost(db, POST, [], text("a", media));
+  await saveAltText(db, media, POST, "", "A pig");
+  await publishNow([X], text("b"), null, newId());
+  await saveAltText(db, media, POST, "A pig", "A pig.");
+  expect((await changes()).filter(({ type }) => type === "save_alt_text")).toMatchObject([
+    { base: "", text: "A pig." },
+  ]);
+});
+
+test("an alt text that changes in a copy does not change behind the back of the other post", async () => {
+  const media = await storeFile();
+  await savePost(db, POST, [], text("a", media));
+  await finishUpload(db, wireMedia(media, 3));
+  await saveAltText(db, media, POST, "", "A pig");
+  await publishNow([X], text("a", media));
+  const copy = await startDraft(db, { ...NO_CHANNELS, segments: text("a", media) });
+  await saveAltText(db, media, copy, "A pig", "A cow");
+  expect((await changes()).filter(({ type }) => type === "save_alt_text")).toMatchObject([
+    { post: POST, text: "A pig" },
+    { post: copy, text: "A cow" },
+  ]);
+});
+
+test("an alt text does not change behind the back of a copy that is published", async () => {
+  const media = newId();
+  await finishPull(db, { since: 0 }, { rows: [wireMedia(media, 1)], seq: 1 });
+  await savePost(db, POST, [], text("a", media));
+  await saveAltText(db, media, POST, "", "A pig");
+  const copy = await startDraft(db, { ...NO_CHANNELS, segments: text("a", media) });
+  await publishNow([X], text("a", media), null, copy);
+  await saveAltText(db, media, POST, "A pig", "A cow");
+  expect((await changes()).filter(({ type }) => type === "save_alt_text")).toMatchObject([
+    { post: POST, text: "A pig" },
+    { post: POST, text: "A cow" },
+  ]);
+});
+
+test("an alt text that changes in a copy does not depend on whether the other post keeps the image", async () => {
+  const media = newId();
+  await finishPull(db, { since: 0 }, { rows: [wireMedia(media, 1)], seq: 1 });
+  await savePost(db, POST, [], text("a", media));
+  await saveAltText(db, media, POST, "", "A pig");
+  const copy = await startDraft(db, { ...NO_CHANNELS, segments: ownText("a", media) });
+  await saveAltText(db, media, copy, "A pig", "A cow");
+  await saveAltText(db, media, copy, "A cow", "A cow.");
+  expect((await changes()).filter(({ type }) => type === "save_alt_text")).toMatchObject([
+    { post: POST, base: "", text: "A pig" },
+    { post: copy, base: "A pig", text: "A cow." },
+  ]);
+});
+
+test("a draft that starts as a copy has everything of the post, with ids of its own", async () => {
+  const image = newId();
+  await finishPull(db, { since: 0 }, { rows: [wireMedia(image, 1)], seq: 1 });
+  const post = {
+    segments: [...text("a", image), ...ownText("b")],
+    channels: [X, LINKEDIN],
+    variants: {
+      [X]: { segments: ownText("c", image), settings: { topic: "Mud" }, reminder: null },
+      [LINKEDIN]: { segments: null, settings: {}, reminder: true },
+    },
+    origin: "Claude",
+  };
+  const id = await startDraft(db, post);
+  const copy = view(await getRow(db, "post", id));
+  expect(copy).toMatchObject({
+    segments: [
+      { text: "a", media_ids: [image] },
+      { text: "b", media_ids: [] },
+    ],
+    channels: post.channels,
+    variants: { ...post.variants, [X]: { segments: [{ text: "c", media_ids: [image] }] } },
+    origin: "Claude",
+    copies: [],
+  });
+  const ids = [...(copy?.segments ?? []), ...(copy?.variants[X]?.segments ?? [])].map(
+    ({ id }) => id,
+  );
+  expect(new Set([...ids, SEGMENT, OWN]).size).toBe(5);
+  // The server gets all of it too.
+  expect(await takeBatch(db, 100)).toMatchObject([
+    { type: "save_post", post: id, base: [], origin: "Claude" },
+    { type: "save_channels", add: post.channels },
+    { type: "save_variant", channel: X, base: null },
+    { type: "save_settings", channel: X, settings: { topic: "Mud" } },
+    { type: "save_settings", channel: LINKEDIN, reminder: true },
+  ]);
+});
+
+test.each(["post", "copy"])(
+  "a copy made before the upload has a file of its own, and the %s can be deleted",
+  async (deleted) => {
+    const media = await storeFile();
+    const segments = text("a", media);
+    await savePost(db, POST, [], segments);
+    await saveAltText(db, media, POST, "", "A pig");
+    const copy = await startDraft(db, { ...NO_CHANNELS, segments });
+    const own = view(await getRow(db, "post", copy))?.segments ?? [];
+    const [file = ""] = own.flatMap(({ media_ids }) => media_ids);
+    expect(file).not.toBe(media);
+
+    const [gone, kept] = deleted === "post" ? [POST, copy] : [copy, POST];
+    const [goneFile, keptFile] = deleted === "post" ? [media, file] : [file, media];
+    await deletePost(db, gone, { segments: gone === POST ? segments : own, copies: [] });
+    await sendAll();
+    expect(await nextUpload(db)).toMatchObject({
+      id: keptFile,
+      blob: { size: 5 },
+      describe: false,
+    });
+    expect(await nextUpload(db, new Set([keptFile]))).toBeUndefined();
+    expect(await db.blobs.get(goneFile)).toBeUndefined();
+    await finishUpload(db, wireMedia(keptFile, 3));
+    // Nothing brings the deleted one back.
+    expect(await sendAll()).toMatchObject([
+      { type: "save_alt_text", post: kept, media: keptFile, text: "A pig" },
+      { type: "save_post", post: kept, segments: [{ text: "a", media_ids: [keptFile] }] },
+    ]);
+    expect(await db.outbox.count()).toBe(0);
+  },
+);
 
 test("a post whose file is refused is not published, and the user is told", async () => {
   const media = await storeFile();

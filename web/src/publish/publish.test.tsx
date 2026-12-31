@@ -14,7 +14,14 @@ import {
   type Variant,
 } from "../sync/db";
 import { newId } from "../sync/ids";
-import { addChannel, inOrder, savePost, saveSettings } from "../sync/mutations";
+import {
+  addChannel,
+  inOrder,
+  removeChannel,
+  savePost,
+  saveSettings,
+  saveVariant,
+} from "../sync/mutations";
 import { refuseUpload } from "../sync/outbox";
 import {
   closeBrowser,
@@ -1283,6 +1290,122 @@ test("the user decides about the rest of a thread that stopped", async () => {
   });
   // They were done with the thread before. Another device can have deleted it since.
   expect((await db.outbox.toArray()).map(({ row }) => row)).not.toContain(id);
+});
+
+const DEVTO = channelLike({ service: "direct", platform: "devto", name: "Acme" });
+const idOnPage = () => location.pathname.split("/").at(-1) ?? "";
+
+/** Presses "Duplicate" and waits for the page of the copy. */
+async function duplicate(id: string) {
+  await userEvent.click(await button("Duplicate"));
+  await vi.waitFor(() => expect(idOnPage()).not.toBe(id));
+  await screen.findByText("Copied to a new draft.");
+  return idOnPage();
+}
+
+test("a copy of a published post is a draft for the same channels", async () => {
+  const { id, channels } = await open("Hello", DEVTO, X);
+  const [devto = "", x = ""] = channels;
+  const settings = { title: "Mud", ai_disclosure_level: "no_ai" };
+  await saveSettings(db, id, devto, { settings });
+  await saveVariant(db, id, x, null, [segment("Hello X")]);
+  const out = { post: id, state: "published", published_at: now() } as const;
+  for (const channel of channels) {
+    await receive("delivery", deliveryLike({ ...out, channel, content: content("Hello") }));
+  }
+  // The page still shows a channel as chosen that was taken out while the post went out.
+  await removeChannel(db, id, x);
+  await sendAll();
+  await screen.findByRole("heading", { level: 1, name: "Published post" });
+  const before = await storedPost(id);
+
+  const copy = await duplicate(id);
+  const heading = await screen.findByRole("heading", { level: 1, name: "Draft" });
+  await vi.waitFor(() => expect(document.activeElement).toBe(heading));
+  expect(screen.getByRole("textbox", { name: "Text" })).toHaveProperty("value", "Hello");
+  for (const name of [/^Dev.to/, /^X/]) {
+    expect(screen.getByRole("checkbox", { name })).toHaveProperty("checked", true);
+  }
+  expect(await storedPost(copy)).toMatchObject({
+    channels: [devto, x],
+    variants: {
+      [devto]: { segments: null, settings: { title: "Mud" } },
+      [x]: { segments: [{ text: "Hello X" }] },
+    },
+  });
+  // The user has to say this about the copy too.
+  await screen.findByText(/Set the part that AI wrote\./);
+  expect(await storedPost(id)).toEqual(before);
+  expect((await db.outbox.toArray()).map(({ row }) => row)).not.toContain(id);
+});
+
+test("a scheduled post can be copied, but not deleted", async () => {
+  const { id, channels } = await open("Hello", X);
+  const [channel] = channels;
+  const due_at = now() + 3600;
+  await act(() =>
+    receive("delivery", deliveryLike({ post: id, channel, due_at, content: content("Hello") })),
+  );
+  await screen.findByRole("heading", { level: 1, name: "Scheduled post" });
+  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+  await duplicate(id);
+  // The second click of a double click can arrive at "Delete" on the page of the copy.
+  fireEvent.click(await button("Delete"), { detail: 2 });
+  // It is not on its way, so it can be changed, published at another time and deleted.
+  await userEvent.type(await screen.findByRole("textbox", { name: "Text" }), " again");
+  await button("Publish now on X");
+  await button("Delete");
+  await vi.waitFor(async () =>
+    expect((await storedPost(idOnPage()))?.segments).toMatchObject([{ text: "Hello again" }]),
+  );
+  expect((await storedPost(id))?.segments).toMatchObject([{ text: "Hello" }]);
+});
+
+test("a copy has the last words that were typed, and comes once", async () => {
+  const { id } = await open("Hello", X);
+  let release = () => {};
+  // Like a device that is slow.
+  inOrder(() => new Promise<void>((resolve) => (release = resolve)));
+  onTestFinished(() => release());
+  fireEvent.change(textbox(), { target: { value: "Hello world" } });
+  const press = await button("Duplicate");
+  fireEvent.click(press);
+  fireEvent.click(press);
+  release();
+  await vi.waitFor(() => expect(idOnPage()).not.toBe(id));
+  // The second click of a slow double click gets to the page of the copy.
+  await screen.findByRole("heading", { level: 1, name: "Draft" });
+  fireEvent.click(await button("Duplicate"), { detail: 2 });
+  await inOrder(async () => {});
+  expect(await rowsOf(db, "post").count()).toBe(2);
+  expect((await storedPost(idOnPage()))?.segments).toMatchObject([{ text: "Hello world" }]);
+});
+
+test("a copy of what an agent wrote has to be read too", async () => {
+  const { id, channels } = await open("Hello", X);
+  const [x = ""] = channels;
+  const own = { segments: [segment("Hello X")], settings: {}, reminder: null };
+  const post = { ...NO_POST, segments: [segment("Hello")], channels, variants: { [x]: own } };
+  await act(() => receive("post", { ...post, origin: "Claude" }, id));
+  await screen.findByText(/worked on this draft/);
+  await duplicate(id);
+  await screen.findByText(/worked on this draft/);
+  await userEvent.click(await button("Publish now on X"));
+  await screen.findByText(/You have not looked at this version yet/);
+  expect(await published()).toEqual([]);
+});
+
+test("nothing is copied, and the page stays, while it shows something that could not be stored", async () => {
+  const { id } = await open("Hello", X);
+  const put = vi.spyOn(db.rows, "put").mockRejectedValueOnce(new Error("Quota exceeded"));
+  await userEvent.type(textbox(), "!");
+  await screen.findByText(/^Your last change is not saved/);
+  put.mockRestore();
+  await userEvent.click(await button("Duplicate"));
+  await screen.findByText(/^The post was not duplicated\..*could not store what you see/);
+  expect(idOnPage()).toBe(id);
+  expect(textbox().value).toBe("Hello!");
+  expect(await rowsOf(db, "post").count()).toBe(1);
 });
 
 test("a button that goes away leaves the focus at the post, and its new state is read out", async () => {

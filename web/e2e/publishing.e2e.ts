@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { now } from "../src/publish/time";
-import { type Delivery, getRow, view } from "../src/sync/db";
-import { saveAltText } from "../src/sync/mutations";
+import { type Delivery, getRow, type Post, view } from "../src/sync/db";
+import { saveAltText, startDraft } from "../src/sync/mutations";
 import { claude, says } from "./fakes/claude";
 import type { Failure } from "./fakes/postiz";
 import { type Device, expectSoon } from "./harness";
@@ -85,6 +85,34 @@ test("what the AI wrote after the user pressed publish does not go out", async (
     await expectSoon(async () => expect(await image(device)).toMatchObject({ alt_text: "" }));
   }
 }, 30_000);
+
+test("a post that waits for a file does not go out with an alt text that only its copy showed", async () => {
+  const phone = await world.connected();
+  const x = await channel(phone, "buffer", "twitter");
+  const id = await draft(phone, "Look", [[x]]);
+  const media = await attach(phone, id);
+  await saveAltText(phone.db, media, id, "", "A pig");
+  await phone.sent();
+  phone.goOffline();
+  await attach(phone, id);
+  await publishAll(phone, id, inAnHour(), [x]);
+  const copy = await startDraft(phone.db, (await phone.post(id)) as Post);
+  await saveAltText(phone.db, media, copy, "A pig", "A cow");
+  phone.goOnline();
+  await phone.sent();
+
+  // The alt text does not wait for the file. So the user has to look again.
+  await expectStates(phone, id, "failed");
+  const [delivery] = await phone.deliveries(id);
+  expect(delivery?.error).toMatch(/was changed .* Look at it again before you publish it\.$/);
+  expect(world.buffer.posts).toEqual([]);
+  expect(view(await getRow(phone.db, "media", media))?.alt_text).toBe("A cow");
+
+  await publishAll(phone, id, inAnHour(), [x]);
+  await expectStates(phone, id, "scheduled");
+  const [first] = world.buffer.posts[0]?.input.assets ?? [];
+  expect(first).toMatchObject({ image: { metadata: { altText: "A cow" } } });
+});
 
 test("a scheduled post can be taken back, edited and scheduled again", async () => {
   const phone = await world.connected();

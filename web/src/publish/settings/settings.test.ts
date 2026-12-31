@@ -8,11 +8,11 @@ import {
   isOffered,
   sameAccounts,
 } from "piggy-rules";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { named } from "../../channels/useChannels";
 import type { Channel, Settings } from "../../sync/db";
 import { channelLike } from "../testing";
-import { fieldsFor, initialSettings } from "./fields";
+import { fieldsFor, initialSettings, settingsForCopy } from "./fields";
 import { optionsOf } from "./lookups";
 import { changeAt, valueAt } from "./paths";
 
@@ -178,6 +178,35 @@ test("says for every article how much of it AI wrote", () => {
       { value: "not_disclosed", label: "I do not want to say" },
     ],
   });
+});
+
+test("a copy keeps the settings, but not how much AI wrote or where the text was first", () => {
+  const url = "https://acme.example/mud";
+  const settings = { title: "Mud", tags: ["pigs"], link: url, linkAttachment: { url } };
+  const ofOnePost = { ai_disclosure_level: "no_ai", canonical: url, sourceUrl: url };
+  expect(settingsForCopy({ ...settings, ...ofOnePost })).toEqual(settings);
+});
+
+test("a copy keeps the dates of an event unless it is over", () => {
+  vi.useFakeTimers({ now: new Date("2026-05-02T12:00:00"), toFake: ["Date"] });
+  onTestFinished(() => void vi.useRealTimers());
+  const moment = (day: string) => new Date(`2026-${day}:00:00`).toISOString();
+  const buffer = (startDate: string, endDate: string) => ({
+    type: "event",
+    detailsEvent: { title: "Fair", startDate, endDate },
+  });
+  const isNow = buffer(moment("05-01T10"), moment("05-02T13"));
+  expect(settingsForCopy(isNow)).toEqual(isNow);
+  expect(settingsForCopy(buffer(moment("05-01T10"), moment("05-02T11")))).toEqual({
+    type: "event",
+    detailsEvent: { title: "Fair" },
+  });
+
+  const postiz = (eventEndDate: string) => ({ eventStartDate: "2026-05-01", eventEndDate });
+  expect(settingsForCopy(postiz("2026-05-02"))).toEqual(postiz("2026-05-02"));
+  expect(settingsForCopy(postiz("2026-05-01"))).toEqual({});
+  // What nobody understands is for the user to correct.
+  expect(settingsForCopy(postiz("In spring"))).toEqual(postiz("In spring"));
 });
 
 test("offers the categories of a site, and takes the names of its tags", () => {

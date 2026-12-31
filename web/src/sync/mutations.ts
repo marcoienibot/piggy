@@ -24,7 +24,7 @@ import {
   type Waiting,
 } from "./db";
 import { newId } from "./ids";
-import { settle } from "./outbox";
+import { publishes, settle } from "./outbox";
 import { isSame, isText, mediaOf, segmentsOf, uses, without } from "./segments";
 
 /**
@@ -51,7 +51,7 @@ export function inOrder<T>(change: () => Promise<T>): Promise<T> {
 /**
  * `from` is what the editor showed before the change. It can be older than what is stored, and is
  * what lets the server tell this change apart from the changes of others. To add a file, put it into
- * `blobs` and then use its id.
+ * `blobs` and then use its id. `origin` is for a new post.
  */
 export function savePost(
   db: Db,
@@ -60,6 +60,7 @@ export function savePost(
   to: Segment[],
   dropCopies: string[] = [],
   addCopies: Copy[] = [],
+  origin?: string | null,
 ): Promise<number> {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
     const removed = await changeMedia(db, from, to);
@@ -86,10 +87,12 @@ export function savePost(
         alt_texts: altTexts,
         add_copies: addCopies,
         drop_copies: dropCopies,
+        origin,
       });
     }
     return updatePost(db, id, (post) => ({
       ...post,
+      ...(origin && { origin }),
       segments: to,
       copies: [...post.copies.filter((copy) => !dropCopies.includes(copy.id)), ...addCopies],
     }));
@@ -278,6 +281,51 @@ export function unschedule<A extends Asked>(db: Db, post: string, asked: A[]): P
 }
 
 /**
+ * Starts a draft with what another post has, and returns its id. A file that is not on the server yet belongs to one
+ * post, because the changes that wait for it do. So the draft gets a copy of it, with the same alt text.
+ */
+export function startDraft(
+  db: Db,
+  {
+    segments,
+    channels,
+    variants,
+    origin,
+  }: Pick<Post, "segments" | "channels" | "variants" | "origin">,
+): Promise<string> {
+  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+    const id = newId();
+    const files = new Map<string, KeptFile>();
+    for (const file of await filesOf(db, segmentsOf({ segments, variants }))) {
+      if (!(await getRow(db, "media", file.id))?.server) {
+        files.set(file.id, { ...file, id: newId() });
+      }
+    }
+    const copied = (segments: Segment[]) =>
+      segments.map(({ text, media_ids }) => ({
+        id: newId(),
+        text,
+        media_ids: media_ids.map((media) => files.get(media)?.id ?? media),
+      }));
+    await saveWithFiles(db, id, [...files.values()], async () => {
+      await savePost(db, id, [], copied(segments), [], [], origin);
+      if (channels.length > 0) {
+        await saveChannels(db, id, channels, []);
+      }
+      for (const [channel, { segments, settings, reminder }] of Object.entries(variants)) {
+        if (segments) {
+          await saveVariant(db, id, channel, null, copied(segments));
+        }
+        if (Object.keys(settings).length > 0 || reminder !== null) {
+          await saveSettings(db, id, channel, { settings, reminder });
+        }
+      }
+    });
+    return id;
+  });
+}
+
+/**
  * Starts a draft with the posts of a thread that did not get out, and returns its id. The user is done with the thread
  * then, so the channel is taken out of it, if they have not done that before.
  */
@@ -287,14 +335,13 @@ export function copyRest(
   { channel, parts = [], content }: Pick<Delivery, "channel" | "parts" | "content">,
 ): Promise<string> {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
-    const id = newId();
-    const rest = content.segments.slice(parts.length).map(({ text, media }) => ({
-      id: newId(),
-      text,
-      media_ids: media.map(({ id }) => id),
-    }));
-    await savePost(db, id, [], rest);
-    await addChannel(db, id, channel, content.settings);
+    const id = await startDraft(db, {
+      segments: content.segments
+        .slice(parts.length)
+        .map(({ id, text, media }) => ({ id, text, media_ids: media.map(({ id }) => id) })),
+      channels: [channel],
+      variants: { [channel]: { segments: null, settings: content.settings, reminder: null } },
+    });
     if (view(await getRow(db, "post", post))?.channels.includes(channel)) {
       await removeChannel(db, post, channel);
     }
@@ -364,9 +411,10 @@ export function saveAltText(
     const last = await lastUnsent(db, "media", media);
     if (
       last?.change.type === "save_alt_text" &&
+      last.change.post === post &&
       !last.change.by_ai &&
       last.change.text === from &&
-      !(await isNamedLater(db, last.n, post, media))
+      !(await isNamedLater(db, last.n, media))
     ) {
       last.change.text = to;
       await db.outbox.put(last);
@@ -670,13 +718,13 @@ async function hasLaterAltText(db: Db, n: number, base: Segment[] | null, images
   return false;
 }
 
-/** Whether a change of the post waits behind the change `n` and says which alt text the user saw. */
-async function isNamedLater(db: Db, n: number, post: string, image: string) {
-  const waiting = await db.outbox.where("[entity+row]").equals(["post", post]).toArray();
-  return waiting.some(
-    ({ n: later, change }) =>
-      later > n &&
-      (change.type === "publish" || ("alt_texts" in change && image in change.alt_texts)),
+/** Whether a change of any post waits behind the change `n` and says which alt text of the image the user saw. */
+async function isNamedLater(db: Db, n: number, image: string) {
+  const later = await db.outbox.where("n").above(n).toArray();
+  return later.some(({ change }) =>
+    change.type === "publish"
+      ? publishes(change, new Set([image]))
+      : "alt_texts" in change && image in change.alt_texts,
   );
 }
 

@@ -1,8 +1,8 @@
 import { Dexie } from "dexie";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { Db, getRow, view, wipe } from "../src/sync/db";
+import { Db, getRow, NO_CHANNELS, view, wipe } from "../src/sync/db";
 import { newId } from "../src/sync/ids";
-import { saveAltText, savePost } from "../src/sync/mutations";
+import { saveAltText, savePost, startDraft } from "../src/sync/mutations";
 import { mediaOf, without } from "../src/sync/segments";
 import { runInOneTab } from "../src/sync/tabs";
 import { Device, expectSoon, TestServer } from "./harness";
@@ -542,6 +542,28 @@ test("an image added offline is uploaded before the post uses it", async () => {
   expect(first).toBe(`PUT /api/media/${media}?describe=false`);
   // The image stays in this browser, so that it can be seen offline.
   expect((await phone.db.blobs.get(media))?.blob.size).toBe(PNG.length);
+});
+
+test("a copy made offline keeps its image when the other post is deleted", async () => {
+  const { phone, laptop, id } = await twoDevicesWith("Look");
+  phone.goOffline();
+  const media = await attach(phone, id, new File([PNG], "pig.png", { type: "image/png" }));
+  await saveAltText(phone.db, media, id, "", "A pig");
+  const post = await phone.post(id);
+  const copy = await startDraft(phone.db, post ?? { segments: [], ...NO_CHANNELS });
+  await phone.delete(id);
+  phone.goOnline();
+  await phone.sent();
+
+  await expectSoon(async () => {
+    expect((await laptop.post(id))?.deleted_at).not.toBeNull();
+    const [image = ""] = mediaOf((await laptop.post(copy))?.segments ?? null);
+    expect(view(await getRow(laptop.db, "media", image))?.alt_text).toBe("A pig");
+    expect(await laptop.texts(copy)).toEqual(["Look"]);
+  });
+  // Only that of the copy got to the server.
+  expect(phone.requests.filter((request) => request.startsWith("PUT"))).toHaveLength(1);
+  expect(await phone.db.failures.count()).toBe(0);
 });
 
 test("an upload goes on after the connection was lost, also without events", {
