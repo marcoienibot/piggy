@@ -119,7 +119,8 @@ time, the browser pulls before it pushes or uploads anything after every interru
 the server has made as many changes again.
 
 `GET /api/sync/events` streams the latest seq: once on connecting and after every change. So a browser that
-missed some only has to compare the number with its cursor.
+missed some only has to compare the number with its cursor. After a new password, the streams of
+all other browsers end, and they ask what became of their session.
 
 ## Publishing
 
@@ -356,9 +357,9 @@ there, and none has unsent changes from before. Older than the horizon, the serv
 This happens at most once a day, after a pull of a browser that had everything already. The deletions are changes
 too, so they could hide from a browser that a backup was restored.
 
-So an offline browser holds the cleanup back until it returns, or until its session expires after 90 days
-without contact. If it still comes back after that with a change that uses a deleted file, the post is saved
-without the file and the user is told.
+So an offline browser holds the cleanup back until it returns, or until its session ends: after 90 days
+without contact, or with a new password. If it still comes back after that with a change that uses a deleted
+file, the post is saved without the file and the user is told.
 
 ## Adding an entity
 

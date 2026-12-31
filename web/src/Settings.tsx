@@ -2,6 +2,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useRef, useState } from "react";
 import { AiSettings } from "./ai/AiSettings";
 import { signOut, Unreachable } from "./api";
+import { ChangePassword } from "./ChangePassword";
 import { changes } from "./changes";
 import { ChannelList } from "./channels/ChannelList";
 import { Accounts } from "./connections/Accounts";
@@ -32,6 +33,7 @@ export function Settings(props: Props) {
         </p>
         <StorageNote />
       </section>
+      <ChangePassword />
       <Session {...props} />
     </>
   );

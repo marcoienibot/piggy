@@ -246,7 +246,8 @@ Streamable HTTP at `/mcp`, with the official `rmcp` crate and revocable bearer t
 
 - The first run prints a one-time setup code, so that nobody else can claim a new instance.
 - Password hashed with argon2. Session cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` when the public URL is `https`. Plain `http` is accepted only on localhost, where Safari drops `Secure` cookies.
-- Writes need an `Origin` header equal to the public URL. Sign-in is rate-limited.
+- Writes need an `Origin` header equal to the public URL. Sign-in is rate-limited, and changing the password has the same limit.
+- A new password ends all other sessions, and whatever they still ask for is refused. Agents keep their tokens: those have nothing to do with the password, and can be revoked one by one.
 - A token opens only `/mcp`, and the session cookie does not. Requests of an agent are limited for each token.
 - Uploaded files are served with their sniffed type, `nosniff`, and never as HTML or SVG.
 - The data directory is `0700` and the database `0600`. A lock on `piggy.lock` keeps a second Piggy out. It would take posts that the first one is still sending for interrupted ones, and delete its unfinished uploads.

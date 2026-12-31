@@ -773,6 +773,17 @@ async fn other_sites_cannot_reach_the_mcp_server() {
 }
 
 #[tokio::test]
+async fn agents_go_on_after_a_new_password() {
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let agent = browser.agent("Writer").await;
+    let response = browser.change_password(PASSWORD, PASSWORD).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let response = agent.send("tools/list", json!({})).await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn the_address_can_end_with_a_slash() {
     let server = Server::new();
     let browser = Browser::first(&server).await;

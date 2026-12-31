@@ -42,6 +42,8 @@ pub struct App {
     /// Needed to choose the password. Not stored: until then, every start makes a new one.
     pub setup_code: String,
     pub rate_limit: Mutex<RateLimit>,
+    /// Tells which session changed the password last, by the hash of its token. All others end then.
+    pub password_changes: watch::Sender<Option<[u8; 32]>>,
     pub agent_limits: Mutex<token::Limits>,
     /// Addresses at which agents can upload a file.
     pub upload_tickets: Mutex<mcp::Tickets>,
@@ -76,6 +78,7 @@ impl App {
             public_url,
             setup_code: auth::new_setup_code()?,
             rate_limit: Mutex::default(),
+            password_changes: watch::Sender::default(),
             agent_limits: Mutex::default(),
             upload_tickets: Mutex::default(),
             media,
@@ -150,6 +153,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/ai", get(ai::status))
         .route("/ai/edit", post(ai::edit))
         .route("/ai/alt-text", post(ai::alt_text::request))
+        .route("/password", put(auth::change_password))
         .route("/tokens", get(token::list).post(token::create))
         .route("/tokens/{id}", delete(token::revoke))
         .route_layer(middleware::from_fn_with_state(
@@ -296,6 +300,9 @@ impl From<io::Error> for ApiError {
 
 impl From<anyhow::Error> for ApiError {
     fn from(error: anyhow::Error) -> Self {
+        if error.is::<auth::Ended>() {
+            return auth::signed_out();
+        }
         error!("request failed: {error:#}");
         if is_disk_full(&error) {
             return Self::new(

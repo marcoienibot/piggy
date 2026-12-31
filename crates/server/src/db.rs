@@ -19,6 +19,8 @@ use serde::{
 };
 use tokio::sync::Mutex;
 
+use crate::auth::check_session;
+
 /// Applied in order. `PRAGMA user_version` counts how many of them a database already has, so never
 /// change or remove an entry that was released.
 const MIGRATIONS: &[&str] = &[
@@ -104,6 +106,8 @@ impl Db {
     ) -> anyhow::Result<T> {
         // Waiting here and not on the other thread lets a shutdown drop the requests in the queue.
         let mut conn = self.0.clone().lock_owned().await;
+        // Now nobody else can end the session.
+        check_session()?;
         Ok(tokio::task::spawn_blocking(move || work(&mut conn)).await??)
     }
 }

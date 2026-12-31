@@ -12,7 +12,7 @@ pub mod settings;
 use std::{convert::Infallible, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::{
-    Json,
+    Extension, Json,
     extract::{State, rejection::JsonRejection},
     http::{HeaderName, StatusCode},
     response::{
@@ -21,13 +21,16 @@ use axum::{
     },
 };
 use clap::Args;
-use futures_util::stream;
+use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tracing::warn;
 
 use self::{cli::Workspace, prompt::Prompt};
-use crate::http::{ApiError, App};
+use crate::{
+    auth::Session,
+    http::{ApiError, App},
+};
 
 /// In characters. More than what any network takes as a post.
 const MAX_POST: usize = 20_000;
@@ -416,6 +419,7 @@ enum Progress {
 /// `POST /api/ai/edit`: sends the progress of the run as events. Closing the connection cancels it.
 pub async fn edit(
     State(app): State<Arc<App>>,
+    Extension(session): Extension<Session>,
     body: Result<Json<Edit>, JsonRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
     let Json(edit) = body?;
@@ -445,6 +449,8 @@ pub async fn edit(
         let event = Event::default().json_data(progress);
         Some((Ok::<_, Infallible>(event.expect("progress is JSON")), run))
     });
+    // A run never asks the database, which refuses everything else once a session has ended.
+    let events = events.take_until(session.ended());
     // Without this, nginx holds the events back.
     let headers = [(HeaderName::from_static("x-accel-buffering"), "no")];
     let keep_alive = KeepAlive::new().interval(KEEP_ALIVE);
