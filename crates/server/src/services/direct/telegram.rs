@@ -39,7 +39,9 @@ const NO_CHAT: &str = "Enter the name of the channel or group, such as @acmenews
 const NO_ID_YET: &str =
     "Telegram still works on the video of the post before, so nothing can answer that one yet.";
 const INVITATION: &str = "A link with an invitation does not say which chat it is for. Let Piggy find the chat, or enter the link to one of its posts.";
-const TOPIC: &str = "Piggy cannot publish to a specific Telegram topic or thread. To publish to the group, enter its name or let Piggy find it.";
+const TOPIC: &str = "Piggy cannot publish to a specific Telegram topic or thread. To publish to the group, enter its name or ID, or let Piggy find it.";
+const COMMENT: &str = "Piggy cannot comment on a Telegram post. To publish to a channel or group, enter its name or ID.";
+const DIRECT: &str = "Piggy cannot send a direct message to a Telegram channel. To publish to the channel, enter its name or ID.";
 
 #[derive(Deserialize)]
 pub struct Form {
@@ -100,6 +102,8 @@ struct Chat {
     title: Option<String>,
     /// Only public ones have one.
     username: Option<String>,
+    #[serde(default)]
+    is_forum: bool,
     /// What the members of a group can do.
     #[serde(default)]
     permissions: Rights,
@@ -169,7 +173,7 @@ pub async fn connect(
     known: &[(Option<super::Login>, Stored)],
 ) -> Result<(Login, Stored), Failure> {
     let token = token(&form.token)?;
-    let chat = chat_of(&form.chat).map_err(Failure::refused)?;
+    let (chat, from_message) = chat_of(&form.chat).map_err(Failure::refused)?;
     let login = Login {
         token,
         bot: String::new(),
@@ -178,6 +182,10 @@ pub async fn connect(
     let mut telegram = Telegram { services, login };
     let me = telegram.me().await.map_err(new_login)?;
     let (chat, missing) = telegram.look_at(&chat, &me).await?;
+    // A topic link looks exactly like a message link in a forum.
+    if chat.is_forum && from_message {
+        return Err(Failure::refused(TOPIC));
+    }
     telegram.login.chat = telegram.first_id(&chat, known).await?;
     let stored = telegram.store(chat, missing.note(&me));
     telegram.login.bot = me.username;
@@ -253,13 +261,13 @@ fn token(key: &ApiKey) -> Result<ApiKey, Failure> {
     })
 }
 
-/// What the API takes for a chat that a person entered: `@name` or an id.
-fn chat_of(text: &str) -> Result<String, &'static str> {
+/// What the API takes for a chat (`@name` or an id), and whether it came from a message link.
+fn chat_of(text: &str) -> Result<(String, bool), &'static str> {
     let text = text.trim();
     let plain = text.split_once("://").map_or(text, |(_, rest)| rest);
     let sites = ["t.me/", "telegram.me/", "www.t.me/"];
     let path = sites.iter().find_map(|site| plain.strip_prefix(site));
-    let name = if let Some(link) = path {
+    let (name, from_message) = if let Some(link) = path {
         let link = link.split_once('#').map_or(link, |(link, _)| link);
         let (path, query) = link.split_once('?').unwrap_or((link, ""));
         let mut parts = path.split('/');
@@ -272,29 +280,37 @@ fn chat_of(text: &str) -> Result<String, &'static str> {
             "c" | "s" => parts.next().ok_or(NO_CHAT)?,
             name => name,
         };
-        // The thread id can precede the message id or be in the query.
         // <https://core.telegram.org/api/links#message-links>
+        for (key, _) in url::form_urlencoded::parse(query.as_bytes()) {
+            match key.as_ref() {
+                "thread" => return Err(TOPIC),
+                "comment" => return Err(COMMENT),
+                "direct" => return Err(DIRECT),
+                _ => {}
+            }
+        }
+        // The thread id can also precede the message id.
         let is_id = |part: &str| part.parse::<u64>().is_ok();
-        if parts.next().is_some_and(is_id) && parts.next().is_some_and(is_id)
-            || url::form_urlencoded::parse(query.as_bytes()).any(|(key, _)| key == "thread")
-        {
+        let from_message = parts.next().is_some_and(is_id);
+        if from_message && parts.next().is_some_and(is_id) {
             return Err(TOPIC);
         }
         if first == "c" {
             let id: i64 = name.parse().map_err(|_| NO_CHAT)?;
-            return Ok(FIRST_CHANNEL.checked_sub(id).ok_or(NO_CHAT)?.to_string());
+            let chat = FIRST_CHANNEL.checked_sub(id).ok_or(NO_CHAT)?;
+            return Ok((chat.to_string(), from_message));
         }
-        name
+        (name, from_message)
     } else {
-        text.strip_prefix('@').unwrap_or(text)
+        (text.strip_prefix('@').unwrap_or(text), false)
     };
     if path.is_none() && name.parse::<i64>().is_ok_and(|id| id < 0) {
-        return Ok(name.to_owned());
+        return Ok((name.to_owned(), false));
     }
     let is_fine = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
     let is_name = name.starts_with(|first: char| first.is_ascii_alphabetic());
     if is_name && name.bytes().all(is_fine) {
-        Ok(format!("@{name}"))
+        Ok((format!("@{name}"), from_message))
     } else {
         Err(NO_CHAT)
     }
@@ -856,6 +872,9 @@ mod tests {
             ("https://t.me/c/1234567890/5/45/?single", Err(TOPIC)),
             ("t.me/acmenews/12?single&thread=5", Err(TOPIC)),
             ("t.me/c/1234567890/45?thread=5", Err(TOPIC)),
+            ("t.me/acmenews/12?comment=5", Err(COMMENT)),
+            ("t.me/c/1234567890/45?single&comment=5", Err(COMMENT)),
+            ("https://t.me/acmenews?direct", Err(DIRECT)),
             ("-1001234567890", Ok("-1001234567890")),
             ("-4567", Ok("-4567")),
             ("@-4567", Ok("-4567")),
@@ -870,7 +889,8 @@ mod tests {
             ("https://t.me/+AbCdEf", Err(INVITATION)),
             ("t.me/joinchat/AbCdEf", Err(INVITATION)),
         ] {
-            assert_eq!(chat_of(text), chat.map(str::to_owned), "{text}");
+            let result = chat_of(text).map(|(chat, _)| chat);
+            assert_eq!(result, chat.map(str::to_owned), "{text}");
         }
     }
 

@@ -122,7 +122,7 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - Left out: a preview for a link. The app loads the page for it, and Piggy would have to get pages from any address.
 
 **Telegram** (Bot API, docs at <https://core.telegram.org/bots/api>)
-- Piggy sends plain text. It refuses links that specify a topic because it can only send to the group as a whole.
+- Piggy sends plain text to a whole channel or group. It refuses links to topics, comments and channel direct messages. In a forum, a link to a message can also be a link to a topic, so use the group name or id, or let Piggy find the group.
 - The user creates a bot with @BotFather, and adds it to a channel or a group. The login is the token of the bot and one chat, so each chat is a channel of its own. A private chat has no name to enter. So Piggy can ask Telegram what happened to the bot in the last 24 hours (`getUpdates`), and shows the chats. Telegram gives at most the 100 oldest updates, so a chat can be missing, and Piggy says so. The user can also enter a link. Piggy stores nothing of that, and the updates stay there for other programs.
 - The token is a part of every address. So no address gets into an error or a log.
 - There is no idempotency key, and a bot cannot read what it has sent. Only an error that Telegram explains itself, and a connection that ended before Piggy had read the last byte of the files, say that nothing was published. A lost answer, an answer without sense and an error of a proxy are `unknown` at once, and only the user can say what became of the post. The same goes for a post that was due while Piggy was not running: the database could be a backup, and the post could be out already.
