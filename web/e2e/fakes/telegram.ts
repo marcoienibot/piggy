@@ -148,7 +148,7 @@ export class FakeTelegram extends Fake {
     if (isText && !items[0]?.text) {
       return "message text is empty";
     }
-    if (items.some(({ text }) => text.length > (isText ? 4096 : 1024))) {
+    if (items.some(({ text }) => [...text].length > (isText ? 4096 : 1024))) {
       return isText ? "message is too long" : "message caption is too long";
     }
     if (!isText && items.some(({ file }) => !file)) {

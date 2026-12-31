@@ -249,6 +249,31 @@ async fn a_chat_becomes_a_channel() {
 }
 
 #[tokio::test]
+async fn a_link_to_a_forum_topic_does_not_connect_the_whole_group() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = Browser::first(&server).await;
+    {
+        let mut service = fake.service();
+        let group = &mut service.telegram.chats[1];
+        group["username"] = json!("bakers");
+        group["is_forum"] = json!(true);
+    }
+    for link in ["https://t.me/bakers/5", "t.me/c/9876543210/5?single"] {
+        let response = browser.add_chat(TOKEN, link).await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            error(response).await,
+            "Piggy cannot publish to a specific Telegram topic or thread. To publish to the group, enter its name or ID, or let Piggy find it."
+        );
+    }
+    assert_eq!(browser.accounts().await, json!([]));
+    let group = browser.connect_chat(&fake, TOKEN, "@bakers").await;
+    let id = BAKERS.to_string();
+    assert_eq!(browser.connect_chat(&fake, TOKEN, &id).await, group);
+}
+
+#[tokio::test]
 async fn a_bot_that_cannot_write_is_not_connected() {
     let fake = Fake::start().await;
     let server = Server::with_services(fake.options());

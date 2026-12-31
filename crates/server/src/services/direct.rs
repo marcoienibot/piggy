@@ -108,6 +108,8 @@ pub struct Names {
 pub struct Posted {
     pub part: Part,
     pub text: String,
+    /// False if the rendered article differs, even when the visible text matches.
+    pub same_markup: bool,
     /// The post that it answers.
     pub reply_to: Option<String>,
     /// It came at the time when Piggy sent the other one.
@@ -124,13 +126,14 @@ pub struct Posted {
 }
 
 impl Posted {
-    /// Whether it has the title, the content warning and as many files as this part of a post.
+    /// Whether the markup, title, content warning and number of files match this part of a post.
     pub fn fits(&self, content: &Content, segment: &delivery::Segment) -> bool {
         let is_setting = |name: &str, text: &str| {
             let setting = content.settings.get(name).and_then(Value::as_str);
             words(text).eq(words(setting.unwrap_or_default()))
         };
-        self.files == segment.media.len()
+        self.same_markup
+            && self.files == segment.media.len()
             && is_setting("spoiler_text", &self.warning)
             && is_setting("title", &self.title)
     }

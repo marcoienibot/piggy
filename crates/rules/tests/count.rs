@@ -189,6 +189,10 @@ fn overflow_is_an_offset_into_a_javascript_string() {
     assert_eq!(overflow("", Counting::Utf16, 0), None);
     // One grapheme each on Bluesky, but 2 and 8 units in JavaScript.
     assert_eq!(overflow("🚀👨‍👩‍👧ab", Counting::Bluesky, 2), Some(10));
+    // Only direct Bluesky trims the text. The offset is still in the original.
+    let text = "\u{3000}\t🚀👨‍👩‍👧ab  ";
+    assert_eq!(overflow(text, Counting::BlueskyShortened, 2), Some(12));
+    assert_eq!(overflow(text, Counting::Bluesky, 2), Some(2));
     // It does not split an emoji, an accented letter, a line break or a link.
     assert_eq!(overflow("a👨‍👩‍👧b", Counting::Utf16, 5), Some(1));
     assert_eq!(overflow("cafe\u{301}", Counting::Utf16, 4), Some(3));

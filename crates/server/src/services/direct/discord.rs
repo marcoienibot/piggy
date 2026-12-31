@@ -549,6 +549,7 @@ impl<'a> Discord<'a> {
             same_time: (time - EARLY..=time + LATE).contains(&part.at),
             part,
             text: message.content,
+            same_markup: true,
             reply_to: message.message_reference.and_then(|to| to.message_id),
             is_own: message.attachments.iter().all(is_known),
             files: message.attachments.len(),

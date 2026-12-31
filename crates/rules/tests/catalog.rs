@@ -601,6 +601,7 @@ fn settings() {
         ("direct discord", none(), "disable_link_preview", json!(true), json!("yes"), SettingInvalid),
         ("direct discord", none(), "has_spoiler", json!(true), json!("yes"), SettingInvalid),
         ("direct devto", none(), "title", letters(128), letters(129), SettingTooLong),
+        ("direct devto", none(), "title", json!("a b\u{2002}".repeat(64)), json!("a b\u{2002}".repeat(64) + "!"), SettingTooLong),
         ("direct devto", none(), "tags", json!(["a", "b", "c", "d"]), json!(["a", "b", "c", "d", "e"]), SettingTooLong),
         ("direct devto", json!({ "tags": ["a"] }), "tags.0", json!("Käse2"), json!("web-dev"), SettingInvalid),
         ("direct devto", json!({ "tags": ["a"] }), "tags.0", letters(30), letters(31), SettingTooLong),
@@ -715,6 +716,9 @@ fn media() {
         ("postiz pinterest", none(), "iv", "iiv", vec![MediaTooMany]),
         ("postiz dribbble", none(), "i", "ii", vec![MediaTooMany]),
         ("postiz dribbble", none(), "i", "v", vec![MediaUnsupported]),
+        ("postiz mastodon", none(), "iiii", "iiiii", vec![MediaTooMany]),
+        ("postiz mastodon", none(), "v", "iv", vec![MediaMixed]),
+        ("postiz discord", none(), images(10), images(11), vec![MediaTooMany]),
         ("postiz bluesky", none(), "iiii", "iiiii", vec![MediaTooMany]),
         ("postiz bluesky", none(), "v", "vv", vec![MediaTooMany]),
         ("postiz bluesky", none(), "v", "iv", vec![MediaMixed]),
@@ -1067,6 +1071,19 @@ fn files_of_each_service() {
     assert_eq!(codes(&message), []);
     message["segments"][0]["media"][0]["alt_text"] = letters(1_025);
     assert_eq!(codes(&message), [Code::AltTextTooLong]);
+    let mut message = post("postiz discord");
+    message["segments"][0]["media"] = json!([video(20 * megabyte), video(4 * megabyte)]);
+    assert_eq!(codes(&message), []);
+    message["segments"][0]["media"][1]["bytes"] = json!(4 * megabyte + 1);
+    assert_eq!(codes(&message), [Code::MediaTooLarge]);
+    message["segments"][0]["media"] = json!([video(30 * megabyte)]);
+    assert_eq!(codes(&message), [Code::MediaTooLarge]);
+    for channel in ["postiz discord", "postiz telegram"] {
+        let mut message = post(channel);
+        message["segments"][0]["media"] = files("i");
+        message["segments"][0]["media"][0]["alt_text"] = letters(12);
+        assert_eq!(codes(&message), [Code::AltTextIgnored]);
+    }
     // Telegram has none at all. That is not worth more than one warning.
     let mut message = post("direct telegram");
     add_reply(&mut message);

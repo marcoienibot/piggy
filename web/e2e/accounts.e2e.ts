@@ -121,17 +121,18 @@ test("an album and the rest of its thread go to a private group on Telegram", as
   expect(group).toMatchObject({ platform: "telegram", name: "Friends of Acme", state: "ready" });
   expect(JSON.stringify(await phone.call("GET", "/api/accounts"))).not.toContain("acme-token");
 
-  const id = await draft(phone, "Two pigs", [[group]]);
+  const caption = "🐷".repeat(1024);
+  const id = await draft(phone, caption, [[group]]);
   await attach(phone, id);
   await attach(phone, id);
-  await phone.write(id, "Two pigs", "And no more");
+  await phone.write(id, caption, "And no more");
   await publishAll(phone, id, null, [group]);
   await expectStates(phone, id, "published");
   const file = { mime: "image/png", content: PNG };
   const album = world.telegram.messages[0]?.album;
   expect(album).toBeTruthy();
   expect(world.telegram.messages).toMatchObject([
-    { id: 1, text: "Two pigs", reply_to: null, file, album },
+    { id: 1, text: caption, reply_to: null, file, album },
     { id: 2, text: "", reply_to: null, file, album },
     { id: 3, text: "And no more", reply_to: 1, file: null, album: null },
   ]);

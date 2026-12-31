@@ -1210,6 +1210,13 @@ test("the form shows every setting that goes out", async () => {
   expect(input("detailsEvent.endDate")?.type).toBe("datetime-local");
 });
 
+test("says that Telegram posts keep the Markdown as typed", async () => {
+  await open("**Hello**", TELEGRAM);
+  await userEvent.click(await tab(/^Telegram/));
+  const settings = within(await screen.findByRole("region", { name: /^Settings for Telegram/ }));
+  settings.getByText(/^Piggy sends plain text to Telegram\./);
+});
+
 test("says before a post goes out what Discord does with the text", async () => {
   await open("Hello @everyone", DISCORD);
   await userEvent.click(await tab(/^Discord/));

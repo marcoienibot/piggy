@@ -125,6 +125,7 @@ pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
                     }
                 }
             }
+            let mut forget = None;
             match &result {
                 Ok(Created::Out(parts, _)) => {
                     let ids = parts.iter().map(|part| part.id.clone());
@@ -132,9 +133,13 @@ pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
                     waited = Duration::ZERO;
                 }
                 Ok(Created::Moved(to)) => submission.channel.organization = Some(to.clone()),
+                Err(failure) if failure.cause == Cause::Refused && !service.is_direct() => {
+                    // This service may have lost its copy. A retry uploads it again.
+                    forget = client.file_owner(&submission.channel, submission.key);
+                }
                 _ => {}
             }
-            if !settle(app, id, &delivery, service, login.clone(), result).await {
+            if !settle(app, id, &delivery, service, login.clone(), forget, result).await {
                 break;
             }
         }
@@ -569,6 +574,7 @@ async fn settle(
     delivery: &Delivery,
     service: Outlet,
     login: Login,
+    forget_files_of: Option<String>,
     result: Result<Created, Failure>,
 ) -> bool {
     let (lookup_delay, pause) = (app.services.lookup_delay(), app.services.retry_delay());
@@ -636,10 +642,12 @@ async fn settle(
                 }
             })?,
             Err(failure) => {
-                if failure.cause == Cause::Refused && !service.is_direct() {
-                    // Maybe the service does not have a file any more. A retry uploads them again.
+                if let Some(owner) = &forget_files_of {
                     for media in content.segments.iter().flat_map(|segment| &segment.media) {
-                        conn.execute("DELETE FROM remote_media WHERE media_id = ?1", [media.id])?;
+                        conn.execute(
+                            "DELETE FROM remote_media WHERE media_id = ?1 AND account = ?2",
+                            (media.id, owner),
+                        )?;
                     }
                 }
                 note_failure(conn, service, &login, failure)?;

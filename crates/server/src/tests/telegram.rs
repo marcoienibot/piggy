@@ -280,7 +280,7 @@ impl Telegram {
         };
         let limit = if files.is_empty() { 4_096 } else { 1_024 };
         let first = &messages[0].0;
-        if first.encode_utf16().count() > limit {
+        if first.chars().count() > limit {
             return refused(400, "Bad Request: message is too long");
         }
         if first.is_empty() && files.is_empty() {

@@ -29,6 +29,8 @@ const NAME: &str = "Mastodon";
 const PAGE: usize = 40;
 /// A video can take minutes.
 const LONGEST_PROCESSING: Duration = Duration::from_secs(10 * 60);
+/// How often to ask about the same file again after a lost answer.
+const POLL_RETRIES: u32 = 2;
 
 /// What the access token has to allow, and the wider scopes that include it.
 /// <https://docs.joinmastodon.org/api/oauth-scopes/>
@@ -254,18 +256,41 @@ impl Mastodon<'_> {
     /// A post cannot have a file that the server is still converting.
     async fn wait_for(&self, file: &str) -> Result<(), Failure> {
         let start = Instant::now();
+        let mut failures = 0;
         while start.elapsed() < LONGEST_PROCESSING {
             tokio::time::sleep(self.services.options.upload_retry).await;
-            let url = self.address(&["api", "v1", "media", file]);
-            let answer = self.send(self.request(Method::GET, url).await?).await?;
-            check(&answer)?;
-            if answer.status != StatusCode::PARTIAL_CONTENT {
-                return Ok(());
+            match self.ready(file).await {
+                Ok(true) => return Ok(()),
+                Ok(false) => failures = 0,
+                Err(failure) => {
+                    // Trying the whole post again would upload all its files again.
+                    let lost = matches!(failure.cause, Cause::Unreachable | Cause::Unclear);
+                    failures += 1;
+                    if !lost || failures > POLL_RETRIES {
+                        return Err(failure);
+                    }
+                }
             }
         }
         Err(Failure::refused(
             "Mastodon takes too long to convert a video of this post.",
         ))
+    }
+
+    async fn ready(&self, file: &str) -> Result<bool, Failure> {
+        let url = self.address(&["api", "v1", "media", file]);
+        let answer = self.send(self.request(Method::GET, url).await?).await?;
+        match answer.status {
+            StatusCode::OK => {
+                let Uploaded { id } = read(check(&answer)?)?;
+                (id == file).then_some(true).ok_or_else(nonsense)
+            }
+            StatusCode::PARTIAL_CONTENT => Ok(false),
+            _ => {
+                check(&answer)?;
+                Err(nonsense())
+            }
+        }
     }
 
     pub async fn create(&self, submission: &Submission) -> Result<Part, Failure> {
@@ -353,6 +378,7 @@ impl Mastodon<'_> {
             posts.push(Posted {
                 title: String::new(),
                 text,
+                same_markup: true,
                 reply_to: status.in_reply_to_id.clone(),
                 same_time,
                 is_own,

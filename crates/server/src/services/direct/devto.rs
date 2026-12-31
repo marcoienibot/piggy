@@ -177,32 +177,43 @@ impl Devto<'_> {
         submission: &Submission,
         may_go: &MayGo<'_>,
     ) -> Result<Written, Failure> {
-        let changed = self.save(submission, may_go).await?;
+        // The user can publish the draft while Piggy uploads the images or waits its turn.
         self.pause().await;
-        // Dev.to only shows the author the page on which they can change it.
-        let url = changed.url.map(|url| format!("{url}/edit"));
-        Ok(Written {
-            draft: Draft {
-                id: changed.id.to_string(),
-                url: url.filter(|url| url.starts_with("https://")),
-                content: None,
-            },
-            problem: None,
-        })
+        let title = mark(submission.key);
+        if let Some(id) = &submission.draft {
+            self.check_draft(id).await?;
+        } else {
+            // The user may have said that a scheduled article does not count.
+            let mut articles = self.list().await?.into_iter();
+            if let Some(found) = articles.find(|one| one.title == title && !one.is_scheduled()) {
+                // Remember the id before another request can lose the title that we found it by.
+                let look = Failure::unwanted("Dev.to already has this article.");
+                return Ok(written(found.id, found.url, Some(look)));
+            }
+        }
+        let changed = self.save(submission, may_go, title).await?;
+        self.pause().await;
+        // Unlike the list, this answer does not say "published". A draft that used to be public still
+        // has its old time and slug, so look again if this could be one.
+        let problem = if changed.published_at.is_some() || !changed.slug.contains(DRAFT_SLUG) {
+            self.check_draft(&changed.id.to_string()).await.err()
+        } else {
+            None
+        };
+        Ok(written(changed.id, changed.url, problem))
     }
 
-    async fn save(&self, submission: &Submission, may_go: &MayGo<'_>) -> Result<Changed, Failure> {
+    async fn save(
+        &self,
+        submission: &Submission,
+        may_go: &MayGo<'_>,
+        title: String,
+    ) -> Result<Changed, Failure> {
         let mut article = article(submission).ok_or_else(nonsense)?;
-        let title = mark(submission.key);
-        let known = match &submission.draft {
-            Some(id) => Some(id.clone()),
-            None => self.find(&title).await?,
-        };
-        if let Some(id) = known {
+        if let Some(id) = submission.draft.as_deref() {
             let request = self
-                .request(Method::PUT, self.address(&["articles", &id]))
+                .request(Method::PUT, self.address(&["articles", id]))
                 .await?;
-            self.pause().await;
             may_go().await?;
             let answer = self.send(with(request, &article)).await?;
             // The user can have deleted it.
@@ -211,13 +222,13 @@ impl Devto<'_> {
                 let is_it = changed.id.to_string() == id;
                 return is_it.then_some(changed).ok_or_else(nonsense);
             }
+            self.pause().await;
         }
         article["title"] = title.into();
         article["published"] = false.into();
         let request = self
             .request(Method::POST, self.address(&["articles"]))
             .await?;
-        self.pause().await;
         may_go().await?;
         let answer = self.send(with(request, &article)).await?;
         read(check(&answer)?)
@@ -266,7 +277,7 @@ impl Devto<'_> {
         if let Some(article) = articles.iter().find(|article| is_it(article)) {
             return Ok(if !article.published {
                 Look::Keyed(Vec::new())
-            } else if article.at() > Some(unix_now() + EARLY) {
+            } else if article.is_scheduled() {
                 Look::Unsure(NOT_YET)
             } else {
                 let posted = |content: &Content| article.posted(content, time);
@@ -293,12 +304,16 @@ impl Devto<'_> {
         }))
     }
 
-    /// The draft with this title.
-    async fn find(&self, title: &str) -> Result<Option<String>, Failure> {
+    /// Only a draft may be changed. If it is missing, Piggy looks again in case the list was full.
+    async fn check_draft(&self, id: &str) -> Result<(), Failure> {
         let articles = self.list().await?;
-        let mut drafts = articles.iter().filter(|article| !article.published);
-        let draft = drafts.find(|draft| draft.title == title);
-        Ok(draft.map(|draft| draft.id.to_string()))
+        if articles
+            .iter()
+            .any(|a| !a.published && a.id.to_string() == id)
+        {
+            return Ok(());
+        }
+        Err(Failure::unwanted("Dev.to no longer lists this draft."))
     }
 
     /// The articles of the account. The drafts come first, and then the newest ones.
@@ -340,7 +355,24 @@ impl Devto<'_> {
     }
 }
 
+fn written(id: u64, url: Option<String>, problem: Option<Failure>) -> Written {
+    // Dev.to only shows the author the page on which they can change it.
+    let url = url.map(|url| format!("{url}/edit"));
+    Written {
+        draft: Draft {
+            id: id.to_string(),
+            url: url.filter(|url| url.starts_with("https://")),
+            content: None,
+        },
+        problem,
+    }
+}
+
 impl Article {
+    fn is_scheduled(&self) -> bool {
+        self.published && self.at() > Some(unix_now() + EARLY)
+    }
+
     fn at(&self) -> Option<i64> {
         self.published_at.as_deref().and_then(from_iso)
     }
@@ -379,6 +411,7 @@ impl Article {
         Posted {
             title: title.unwrap_or(&self.title).to_owned(),
             text: text.to_owned(),
+            same_markup: true,
             files,
             reply_to: None,
             same_time: (time - EARLY..=time + LATE).contains(&part.at),

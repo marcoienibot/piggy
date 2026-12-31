@@ -396,47 +396,50 @@ impl WordPress<'_> {
         let segment = submission.segments.first().ok_or_else(nonsense)?;
         let settings = &submission.settings;
         let mut post = self.post(segment, settings, may_go).await?;
-        let known = match &submission.draft {
-            Some(id) => Some(id.clone()),
-            None => {
-                let mut marked = self.marked(submission.key).await?.into_iter();
-                let draft = marked.find(|post| post.status == "draft");
-                draft.map(|draft| draft.id.to_string())
+        if let Some(id) = submission.draft.as_deref() {
+            // The user can publish the draft while Piggy uploads the files or makes the tags.
+            let draft = self.find_post(id).await?;
+            if !draft.as_ref().is_some_and(Post::is_draft) {
+                return Err(Failure::unwanted("WordPress no longer has this draft."));
             }
-        };
-        if let Some(id) = known {
             may_go().await?;
-            let answer = self.change(&["posts", &id], &post).await?;
+            let answer = self.change(&["posts", id], &post).await?;
             // The user can have deleted it.
             if !is_problem(&answer, "rest_post_invalid_id") {
                 let changed: Post = self.read(answer)?;
                 if changed.id.to_string() != id {
                     return Err(nonsense());
                 }
-                if changed.status != "trash" {
-                    return Ok(self.written(&changed, &post));
-                }
+                return Ok(self.written(&changed, Some(&post)));
             }
+        } else if let Some(found) = self.marked(submission.key).await?
+            && (found.is_draft() || found.status == "publish")
+        {
+            // Remember the id before another request can lose the slug that we found it by.
+            return Ok(self.written(&found, None));
         }
         post["status"] = "draft".into();
         post["slug"] = self.mark(submission.key).into();
         may_go().await?;
         let created: Post = self.read(self.change(&["posts"], &post).await?)?;
-        if created.status != "draft" {
-            return Err(nonsense());
-        }
-        Ok(self.written(&created, &post))
+        Ok(self.written(&created, Some(&post)))
     }
 
-    /// The post as a draft that should be like this.
-    fn written(&self, post: &Post, sent: &Value) -> Written {
+    /// What WordPress has now. When Piggy finds a post again or it is no longer a draft, Piggy
+    /// checks it by id even if it is too late for another try.
+    fn written(&self, post: &Post, sent: Option<&Value>) -> Written {
         Written {
             draft: Draft {
                 id: post.id.to_string(),
                 url: self.edit_page(post),
                 content: None,
             },
-            problem: post.lacks(sent).map(Failure::refused),
+            problem: match sent {
+                Some(sent) if post.status == "draft" => post.lacks(sent).map(Failure::refused),
+                // An auto-draft is still editable. Another look would try to change it again at once.
+                Some(_) if post.is_draft() => Some(nonsense()),
+                _ => Some(Failure::unwanted("WordPress already has this post.")),
+            },
         }
     }
 
@@ -555,17 +558,10 @@ impl WordPress<'_> {
             let post = self.find_post(&draft.id).await?;
             return Ok(post.map_or(Look::Gone, state));
         }
-        if let Some(key) = attempt.key {
-            let marked = self.marked(key).await?.into_iter();
-            let post = marked.min_by_key(|post| match &*post.status {
-                "publish" => 0,
-                "draft" => 1,
-                // The user may have said that this one does not count.
-                _ => 2,
-            });
-            if let Some(post) = post {
-                return Ok(state(post));
-            }
+        if let Some(key) = attempt.key
+            && let Some(post) = self.marked(key).await?
+        {
+            return Ok(state(post));
         }
         // Piggy does not know the id, for example because a backup was restored.
         let mut url = self.address(&["posts"]);
@@ -597,8 +593,8 @@ impl WordPress<'_> {
         format!("piggy-{key}-{}", self.login.user)
     }
 
-    /// The posts of this user with the mark of a delivery, whether they are public or not.
-    async fn marked(&self, key: Id) -> Result<Vec<Post>, Failure> {
+    /// The post of this user with the mark of a delivery. A public one counts first.
+    async fn marked(&self, key: Id) -> Result<Option<Post>, Failure> {
         let (slug, user) = (self.mark(key), self.login.user);
         let mut url = self.address(&["posts"]);
         url.query_pairs_mut()
@@ -609,7 +605,12 @@ impl WordPress<'_> {
         let answer = self.send(self.request(Method::GET, url).await?).await?;
         let mut posts: Vec<Post> = self.read(answer)?;
         posts.retain(|post| post.author == user && post.slug == slug);
-        Ok(posts)
+        Ok(posts.into_iter().min_by_key(|post| match &*post.status {
+            "publish" => 0,
+            _ if post.is_draft() => 1,
+            // The user may have said that this one does not count.
+            _ => 2,
+        }))
     }
 
     /// The categories of the site, for the settings of a post.
@@ -717,6 +718,10 @@ impl WordPress<'_> {
 }
 
 impl Post {
+    fn is_draft(&self) -> bool {
+        matches!(&*self.status, "draft" | "auto-draft")
+    }
+
     fn url(&self) -> Option<String> {
         let is_web = |link: &&String| link.starts_with("https://") || link.starts_with("http://");
         Some(&self.link).filter(is_web).cloned()
@@ -726,7 +731,7 @@ impl Post {
     fn state(&self) -> Look {
         match &*self.status {
             "publish" => Look::Keyed(vec![self.part()]),
-            "draft" | "auto-draft" => Look::Keyed(Vec::new()),
+            _ if self.is_draft() => Look::Keyed(Vec::new()),
             // Nobody wants that one any more.
             "trash" => Look::Gone,
             _ => Look::Unsure(NOT_PUBLIC),
@@ -763,19 +768,24 @@ impl Post {
     fn posted(&self, content: &Content, time: i64) -> Posted {
         let part = self.part();
         let raw = |raw: &Option<Raw>| raw.as_ref().map_or("", |raw| &raw.raw).to_owned();
-        let words = |html: &str| -> String { html::to_text(html).split_whitespace().collect() };
         let files = |html: &str| html.matches("<img").count() + html.matches("<video").count();
         let sent = content.segments.first();
         let content = raw(&self.content);
+        let text = html::to_text(&content);
         // The Markdown is gone, so what it became is compared.
         let sent = sent.map(|sent| (&sent.text, html::from_markdown(&sent.text)));
-        let same = sent.filter(|(_, html)| words(html) == words(&content));
+        let same = sent.filter(|(_, html)| {
+            super::words(&html::to_text(html)).eq(super::words(&text))
+                && links(html).eq(links(&content))
+        });
         let of_text = same.as_ref().map_or(0, |(_, html)| files(html));
         let covers = usize::from(self.featured_media.is_some_and(|cover| cover != 0));
         Posted {
             title: html::to_text(&raw(&self.title)),
             files: (files(&content) + covers).saturating_sub(of_text),
-            text: same.map_or_else(|| html::to_text(&content), |(text, _)| text.clone()),
+            // The visible text can still point to a similar post when the links differ.
+            same_markup: same.is_some(),
+            text: same.map_or(text, |(text, _)| text.clone()),
             reply_to: None,
             same_time: (time - EARLY..=time + LATE).contains(&part.at),
             is_own: true,
@@ -783,6 +793,15 @@ impl Post {
             part,
         }
     }
+}
+
+/// Destinations of the links that `html::from_markdown` wrote, in order.
+fn links(html: &str) -> impl Iterator<Item = String> {
+    html.split("<a ").skip(1).filter_map(|anchor| {
+        let (attributes, _) = anchor.split_once('>')?;
+        let (_, href) = attributes.split_once("href=\"")?;
+        Some(html::to_text(href.split_once('"')?.0))
+    })
 }
 
 /// The first image, and where it is in the files.
