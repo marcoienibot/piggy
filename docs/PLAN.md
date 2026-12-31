@@ -58,6 +58,7 @@ All ids are UUIDv7 made by whoever creates the row, so the browser can create ro
 - `delivery` (`post_id`, `channel_id`): state, time, exactly what was handed over, remote id, the posts of a thread that are out, what a network recognizes the post by, an earlier attempt that may have arrived, public URL, error.
 - `ai_action`: what the user changed about an AI button (label, prompt, model, position, removed). The defaults are in the web app, so they can still get better.
 - `ai_settings`: default model, whether images get alt texts.
+- `posting_times`: when the user usually posts, as times on the clock with their days of the week.
 - `token`: name, hash, when it was created and last used, to five minutes.
 - `seen_draft`: what agents read, as the base for merging what they write. Kept for a week.
 - `setting`: key and value.
@@ -68,6 +69,7 @@ All ids are UUIDv7 made by whoever creates the row, so the browser can create ro
 - `POST /api/sync/push` sends mutations. Each has a client-made id, so a resend is a no-op.
 - `GET /api/sync/pull?since=<seq>` returns changes after a sequence number. `GET /api/sync/events` (SSE) only says "there is something new".
 - Scalars: last write wins, per field. Text: a three-way merge against the version the client started from. If both sides changed the same words, the server's text stays and the other text is saved on the post as a conflict copy that the user can restore.
+- "Next free time" is the first posting time in the next year for whose minute this browser knows no other post, on any channel. The browser finds it, also offline, in the time zone of the device. It is only a suggestion: two devices that are offline can choose the same time. If it is not the one any more that the page showed when the user chose it, the button publishes nothing. Piggy names the new one and waits for another press.
 - Scheduling and publishing need the server. Offline they wait in the outbox, and the UI says so and lets the user cancel. If a scheduled time has passed by the time the request arrives, or a "publish now" is more than 15 minutes old, nothing is published: the post is marked as needing attention. Only on a direct account does a scheduled post have the 15 minutes too.
 
 ## Publishing

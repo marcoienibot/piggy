@@ -12,13 +12,16 @@ import {
   getRow,
   isByAi,
   NO_CHANNELS,
+  POSTING_TIMES,
   type Post,
   type Publish,
   putRow,
+  type SavePostingTimes,
   type SaveSettings,
   type Segment,
   type Settings,
   type StoredFile,
+  type Times,
   type Variant,
   view,
   type Waiting,
@@ -460,6 +463,49 @@ export function saveAiSettings(db: Db, changes: AiSettings) {
     await queue(db, "ai_settings", AI_SETTINGS, change);
     return updateLocal(db, "ai_settings", AI_SETTINGS, (current) => ({ ...current, ...changes }));
   });
+}
+
+/** Adds days to posting times, and takes days away from them. A time without days is gone. */
+export function savePostingTimes(
+  db: Db,
+  { add = {}, remove = {} }: Partial<Pick<SavePostingTimes, "add" | "remove">>,
+) {
+  return db.transaction("rw", db.rows, db.outbox, async () => {
+    const change = { id: newId(), type: "save_posting_times" as const, add, remove };
+    await queue(db, "posting_times", POSTING_TIMES, change);
+    return updateLocal(db, "posting_times", POSTING_TIMES, (current) => ({
+      times: changeTimes(current?.times ?? {}, add, remove),
+    }));
+  });
+}
+
+/** Adds a day to a posting time, or takes it away if the time has it by then. */
+export function togglePostingDay(db: Db, time: string, day: number) {
+  return db.transaction("rw", db.rows, db.outbox, async () => {
+    const isThere = (await daysOf(db, time)).includes(day);
+    await savePostingTimes(db, { [isThere ? "remove" : "add"]: { [time]: [day] } });
+  });
+}
+
+/** Takes a posting time away, whatever its days are by then, and returns those. */
+export function removePostingTime(db: Db, time: string): Promise<number[]> {
+  return db.transaction("rw", db.rows, db.outbox, async () => {
+    const days = await daysOf(db, time);
+    await savePostingTimes(db, { remove: { [time]: [1, 2, 3, 4, 5, 6, 7] } });
+    return days;
+  });
+}
+
+async function daysOf(db: Db, time: string) {
+  return view(await getRow(db, "posting_times", POSTING_TIMES))?.times[time] ?? [];
+}
+
+function changeTimes(times: Times, add: Times, remove: Times): Times {
+  const all = [...new Set([...Object.keys(times), ...Object.keys(add)])].map((time) => {
+    const left = (times[time] ?? []).filter((day) => !remove[time]?.includes(day));
+    return [time, [...new Set([...left, ...(add[time] ?? [])])].sort()] as const;
+  });
+  return Object.fromEntries(all.filter(([, days]) => days.length > 0));
 }
 
 /** A file with what is needed to add it again. */

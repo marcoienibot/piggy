@@ -1,22 +1,50 @@
 import { useEffect, useState } from "react";
 
-const formats = new Intl.DateTimeFormat(undefined, {
+// In UTC, because a format keeps the time zone in which it was made, and to make one for each time would be slow.
+const fields = {
   weekday: "short",
   day: "numeric",
   month: "short",
   hour: "numeric",
   minute: "2-digit",
-});
-const formatsWithYear = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
+  timeZone: "UTC",
+} as const;
+const formats = new Intl.DateTimeFormat(undefined, fields);
+const formatsWithYear = new Intl.DateTimeFormat(undefined, { ...fields, year: "numeric" });
 
-/** `seconds` are Unix seconds, as everywhere on the wire. */
+/** In the time zone that the device has now. `seconds` are Unix seconds, as everywhere on the wire. */
 export function formatTime(seconds: number) {
   const date = new Date(seconds * 1000);
   const isThisYear = date.getFullYear() === new Date().getFullYear();
-  return (isThisYear ? formats : formatsWithYear).format(date);
+  // The time in UTC at which the clocks there show what they show here.
+  const same = date.getTime() - date.getTimezoneOffset() * 60_000;
+  return (isThisYear ? formats : formatsWithYear).format(same);
+}
+
+const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short", timeZone: "UTC" });
+
+/** Writes a time on the clock, such as `09:00`, like the user does. */
+export function formatClock(time: string) {
+  return clock.format(new Date(`2024-01-01T${time}Z`));
+}
+
+const weekdayFormats = {
+  short: new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" }),
+  long: new Intl.DateTimeFormat(undefined, { weekday: "long", timeZone: "UTC" }),
+};
+
+/** `day` goes from 1 for Monday to 7 for Sunday, like the first days of January 2024. */
+export function formatWeekday(day: number, weekday: "short" | "long") {
+  return weekdayFormats[weekday].format(Date.UTC(2024, 0, day));
+}
+
+const locale = new Intl.Locale(clock.resolvedOptions().locale);
+
+/** The days in the order in which the week of the user has them. */
+export function weekdays() {
+  // Not every browser knows that.
+  const first = locale.getWeekInfo?.().firstDay ?? 1;
+  return Array.from({ length: 7 }, (_, index) => ((first - 1 + index) % 7) + 1);
 }
 
 export function timeZone() {

@@ -6,6 +6,7 @@ import {
   type Channel,
   db,
   NO_CHANNELS,
+  POSTING_TIMES,
   type Post,
   type Publish,
   type Row,
@@ -17,10 +18,13 @@ import { newId } from "../sync/ids";
 import {
   addChannel,
   inOrder,
+  publish,
   removeChannel,
   savePost,
+  savePostingTimes,
   saveSettings,
   saveVariant,
+  unschedule,
 } from "../sync/mutations";
 import { refuseUpload } from "../sync/outbox";
 import {
@@ -32,7 +36,8 @@ import {
   storedImage,
 } from "../testing";
 import { channelLike, deliveryLike, receive, sendAll, storedPost } from "./testing";
-import { now } from "./time";
+import { formatTime, now } from "./time";
+import { loadNextFree } from "./useNextFree";
 
 beforeEach(() => {
   openBrowser();
@@ -500,6 +505,15 @@ test("does not publish what changed after it was shown", async () => {
   });
   await screen.findByText(/^The post was changed just now/);
   expect(await published()).toEqual([]);
+
+  // The end of a double click is too early to have read it.
+  fireEvent.click(publish, { detail: 2 });
+  await inOrder(async () => {});
+  expect(await published()).toEqual([]);
+  await userEvent.click(publish);
+  await vi.waitFor(async () =>
+    expect(await published()).toMatchObject([{ deliveries: [{ segments: [{ text: "Other" }] }] }]),
+  );
 });
 
 test("does not publish while the page shows something that could not be stored", async () => {
@@ -928,6 +942,238 @@ test("refuses a time that the clocks skip", async () => {
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7];
+const next = () => screen.findByRole<HTMLInputElement>("radio", { name: /^Next free time/ });
+
+/** 9:00 in some days. */
+function nineIn(days: number) {
+  const date = new Date();
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, 9).getTime() / 1000;
+}
+
+async function shows(time: number) {
+  await screen.findByRole("radio", { name: `Next free time: ${formatTime(time)}` });
+}
+
+/** It is 8 in the morning, and every day at 9:00 is a posting time. */
+async function atEight() {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date().setHours(8, 0, 0, 0) });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  await receive("posting_times", { times: { "09:00": EVERY_DAY } }, POSTING_TIMES);
+}
+
+test("without posting times, a hint leads to the settings", async () => {
+  await open("Hello", X);
+  await userEvent.click(await later());
+  const hint = () => screen.findByText(/^Do you post at the same times each week/);
+  await hint();
+  expect(screen.queryByRole("radio", { name: /^Next free time/ })).toBeNull();
+  await act(() => savePostingTimes(db, { add: { "09:00": EVERY_DAY } }));
+  await next();
+  expect(screen.queryByText(/^Do you post at the same times/)).toBeNull();
+  await act(() => savePostingTimes(db, { remove: { "09:00": EVERY_DAY } }));
+  await userEvent.click(within(await hint()).getByRole("link"));
+  await screen.findByRole("heading", { name: "Posting times" });
+});
+
+test("a post goes to the next posting time that no other post has", async () => {
+  await atEight();
+  const other = { due_at: nineIn(0), channel: newId() };
+  await receive("delivery", deliveryLike({ ...other, state: "failed" }));
+  await receive("delivery", deliveryLike({ ...other, state: "canceled" }));
+  const { channels } = await open("Hello", X);
+  await shows(nineIn(0));
+
+  // One is at the service, one waits for its turn in Piggy, and one is only in this browser.
+  await act(async () => {
+    await receive("delivery", deliveryLike({ ...other, due_at: nineIn(0) + 42 }));
+    await receive("delivery", deliveryLike({ ...other, state: "pending", due_at: nineIn(1) }));
+    const deliveries = [{ channel: newId(), reminder: false, ...content("Other") }];
+    await publish(db, newId(), { at: nineIn(2), deliveries });
+  });
+  await shows(nineIn(3));
+  await userEvent.click(await next());
+  await userEvent.click(await button("Schedule for X"));
+  await screen.findByText(`Waiting to be sent, for ${formatTime(nineIn(3))}`);
+  expect((await published()).at(-1)).toMatchObject({
+    at: nineIn(3),
+    deliveries: [{ channel: channels[0] }],
+  });
+});
+
+test("a post that is being taken back does not keep its time", async () => {
+  await atEight();
+  const other = deliveryLike({ due_at: nineIn(0) });
+  await receive("delivery", other);
+  await open("Hello", X);
+  await shows(nineIn(1));
+  await act(() => unschedule(db, other.post, [other]));
+  await shows(nineIn(0));
+});
+
+test("asks again if the time was taken right before the button was pressed", async () => {
+  await atEight();
+  await open("Hello", X);
+  await userEvent.click(await next());
+  const schedule = await button("Schedule for X");
+  await act(async () => {
+    await receive("delivery", deliveryLike({ due_at: nineIn(0) }));
+    // The page could not show it yet.
+    schedule.click();
+  });
+  await screen.findByText(`The next free time is now ${formatTime(nineIn(1))}.`, { exact: false });
+  expect(await published()).toEqual([]);
+  await shows(nineIn(1));
+  await userEvent.click(schedule);
+  await vi.waitFor(async () => expect(await published()).toMatchObject([{ at: nineIn(1) }]));
+});
+
+/** Presses the button. It has to ask about this time instead of using it. */
+async function asksAbout(time: number) {
+  const before = await published();
+  await userEvent.click(await button("Schedule for X"));
+  await screen.findByText(`The next free time is now ${formatTime(time)}.`, { exact: false });
+  expect(await published()).toEqual(before);
+}
+
+test("asks again if the page has shown another time since the user chose it", async () => {
+  await atEight();
+  await open("Hello", X);
+  await shows(nineIn(0));
+  await userEvent.click(await next());
+  await act(() => receive("delivery", deliveryLike({ due_at: nineIn(0) })));
+  await shows(nineIn(1));
+  await asksAbout(nineIn(1));
+
+  // The one that it asks about does not have to be free for long.
+  await act(() => receive("delivery", deliveryLike({ due_at: nineIn(1) })));
+  await shows(nineIn(2));
+  await asksAbout(nineIn(2));
+  await userEvent.click(await button("Schedule for X"));
+  await vi.waitFor(async () => expect(await published()).toMatchObject([{ at: nineIn(2) }]));
+});
+
+test("the question about the new time goes away with another choice", async () => {
+  await atEight();
+  await open("Hello", X);
+  await userEvent.click(await next());
+  await act(() => receive("delivery", deliveryLike({ due_at: nineIn(0) })));
+  await shows(nineIn(1));
+  await asksAbout(nineIn(1));
+  await userEvent.click(await later());
+  expect(screen.queryByText(/^The next free time is now/)).toBeNull();
+});
+
+test("asks again if an earlier time has become free", async () => {
+  await atEight();
+  const other = deliveryLike({ due_at: nineIn(0) });
+  await receive("delivery", other);
+  await open("Hello", X);
+  await shows(nineIn(1));
+  await userEvent.click(await next());
+  await act(() => unschedule(db, other.post, [other]));
+  await shows(nineIn(0));
+  await asksAbout(nineIn(0));
+  await userEvent.click(await button("Schedule for X"));
+  await vi.waitFor(async () => expect(await published()).toMatchObject([{ at: nineIn(0) }]));
+});
+
+test.each([
+  { shown: "a later time", away: [new Date().getDay() || 7] },
+  { shown: "that nothing is free", away: EVERY_DAY },
+])("asks again if the chosen time is back while the page shows $shown", async ({ away }) => {
+  await atEight();
+  await open("Hello", X);
+  await shows(nineIn(0));
+  await userEvent.click(await next());
+  await act(() => savePostingTimes(db, { remove: { "09:00": away } }));
+  await vi.waitFor(async () =>
+    expect((await next()).labels?.[0]?.textContent).not.toContain(formatTime(nineIn(0))),
+  );
+  const schedule = await button("Schedule for X");
+  await act(async () => {
+    await savePostingTimes(db, { add: { "09:00": away } });
+    // The page could not show it yet.
+    schedule.click();
+  });
+  await screen.findByText(`The next free time is now ${formatTime(nineIn(0))}.`, { exact: false });
+  expect(await published()).toEqual([]);
+  await shows(nineIn(0));
+  await userEvent.click(schedule);
+  await vi.waitFor(async () => expect(await published()).toMatchObject([{ at: nineIn(0) }]));
+});
+
+test("the second click of a double click does not accept the new time", async () => {
+  await atEight();
+  await open("Hello", X);
+  await userEvent.click(await next());
+  await act(() => receive("delivery", deliveryLike({ due_at: nineIn(0) })));
+  await shows(nineIn(1));
+  // Slow enough for the answer to the first one.
+  await userEvent.setup({ delay: 200 }).dblClick(await button("Schedule for X"));
+  await screen.findByText(/^The next free time is now/);
+  await inOrder(async () => {});
+  expect(await published()).toEqual([]);
+  await userEvent.click(await button("Schedule for X"));
+  await vi.waitFor(async () => expect(await published()).toMatchObject([{ at: nineIn(1) }]));
+});
+
+test("a key that is held down does not accept the new time", async () => {
+  await atEight();
+  await open("Hello", X);
+  await userEvent.click(await next());
+  await act(() => receive("delivery", deliveryLike({ due_at: nineIn(0) })));
+  await shows(nineIn(1));
+  (await button("Schedule for X")).focus();
+  await userEvent.setup({ delay: 200 }).keyboard("{Enter>3/}");
+  await screen.findByText(/^The next free time is now/);
+  await inOrder(async () => {});
+  expect(await published()).toEqual([]);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(async () => expect(await published()).toMatchObject([{ at: nineIn(1) }]));
+});
+
+test("asks again if the time has passed while the page was open", async () => {
+  await atEight();
+  await open("Hello", X);
+  await userEvent.click(await next());
+  await shows(nineIn(0));
+  vi.setSystemTime(nineIn(0) * 1000);
+  await userEvent.click(await button("Schedule for X"));
+  await screen.findByText(/^The next free time is now/);
+  expect(await published()).toEqual([]);
+  await shows(nineIn(1));
+});
+
+test("a post that was taken back keeps its time, which is free for itself", async () => {
+  await atEight();
+  const { id, channels } = await open("Hello", X);
+  const own = { post: id, channel: channels[0], due_at: nineIn(0) };
+  await act(() => receive("delivery", deliveryLike({ ...own, state: "canceled" })));
+  await button("Schedule for X");
+  expect((await later()).checked).toBe(true);
+  expect(inSeconds(time().value)).toBe(nineIn(0));
+  await shows(nineIn(0));
+  // It is on its way again. That is only in the way of the others.
+  await act(() => receive("delivery", deliveryLike({ ...own, channel: newId() })));
+  expect(await loadNextFree(db, id)).toBe(nineIn(0));
+  expect(await loadNextFree(db, newId())).toBe(nineIn(1));
+});
+
+test("nothing goes out at once if the posting times are gone or all taken", async () => {
+  await atEight();
+  await open("Hello", X);
+  await userEvent.click(await next());
+  await act(() => savePostingTimes(db, { remove: { "09:00": EVERY_DAY } }));
+  await screen.findByRole("radio", { name: /^Next free time: none/ });
+  expect((await next()).checked).toBe(true);
+  await userEvent.click(await button("Schedule for X"));
+  await screen.findByText(/^None of your posting times is free/);
+  expect(await published()).toEqual([]);
 });
 
 test("tells what the service says about a channel", async () => {

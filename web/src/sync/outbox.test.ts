@@ -6,12 +6,16 @@ import {
   Db,
   getRow,
   NO_CHANNELS,
+  POSTING_TIMES,
   type Post,
   type Row,
   type Segment,
   type Settings,
+  type Times,
+  unsavedChanges,
   view,
   type WireRow,
+  wipe,
 } from "./db";
 import { newId } from "./ids";
 import {
@@ -25,6 +29,7 @@ import {
   saveAiSettings,
   saveAltText,
   savePost,
+  savePostingTimes,
   saveSettings,
 } from "./mutations";
 import {
@@ -771,6 +776,62 @@ test("the AI settings change one by one", async () => {
   await saveAiSettings(db, { describe_images: false });
   const settings = view(await getRow(db, "ai_settings", AI_SETTINGS));
   expect(settings).toEqual({ model: "claude/opus", describe_images: false });
+});
+
+async function postingTimes() {
+  return view(await getRow(db, "posting_times", POSTING_TIMES))?.times;
+}
+
+function wireTimes(seq: number, times: Times): WireRow<"posting_times"> {
+  return { entity: "posting_times", id: POSTING_TIMES, seq, data: { times } };
+}
+
+test("the posting times change day by day, and a time without days is gone", async () => {
+  await savePostingTimes(db, { add: { "09:00": [1, 2] } });
+  await savePostingTimes(db, { add: { "09:00": [7, 2], "18:30": [6] }, remove: { "09:00": [1] } });
+  expect(await postingTimes()).toEqual({ "09:00": [2, 7], "18:30": [6] });
+  await savePostingTimes(db, { remove: { "09:00": [2, 7], "12:00": [1] } });
+  expect(await postingTimes()).toEqual({ "18:30": [6] });
+
+  // The server puts them together with those of another device.
+  const batch = await takeBatch(db, 100);
+  const rows = [wireTimes(5, { "10:00": [1], "18:30": [6] })];
+  await finishPush(db, { results: batch.map(({ id }) => accept(id)), rows });
+  expect(await postingTimes()).toEqual({ "10:00": [1], "18:30": [6] });
+});
+
+test("a refused posting time goes away, also if the AI settings were sent with it", async () => {
+  await finishPull(db, { since: 0 }, { rows: [wireTimes(5, { "09:00": [1] })], seq: 5 });
+  await savePostingTimes(db, { add: { "24:00": [1] } });
+  await saveAiSettings(db, { model: "claude/opus" });
+  const [times, ai] = (await takeBatch(db, 100)).map(({ id }) => id) as [string, string];
+  const settings = { model: "claude/opus" };
+  await finishPush(db, {
+    results: [{ id: times, error: "No such time." }, accept(ai)],
+    // This browser has pulled a newer version of the times in the meantime.
+    rows: [wireTimes(4, {}), { entity: "ai_settings", id: AI_SETTINGS, seq: 6, data: settings }],
+  });
+  expect(await postingTimes()).toEqual({ "09:00": [1] });
+  expect(view(await getRow(db, "ai_settings", AI_SETTINGS))).toEqual(settings);
+});
+
+test("who agreed to lose the AI settings was not asked about the posting times", async () => {
+  await saveAiSettings(db, { model: "claude/opus" });
+  const asked = await unsavedChanges(db);
+  await savePostingTimes(db, { add: { "09:00": [1] } });
+  expect(await wipe(db, asked)).toBe(false);
+  expect(await postingTimes()).toEqual({ "09:00": [1] });
+});
+
+test("a server that lost changes gets the posting times again", async () => {
+  await finishPull(db, { since: 0 }, { rows: [wireTimes(4, { "09:00": [1] })], seq: 4 });
+  await savePostingTimes(db, { remove: { "09:00": [1] } });
+  await finishPull(db, { since: 4 }, { rows: [], seq: 0 });
+  const batch = await takeBatch(db, 100);
+  expect(batch.map(({ id, ...change }) => change)).toEqual([
+    { type: "save_posting_times", add: { "09:00": [1] }, remove: {} },
+    { type: "save_posting_times", add: {}, remove: { "09:00": [1] } },
+  ]);
 });
 
 test("an undo does not claim the text of the AI for the user", async () => {

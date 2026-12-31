@@ -29,6 +29,7 @@ use crate::{
     id::Id,
     media,
     post::{self, DeletePost, SaveChannels, SavePost, SaveSettings, SaveVariant},
+    posting_times::{self, SavePostingTimes},
 };
 
 /// In bytes, for a request with two versions of the longest post, in the longest UTF-8 characters.
@@ -47,6 +48,7 @@ pub enum Entity {
     Delivery,
     AiAction,
     AiSettings,
+    PostingTimes,
 }
 
 impl Entity {
@@ -62,6 +64,7 @@ impl Entity {
             Self::Delivery => delivery::read(conn, id).map(to_json),
             Self::AiAction => ai_settings::read_action(conn, id).map(to_json),
             Self::AiSettings => ai_settings::read_synced(conn, id).map(to_json),
+            Self::PostingTimes => posting_times::read(conn, id).map(to_json),
         }
     }
 }
@@ -124,6 +127,7 @@ pub enum Change {
         action: Id,
     },
     SaveAiSettings(Settings),
+    SavePostingTimes(SavePostingTimes),
 }
 
 /// How a mutation came.
@@ -166,6 +170,7 @@ impl Change {
                 ai_settings::reset_action(conn, action).map(|()| None)
             }
             Self::SaveAiSettings(changes) => ai_settings::save(conn, changes),
+            Self::SavePostingTimes(change) => posting_times::save(conn, change),
         }
     }
 
@@ -200,6 +205,9 @@ impl Change {
                 return Ok(vec![(Entity::AiAction, *action)]);
             }
             Self::SaveAiSettings(_) => return Ok(vec![(Entity::AiSettings, Id::NIL)]),
+            Self::SavePostingTimes(_) => {
+                return Ok(vec![(Entity::PostingTimes, Id::POSTING_TIMES)]);
+            }
         };
         Ok(vec![(Entity::Post, post)])
     }

@@ -29,6 +29,7 @@ A browser shows its own copy, works offline, and catches up later.
 | `delivery` | What became of a post on a channel. There is one for each pair, and a retry uses it again.<br>`post`, `channel`, `state`, `requested_at`, `due_at` (`null` to publish now), `published_at`, `url`, `reminder`, `canceling`<br>`request`: the id of the `publish` that it is about<br>`error`: a sentence for the user, in any state<br>`retry_at`: when the limit of the service ends<br>`check_at`: when Piggy asks the service about it again, or `null` if it only does that when the user wants to know. For a `pending` one: when Piggy sends it, or `null` if it goes on at once. For a `scheduled` or `published` post this can be old, because a change of it alone gets no new seq.<br>`remote_id`: the post at the service, which browsers only keep for `restore_delivery`<br>`parts`: the id of each post that is out, on a direct account. If a `published` thread has fewer than `content`, the rest is missing, or Piggy still looks for it.<br>`key`: what a network recognizes the post by. Browsers have none for a `publish` that no server has answered.<br>`draft`: the draft at the network that becomes the post, on Dev.to and WordPress, or `null`. `{ id, url, content }`, where `url` can be `null`, and `content` is what is in the draft if that is not the `content` of the delivery<br>`doubt`: an earlier attempt that may have arrived, or `null`. Browsers only keep it for `restore_delivery` too.<br>`content`: `segments` as `{ id, text, media: [{ id, alt_text }] }` and `settings`, exactly as they were handed over |
 | `ai_action` | What the user changed about an AI button, all optional: `label`, `prompt`, `model`, `position`, `removed`. The web app has the default buttons. |
 | `ai_settings` | What the user chose, all optional: `model`, `describe_images`. There is one row, with an id of zeros. |
+| `posting_times` | `times`: when the user usually posts. By the time on the clock, like `09:00`, the days of the week from 1 for Monday to 7 for Sunday. They count in the time zone of the device that looks at them. There is one row, with an id of zeros and a 1 at the end: browsers often name a row by its id alone, so no two rows can have the same. |
 
 Browsers never change channels and deliveries themselves. All times are Unix seconds.
 
@@ -49,6 +50,7 @@ Browsers never change channels and deliveries themselves. All times are Unix sec
 | `save_ai_action` | `action`, and any field of the row | Changes those fields. The last change of a field wins. |
 | `reset_ai_action` | `action` | Removes the row: a default button is what it was, another one is gone. |
 | `save_ai_settings` | Any field of the row | Changes those fields. The last change of a field wins. |
+| `save_posting_times` | `add`, `remove` | Both are like `times` of the row, and name only the days that the user changed, or all seven to remove a time. So changes of two devices are both kept. `remove` comes first. Refused if a time or a day does not exist, or if there would be more than 50 times. |
 
 If the post was published again since the user saw it, `request` is another one, and `unschedule` and
 `resolve_delivery` are refused.
@@ -112,11 +114,11 @@ cursor. The browser asks again until `rows` is empty.
 An empty page with a `seq` lower than one that the browser knows, from any answer, means that the server lost
 changes, for example because a backup was restored. The browser then starts over from 0. It first sends what
 the server had once more: every draft as a `save_post` with an empty `base`, its alt texts, the files that
-the server no longer has, every delivery as a `restore_delivery`, and the AI buttons and settings. So missing
-drafts are created, and texts that differ become copies. What was removed after the backup was made comes back,
-also an alt text that the user cleared. What was waiting in the outbox follows after that. To notice the loss in
-time, the browser pulls before it pushes or uploads anything after every interruption. It cannot notice it once
-the server has made as many changes again.
+the server no longer has, every delivery as a `restore_delivery`, the AI buttons and settings, and the posting
+times. So missing drafts are created, and texts that differ become copies. What was removed after the backup was
+made comes back, also an alt text that the user cleared. What was waiting in the outbox follows after that. To
+notice the loss in time, the browser pulls before it pushes or uploads anything after every interruption. It
+cannot notice it once the server has made as many changes again.
 
 `GET /api/sync/events` streams the latest seq: once on connecting and after every change. So a browser that
 missed some only has to compare the number with its cursor. After a new password, the streams of

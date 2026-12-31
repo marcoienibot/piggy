@@ -26,8 +26,8 @@ const TAKEN_BACK = {
 
 test("a time from another device does not replace what the user has published with", () => {
   const { now, arrive } = open();
-  act(() => now().choose(true));
-  act(() => now().choose(false));
+  act(() => now().choose("later"));
+  act(() => now().choose("now"));
   // It arrives while the post waits for its turn.
   const { forget } = now();
   arrive(TAKEN_BACK);
@@ -35,20 +35,35 @@ test("a time from another device does not replace what the user has published wi
   const own = { request: "b", requested_at: 2, due_at: null };
   arrive(TAKEN_BACK, { ...own, state: "waiting" });
   arrive({ ...own, state: "failed" });
-  expect(now().isLater).toBe(false);
+  expect(now().choice).toBe("now");
 
   // What another device does after that counts again.
   arrive({ ...TAKEN_BACK, request: "c", requested_at: 3 });
-  expect(now()).toMatchObject({ isLater: true, time: "2099-05-01T08:00" });
+  expect(now()).toMatchObject({ choice: "later", time: "2099-05-01T08:00" });
+});
+
+test("the next free time stays the choice when a post fails, and gives way to a time of its own", () => {
+  const { now, arrive } = open();
+  act(() => now().choose("next", inSeconds("2020-05-01T08:00")));
+  expect(now().agreed).toBe(inSeconds("2020-05-01T08:00"));
+  const { forget } = now();
+  act(() => forget());
+  const own = { request: "b", requested_at: 2 };
+  arrive({ ...own, state: "waiting", due_at: inSeconds("2020-05-01T08:00") });
+  arrive({ ...own, state: "failed", due_at: inSeconds("2020-05-01T08:00") });
+  // Nobody has agreed to another time yet.
+  expect(now()).toMatchObject({ choice: "next", agreed: undefined });
+  arrive({ ...TAKEN_BACK, request: "c", requested_at: 3 });
+  expect(now()).toMatchObject({ choice: "later", time: "2099-05-01T08:00" });
 });
 
 test("what the user chooses while a post waits for its turn is for the next one", () => {
   const { now, arrive } = open();
   const { forget } = now();
-  act(() => now().choose(true));
+  act(() => now().choose("later"));
   act(() => now().setTime("2099-07-01T10:00"));
   act(() => forget());
   arrive({ ...TAKEN_BACK, request: "b", state: "failed", due_at: null });
   arrive({ ...TAKEN_BACK, request: "c", requested_at: 3 });
-  expect(now()).toMatchObject({ isLater: true, time: "2099-07-01T10:00" });
+  expect(now()).toMatchObject({ choice: "later", time: "2099-07-01T10:00" });
 });

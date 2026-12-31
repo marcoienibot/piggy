@@ -13,8 +13,10 @@ use uuid::Uuid;
 pub struct Id(Uuid);
 
 impl Id {
-    /// The id of a row that there is only one of.
+    /// The id of the AI settings, a row that there is only one of.
     pub const NIL: Self = Self(Uuid::nil());
+    /// There is only one of this row too. It has another id, because browsers often name a row by its id alone.
+    pub const POSTING_TIMES: Self = Self(Uuid::from_u128(1));
 
     pub fn new() -> Self {
         Self(Uuid::now_v7())

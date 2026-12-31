@@ -2,12 +2,17 @@ import { useState } from "react";
 import type { Progress } from "./progress";
 import { now, toLocalInput } from "./time";
 
+/** `next` is the next free one of the posting times. Which one that is can change at any moment. */
+export type Choice = "now" | "next" | "later";
+
 interface When {
-  isLater: boolean;
+  choice: Choice;
   /** Exactly. The field has no seconds, and an hour that the clocks repeat looks the same twice. */
   due: number;
   /** What the user typed into the field instead. */
   typed?: string;
+  /** The next free time that the user agreed to. Another one must not take its place without a question. */
+  agreed?: number;
   /** By the user, for the next request. */
   isChosen: boolean;
   /** The last request. If it was taken back before it was sent, only this page knows it, so its time is lost with it. */
@@ -16,11 +21,11 @@ interface When {
 
 /**
  * When the post goes out. It starts with the time of the last request, also if another device has taken that one back
- * while this page was open. But it never goes from "Later" to "Now" by itself.
+ * while this page was open. But it never goes to "Now" by itself.
  */
 export function useWhen(progress: Progress[]) {
   const [when, setWhen] = useState(() => after(latestOf(progress)));
-  const { isLater, due, typed } = when;
+  const { choice, due, typed } = when;
   const isGone = when.last && progress.every(({ request }) => request !== when.last?.request);
   const last = latestOf(when.last && isGone ? [...progress, when.last] : progress);
   const isNews = last?.request !== when.last?.request || last?.state !== when.last?.state;
@@ -28,12 +33,19 @@ export function useWhen(progress: Progress[]) {
     setWhen(when.isChosen ? { ...when, last } : after(last, when));
   }
   return {
-    isLater,
+    choice,
+    agreed: when.agreed,
     /** The value of a `datetime-local` field. */
     time: typed ?? toLocalInput(new Date(due * 1000)),
     due: typed === undefined ? due : undefined,
-    choose(isLater: boolean) {
-      setWhen({ ...when, isLater, due: isAhead(last) ? last.due_at : nextHour(), isChosen: true });
+    /** `agreed` is the next free time that the page shows. */
+    choose(choice: Choice, agreed?: number) {
+      const due = isAhead(last) ? last.due_at : nextHour();
+      setWhen({ ...when, choice, agreed, due, isChosen: true });
+    },
+    /** The page has told the user about this one, and waits for another press. */
+    agree(agreed: number) {
+      setWhen((now) => ({ ...now, agreed }));
     },
     setTime(typed: string) {
       setWhen({ ...when, typed, isChosen: true });
@@ -41,22 +53,24 @@ export function useWhen(progress: Progress[]) {
     /** The post goes out with this choice, so it is over. The user can have made another one since then. */
     forget() {
       setWhen((now) => {
-        const isSame = now.isLater === isLater && now.due === due && now.typed === typed;
+        const isSame = now.choice === choice && now.due === due && now.typed === typed;
         return isSame ? { ...now, isChosen: false } : now;
       });
     },
   };
 }
 
-function after(last?: Progress, before = { isLater: false, due: 0 }): When {
+function after(last?: Progress, before: Pick<When, "choice" | "due"> = START): When {
   const due = before.due > now() ? before.due : nextHour();
   return {
-    isLater: before.isLater || isAhead(last),
+    choice: isAhead(last) ? "later" : before.choice,
     due: isAhead(last) ? last.due_at : due,
     isChosen: false,
     last,
   };
 }
+
+const START = { choice: "now", due: 0 } as const;
 
 /** In the same second, the ids tell which one is later, as on the server. */
 function latestOf(progress: Progress[]): Progress | undefined {

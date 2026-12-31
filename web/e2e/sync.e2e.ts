@@ -1,8 +1,8 @@
 import { Dexie } from "dexie";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { Db, getRow, NO_CHANNELS, view, wipe } from "../src/sync/db";
+import { Db, getRow, NO_CHANNELS, POSTING_TIMES, view, wipe } from "../src/sync/db";
 import { newId } from "../src/sync/ids";
-import { saveAltText, savePost, startDraft } from "../src/sync/mutations";
+import { saveAltText, savePost, savePostingTimes, startDraft } from "../src/sync/mutations";
 import { mediaOf, without } from "../src/sync/segments";
 import { runInOneTab } from "../src/sync/tabs";
 import { Device, expectSoon, TestServer } from "./harness";
@@ -262,6 +262,50 @@ test("a server that lost its data gets the drafts back from a browser", async ()
   });
   expect((await tablet.post(id))?.copies).toEqual([]);
   expect(await phone.db.failures.count()).toBe(0);
+});
+
+const postingTimes = async ({ db }: Device) =>
+  view(await getRow(db, "posting_times", POSTING_TIMES))?.times;
+
+test("two devices change the posting times offline, and both changes count", async () => {
+  const [phone, laptop] = [await device(), await device()];
+  await savePostingTimes(phone.db, { add: { "09:00": [1, 2, 3] } });
+  await expectSoon(async () => expect(await postingTimes(laptop)).toEqual({ "09:00": [1, 2, 3] }));
+  phone.goOffline();
+  laptop.goOffline();
+  await savePostingTimes(phone.db, { add: { "18:30": [6] }, remove: { "09:00": [1] } });
+  await savePostingTimes(laptop.db, { add: { "09:00": [7] }, remove: { "09:00": [2] } });
+  phone.goOnline();
+  laptop.goOnline();
+  for (const device of [phone, laptop]) {
+    await expectSoon(async () =>
+      expect(await postingTimes(device)).toEqual({ "09:00": [3, 7], "18:30": [6] }),
+    );
+  }
+});
+
+test("the posting times come back after a backup was restored", async () => {
+  const phone = await device();
+  await phone.write(newId(), "Before the backup");
+  await phone.sent();
+  server.backUp();
+  await savePostingTimes(phone.db, { add: { "09:00": [1, 2, 3] } });
+  await phone.sent();
+  await server.restoreBackup();
+  phone.goOnline();
+  const laptop = await device();
+  await expectSoon(async () => expect(await postingTimes(laptop)).toEqual({ "09:00": [1, 2, 3] }));
+});
+
+test("the server refuses posting times that it does not know, and says why", async () => {
+  const phone = await device();
+  await savePostingTimes(phone.db, { add: { "09:00": [1] } });
+  await savePostingTimes(phone.db, { add: { "24:00": [1] } });
+  await phone.sent();
+  expect(await postingTimes(phone)).toEqual({ "09:00": [1] });
+  expect(await phone.db.failures.toArray()).toMatchObject([
+    { error: expect.stringContaining("00:00 to 23:59") },
+  ]);
 });
 
 test("after a backup was restored, no words are lost that were written since", async () => {
