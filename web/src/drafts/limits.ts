@@ -15,8 +15,22 @@ export const MAX_SEGMENTS = 100;
 export const MAX_MEDIA = 50;
 export const MAX_TEXT = 100_000;
 
+/** Which of the files a post takes that has `count` already, and what is wrong with the others. */
+export function sortOut(chosen: File[], count = 0): { files: File[]; problems: string[] } {
+  const problems = chosen.map(problemWith).filter((problem) => problem !== null);
+  const files = chosen.filter((file) => problemWith(file) === null);
+  if (count + files.length > MAX_MEDIA) {
+    problems.push(`A post can have at most ${MAX_MEDIA} images and videos.`);
+    return { files: [], problems };
+  }
+  return { files, problems };
+}
+
+/** What did not get into a new draft, and why, by the id of the draft. Its page says it once. */
+export const missing = new Map<string, string>();
+
 /** Why a file cannot be used. Checked here too, because the server may only see it much later. */
-export function problemWith(file: File): string | null {
+function problemWith(file: File): string | null {
   if (!ACCEPTED_TYPES.includes(file.type)) {
     return `“${file.name}” cannot be used. Choose a JPEG, PNG, GIF or WebP image, or an MP4, MOV or WebM video.`;
   }

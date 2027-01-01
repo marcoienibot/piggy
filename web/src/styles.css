@@ -1272,6 +1272,11 @@ button.finding::after {
   color: var(--muted);
 }
 
+.empty .actions {
+  justify-content: center;
+  margin-top: 0.75rem;
+}
+
 .panel {
   display: grid;
   justify-items: start;

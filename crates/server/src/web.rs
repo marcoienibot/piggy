@@ -2,7 +2,7 @@
 
 use axum::{
     http::{StatusCode, Uri, header},
-    response::{IntoResponse, Response},
+    response::{Html, IntoResponse, Response},
 };
 use rust_embed::Embed;
 
@@ -40,4 +40,13 @@ pub async fn serve(uri: Uri) -> Response {
             .into_response(),
         None => (StatusCode::NOT_FOUND, "Not found\n").into_response(),
     }
+}
+
+/// Answers what an app shares if the service worker did not get it, for example because it is from an older version.
+/// Nobody may be signed in, so nothing is stored. The page says so, and what to do.
+pub async fn refuse_share() -> impl IntoResponse {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Html(include_str!("share.html")),
+    )
 }

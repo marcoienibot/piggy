@@ -180,6 +180,8 @@ pub fn router(app: Arc<App>) -> Router {
         .layer(middleware::from_fn_with_state(app.clone(), check_origin))
         // It has its own rules about who can call it.
         .merge(mcp::router(app.clone()))
+        // Changes nothing, and a share menu names no origin.
+        .route("/share", get(web::serve).post(web::refuse_share))
         .layer(middleware::map_response(set_default_headers))
         .with_state(app)
 }
@@ -217,6 +219,12 @@ async fn set_default_headers(mut response: Response) -> Response {
         HeaderValue::from_static(
             "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
         ),
+    );
+    // Another site that opens Piggy cannot use the same window again. Otherwise it could open `/share` there again and
+    // again, and each time would start a draft.
+    headers.insert(
+        header::HeaderName::from_static("cross-origin-opener-policy"),
+        HeaderValue::from_static("same-origin"),
     );
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,

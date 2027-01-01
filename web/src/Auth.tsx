@@ -3,6 +3,7 @@ import { createContext, type ReactNode, type SubmitEvent, use, useId, useState }
 import { Refused, setUp, signIn } from "./api";
 import { Card } from "./Card";
 import { changes } from "./changes";
+import { useIsShared } from "./share/SharePage";
 import { db } from "./sync/db";
 
 const MIN_PASSWORD_LENGTH = 12;
@@ -57,6 +58,7 @@ export function SignIn({ onSignedIn, problem }: { onSignedIn: () => void; proble
 
   // Signing in has to work even if the storage of the browser does not.
   const waiting = useLiveQuery(() => db.outbox.count().catch(() => 0)) ?? 0;
+  const isShared = useIsShared();
   return (
     <Card title="Sign in">
       {problem && (
@@ -70,6 +72,7 @@ export function SignIn({ onSignedIn, problem }: { onSignedIn: () => void; proble
           to the server.
         </p>
       )}
+      {isShared && <p>Sign in to get a draft with what was shared.</p>}
       <Form action={submit} submitLabel="Sign in">
         <PasswordField label="Password" autoComplete="current-password" autoFocus />
       </Form>

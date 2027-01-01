@@ -629,6 +629,8 @@ async fn responses_have_security_headers() {
             header_value(&response, header::REFERRER_POLICY),
             "same-origin"
         );
+        let opener = header::HeaderName::from_static("cross-origin-opener-policy");
+        assert_eq!(header_value(&response, opener), "same-origin");
     }
     let response = server.get("/api/session").await;
     assert_eq!(header_value(&response, header::CACHE_CONTROL), "no-store");
@@ -658,6 +660,30 @@ async fn paths_of_the_web_app_get_its_page_and_missing_files_do_not() {
         let response = server.get(path).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
     }
+}
+
+#[tokio::test]
+async fn a_share_without_the_service_worker_says_that_nothing_was_saved() {
+    let server = Server::new();
+    // A share menu sends no origin, and the page of another site its own.
+    for origin in ["null", "https://elsewhere.example", ORIGIN] {
+        let request = Request::post("/share")
+            .header(header::ORIGIN, origin)
+            .header(header::CONTENT_TYPE, "multipart/form-data; boundary=x")
+            .body(Body::from("--x--"))
+            .unwrap();
+        let mut response = server.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            header_value(&response, header::CONTENT_TYPE),
+            "text/html; charset=utf-8"
+        );
+        let page = String::from_utf8(read_body(&mut response).await.to_vec()).unwrap();
+        assert!(page.contains("Piggy did not save what you shared"));
+    }
+    // The link is a page of the web app.
+    let link = server.get("/share?text=Hello").await;
+    assert_eq!(link.status(), server.get("/").await.status());
 }
 
 #[tokio::test]
