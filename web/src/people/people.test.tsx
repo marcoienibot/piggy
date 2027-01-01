@@ -133,6 +133,14 @@ test("suggests people while their name is written, and puts the chosen one into 
   );
 });
 
+test("suggests people in a text that has no spaces", async () => {
+  await receive("person", ALICE);
+  await open("感谢");
+  await userEvent.type(await textbox(), "@");
+  await userEvent.click(screen.getByRole("option", { name: "Alice Rossi" }));
+  expect((await textbox()).value).toBe("感谢@{Alice Rossi}");
+});
+
 test("the arrow keys go through the people, and the focus stays in the text", async () => {
   for (const name of ["Alice", "Alina", "Bob"]) {
     await receive("person", { name, texts: {} });

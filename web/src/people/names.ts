@@ -14,15 +14,17 @@ export function isSameName(name: string, other: string) {
 }
 
 /**
- * The start of a name before the cursor. In the middle of a word, it is a part of an address, for example. A name can have
- * an `@` itself, but only the brackets say so.
+ * The start of a name before the cursor. After one of these letters, it is a part of an email address, for example. Chinese
+ * and Japanese have no spaces, so it can come after any other. A name can have an `@` itself, but only the brackets say so.
  */
-const STARTED = /(?<![^\s("“«])@(?:\{([^{}=\n]*)|([^@{}=\n]*))$/u;
+const STARTED = /(?<![\p{Script=Latin}\d_])@(?:\{([^{}=\n]*)|([^@{}=\n]*))$/u;
+/** Whether a text ends in a link, such as the one of a profile. It looks for the end first, because that is quick. */
+const ENDS_IN_LINK = /$(?<=(?::\/\/|\.[a-z]{2,}\/)[!-~]*)/i;
 
 /** The name that the user is writing at the cursor: what they have of it, and the part of the text that it takes. */
 export function startedName(text: string, cursor: number) {
   const match = STARTED.exec(text.slice(0, cursor));
-  if (!match) {
+  if (!match || ENDS_IN_LINK.test(text.slice(0, match.index))) {
     return null;
   }
   const [, inBrackets, typed = inBrackets ?? ""] = match;

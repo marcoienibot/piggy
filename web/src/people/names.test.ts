@@ -64,6 +64,16 @@ test.each([
   ["Hi @{Al|ice @Acme} and Bob", "Al", "@{Alice @Acme}"],
   ["Hi @{Alice @Ac|me} and Bob", "Alice @Ac", "@{Alice @Acme}"],
   ["Hi @Al|ice and @{Bob}", "Al", "@Al"],
+  // Without a space before it.
+  ["感谢@Al|", "Al", "@Al"],
+  ["ありがとう@|", "", "@"],
+  ["🎉@Al|", "Al", "@Al"],
+  ["Danke:@Al|", "Al", "@Al"],
+  ["„@Al|“", "Al", "@Al"],
+  ["—@{Al|", "Al", "@{Al"],
+  ["Bob/@Al|", "Al", "@Al"],
+  ["https://example.com。感谢@Al|", "Al", "@Al"],
+  ["https://example.com @Al|", "Al", "@Al"],
   // The user has just deleted some of it.
   ["Hi @{|}!", "", "@{}"],
   ["Hi @{Alice |}!", "Alice ", "@{Alice }"],
@@ -80,9 +90,29 @@ test.each([
   expect(text.replace("|", "").slice(place?.start, place?.end)).toBe(part);
 });
 
-test.each(["Hi|", "me@al|", "@{Alice Rossi}|", "@al\n|", "https://example.com/@al|", "|@al"])(
-  "in %o, there is no name before the cursor",
-  (text) => {
-    expect(startedName(text.replace("|", ""), text.indexOf("|"))).toBeNull();
-  },
-);
+test.each([
+  "Hi|",
+  "me@al|",
+  "me1@al|",
+  "me_@al|",
+  "jos\u00e9@al|",
+  "@alice@al|",
+  "@{Alice Rossi}|",
+  "@al\n|",
+  "https://example.com/@al|",
+  "看https://example.com/?to=@al|",
+  "example.com/@al|",
+  "|@al",
+])("in %o, there is no name before the cursor", (text) => {
+  expect(startedName(text.replace("|", ""), text.indexOf("|"))).toBeNull();
+});
+
+test("a long text without spaces takes no time", () => {
+  for (const words of ["@", "a", ".ab/", "://"]) {
+    const text = words.repeat(100_000 / words.length);
+    const start = performance.now();
+    startedName(`${text}@`, text.length + 1);
+    startedName(`${text} @`, text.length + 2);
+    expect(performance.now() - start).toBeLessThan(2_000);
+  }
+});
