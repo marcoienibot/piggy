@@ -448,7 +448,7 @@ impl Telegram<'_> {
         let chat = self.get("getChat", fields(json!({ "chat_id": id }))).await;
         let chat: Chat = chat.map_err(|failure| match failure.cause {
             Cause::Refused => Failure::refused(format!(
-                "Telegram does not show this chat to the bot. Check the @username, and add the bot to the chat first. {}",
+                "Telegram does not show this chat to the bot. Make sure that it is the right chat, and that the bot is in it. {}",
                 failure.message
             )),
             _ => failure,
