@@ -3,6 +3,14 @@ import type { Delivery, Post, SavePost, SaveVariant, Segment, Waiting } from "./
 /** `null` is the text of a channel that has none of its own. */
 type Segments = Segment[] | null;
 
+/**
+ * What a new draft starts with. It has the id of the draft, so that it is the same one for the editor and for whatever
+ * stores the draft before the first word. Otherwise, the server would keep both.
+ */
+export function firstSegment(post: string): Segment {
+  return { id: post, text: "", media_ids: [] };
+}
+
 export function isSame(a: Segments, b: Segments) {
   return JSON.stringify(a) === JSON.stringify(b);
 }

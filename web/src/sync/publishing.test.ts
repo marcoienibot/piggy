@@ -133,7 +133,7 @@ test("a post from before there were channels has none", async () => {
 test("the first channel of a new draft creates the draft, with its settings", async () => {
   await addChannel(db, POST, X, { type: "post" });
   expect(await changes()).toMatchObject([
-    { type: "save_post", base: [], segments: [{ text: "" }] },
+    { type: "save_post", base: [{ id: POST, text: "" }], segments: [{ id: POST, text: "" }] },
     { type: "save_channels", add: [X], remove: [] },
     { type: "save_settings", channel: X, settings: { type: "post" } },
   ]);

@@ -145,12 +145,12 @@ function Editor(props: EditorProps) {
 
   function hasText(tab: string | null, text: string) {
     const isThere = tab === null || channels.some(({ id }) => id === tab);
-    return isThere && threadOf(post, tab).some(({ id }) => id === text);
+    return isThere && threadOf(id, post, tab).some(({ id }) => id === text);
   }
 
   function goTo({ problem, tab }: Finding) {
     show(tab);
-    focusOn(problem, threadOf(post, tab));
+    focusOn(problem, threadOf(id, post, tab));
   }
 
   function showUnseen() {
@@ -195,7 +195,7 @@ function Editor(props: EditorProps) {
         {rules && (
           <PeopleInText
             rules={rules}
-            segments={threadOf(post, tab)}
+            segments={threadOf(id, post, tab)}
             channels={measured.map(({ channel }) => channel)}
           />
         )}

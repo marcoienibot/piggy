@@ -1,18 +1,19 @@
 import type { Db, Post, Segment } from "../sync/db";
 import { newId } from "../sync/ids";
 import { savePost, saveVariant } from "../sync/mutations";
+import { firstSegment } from "../sync/segments";
 
 /** What the editor of a channel shows while the channel has no text of its own. */
 const borrowed = new WeakSet<Segment[]>();
 
-/** The text of a post, or of one channel of it. */
-export function threadOf(post: Post | null, channel: string | null): Segment[] {
+/** The text of a post, or of one channel of it. The post can be a new one, with only an id. */
+export function threadOf(id: string, post: Post | null, channel: string | null): Segment[] {
   const own = channel ? post?.variants[channel]?.segments : post?.segments;
   if (own?.length) {
     return own;
   }
   if (!channel) {
-    return [blankSegment()];
+    return [firstSegment(id)];
   }
   const segments = post?.segments ?? [];
   const copy = segments.map((segment) => ({ ...segment, id: ownId(channel, segment.id) }));
