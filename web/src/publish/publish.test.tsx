@@ -233,14 +233,14 @@ test("the channels of the last post are only offered if that saves a press", asy
   await button("Same as last time: LinkedIn and X");
 });
 
-test("the last post is the one that the user asked for last, whatever became of it", async () => {
+test("the last post is the one that the user asked for last, where it did not fail", async () => {
   const x = await receive("channel", X);
   const linkedin = await receive("channel", LINKEDIN);
   const pinterest = await receive("channel", PINTEREST);
-  // The second channel did not work, and was tried again alone.
+  // It failed on two channels. The user has tried one of them again alone, and left out the other one.
   const post = await asked([x], { state: "published" });
-  const failed = { post, channel: linkedin, requested_at: 300, state: "failed" } as const;
-  await receive("delivery", deliveryLike(failed));
+  await receive("delivery", deliveryLike({ post, channel: pinterest, state: "failed" }));
+  await receive("delivery", deliveryLike({ post, channel: linkedin, requested_at: 300 }));
   await asked([x, pinterest], { requested_at: 200 });
   await asked([linkedin, pinterest], { requested_at: 400, state: "canceled" });
   const taken = await asked([linkedin, pinterest], { requested_at: 500 });
@@ -274,8 +274,17 @@ test("the last post is the one that the user asked for last, whatever became of 
 
 test("of two posts from the same second, the last one is the one with the later request", async () => {
   const x = await receive("channel", X);
-  await asked([x, await receive("channel", LINKEDIN)], { request: newId(1) });
-  await asked([x, await receive("channel", PINTEREST)], { request: newId(2) });
+  await asked([x, await receive("channel", LINKEDIN)], { request: newId(2) });
+  await asked([x, await receive("channel", PINTEREST)], { request: newId(1) });
+  await openNew();
+  await button("Same as last time: LinkedIn and X");
+});
+
+test("the last post is found behind many older deliveries", async () => {
+  const x = await receive("channel", X);
+  const older = Array.from({ length: 99 }, () => newId());
+  await asked([x, await receive("channel", LINKEDIN), ...older]);
+  await asked([x, await receive("channel", PINTEREST)], { requested_at: 200 });
   await openNew();
   await button("Same as last time: Pinterest and X");
 });

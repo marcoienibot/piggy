@@ -52,27 +52,26 @@ export function useProgress(post: string): Progress[] | undefined {
 }
 
 /**
- * The channels of the last post that is out or on its way, without `post` itself. Drafts do not count: the user may not be
- * done with them, and an agent can choose channels too.
+ * The channels that have the last post or are about to get it, without `post` itself. Drafts do not count: the user may not
+ * be done with them, and an agent can choose channels too.
  */
-async function loadLastChannels(post: string): Promise<string[]> {
-  // First, because a request that the server answers in between is in both then, and not in neither.
-  const requests = await db.outbox.where("entity").equals("post").toArray();
-  const waiting = byPost(requests, ({ row }) => row);
-  // There can be thousands, and every draft waits for this. The ids sort by when the user asked for the first time.
-  const newest = await deliveriesOf(rowsOf(db, "delivery").reverse().limit(100));
-  const deliveries = byPost(newest, ({ post }) => post);
-  const others = new Set([...deliveries.keys(), ...waiting.keys()]);
-  others.delete(post);
-  const posts = [...others]
-    .map((other) => progressOf(deliveries.get(other) ?? [], waiting.get(other) ?? []))
-    // All channels of the post, because one that failed can have been tried again alone.
-    .map((all) => all.filter(({ state, canceling }) => state !== "canceled" && !canceling))
-    .filter((asked) => asked.some(isLive));
-  const last = latestOf(posts.flat());
-  return (
-    posts.find((asked) => asked.some((one) => one === last))?.map(({ channel }) => channel) ?? []
-  );
+function loadLastChannels(post: string): Promise<string[]> {
+  return db.transaction("r", db.rows, db.outbox, async () => {
+    // There can be thousands, and every draft waits for this. The ids sort by when the user asked for the first time.
+    const newest = await deliveriesOf(rowsOf(db, "delivery").reverse().limit(100));
+    const deliveries = byPost(newest, ({ post }) => post);
+    const requests = await db.outbox.where("entity").equals("post").toArray();
+    const waiting = byPost(requests, ({ row }) => row);
+    const others = new Set([...deliveries.keys(), ...waiting.keys()]);
+    others.delete(post);
+    const posts = [...others].map((other) =>
+      progressOf(deliveries.get(other) ?? [], waiting.get(other) ?? []).filter(
+        (one) => isLive(one) && !one.canceling,
+      ),
+    );
+    const last = latestOf(posts.flat());
+    return (last && posts.find((live) => live.includes(last)))?.map(({ channel }) => channel) ?? [];
+  });
 }
 
 /** What the last post had when the page opened. Undefined while loading. */
