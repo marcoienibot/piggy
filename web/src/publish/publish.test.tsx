@@ -17,6 +17,7 @@ import {
 import { newId } from "../sync/ids";
 import {
   addChannel,
+  countChanges,
   inOrder,
   publish,
   removeChannel,
@@ -151,6 +152,160 @@ test("a draft without channels leads to the settings", async () => {
   await screen.findByText(/^To publish this, add an account in the/);
   await userEvent.click(within(screen.getByRole("main")).getByRole("link", { name: "settings" }));
   await screen.findByRole("heading", { name: "Accounts" });
+});
+
+/** Another post that the user has published, scheduled or tried to. Returns its id. */
+async function asked(channels: string[], delivery: Parameters<typeof deliveryLike>[0] = {}) {
+  const post = newId();
+  for (const channel of channels) {
+    await receive("delivery", deliveryLike({ post, channel, requested_at: 100, ...delivery }));
+  }
+  return post;
+}
+
+/** Opens a draft that does not exist yet. */
+async function openNew() {
+  const id = newId();
+  show(`/drafts/${id}`);
+  await screen.findByRole("textbox", { name: "Text" });
+  return id;
+}
+
+const again = () => screen.queryByRole("button", { name: /^Same as last time/ });
+const chosen = () =>
+  screen
+    .getAllByRole<HTMLInputElement>("checkbox")
+    .filter(({ checked }) => checked)
+    .map((box) => box.closest("label")?.querySelector("span:last-child")?.textContent);
+
+test("one press chooses the channels of the last post, like a press on each of them", async () => {
+  const x = await receive("channel", X);
+  const facebook = await receive("channel", channelLike({ platform: "facebook" }));
+  const linkedin = await receive("channel", LINKEDIN);
+  await asked([x, linkedin], { requested_at: 50 });
+  await asked([facebook, x]);
+  const id = await openNew();
+  expect(chosen()).toEqual([]);
+  const chip = screen.getByRole("checkbox", { name: "X Acme" });
+  await button("Same as last time: Facebook and X");
+  await userEvent.click(chip);
+  await button("Publish now on X");
+  expect(again()).toBeNull();
+  await userEvent.click(chip);
+  await userEvent.click(await button("Same as last time: Facebook and X"));
+  await screen.findByText("Chosen: Facebook and X");
+  expect(document.activeElement).toBe(screen.getByRole("group", { name: "Channels" }));
+  await vi.waitFor(() => expect(chosen()).toEqual(["Facebook Acme", "X Acme"]));
+  expect(again()).toBeNull();
+  expect(await storedPost(id)).toMatchObject({
+    channels: [facebook, x],
+    variants: { [facebook]: { settings: { type: "post" } } },
+  });
+
+  // What the channels start with is no news to the user.
+  await userEvent.type(textbox(), "Hello");
+  await tab(/^X275 left/);
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+});
+
+test("the channels of the last post are only offered if that saves a press", async () => {
+  const x = await receive("channel", X);
+  const linkedin = await receive("channel", LINKEDIN);
+  const broken = await receive("channel", channelLike({ platform: "threads", state: "reconnect" }));
+  const gone = await receive("channel", channelLike({ platform: "pinterest", state: "gone" }));
+  // Nobody has published this, and an agent can have chosen the channels.
+  const draft = newId();
+  await savePost(db, draft, [], [segment("Draft")]);
+  await addChannel(db, draft, x, {});
+  await addChannel(db, draft, linkedin, {});
+  await openNew();
+  expect(again()).toBeNull();
+  cleanup();
+
+  await asked([x, broken, gone, newId()]);
+  await openNew();
+  expect(again()).toBeNull();
+  cleanup();
+
+  await asked([x, broken, linkedin], { requested_at: 200 });
+  await openNew();
+  await button("Same as last time: LinkedIn and X");
+});
+
+test("the last post is the one that the user asked for last, whatever became of it", async () => {
+  const x = await receive("channel", X);
+  const linkedin = await receive("channel", LINKEDIN);
+  const pinterest = await receive("channel", PINTEREST);
+  // The second channel did not work, and was tried again alone.
+  const post = await asked([x], { state: "published" });
+  const failed = { post, channel: linkedin, requested_at: 300, state: "failed" } as const;
+  await receive("delivery", deliveryLike(failed));
+  await asked([x, pinterest], { requested_at: 200 });
+  await asked([linkedin, pinterest], { requested_at: 400, state: "canceled" });
+  const taken = await asked([linkedin, pinterest], { requested_at: 500 });
+  const rows = (await rowsOf(db, "delivery").toArray()) as Row<"delivery">[];
+  const deliveries = rows.flatMap(({ server }) => (server?.post === taken ? [server] : []));
+  await unschedule(db, taken, deliveries);
+  await openNew();
+  await button("Same as last time: LinkedIn and X");
+
+  // Another device does not change the button under the finger of the user.
+  await act(async () => {
+    await asked([x, pinterest], { requested_at: 600 });
+    await receive("channel", channelLike({ platform: "threads" }));
+  });
+  // By now, the page has what came before this.
+  await screen.findByRole("checkbox", { name: "Threads Acme" });
+  expect(again()?.textContent).toBe("Same as last time: LinkedIn and X");
+  cleanup();
+
+  // The server does not know this one yet.
+  const waiting = [linkedin, x, pinterest].map((channel) => ({
+    channel,
+    reminder: false,
+    ...content("Hello"),
+  }));
+  await publish(db, newId(), { at: null, deliveries: waiting });
+  await openNew();
+  await button("Same as last time: LinkedIn, Pinterest and X");
+});
+
+test("says which account it was if there are two on the same network", async () => {
+  const bakery = await receive("channel", MASTODON);
+  const bluesky = await receive("channel", BLUESKY);
+  await receive("channel", { ...MASTODON, name: "Marco" });
+  await asked([bakery, bluesky]);
+  await openNew();
+  await button("Same as last time: Bluesky and Mastodon (Bakery)");
+});
+
+test("pressing it twice on a slow device chooses the channels once, and opens no tab", async () => {
+  await asked([await receive("channel", X), await receive("channel", LINKEDIN)]);
+  await openNew();
+  const press = again() as HTMLElement;
+  const release = pause();
+  const before = countChanges();
+  fireEvent.click(press);
+  fireEvent.click(press);
+  expect(countChanges()).toBe(before + 1);
+  release();
+  // The button was where this is now.
+  fireEvent.click(await tab(/^X/), { detail: 2 });
+  expect((await tab(/^All/)).getAttribute("aria-selected")).toBe("true");
+});
+
+test("says so if the channels could not be stored", async () => {
+  await asked([await receive("channel", X), await receive("channel", LINKEDIN)]);
+  await openNew();
+  const put = vi.spyOn(db.rows, "put").mockRejectedValue(new Error("Quota exceeded"));
+  await userEvent.click(again() as HTMLElement);
+  await screen.findByText(/Quota exceeded/);
+  put.mockRestore();
+  expect(chosen()).toEqual([]);
+  await userEvent.click(again() as HTMLElement);
+  await screen.findByText("Chosen: LinkedIn and X");
+  expect(screen.queryByText(/Quota exceeded/)).toBeNull();
 });
 
 test("warns about an account that has the post through the other service already", async () => {

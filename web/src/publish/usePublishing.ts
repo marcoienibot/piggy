@@ -1,5 +1,5 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   type Db,
   type Delivery,
@@ -37,6 +37,52 @@ export function useProgress(post: string): Progress[] | undefined {
     () => deliveries && waiting && progressOf(deliveries, waiting),
     [deliveries, waiting],
   );
+}
+
+/**
+ * The channels of the last post that the user published or scheduled, without `post` itself. Drafts do not count: the user
+ * may not be done with them, and an agent can choose channels too.
+ */
+export function loadLastChannels(db: Db, post: string): Promise<string[]> {
+  return db.transaction("r", db.rows, db.outbox, async () => {
+    const deliveries = byPost(await allDeliveries(db), ({ post }) => post);
+    const waiting = byPost(
+      await db.outbox.where("entity").equals("post").toArray(),
+      ({ row }) => row,
+    );
+    const others = new Set([...deliveries.keys(), ...waiting.keys()]);
+    others.delete(post);
+    let last = { at: -1, channels: [] as string[] };
+    for (const other of others) {
+      // All of the post, because a channel that failed can have been tried again alone.
+      const asked = progressOf(deliveries.get(other) ?? [], waiting.get(other) ?? []).filter(
+        ({ state, canceling }) => state !== "canceled" && !canceling,
+      );
+      const at = Math.max(...asked.map(({ requested_at }) => requested_at));
+      if (at > last.at) {
+        last = { at, channels: asked.map(({ channel }) => channel) };
+      }
+    }
+    return last.channels;
+  });
+}
+
+/**
+ * Undefined while loading. It stays as it was when the page opened, so that nothing moves under the finger of the user when
+ * another device publishes something.
+ */
+export function useLastChannels(post: string): string[] | undefined {
+  const [channels, setChannels] = useState<string[]>();
+  useEffect(() => {
+    loadLastChannels(db, post)
+      .catch((error) => {
+        // The rest of the page works without them.
+        console.error(error);
+        return [];
+      })
+      .then(setChannels);
+  }, [post]);
+  return channels;
 }
 
 /** The files of a post by id, as far as this browser knows them. */

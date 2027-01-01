@@ -219,6 +219,15 @@ export function addChannel(db: Db, id: string, channel: string, settings: Settin
   });
 }
 
+/** Adds all of them at once, so that the page never shows only some of them, ready to publish. */
+export function addChannels(db: Db, id: string, channels: [channel: string, settings: Settings][]) {
+  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+    for (const [channel, settings] of channels) {
+      await addChannel(db, id, channel, settings);
+    }
+  });
+}
+
 export function removeChannel(db: Db, id: string, channel: string) {
   return db.transaction("rw", db.rows, db.outbox, () => saveChannels(db, id, [], [channel]));
 }

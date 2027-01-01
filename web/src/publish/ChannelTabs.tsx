@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useLayoutEffect, useRef } from "react";
+import { type KeyboardEvent, type MouseEvent, useLayoutEffect, useRef } from "react";
 import type { NamedChannel } from "../channels/useChannels";
 import { hasModifier } from "../keyboard";
 import { roomLeft, type Target } from "./check";
@@ -50,7 +50,8 @@ export function ChannelTabs(props: {
     "aria-selected": tab === selected,
     "aria-controls": PANEL,
     tabIndex: tab === selected ? 0 : -1,
-    onClick: () => onSelect(tab),
+    // The tabs come to where "Same as last time" was, so the second click of a double click on that arrives here.
+    onClick: ({ detail }: MouseEvent) => detail < 2 && onSelect(tab),
   });
 
   return (

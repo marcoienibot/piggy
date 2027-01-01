@@ -214,6 +214,7 @@ Counting differs per network (UTF-16 units, code points, graphemes, X's weighted
 ## Composer
 
 - The user writes one shared text for every selected channel. Each channel also has a tab. Editing in a tab makes that channel its own copy, marked as customized, with a button to go back to the shared text.
+- A draft without a channel offers those of the last post that the user published or scheduled, if that saves a press. It is a button, and not the usual choice, because a channel that nobody chose could get a post. Drafts do not count, because the user may not be done with them, and an agent can choose channels too. The browser finds them in the deliveries and the outbox when the page opens, so nothing new is stored.
 - Each channel shows a live counter. Text past the limit is highlighted. Other problems (missing image, too many images, missing title or board, threads not supported) are listed per channel, and one tap goes to the place to fix.
 - Threads: a button adds a post. Another one appears at a text that is too long, and splits it into posts that fit every channel of the open tab. It cuts between paragraphs, else between lines, sentences or words, and never in a link, a mention or a hashtag. An undo puts the posts together again, with what was written in them since. A text that a platform without threads gets too can only be split in the tab of another channel.
 - Every post can be copied to a new draft, whatever became of it. The user has to say again what has to be true each time: how much AI wrote, and where the text was first.
