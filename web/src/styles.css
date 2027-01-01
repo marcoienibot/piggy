@@ -619,6 +619,8 @@ svg {
 
 .segment header h2 {
   flex: 1;
+  /* Beside the buttons, large text would only have room for one letter in a line. */
+  overflow-wrap: break-word;
 }
 
 /* Both have the same text in the same place, so the field is always as high as its text. */
@@ -764,7 +766,7 @@ svg {
 }
 
 /* The name of an account can be one long word. */
-.picker + .actions .button {
+.picker + .actions > * {
   overflow-wrap: anywhere;
 }
 
