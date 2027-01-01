@@ -306,10 +306,12 @@ knows counts:
   one is later. If both are about the same request, `published` comes last, and `pending` first.
 - What is `submitting` or `published` on the server stays. Only the beginning of a thread that is `published` gives way
   to the same one with more `parts`.
-- What is `unknown` on the server can have gone out at the old time, after the backup was restored. If the later one still
-  goes out, it replaces the `unknown` one, which becomes its `doubt`. But if the later one is `failed` or `canceled`, or if
-  one of the two has a `doubt` already for which Piggy has not looked, the `unknown` one stays, and the user is asked as
-  always. Nothing goes out in the meantime, and a later post has to be scheduled again.
+- What is `unknown` on the server can have gone out at the old time, after the backup was restored. The later one replaces
+  it, and it becomes the `doubt`. So if the later one is over, Piggy only looks for it when the post is published again.
+  But if one of the two has a `doubt` already for which Piggy has not looked, there is no place for another one. Then the
+  `unknown` one stays, and the user is asked as always. Nothing goes out in the meantime, and a later post has to be
+  scheduled again. Only a later one that is `canceled` replaces it all the same: otherwise an older browser could bring back
+  what the user took back, and it would go out.
 - One with an earlier `requested_at` that may be out does not replace a `failed` or `canceled` one. It becomes the `doubt`,
   so Piggy looks for it before it sends anything there again. But if some of its posts are certainly out, or there is
   another `doubt` already, it replaces the other one, and Piggy looks at once.

@@ -172,6 +172,17 @@ impl Setup {
         self.server.app.publisher.wake();
     }
 
+    /// Sends the post that waits. It arrives, but the answer is lost, and Piggy looks for it until the sender is used.
+    async fn send_without_an_answer(&self) -> oneshot::Sender<Option<Reaction>> {
+        self.fake.take();
+        let (go_on, ready) = oneshot::channel();
+        self.fake.next(POST, Reaction::Lost);
+        self.fake.next(APP, Reaction::Wait(ready));
+        self.make_due().await;
+        self.fake.until(APP).await;
+        go_on
+    }
+
     /// Publishes a post that was for later before, and restores a backup in which it still is. No browser says what
     /// happened since, so it goes out again when it is due.
     pub async fn publish_what_a_backup_has_for_later(self) -> Self {
@@ -1761,44 +1772,68 @@ async fn a_post_does_not_replace_an_attempt_if_there_is_another_one() {
     assert_eq!(setup.texts(), ["Three"]);
 }
 
-/// The later one does not go out any more, so it says nothing about what the restored server has sent.
+/// The later one failed, and may be out itself. So it has no place for what the restored server has sent.
 #[tokio::test]
-async fn a_later_post_that_is_over_does_not_replace_an_attempt() {
-    for state in ["canceled", "failed"] {
-        let setup = Setup::new().await;
-        let browser = setup.browser();
-        let post = setup.publish("Fresh bread", later()).await;
-        let backup = setup.server.back_up().await;
-        browser.unschedule(&post, &setup.channel).await;
-        let (old, new) = (segment(&post, "Fresh bread"), segment(&post, "Fresh cake"));
-        browser.push(save(&post, &[old], &[new])).await;
-        if state == "failed" {
-            setup.fake.next(POST, problem());
-            browser.retry(&post, "Fresh cake", &setup.channel).await;
-        } else {
-            let request = publish(&post, "Fresh cake", later(), &[&setup.channel]);
-            browser.push(request).await;
-            browser.unschedule(&post, &setup.channel).await;
-        }
-        setup.wait(&post, state).await;
-        let (id, newer) = browser.rows("delivery").await.remove(0);
-        drop(browser);
+async fn a_later_post_that_failed_does_not_replace_an_attempt() {
+    let setup = Setup::new().await;
+    let browser = setup.browser();
+    let post = setup.publish("Fresh bread", later()).await;
+    let backup = setup.server.back_up().await;
+    browser.unschedule(&post, &setup.channel).await;
+    let (old, new) = (segment(&post, "Fresh bread"), segment(&post, "Fresh cake"));
+    browser.push(save(&post, &[old], &[new])).await;
+    setup.fake.next(POST, problem());
+    browser.retry(&post, "Fresh cake", &setup.channel).await;
+    setup.wait(&post, "failed").await;
+    let (id, newer) = browser.rows("delivery").await.remove(0);
+    assert_ne!(newer["doubt"], Value::Null);
+    drop(browser);
 
-        let setup = setup.crash().await.restore(backup);
-        setup.fake.take();
-        let (go_on, ready) = oneshot::channel();
-        setup.fake.next(POST, Reaction::Lost);
-        setup.fake.next(APP, Reaction::Wait(ready));
-        setup.make_due().await;
-        setup.fake.until(APP).await;
-        setup.browser().restore(&id, newer.clone(), 0).await;
-        go_on.send(None).unwrap();
-        let delivery = setup.wait(&post, "published").await;
-        assert_eq!(delivery["remote_id"], "toot-1");
-        // What the later one has in doubt is not forgotten either.
-        assert_eq!(delivery["doubt"], newer["doubt"]);
-        assert_eq!(delivery["doubt"].is_null(), state == "canceled");
-    }
+    let setup = setup.crash().await.restore(backup);
+    let go_on = setup.send_without_an_answer().await;
+    setup.browser().restore(&id, newer.clone(), 0).await;
+    go_on.send(None).unwrap();
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["remote_id"], "toot-1");
+    // What the later one has in doubt is not forgotten either.
+    assert_eq!(delivery["doubt"], newer["doubt"]);
+}
+
+/// The other browser did not see that the user took it back.
+#[tokio::test]
+async fn an_older_browser_does_not_bring_back_what_was_canceled_next_to_an_attempt() {
+    let setup = Setup::new().await;
+    let browser = setup.browser();
+    let post = setup.publish("Fresh bread", later()).await;
+    let backup = setup.server.back_up().await;
+    browser.unschedule(&post, &setup.channel).await;
+    let (old, new) = (segment(&post, "Fresh bread"), segment(&post, "Fresh cake"));
+    let edit = save(&post, &[old], &[new]);
+    browser.push(edit.clone()).await;
+    let request = publish(&post, "Fresh cake", later(), &[&setup.channel]);
+    browser.push(request).await;
+    let (id, older) = browser.rows("delivery").await.remove(0);
+    browser.unschedule(&post, &setup.channel).await;
+    let (_, newer) = browser.rows("delivery").await.remove(0);
+    assert_eq!([&older["state"], &newer["state"]], ["pending", "canceled"]);
+    drop(browser);
+
+    let setup = setup.crash().await.restore(backup);
+    let browser = setup.browser();
+    let go_on = setup.send_without_an_answer().await;
+    browser.restore(&id, newer, 0).await;
+    browser.restore(&id, older, 0).await;
+    go_on.send(None).unwrap();
+    // This one waits for the look that is running.
+    browser.check().await;
+    setup.wait(&post, "canceled").await;
+
+    // What the restored server has sent is not forgotten.
+    browser.push(edit).await;
+    browser.retry(&post, "Fresh cake", &setup.channel).await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["remote_id"], "toot-1");
+    assert_eq!(setup.texts(), ["Fresh bread"]);
 }
 
 /// It may never have arrived.

@@ -1133,10 +1133,10 @@ fn choose_direct(known: &Delivery, lost: &Delivery, may_be_out: bool, is_applied
     let stays = match known.state {
         // It is out, or cannot be stopped any more.
         State::Submitting | State::Published => true,
-        // Nobody knows whether it is out. It can only be the doubt of a later one that still goes out, and that has a
-        // place for just one.
-        State::Unknown if lost.state != State::Published => {
-            !lost.state.is_live() || known.is_in_doubt() || lost.is_in_doubt()
+        // Nobody knows whether it is out. It can be the doubt of the later one, but that has a place for just one. What
+        // the user took back counts all the same. Otherwise an older browser could bring it back, and it would go out.
+        State::Unknown if !matches!(lost.state, State::Published | State::Canceled) => {
+            known.is_in_doubt() || lost.is_in_doubt()
         }
         _ => false,
     };
