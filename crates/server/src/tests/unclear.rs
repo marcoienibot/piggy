@@ -198,6 +198,95 @@ async fn a_post_that_nobody_looked_for_is_looked_for_once() {
     }
 }
 
+/// Two posts with the same text for the same time, and only the second one has an image, which Buffer does not say. The
+/// first one arrives, and the second one does not. Taking back the second one must never delete the first one.
+#[tokio::test]
+async fn a_post_is_not_taken_for_another_one_with_the_same_text() {
+    for is_lost in [false, true] {
+        let fake = Fake::start().await;
+        let server = Server::with_services(services::Options {
+            lookup_delay: if is_lost { 3600 } else { 0 },
+            ..fake.options()
+        });
+        let browser = connect(&server, &fake).await;
+        server.publisher();
+        let (x, image, at) = (browser.channel("twitter").await, id(), later());
+        upload_png(&browser, &image).await;
+        let first = browser.draft("Look", &[&x]).await;
+        let (second, mut request) = browser.draft_with(&image, "", &[&x]).await;
+        request["at"] = json!(at);
+
+        let (go_on, ready) = oneshot::channel();
+        fake.next("CreatePost", Reaction::Wait(ready));
+        browser.push(publish(&first, "Look", at, &[&x])).await;
+        fake.until("CreatePost").await;
+        let arrived = fake::Post::new("first", "x1", "Look", at, "scheduled");
+        fake.service().posts.push(arrived);
+        fake.next("CreatePost", problem());
+        if is_lost {
+            go_on.send(Some(problem())).unwrap();
+            browser.wait(&first, &x, "unknown").await;
+            browser.push(request).await;
+            browser.wait(&second, &x, "unknown").await;
+            let look = format!(
+                "UPDATE delivery SET check_at = unixepoch() WHERE post_id = '{second}' RETURNING 1"
+            );
+            server.sql(&look).await;
+            browser.check().await;
+            assert_eq!(browser.outcome(&second, &x).await["error"], UNSURE);
+            // The user knows that the image is missing. After that, it can only be the first one.
+            browser.resolve(&second, &x, false).await;
+            server
+                .sql("UPDATE delivery SET check_at = unixepoch() RETURNING 1")
+                .await;
+            browser.check().await;
+        } else {
+            browser.push(request).await;
+            let busy = "Another post is going out on Buffer at the moment.";
+            let has_to_wait =
+                |delivery: &Value| delivery["error"].as_str().unwrap_or("").contains(busy);
+            browser.wait_until(&second, &x, has_to_wait).await;
+            let post = json!({ "__typename": "PostActionSuccess", "post": { "id": "first" } });
+            let answer = json!({ "data": { "createPost": post } });
+            go_on
+                .send(Some(Reaction::Answer(200, &[], answer)))
+                .unwrap();
+            browser.wait(&first, &x, "scheduled").await;
+            server
+                .sql("UPDATE delivery SET check_at = unixepoch() WHERE state = 'unknown' RETURNING 1")
+                .await;
+            browser.check().await;
+        }
+        browser.wait(&second, &x, "failed").await;
+        let delivery = browser.wait(&first, &x, "scheduled").await;
+        assert_eq!(delivery["remote_id"], "first");
+        assert_eq!(fake.texts(), ["Look"]);
+    }
+}
+
+/// Nothing of the first attempt is there, so the other post does not matter.
+#[tokio::test]
+async fn a_retry_does_not_wait_for_another_post_without_a_reason() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    server.publisher();
+    let x = browser.channel("twitter").await;
+    let post = browser.draft("Fresh bread", &[&x]).await;
+    fake.next("CreatePost", problem());
+    browser.retry(&post, "Fresh bread", &x).await;
+    browser.wait(&post, &x, "failed").await;
+    let other = browser.draft("Fresh cake", &[&x]).await;
+    let (go_on, ready) = oneshot::channel();
+    fake.next("CreatePost", Reaction::Wait(ready));
+    browser.retry(&other, "Fresh cake", &x).await;
+    browser.wait(&other, &x, "submitting").await;
+    browser.retry(&post, "Fresh bread", &x).await;
+    browser.wait(&post, &x, "scheduled").await;
+    go_on.send(None).unwrap();
+    browser.wait(&other, &x, "scheduled").await;
+}
+
 #[tokio::test]
 async fn a_lost_post_can_be_one_of_very_many() {
     // Of the others, all were created before this one, or all after it.

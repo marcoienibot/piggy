@@ -162,10 +162,13 @@ Otherwise it is `pending`, and `crates/server/src/publisher.rs` takes over:
   - A single post with the same text and time is the one, and the delivery is `scheduled`. That does not count for a
     thread, because only its first text can be compared.
   - If nothing is like it, the delivery is `failed`, and a retry looks again before it sends anything.
-  - In every other case the user has to look, and answers with `resolve_delivery`. That is so if a post has only the same
-    text or the same time, if there are two of them, if there is no text to compare, or if the service lists only a part
-    of its posts. If they say that it is not there, the delivery is `failed`. A retry looks again if Piggy had not finished
-    looking.
+  - In every other case the user has to look, and answers with `resolve_delivery`. That is so if a post has only the
+    same text or the same time, if there are two of them, if there is no text to compare, or if the service lists only a
+    part of its posts. It is also so if another delivery on the channel may have sent the same text at about the same
+    time, and Piggy does not know the id of that one either. If they say that it is not there, the delivery is `failed`.
+    A retry looks again if Piggy had not finished looking.
+  - While another post with the same text is being sent to the channel, the two can be mixed up, so Piggy looks again a
+    minute later.
 - While an earlier attempt may be at the service, the delivery is about that one. If Piggy cannot look for it, or the user
   takes the post back, the delivery is `unknown` until it is clear what became of the attempt.
 - To take back a post that the service has, it stores `canceling`, asks whether the post is still waiting, and

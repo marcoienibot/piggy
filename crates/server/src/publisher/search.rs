@@ -28,16 +28,19 @@ const NO_LOOK: &str = "does not let Piggy look for posts, and this one may be th
 
 impl Look {
     /// What became of an attempt of which `parts` are certainly out, or of its rival if that one is there. Returns the
-    /// posts of the thread after them that are out too, and whether the next one is there.
+    /// posts of the thread after them that are out too, and whether the next one is there. `claimed` are the posts that
+    /// belong to other deliveries, and `has_twin` if one more can be from another one, see
+    /// [`crate::delivery::has_twin`].
     pub fn judge(
         &self,
         attempt: &Attempt,
         parts: &[String],
         claimed: &HashSet<String>,
+        has_twin: bool,
     ) -> (Vec<Part>, Verdict) {
         match self {
-            Self::Held(found) => (Vec::new(), judge(attempt, found, claimed)),
-            Self::Out(posts) => follow(attempt, parts, posts, claimed),
+            Self::Held(found) => (Vec::new(), judge(attempt, found, claimed, has_twin)),
+            Self::Out(posts) => follow(attempt, parts, posts, claimed, has_twin),
             Self::Keyed(out) | Self::Rival(out) => {
                 let more = out.iter().skip(parts.len()).cloned();
                 (more.collect(), Verdict::NotThere)
@@ -56,6 +59,7 @@ fn follow(
     parts: &[String],
     posts: &Posts,
     claimed: &HashSet<String>,
+    has_twin: bool,
 ) -> (Vec<Part>, Verdict) {
     let mut before = parts.last().cloned();
     let mut out = Vec::new();
@@ -77,7 +81,9 @@ fn follow(
             posts: candidates.collect(),
             is_all: posts.is_all,
         };
-        let verdict = judge_text(&segment.text, true, &found, claimed);
+        // An answer to a post that is certainly from this thread is from it too.
+        let is_enough = before.is_some() || !has_twin;
+        let verdict = judge_text(&segment.text, is_enough, &found, claimed);
         let Verdict::Found(id) = &verdict else {
             return (out, verdict);
         };
@@ -88,15 +94,16 @@ fn follow(
     (out, Verdict::NotThere)
 }
 
-/// Whether one of the posts is this one. `claimed` are the posts that belong to other deliveries.
-fn judge(attempt: &Attempt, found: &Found, claimed: &HashSet<String>) -> Verdict {
+/// Whether one of the posts is this one.
+fn judge(attempt: &Attempt, found: &Found, claimed: &HashSet<String>, has_twin: bool) -> Verdict {
     let segments = &attempt.content.segments;
     let text = segments.first().map_or("", |segment| &segment.text);
-    judge_text(text, segments.len() == 1, found, claimed)
+    let is_enough = segments.len() == 1 && !has_twin;
+    judge_text(text, is_enough, found, claimed)
 }
 
-/// `is_whole` if there is nothing more to the post than this text.
-fn judge_text(text: &str, is_whole: bool, found: &Found, claimed: &HashSet<String>) -> Verdict {
+/// `is_enough` if no other post that Piggy knows of has this text at this time.
+fn judge_text(text: &str, is_enough: bool, found: &Found, claimed: &HashSet<String>) -> Verdict {
     let posts = found.posts.iter();
     let posts: Vec<&Candidate> = posts.filter(|post| !claimed.contains(&post.id)).collect();
     // Only the first text of a thread is known, and images do not tell posts apart. Taking the post of
@@ -105,7 +112,7 @@ fn judge_text(text: &str, is_whole: bool, found: &Found, claimed: &HashSet<Strin
         let is_same = words(&post.text).eq(words(text));
         post.same_time && post.fits && !text.trim().is_empty() && is_same
     });
-    if let (Some(post), None, true) = (exact.next(), exact.next(), is_whole) {
+    if let (Some(post), None, true) = (exact.next(), exact.next(), is_enough) {
         return Verdict::Found(post.id.clone());
     }
     // The services can shorten links, and the user can move a post to another time.
@@ -150,8 +157,12 @@ mod tests {
         judge_thread(&[text], posts, is_all)
     }
 
-    /// `claimed` belongs to another delivery.
     fn judge_thread(texts: &[&str], posts: &[Candidate], is_all: bool) -> Verdict {
+        judge_with(texts, posts, is_all, false)
+    }
+
+    /// `claimed` belongs to another delivery.
+    fn judge_with(texts: &[&str], posts: &[Candidate], is_all: bool, has_twin: bool) -> Verdict {
         let segments = texts.iter().map(|text| Segment {
             id: Id::new(),
             text: (*text).into(),
@@ -170,7 +181,7 @@ mod tests {
         };
         let posts = posts.to_vec();
         let claimed = HashSet::from(["claimed".to_owned()]);
-        judge(&attempt, &Found { posts, is_all }, &claimed)
+        judge(&attempt, &Found { posts, is_all }, &claimed, has_twin)
     }
 
     #[test]
@@ -229,6 +240,19 @@ mod tests {
             judge_thread(&["Hello", "More"], &[], true),
             Verdict::NotThere
         );
+    }
+
+    #[test]
+    fn a_post_can_be_from_another_delivery_with_the_same_text() {
+        let same = [candidate("1", "Hello", true)];
+        let claimed = [candidate("claimed", "Hello", true)];
+        for (posts, verdict) in [
+            (&same[..], Verdict::Unsure(SIMILAR)),
+            (&claimed[..], Verdict::NotThere),
+            (&[], Verdict::NotThere),
+        ] {
+            assert_eq!(judge_with(&["Hello"], posts, true, true), verdict);
+        }
     }
 
     #[test]

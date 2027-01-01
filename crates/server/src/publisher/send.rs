@@ -308,10 +308,11 @@ async fn is_done(
         Err(failure) => return Ok(Err(failure)),
     };
     app.write(move |conn| {
-        if let Some(failure) = interference(conn, id, service, Some(&look))? {
+        if let Some(failure) = interference(conn, id, service, &attempt, Some(&look))? {
             return Ok(Err(failure));
         }
-        let (parts, verdict) = look.judge(&attempt, &[], &delivery::claimed(conn, id)?);
+        let has_twin = delivery::has_twin(conn, id, &attempt)?;
+        let (parts, verdict) = look.judge(&attempt, &[], &delivery::claimed(conn, id)?, has_twin);
         let is_out = !parts.is_empty();
         let mut is_done = is_out || verdict != Verdict::NotThere;
         let looked_for = attempt.draft.as_ref().map(|draft| draft.id.clone());

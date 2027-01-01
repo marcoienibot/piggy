@@ -914,6 +914,29 @@ async fn a_post_that_is_being_sent_is_not_taken_for_another_one() {
     }
 }
 
+/// One of them arrived, and nobody knows which one.
+#[tokio::test]
+async fn two_lost_posts_with_the_same_text_are_left_to_the_user() {
+    let setup = Setup::with(|options| options.lookup_delay = 3600).await;
+    let mut posts = Vec::new();
+    for reaction in [Reaction::Lost, problem()] {
+        setup.fake.next(POST, reaction);
+        let post = setup.publish("Fresh bread", None).await;
+        setup.wait(&post, "unknown").await;
+        posts.push(post);
+    }
+    let sql = "UPDATE delivery SET check_at = unixepoch() RETURNING 1";
+    setup.server.sql(sql).await;
+    let browser = setup.browser();
+    browser.check().await;
+    for post in &posts {
+        let delivery = browser.outcome(post, &setup.channel).await;
+        assert_eq!(delivery["state"], "unknown");
+        let error = delivery["error"].as_str().unwrap();
+        assert!(error.contains("cannot tell"), "{error}");
+    }
+}
+
 /// So if the first attempt was only slow, Mastodon answers with that one.
 #[tokio::test]
 async fn a_retry_with_the_same_content_has_the_same_key() {

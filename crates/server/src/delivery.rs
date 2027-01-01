@@ -22,7 +22,7 @@ use crate::{
     id::Id,
     media, person,
     post::{self, Post},
-    services::Outlet,
+    services::{Outlet, direct::words},
     sync::{self, Entity, Push, touch},
     time::{unix_now, unix_now_ms},
 };
@@ -37,6 +37,8 @@ const AGE_MARGIN: i64 = 10 * 60;
 pub const UNSCHEDULE_MARGIN: i64 = 60;
 /// After this many seconds, a post that is still waiting is not about to go out.
 pub const OVERDUE: i64 = 60 * 60;
+/// How many seconds can be between two posts that look as if they came at the same time.
+const SAME_TIME: i64 = 30 * 60;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Delivery {
@@ -169,6 +171,18 @@ pub struct Attempt {
     /// Its content is the one of the attempt.
     #[serde(default)]
     pub draft: Option<Draft>,
+}
+
+impl Attempt {
+    /// Whether the posts of the two can be mixed up.
+    fn is_like(&self, other: &Self) -> bool {
+        let time = |attempt: &Self| attempt.submitted_at.max(attempt.due_at.unwrap_or(0));
+        let [own, others] = [self, other].map(|attempt| {
+            let first = attempt.content.segments.first();
+            words(first.map_or("", |segment| &segment.text))
+        });
+        own.eq(others) && (time(self) - time(other)).abs() <= SAME_TIME
+    }
 }
 
 #[derive(Deserialize)]
@@ -487,11 +501,40 @@ pub fn claimed(conn: &Connection, id: Id) -> rusqlite::Result<HashSet<String>> {
         .collect()
 }
 
-/// Whether another post is being sent on the channel of a delivery. It can be online before its id is stored.
-pub fn is_sending_other(conn: &Connection, id: Id) -> rusqlite::Result<bool> {
-    let sql = "SELECT EXISTS (SELECT 1 FROM delivery WHERE id != ?1 AND state = 'submitting'
-        AND channel_id = (SELECT channel_id FROM delivery WHERE id = ?1))";
-    conn.query_row(sql, [id], |row| row.get(0))
+/// The other deliveries on the channel of a delivery for which the SQL `condition` is true.
+fn others(conn: &Connection, id: Id, condition: &str) -> rusqlite::Result<Vec<Delivery>> {
+    let sql = format!(
+        "SELECT {COLUMNS} FROM delivery WHERE id != ?1
+            AND channel_id = (SELECT channel_id FROM delivery WHERE id = ?1) AND ({condition})"
+    );
+    let mut query = conn.prepare(&sql)?;
+    query.query_map([id], from_row)?.collect()
+}
+
+/// Whether a post that looks like this attempt at a delivery can be the one of another delivery on its channel. That may
+/// have sent the same text at the same time, and Piggy does not know what its post is called.
+pub fn has_twin(conn: &Connection, id: Id, attempt: &Attempt) -> rusqlite::Result<bool> {
+    let condition =
+        "doubt IS NOT NULL OR (state IN ('unknown', 'published') AND remote_id IS NULL)";
+    let can_be_it = |other: Delivery| {
+        let is_lost = matches!(other.state, State::Unknown | State::Published);
+        let last = (is_lost && other.remote_id.is_none()).then(|| other.attempt());
+        let mut attempts = last.iter().chain(&other.doubt);
+        attempts.any(|other| other.is_like(attempt))
+    };
+    Ok(others(conn, id, condition)?.into_iter().any(can_be_it))
+}
+
+/// Whether another post is being sent on the channel of a delivery, and only one that is `like` an attempt if there is
+/// one. It can be online before its id is stored.
+pub fn is_sending_other(
+    conn: &Connection,
+    id: Id,
+    like: Option<&Attempt>,
+) -> rusqlite::Result<bool> {
+    let others = others(conn, id, "state = 'submitting'")?;
+    let is_like = |other: &Delivery| like.is_none_or(|attempt| other.attempt().is_like(attempt));
+    Ok(others.iter().any(is_like))
 }
 
 /// Whether something of the post is still on its way.

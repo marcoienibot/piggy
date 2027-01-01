@@ -209,13 +209,14 @@ async fn find(
     let login = login.clone();
     app.write(move |conn| {
         let found = look.as_ref().ok().map(|(look, _)| look);
-        let interference = interference(conn, id, service, found)?;
+        let interference = interference(conn, id, service, &attempt, found)?;
         let is_busy = interference.is_some();
         let look = match interference {
             Some(failure) => look.and(Err(failure)),
             None => look,
         };
         let claimed = delivery::claimed(conn, id)?;
+        let has_twin = delivery::has_twin(conn, id, &attempt)?;
         change(
             conn,
             id,
@@ -232,7 +233,8 @@ async fn find(
                     if is_earlier {
                         delivery.is_earlier_attempt();
                     }
-                    let (parts, verdict) = look.judge(&attempt, &delivery.parts, &claimed);
+                    let (parts, verdict) =
+                        look.judge(&attempt, &delivery.parts, &claimed, has_twin);
                     if delivery.was_found(&parts, &verdict, service) {
                         if is_earlier {
                             delivery.had_arrived(service);
