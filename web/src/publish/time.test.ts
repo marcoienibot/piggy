@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, expect, test, vi } from "vitest";
-import { formatTime } from "./time";
+import { dayOf, formatDay, formatTime, formatTimeOfDay } from "./time";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -25,4 +25,41 @@ test.each([
   });
   vi.stubEnv("TZ", timeZone);
   expect(formatTime(Date.parse(time) / 1000)).toBe(there.format(Date.parse(time)));
+});
+
+/** In the language of this computer, such as "Sunday, January 3". */
+const written = (date: string, year?: "numeric") =>
+  new Date(`${date}T12:00Z`).toLocaleDateString(undefined, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year,
+    timeZone: "UTC",
+  });
+const near = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+
+test.each([
+  ["Europe/Berlin", "2026-12-30T12:00", "2026-12-31T23:59", "2027-01-01T00:00"],
+  // These days have 23 and 25 hours.
+  ["Europe/Berlin", "2026-03-28T00:00", "2026-03-29T23:59", "2026-03-30T00:00"],
+  ["Europe/Berlin", "2026-10-24T23:59", "2026-10-25T00:00", "2026-10-26T00:00"],
+  ["America/New_York", "2026-10-31T00:30", "2026-11-01T23:59", "2026-11-02T00:00"],
+  ["Pacific/Auckland", "2026-04-04T09:00", "2026-04-05T23:59", "2026-04-06T00:00"],
+])("in %s, a day goes from midnight to midnight: %s", (timeZone, now, tomorrow, after) => {
+  vi.stubEnv("TZ", timeZone);
+  const day = (time: string) => dayOf(new Date(time).getTime() / 1000);
+  const name = (time: string) => formatDay(day(time), day(now));
+  const nameOf = (days: number) => near.format(days, "day").toLowerCase();
+  expect(name(now).toLowerCase()).toBe(nameOf(0));
+  expect(name(tomorrow).toLowerCase()).toBe(nameOf(1));
+  const date = after.slice(0, 10);
+  const isOtherYear = date.slice(0, 4) !== now.slice(0, 4);
+  expect(name(after)).toBe(written(date, isOtherYear ? "numeric" : undefined));
+});
+
+test("the time of a day is that of the clocks here", () => {
+  vi.stubEnv("TZ", "Asia/Kolkata");
+  const time = Date.parse("2026-01-05T03:30Z") / 1000;
+  const nine = new Intl.DateTimeFormat(undefined, { timeStyle: "short", timeZone: "UTC" });
+  expect(formatTimeOfDay(time)).toBe(nine.format(Date.parse("2026-01-05T09:00Z")));
 });

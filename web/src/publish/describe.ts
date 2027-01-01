@@ -1,12 +1,20 @@
 import type { NamedChannel } from "../channels/useChannels";
 import type { Settings } from "../sync/db";
+import { minuteOf } from "./nextFree";
 import { isBlocked, isCutOff, isMissed, isOverdue, type Progress } from "./progress";
 import { formatTime } from "./time";
 
-/** What the user reads about a post on one channel. */
-export function describe(progress: Progress, channel: NamedChannel, now: number): string {
+/** What the user reads about a post on one channel. `shown` is a time that they read above it, if it is for later. */
+export function describe(
+  progress: Progress,
+  channel: NamedChannel,
+  now: number,
+  shown?: number,
+): string {
   const { state, due_at, requested_at, published_at, check_at, reminder, canceling } = progress;
   const isLater = due_at !== null && due_at > now;
+  const isShown = isLater && shown !== undefined && minuteOf(due_at) === minuteOf(shown);
+  const forTime = isLater && !isShown ? ` for ${formatTime(due_at)}` : "";
   if (canceling) {
     return "Being taken back";
   }
@@ -20,7 +28,7 @@ export function describe(progress: Progress, channel: NamedChannel, now: number)
       if (isLater) {
         // Piggy keeps what it publishes itself until its time.
         const isKept = channel.service === "direct";
-        return `${isKept ? "Scheduled" : "Being scheduled"} for ${formatTime(due_at)}`;
+        return `${isKept ? "Scheduled" : "Being scheduled"}${forTime}`;
       }
       if (isMissed(progress, channel, now)) {
         return `Should have gone out ${formatTime(due_at ?? requested_at)}`;
@@ -35,7 +43,7 @@ export function describe(progress: Progress, channel: NamedChannel, now: number)
       if (!isLater) {
         return "Going out now";
       }
-      return `${reminder ? "Reminder" : "Scheduled"} for ${formatTime(due_at)}`;
+      return `${reminder ? "Reminder" : "Scheduled"}${forTime}`;
     case "published": {
       const at = published_at === null ? "" : ` ${formatTime(published_at)}`;
       return `${resultOf(progress, channel)}${at}`;

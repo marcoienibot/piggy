@@ -1,7 +1,10 @@
 // @vitest-environment node
 import { afterEach, expect, test, vi } from "vitest";
 import type { Times } from "../sync/db";
-import { minuteOf, nextFree } from "./nextFree";
+import { freeSoon, minuteOf, nextFree, takenBy } from "./nextFree";
+import type { Progress } from "./progress";
+import { deliveryLike } from "./testing";
+import { toLocalInput } from "./time";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -95,4 +98,59 @@ test("looks a year ahead, and not further", () => {
   }
   expect(nextFree({ "09:00": [1] }, taken, from)).toBeUndefined();
   expect(nextFree({}, new Set(), from)).toBeUndefined();
+});
+
+/** The free times to plan with, as the clocks there show them. */
+function soon(timeZone: string, times: Times, from: string, taken: string[] = []) {
+  vi.stubEnv("TZ", timeZone);
+  const seconds = (time: string) => new Date(time).getTime() / 1000;
+  const minutes = new Set(taken.map((time) => minuteOf(seconds(time))));
+  return freeSoon(times, minutes, seconds(from)).map((time) => toLocalInput(new Date(time * 1000)));
+}
+
+test("plans with seven whole days", () => {
+  const times = { "00:00": [1], "09:00": [1, 2], "23:59": [7] };
+  // The 5th is a Monday. What has passed today is not there again a week later.
+  const week = ["2026-01-05T09:00", "2026-01-06T09:00", "2026-01-11T23:59"];
+  expect(soon("Europe/Berlin", times, "2026-01-05T08:00")).toEqual(week);
+  const other = { "08:00": [1], "18:00": [1, 2, 3, 4, 5, 6, 7] };
+  const evenings = [5, 6, 7, 8, 9, 10, 11].map(
+    (day) => `2026-01-${`${day}`.padStart(2, "0")}T18:00`,
+  );
+  expect(soon("Europe/Berlin", other, "2026-01-05T08:00")).toEqual(evenings);
+  expect(soon("Europe/Berlin", {}, "2026-01-05T08:00")).toEqual([]);
+});
+
+test("plans with a few times at least, if they are rare or the next ones are taken", () => {
+  const mondays = ["2026-01-12T09:00", "2026-01-19T09:00", "2026-01-26T09:00"];
+  const weekly = { "09:00": [1] };
+  expect(soon("Europe/Berlin", weekly, "2026-01-05T10:00")).toEqual(mondays);
+  const [first = "", ...others] = mondays;
+  const next = [...others, "2026-02-02T09:00"];
+  expect(soon("Europe/Berlin", weekly, "2026-01-05T10:00", [first])).toEqual(next);
+  // No day is there only in part.
+  const twice = { "09:00": [1], "18:00": [1] };
+  const days = ["2026-01-05", "2026-01-12"].flatMap((day) => [`${day}T09:00`, `${day}T18:00`]);
+  expect(soon("Europe/Berlin", twice, "2026-01-05T08:00")).toEqual(days);
+});
+
+test("the seven days can have an hour more or less", () => {
+  const times = { "00:30": [1], "23:30": [1, 7] };
+  const spring = ["2026-03-29T23:30", "2026-03-30T00:30", "2026-03-30T23:30"];
+  expect(soon("Europe/Berlin", times, "2026-03-24T12:00")).toEqual(spring);
+  const autumn = ["2026-10-25T23:30", "2026-10-26T00:30", "2026-10-26T23:30"];
+  expect(soon("Europe/Berlin", times, "2026-10-20T12:00")).toEqual(autumn);
+});
+
+test("only what still goes out takes a time", () => {
+  const taken = (progress: Partial<Progress>) =>
+    takenBy([{ ...deliveryLike({ due_at: 120 }), resolving: false, ...progress }]).size === 1;
+  for (const state of ["waiting", "pending", "submitting", "scheduled", "unknown"] as const) {
+    expect(taken({ state })).toBe(true);
+    expect(taken({ state, canceling: true })).toBe(false);
+  }
+  expect(taken({ due_at: null })).toBe(false);
+  for (const state of ["published", "failed", "canceled"] as const) {
+    expect(taken({ state })).toBe(false);
+  }
 });

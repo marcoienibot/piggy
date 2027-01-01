@@ -19,6 +19,7 @@ import { OwnText } from "./OwnText";
 import { PublishPanel } from "./PublishPanel";
 import { isLive, isOpen, needsAttention, type Progress } from "./progress";
 import { SettingsForm } from "./settings/SettingsForm";
+import { formatTime, now } from "./time";
 import { useMediaOf } from "./usePublishing";
 import { noteChoice, type Seen, useSeen } from "./useSeen";
 import { useWhen } from "./useWhen";
@@ -33,8 +34,10 @@ export function PostEditor(props: {
   channels: Channels;
   /** Where the post before this one went. */
   lastChannels: string[];
+  /** The time for which the user has started this draft. */
+  planned?: number;
 }) {
-  const { id, row, progress, channels, lastChannels } = props;
+  const { id, row, progress, channels, lastChannels, planned } = props;
   const post = useMemo(() => view(row) ?? NO_POST, [row]);
   const files = useMediaOf(post);
   // The server may not know yet that the post is on its way, and send an alt text of the AI.
@@ -57,7 +60,7 @@ export function PostEditor(props: {
   const canEdit = !isLocked && !isDone;
   // These live as long as the page, also while there is nothing to edit.
   const seen = useRef<Seen>(new Map());
-  const plan = useWhen(progress);
+  const plan = useWhen(progress, planned);
   return (
     <>
       {post.origin && canEdit && (
@@ -117,6 +120,8 @@ function Editor(props: EditorProps) {
   const target = targets.find(({ channel }) => channel.id === tab);
   // The shared text has to fit the channels that use it.
   const measured = target ? [target] : targets.filter(({ isOwn }) => !isOwn);
+  const time = new Date(plan.time).getTime() / 1000;
+  const isPlanned = plan.choice === "later" && time > now();
   const place = { post, version: row?.version ?? 0, postId: id };
   const { findUnseen, leave } = useSeen(seen, {
     id,
@@ -193,6 +198,10 @@ function Editor(props: EditorProps) {
           />
         )}
       </div>
+      {/* The panel that shows the time only comes with the first channel. */}
+      {channels.length === 0 && isPlanned && (
+        <p className="muted">Choose a channel to schedule this for {formatTime(time)}.</p>
+      )}
       {rules && targets.length > 0 && (
         <PublishPanel
           {...{ id, rules, media, post, targets, published, plan }}

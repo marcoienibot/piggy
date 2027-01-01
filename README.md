@@ -17,8 +17,8 @@ What it does so far:
   is missing. A channel can have a text and settings of its own.
 - **Tag people** with one name for all networks. An [address book](#tag-people) knows their handle on each of them.
 - **Publish** now, later or at your next free posting time, to your own accounts without any other service. Piggy shows
-  what became of a post on every channel, does not send it again when an answer gets lost, and asks you before it starts
-  to publish something more than 15 minutes late.
+  what goes out on each day, which posting times are free, and what became of a post on every channel. It does not send
+  a post again when an answer gets lost, and asks you before it starts to publish something more than 15 minutes late.
 - **Use the keyboard**: `n` starts a new draft, `/` searches, and Ctrl+Enter (Cmd+Enter on a Mac) goes from the text
   of a draft to “Publish”, without publishing it. `?` shows all shortcuts, and lets you turn off the single keys.
 - **Let AI agents write drafts**, such as Claude Code and Codex, through [MCP](docs/MCP.md). You edit and publish

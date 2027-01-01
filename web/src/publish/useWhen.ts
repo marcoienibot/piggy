@@ -21,10 +21,11 @@ interface When {
 
 /**
  * When the post goes out. It starts with the time of the last request, also if another device has taken that one back
- * while this page was open. But it never goes to "Now" by itself.
+ * while this page was open. But it never goes to "Now" by itself. Without a request, it starts with `planned`, if the user
+ * has chosen that time for a new draft.
  */
-export function useWhen(progress: Progress[]) {
-  const [when, setWhen] = useState(() => after(latestOf(progress)));
+export function useWhen(progress: Progress[], planned?: number) {
+  const [when, setWhen] = useState(() => startOf(latestOf(progress), planned));
   const { choice, due, typed } = when;
   const isGone = when.last && progress.every(({ request }) => request !== when.last?.request);
   const last = latestOf(when.last && isGone ? [...progress, when.last] : progress);
@@ -58,6 +59,16 @@ export function useWhen(progress: Progress[]) {
       });
     },
   };
+}
+
+/** A planned time is like one that the user has typed, so it is also refused when it has passed. */
+function startOf(last?: Progress, planned?: number): When {
+  const when = after(last);
+  if (last || planned === undefined) {
+    return when;
+  }
+  const typed = toLocalInput(new Date(planned * 1000));
+  return { ...when, choice: "later", typed, isChosen: true };
 }
 
 function after(last?: Progress, before: Pick<When, "choice" | "due"> = START): When {

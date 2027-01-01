@@ -7,9 +7,11 @@ import { useWhen } from "./useWhen";
 const inSeconds = (time: string) => new Date(time).getTime() / 1000;
 
 /** The hook on a page that shows nothing yet, and what arrives there. */
-function open() {
+function open(planned?: number) {
   const nothing: Progress[] = [];
-  const { result, rerender } = renderHook(useWhen, { initialProps: nothing });
+  const { result, rerender } = renderHook((progress) => useWhen(progress, planned), {
+    initialProps: nothing,
+  });
   return {
     now: () => result.current,
     arrive: (...progress: Partial<Progress>[]) =>
@@ -66,4 +68,17 @@ test("what the user chooses while a post waits for its turn is for the next one"
   arrive({ ...TAKEN_BACK, request: "b", state: "failed", due_at: null });
   arrive({ ...TAKEN_BACK, request: "c", requested_at: 3 });
   expect(now()).toMatchObject({ choice: "later", time: "2099-07-01T10:00" });
+});
+
+test("a planned time is a choice of the user, until the post has a request", () => {
+  const planned = inSeconds("2099-06-01T09:00");
+  const { now, arrive } = open(planned);
+  expect(now()).toMatchObject({ choice: "later", time: "2099-06-01T09:00" });
+  arrive(TAKEN_BACK);
+  expect(now()).toMatchObject({ choice: "later", time: "2099-06-01T09:00" });
+
+  // The page is loaded again, and its address still has the planned time.
+  const progress = [{ ...deliveryLike(TAKEN_BACK), resolving: false }];
+  const { result } = renderHook(() => useWhen(progress, planned));
+  expect(result.current).toMatchObject({ choice: "later", time: "2099-05-01T08:00" });
 });

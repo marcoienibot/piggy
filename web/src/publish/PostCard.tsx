@@ -5,17 +5,19 @@ import { shortened } from "../drafts/preview";
 import { Thumbnail } from "../drafts/Thumbnail";
 import { describe, obstacleTo, toneOf } from "./describe";
 import type { Progress } from "./progress";
-import { formatTime } from "./time";
+import { formatTime, formatTimeOfDay } from "./time";
 import type { PostWithProgress } from "./usePublishing";
 
 interface Props {
   entry: PostWithProgress;
   channels: Channels;
   now: number;
+  /** When it goes out, for a list that has the day above it. */
+  time?: number;
 }
 
 /** A post in a list, with what became of it on some channels. A search keeps the cards that it finds. */
-export const PostCard = memo(function PostCard({ entry, channels, now }: Props) {
+export const PostCard = memo(function PostCard({ entry, channels, now, time }: Props) {
   const { row, progress } = entry;
   // What went out can be different from the draft by now.
   const segments = progress.flatMap(({ content }) => content.segments);
@@ -24,6 +26,7 @@ export const PostCard = memo(function PostCard({ entry, channels, now }: Props) 
   return (
     <li className="post-card">
       <Link className="draft-link" to={`/drafts/${row.id}`}>
+        {time !== undefined && <strong>{formatTimeOfDay(time)} </strong>}
         <span className="preview" dir="auto">
           {shortened(text)}
         </span>
@@ -35,11 +38,18 @@ export const PostCard = memo(function PostCard({ entry, channels, now }: Props) 
           const channel = channelOf(channels, one.channel);
           const obstacle = obstacleTo(one, channel);
           const named = group.map(({ channel }) => channelOf(channels, channel));
+          const names = listed(named.map(({ label }) => label));
+          const fate = describe(one, channel, now, time);
           return (
             <li key={one.channel}>
-              <span className={`status ${toneOf(one, channel, now)}`}>
-                {listed(named.map(({ label }) => label))}: {describe(one, channel, now)}
-              </span>
+              {/* Next to its time, a post needs no word for that. */}
+              {fate === "Scheduled" ? (
+                <span className="muted">{names}</span>
+              ) : (
+                <span className={`status ${toneOf(one, channel, now)}`}>
+                  {names}: {fate}
+                </span>
+              )}
               {obstacle ? (
                 <span className="error">{obstacle}</span>
               ) : (

@@ -9,7 +9,7 @@ import {
   view,
   type Waiting,
 } from "../sync/db";
-import { minuteOf, nextFree } from "./nextFree";
+import { nextFree, takenBy } from "./nextFree";
 import { isOpen, progressOf } from "./progress";
 import { now, useNow } from "./time";
 import { allDeliveries, byPost } from "./usePublishing";
@@ -48,10 +48,7 @@ function find(post: string, times: Times, scheduled: Delivery[], requests: Waiti
   const progress = [...others].flatMap((other) =>
     progressOf(deliveries.get(other) ?? [], waiting.get(other) ?? []),
   );
-  const taken = progress.flatMap(({ due_at, canceling }) =>
-    due_at === null || canceling ? [] : [minuteOf(due_at)],
-  );
-  return nextFree(times, new Set(taken), now());
+  return nextFree(times, takenBy(progress), now());
 }
 
 /** The next posting time that no other post has, in Unix seconds. `undefined` while loading. */
