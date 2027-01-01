@@ -29,7 +29,7 @@ interface Props {
   onEnd: (result: Result) => void;
 }
 
-/** The text can change during the review. Whoever wrote the newer words wins against an edit. */
+/** The user can go on writing during the review. Their newer words win against an edit. */
 export function followedReview(open: OpenReview, text: string): OpenReview {
   return {
     ...open,

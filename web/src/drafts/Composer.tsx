@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { AiNotice } from "../ai/AiNotice";
-import { useTextsForAi } from "../ai/AiWork";
+import { useFollow, useTextsForAi } from "../ai/AiWork";
 import { showFocused } from "../keyboard";
 import { UNDO_MS, useNotify } from "../Notice";
 import { type Copy, db, type Row, type Segment, view } from "../sync/db";
@@ -58,6 +58,7 @@ export function Composer({ id, row, channel = null, measure, takesThreads }: Pro
     },
   );
   useTextsForAi(segments.map(({ id }) => id));
+  const follow = useFollow();
   const key = `${id}/${channel}`;
   useEffect(() => {
     editors.set(key, edit);
@@ -198,9 +199,11 @@ export function Composer({ id, row, channel = null, measure, takesThreads }: Pro
     const pieces = parts.map((part, place) => ({ ...(place ? blankSegment() : segment), ...part }));
     const added = pieces.map(({ id, text, media_ids }) => ({ id, text, media_ids }));
     focusOnPart(segment.id);
-    flushSync(() =>
-      edit((segments) => segments.flatMap((other) => (other.id === segment.id ? added : [other]))),
-    );
+    flushSync(() => {
+      // It only loses its end.
+      follow(segment.id, parts[0]?.text ?? "");
+      edit((segments) => segments.flatMap((other) => (other.id === segment.id ? added : [other])));
+    });
     // The button was at the end of a text that can be much longer than the screen.
     document.querySelector(`[data-segment="${segment.id}"]`)?.scrollIntoView({ block: "nearest" });
     notify({

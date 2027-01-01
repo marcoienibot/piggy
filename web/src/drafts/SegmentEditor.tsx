@@ -1,6 +1,7 @@
 import { type ClipboardEvent, type RefCallback, useId, useRef } from "react";
 import { Link } from "react-router";
 import { AiEditor } from "../ai/AiEditor";
+import { useFollow } from "../ai/AiWork";
 import { Icon } from "../Icon";
 import { Suggestions } from "../people/Suggestions";
 import { useTagging } from "../people/useTagging";
@@ -26,6 +27,7 @@ interface Props {
   /** How long another text would be in the place of this one. */
   measure?: (text: string) => Fit | undefined;
   fieldRef: RefCallback<HTMLTextAreaElement>;
+  /** The user types. */
   onText: (text: string) => void;
   /** The text comes from a button. */
   onReplaceText: (text: string) => void;
@@ -48,7 +50,11 @@ export function SegmentEditor(props: Props) {
   const { segment, index, count, copies, fit, isDropTarget } = props;
   const fitId = useId();
   const picker = useRef<HTMLInputElement>(null);
-  const tagging = useTagging(props.onReplaceText);
+  const follow = useFollow();
+  const tagging = useTagging((text) => {
+    follow(segment.id, text);
+    props.onReplaceText(text);
+  });
   const name = count > 1 ? `Post ${index + 1} of ${count}` : "Post";
 
   function paste(event: ClipboardEvent) {
@@ -103,7 +109,10 @@ export function SegmentEditor(props: Props) {
           ref={props.fieldRef}
           aria-label={count > 1 ? `Text of post ${index + 1}` : "Text"}
           value={segment.text}
-          onChange={props.onText}
+          onChange={(text) => {
+            follow(segment.id, text);
+            props.onText(text);
+          }}
           onPaste={paste}
           maxLength={MAX_TEXT}
           placeholder={index === 0 ? "What do you want to say?" : "And then?"}

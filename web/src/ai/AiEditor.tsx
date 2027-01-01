@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Fit } from "../drafts/fit";
 import { showFocused } from "../keyboard";
@@ -8,7 +8,7 @@ import { type Action, useActions } from "./actions";
 import { apply, corrections, follow, touchesSpecial } from "./edits";
 import { maxCharacters, tooLong } from "./limit";
 import { ModelSelect } from "./ModelSelect";
-import { followedReview, type Result, Review } from "./Review";
+import { type Result, Review } from "./Review";
 import { edit } from "./server";
 import { useSettings } from "./useSettings";
 import "./ai.css";
@@ -31,37 +31,42 @@ export function AiEditor({ id, text, measure, onText }: Props) {
   const settings = useSettings();
   const actions = useActions()?.actions;
   const work = useWork(id);
-  /** Whether the text changed while its tab was closed, by another device or in the tab "All" for example. */
-  const [isOutdated, setIsOutdated] = useState(() => (work.lastText ?? text) !== text);
-  const step = isOutdated ? outdated(work.step) : followed(work.step, text);
+  const isOther = work.from !== undefined && work.from !== text;
+  const step = isOther ? dropped(work.step) : work.step;
   const [model, setModel] = useState("");
-  // Before the text can change again, because the edits follow one change after the other.
+  // Now, because the buttons go away with their step.
+  const hadFocus = isOther && hasFocus();
   useLayoutEffect(() => {
-    if (isOutdated) {
-      work.run()?.cancel.abort(`${CHANGED} the AI stopped.`);
-      setIsOutdated(false);
+    if (!isOther) {
+      return;
     }
+    work.run()?.cancel.abort(`${OTHER} the AI stopped.`);
     if (step !== work.step) {
       work.setStep(step);
+      keepFocus(hadFocus);
     }
   });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only another text is a new version
-  useEffect(() => {
-    work.run()?.versions.push(text);
-  }, [text]);
 
-  /**
-   * Keeps the focus here if it was here: most steps take away the button that the user pressed. The user can have opened
-   * another tab and come back since a run started, so it looks for this section each time.
-   */
-  function go(next: Step) {
-    const section = () => document.getElementById(work.key);
-    const hasFocus = () => section()?.contains(document.activeElement);
-    const hadFocus = hasFocus();
-    flushSync(() => work.setStep(next));
+  /** The user can have opened another tab and come back since a run started, so this looks for the section each time. */
+  function section() {
+    return document.getElementById(work.key);
+  }
+
+  function hasFocus() {
+    return section()?.contains(document.activeElement) ?? false;
+  }
+
+  /** Most steps take away the button that the user pressed. */
+  function keepFocus(hadFocus: boolean) {
     if (hadFocus && !hasFocus()) {
       section()?.focus();
     }
+  }
+
+  function go(next: Step) {
+    const hadFocus = hasFocus();
+    flushSync(() => work.setStep(next));
+    keepFocus(hadFocus);
   }
 
   async function run(action: Action, model: string) {
@@ -189,29 +194,15 @@ export function AiEditor({ id, text, measure, onText }: Props) {
   );
 }
 
-const CHANGED = "The text changed while another tab was open, so";
+const OTHER = "The text is another one now, so";
 
-/**
- * What is left of a step if the text changed while its tab was closed. An edit can only follow a text if it sees every change
- * of it. Otherwise it could end up at the same words in another line.
- */
-function outdated(step: Step): Step {
+/** What is left of a step if its text became another one in any other way than by typing, such as on another device. */
+function dropped(step: Step): Step {
   if (step.name === "review") {
-    return { name: "ready", message: `${CHANGED} the suggestions are gone.` };
+    return { name: "ready", message: `${OTHER} the suggestions are gone.` };
   }
   if (step.name === "reviewed" && step.undo.length > 0) {
-    return { name: "ready", message: `${CHANGED} “Undo” is gone.` };
-  }
-  return step;
-}
-
-/** The same step after the text changed in the open tab, here or on another device. */
-function followed(step: Step, text: string): Step {
-  if (step.name === "review" && step.open.from !== text) {
-    return { ...step, open: followedReview(step.open, text) };
-  }
-  if (step.name === "reviewed" && step.from !== text) {
-    return { ...step, from: text, undo: follow(step.undo, step.from, text) };
+    return { name: "ready", message: `${OTHER} “Undo” is gone.` };
   }
   return step;
 }

@@ -9,8 +9,8 @@ import {
   useState,
 } from "react";
 import type { Action } from "./actions";
-import type { Edit } from "./edits";
-import type { OpenReview, Result } from "./Review";
+import { type Edit, follow } from "./edits";
+import { followedReview, type OpenReview, type Result } from "./Review";
 
 /** What the AI does for a text, or what came of it. */
 export type Step =
@@ -26,7 +26,7 @@ interface Run {
   text: string;
   /** A reason that is a text is for the user. */
   cancel: AbortController;
-  /** The text at the start, and whenever it changed in the open tab since then, so that the edits can follow it. */
+  /** The text at the start, and after every change that the user typed since then, so that the edits can follow it. */
   versions: string[];
 }
 
@@ -80,16 +80,21 @@ export function AiWork(props: {
 
 const READY: Step = { name: "ready" };
 
-/** For one text of the open tab. Two tabs can have a text with the same id. */
+/** Two tabs can have a text with the same id. */
+function keyOf(tab: string | null, text: string) {
+  return `ai-${tab}-${text}`;
+}
+
+/** For one text of the open tab. */
 export function useWork(text: string) {
   const { tab, setSteps, runs } = use(WorkContext);
-  const key = `ai-${tab}-${text}`;
+  const key = keyOf(tab, text);
   const step = use(StepsContext)[key] ?? READY;
   return {
     key,
     step,
-    /** What the text was when its tab was open last, if the AI did something for that one. */
-    lastText: lastText(step, runs.get(key)),
+    /** What the text has to say, if there are edits for it, or if there will be. */
+    from: textOf(step, runs.get(key)),
     setStep: (step: Step) => setSteps((steps) => ({ ...steps, [key]: step })),
     /** The one that is going on. */
     run: () => runs.get(key),
@@ -102,7 +107,7 @@ export function useWork(text: string) {
   };
 }
 
-function lastText(step: Step, run?: Run) {
+function textOf(step: Step, run?: Run) {
   switch (step.name) {
     case "working":
       return run?.versions.at(-1);
@@ -110,6 +115,34 @@ function lastText(step: Step, run?: Run) {
       return step.open.from;
     case "reviewed":
       return step.from;
+  }
+}
+
+/**
+ * For what the user types into a text of the open tab. The edits move with that and with no other change, because one can
+ * only follow a text if it sees every change of it. A text from the database can have several of them at once, and then an edit
+ * could end up at the same words in another line.
+ */
+export function useFollow() {
+  const { tab, setSteps, runs } = use(WorkContext);
+  return (text: string, typed: string) => {
+    const key = keyOf(tab, text);
+    runs.get(key)?.versions.push(typed);
+    setSteps((steps) => {
+      const step = steps[key];
+      return step ? { ...steps, [key]: followed(step, typed) } : steps;
+    });
+  };
+}
+
+function followed(step: Step, typed: string): Step {
+  switch (step.name) {
+    case "review":
+      return { ...step, open: followedReview(step.open, typed) };
+    case "reviewed":
+      return { ...step, from: typed, undo: follow(step.undo, step.from, typed) };
+    default:
+      return step;
   }
 }
 

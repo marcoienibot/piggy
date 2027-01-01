@@ -132,7 +132,7 @@ export function shift(edits: Edit[], others: Edit[]): Edit[] {
 }
 
 /**
- * The same edits after somebody else changed their text. An edit is dropped if its words may be a part of
+ * The same edits after the user changed their text. An edit is dropped if its words may be a part of
  * the change, or if the edit would change a part of a link or a name that is new. Call this for every
  * change: it takes all between the first and the last difference for one.
  */

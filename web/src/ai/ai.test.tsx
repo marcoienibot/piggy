@@ -682,11 +682,12 @@ async function changeShared(id: string, text: string) {
 
 /** Nothing of the AI is left but this sentence, and the buttons for another run. */
 async function expectDropped(what: string) {
-  await announced(`The text changed while another tab was open, so ${what}.`);
+  await announced(`The text is another one now, so ${what}.`);
+  const ai = within(screen.getByRole("region", { name: "AI" }));
   for (const name of [/^Accept/, "Undo", "Cancel"]) {
-    expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(ai.queryByRole("button", { name })).toBeNull();
   }
-  await screen.findByRole("button", { name: "Fix grammar" });
+  await ai.findByRole("button", { name: "Fix grammar" });
 }
 
 test("an undo is gone if the text changed while another tab was open", async () => {
@@ -765,6 +766,84 @@ test("an edit that is not stored yet when the user comes back to its tab is not 
   (await start()).done("The cat on the mat");
   await press("Accept");
   await stored(id, "The cat on the mat");
+});
+
+const LIST = "The list:\nCall @bob on Monday.\nCall @bob on Tuesday.";
+/** Two changes at once. It looks as if only the end of Monday had changed, and its line were still there. */
+const SHORT_LIST = "The list:\nCall @bob on Tuesday. Thanks!";
+
+test("suggestions do not follow what was written in another tab and is stored late", async () => {
+  const { id } = await openFor([X], segment(LIST));
+  await openTab(/^X/);
+  (await start()).done(LIST.replace("@bob", "@ann"));
+  await announced("The AI suggested 1 edit. It suggested changing a link, a mention or a hashtag.");
+  await openTab(/^All/);
+  let store = () => {};
+  const slow = inOrder(() => new Promise<void>((resolve) => (store = resolve)));
+  onTestFinished(() => store());
+  fireEvent.change(field(), { target: { value: SHORT_LIST } });
+  await openTab(/^X/);
+  expect(field().value).toBe(LIST);
+  await screen.findByRole("button", { name: "Accept" });
+  store();
+  await slow;
+  await vi.waitFor(() => expect(field().value).toBe(SHORT_LIST));
+  await expectDropped("the suggestions are gone");
+  expect((await textsOf(id)).all).toBe(SHORT_LIST);
+});
+
+test("nothing of the AI follows what another device writes while its tab is open", async () => {
+  const { id } = await openFor([X], segment(LIST));
+  const post = (await storedPost(id)) as Post;
+  const write = (text: string) => {
+    const segments = post.segments.map((segment) => ({ ...segment, text }));
+    return act(() => receive("post", { ...post, segments }, id));
+  };
+  (await start()).done(LIST.replace("@bob", "@ann"));
+  (await screen.findByRole("button", { name: "Accept" })).focus();
+  await write(SHORT_LIST);
+  await expectDropped("the suggestions are gone");
+  expect(field().value).toBe(SHORT_LIST);
+  // The button that had it is gone.
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: "AI" }));
+
+  const run = await start();
+  await write(LIST);
+  await expectDropped("the AI stopped");
+  expect(run.signal.aborted).toBe(true);
+
+  (await start()).done(LIST.replace("@bob", "@ann"));
+  await press("Accept");
+  await vi.waitFor(async () => expect((await textsOf(id)).all).toContain("@ann"));
+  await sendAll();
+  await screen.findByRole("button", { name: "Undo" });
+  await write(SHORT_LIST);
+  await expectDropped("“Undo” is gone");
+  expect(field().value).toBe(SHORT_LIST);
+});
+
+test("suggestions do not follow the other version that the user takes", async () => {
+  const { id } = await openFor([X], segment(LIST));
+  const post = (await storedPost(id)) as Post;
+  const copies = [{ id: newId(), of: post.segments[0]?.id ?? "", text: SHORT_LIST }];
+  await act(() => receive("post", { ...post, copies }, id));
+  (await start()).done(LIST.replace("@bob", "@ann"));
+  await screen.findByRole("button", { name: "Accept" });
+  await press("Use this version");
+  await expectDropped("the suggestions are gone");
+  await stored(id, SHORT_LIST);
+});
+
+test("suggestions follow a name that the user chooses from the list", async () => {
+  await receive("person", { name: "Alice Rossi", texts: {} });
+  const { id } = await openFor([X], segment("Teh cat"));
+  (await start()).done("The cat");
+  await announced("The AI suggested 1 edit.");
+  await userEvent.type(field(), " of @al");
+  await userEvent.click(await screen.findByRole("option", { name: "Alice Rossi" }));
+  expect(field().value).toBe("Teh cat of @{Alice Rossi}");
+  await press("Accept");
+  await stored(id, "The cat of @{Alice Rossi}");
 });
 
 test("the focus stays at the AI when a run ends that another tab has seen", async () => {
