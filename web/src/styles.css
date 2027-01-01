@@ -531,6 +531,11 @@ blockquote {
   gap: 1rem;
 }
 
+/* That of a dialog: rather two lines of text than the button below them. */
+.page-header h2 {
+  flex: 1;
+}
+
 .icon-button {
   display: grid;
   flex: none;
