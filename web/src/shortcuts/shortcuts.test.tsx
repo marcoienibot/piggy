@@ -489,7 +489,7 @@ test("? shows all shortcuts, and nothing else works until the list is closed", a
   expect(rows.map(({ textContent }) => textContent)).toEqual([
     "New draftn",
     "Search/",
-    "Go to “Publish” in a draftCtrl+Enter",
+    "Go to “Publish” in a draft, or to the channels if none is chosenCtrl+Enter",
     "Press the newest “Undo”Ctrl+Z",
     "Go to Draftsg then d",
     "Go to Scheduledg then s",
