@@ -1,6 +1,6 @@
 //! The channels that the services and Piggy itself publish to. Browsers only read them.
 
-use piggy_rules::{Account, Service};
+use piggy_rules::{Account, Rules, Service};
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -103,6 +103,11 @@ impl Channel {
     pub fn platform_name(&self) -> &str {
         piggy_rules::find(self.service, &self.platform)
             .map_or(&self.platform, |rules| rules.platform.name)
+    }
+
+    /// The user publishes there by hand. See [`Outlet::is_manual`].
+    pub fn is_manual(&self) -> bool {
+        piggy_rules::find(self.service, &self.platform).is_some_and(Rules::is_manual)
     }
 
     /// Why nothing can be published to it, if that is so.

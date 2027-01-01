@@ -63,6 +63,21 @@ test("a browser gets one message about a post that fails while Piggy is closed",
   await arrive(first, second);
 });
 
+test("the user hears that it is time to publish a post by hand", async () => {
+  const phone = await world.device();
+  await turnOn(phone);
+  const channels = [await world.byHand(phone), await world.byHand(phone, "x")];
+  const id = await draft(
+    phone,
+    "Fresh bread",
+    channels.map((channel) => [channel]),
+  );
+  await publishAll(phone, id, now() + 2, channels);
+  await expectStates(phone, id, "pending", "pending");
+  phone.stop();
+  await arrive({ ...about(id, "Fresh bread"), title: "Time to post on LinkedIn and X" });
+});
+
 test("a browser that has turned them off in its own settings is forgotten", async () => {
   const phone = await world.device();
   await turnOn(phone);

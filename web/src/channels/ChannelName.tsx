@@ -1,4 +1,5 @@
-import { type NamedChannel, SERVICE_NAMES } from "./useChannels";
+import { isManual } from "./manual";
+import { type NamedChannel, wayOf } from "./useChannels";
 
 /** The platform and the account, with a mark to find it at a glance. */
 export function ChannelName({ channel }: { channel: NamedChannel }) {
@@ -6,7 +7,7 @@ export function ChannelName({ channel }: { channel: NamedChannel }) {
   const facts = [
     name,
     handle && handle !== name && `@${handle}`,
-    service !== "direct" && `via ${SERVICE_NAMES[service]}`,
+    (service !== "direct" || isManual(channel)) && wayOf(channel),
   ];
   return (
     <span className="channel-name">

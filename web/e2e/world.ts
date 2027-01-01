@@ -110,9 +110,14 @@ export class World {
     return this.connect(device, { network: "wordpress", server: url, username, password });
   }
 
+  /** Adds a channel on which the user publishes by hand. */
+  byHand(device: Device, network = "linkedin") {
+    return this.connect(device, { network, name: "Bakery" }, "/api/channels");
+  }
+
   /** `form` is what the user enters for a network. */
-  async connect(device: Device, form: object): Promise<NamedChannel> {
-    const { channel } = await device.call("POST", "/api/accounts", form);
+  async connect(device: Device, form: object, path = "/api/accounts"): Promise<NamedChannel> {
+    const { channel } = await device.call("POST", path, form);
     return vi.waitFor(async () => {
       const found = (await device.channels()).find(({ id }) => id === channel);
       if (!found) {

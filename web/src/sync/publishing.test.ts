@@ -10,6 +10,7 @@ import {
   NO_CHANNELS,
   type Post,
   type Publish,
+  type ResolveDelivery,
   type Segment,
   view,
   type WireRow,
@@ -739,6 +740,19 @@ test("an answer of the user is about the request that they saw, not about a newe
     { type: "unschedule", deliveries: [old] },
     { type: "resolve_delivery", ...old, published: true },
   ]);
+});
+
+test("an answer of the user says when it was given, and where the post is if they know it", async () => {
+  const asked = { channel: X, request: newId() };
+  await savePost(db, POST, [], text("a"));
+  const before = Date.now();
+  await resolveDelivery(db, POST, asked, true, "https://example.com/1");
+  await resolveDelivery(db, POST, asked, true, "");
+  const [, first, second] = await changes();
+  expect(first).toMatchObject({ ...asked, url: "https://example.com/1" });
+  expect(first).toHaveProperty("requested_at", expect.any(Number));
+  expect((first as ResolveDelivery).requested_at).toBeGreaterThanOrEqual(before);
+  expect(second).not.toHaveProperty("url");
 });
 
 test("the server learns which changes it may have already", async () => {

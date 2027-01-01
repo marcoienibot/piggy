@@ -138,6 +138,16 @@ export async function disconnectAccount(channel: string) {
   await call("DELETE", `/api/accounts/${channel}`);
 }
 
+/** Adds a channel on which the user publishes by hand, and returns its id. */
+export async function addManual(network: string, name: string, signal: AbortSignal) {
+  const answer = await call("POST", "/api/channels", { network, name }, signal);
+  return (answer as { channel: string }).channel;
+}
+
+export async function removeManual(channel: string) {
+  await call("DELETE", `/api/channels/${channel}`);
+}
+
 /** What Postiz or the network offers for a setting, such as the boards of an account. */
 export async function lookUp(channel: string, tool: string, data: Record<string, string>) {
   return (await call("POST", `/api/channels/${channel}/lookup`, { tool, data }))?.output;

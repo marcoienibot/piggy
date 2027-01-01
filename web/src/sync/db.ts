@@ -354,11 +354,15 @@ export interface Reschedule {
   deliveries: Named[];
 }
 
-/** The user looked at the platform, because the service could not tell. */
+/** The user looked at the platform, because the service could not tell, or published the post there by hand. */
 export interface ResolveDelivery extends Asked {
   type: "resolve_delivery";
   post: string;
   published: boolean;
+  /** Where it is, if the user says so. */
+  url?: string;
+  /** As in `Publish`. Older versions did not say it. */
+  requested_at?: number;
 }
 
 /** Tells a server that lost it what was published, so that nothing is published twice. */

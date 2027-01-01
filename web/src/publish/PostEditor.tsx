@@ -18,7 +18,7 @@ import { HiddenTexts } from "./HiddenTexts";
 import { OutgoingView } from "./OutgoingView";
 import { OwnText } from "./OwnText";
 import { PublishPanel } from "./PublishPanel";
-import { isLive, isOpen, needsAttention, type Progress } from "./progress";
+import { isDueByHand, isLive, isOpen, needsAttention, type Progress } from "./progress";
 import { SettingsForm } from "./settings/SettingsForm";
 import { formatTime, useNow } from "./time";
 import { useMediaOf } from "./usePublishing";
@@ -55,6 +55,9 @@ export function PostEditor(props: {
   const { rules, error } = usePostRules();
   const live = progress.filter(isLive);
   const shown = progress.filter((one) => isLive(one) || needsAttention(one, post));
+  const now = useNow();
+  // Where the user has to publish it by hand now, its text is next to the button that copies it.
+  const others = shown.filter((one) => !isDueByHand(one, channelOf(channels, one.channel), now));
   const selected = post.channels.map((channel) => channelOf(channels, channel));
   const free = selected.filter(({ id }) => !live.some(({ channel }) => channel === id));
   // While something is on its way, the post stays as it is. Otherwise nobody could tell what goes out.
@@ -80,7 +83,7 @@ export function PostEditor(props: {
           }
         />
       )}
-      {!canEdit && <OutgoingView {...{ progress: shown, channels }} />}
+      {!canEdit && <OutgoingView {...{ progress: others, channels }} />}
       <HiddenTexts
         {...{ post, progress: shown, channels, media, rules, tabs: canEdit ? free : null }}
       />

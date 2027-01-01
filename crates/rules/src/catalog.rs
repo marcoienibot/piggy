@@ -11,6 +11,8 @@
 //!   `https://docs.postiz.com/public-api/providers/<identifier>`. Settings are the `settings`
 //!   object, without `__type`.
 //! - Direct accounts: the docs of the network itself. Piggy chose the names of the settings.
+//! - Manual channels: what a person can do in the app of the network, by its help pages. They are
+//!   direct ones with `reminders`.
 
 use crate::count::Counting::{self, *};
 use crate::rules::Service::{Buffer, Direct, Postiz};
@@ -386,6 +388,57 @@ const fn direct(
         ..buffer(platform, text_limit, counting)
     }
 }
+
+/// A network where the user publishes the post by hand. Piggy only tells them when.
+const fn manual(
+    platform: Platform,
+    text_limit: u32,
+    counting: Counting,
+    files: &'static [FileType],
+) -> Rules {
+    Rules {
+        reminders: true,
+        // Only the user can say what became of a post.
+        shows_posts: false,
+        ..direct(platform, Some(text_limit), counting, files)
+    }
+}
+
+/// <https://help.x.com/en/using-x/posting-gifs-and-pictures> and
+/// <https://help.x.com/en/using-x/x-videos>
+const X_FILES: &[FileType] = &[
+    FileType {
+        mimes: &["image/jpeg", "image/png"],
+        max_bytes: 5 * MB,
+    },
+    FileType {
+        mimes: &["image/gif"],
+        max_bytes: 15 * MB,
+    },
+    FileType {
+        mimes: &["video/mp4", "video/quicktime"],
+        max_bytes: 512 * MB,
+    },
+];
+
+/// <https://www.linkedin.com/help/linkedin/answer/a564109> and
+/// <https://www.linkedin.com/help/linkedin/answer/a527229>
+const LINKEDIN_FILES: &[FileType] = &[
+    FileType {
+        mimes: &["image/jpeg", "image/png", "image/gif", "image/webp"],
+        max_bytes: 5 * MB,
+    },
+    FileType {
+        mimes: &["video/mp4", "video/quicktime", "video/webm"],
+        max_bytes: 5 * 1024 * MB,
+    },
+];
+
+/// The help pages have no limit for the size. This is the one of Piggy.
+const INSTAGRAM_FILES: &[FileType] = &[FileType {
+    mimes: &["image/jpeg", "image/png", "video/mp4", "video/quicktime"],
+    max_bytes: 1024 * MB,
+}];
 
 pub static CATALOG: &[Rules] = &[
     // Buffer. The table of limits still has Start Page, but the API cannot publish to it any more.
@@ -1442,6 +1495,73 @@ pub static CATALOG: &[Rules] = &[
             Setting::optional("tags[]", "tag", between(1, 200)),
         ],
         ..direct(WORDPRESS, None, CodePoints, WORDPRESS_FILES)
+    },
+    // Manual channels.
+    Rules {
+        // https://help.x.com/en/using-x/how-to-post
+        media: &[(
+            Always,
+            MediaRule {
+                max: Some(4),
+                max_documents: Some(0),
+                ..ANY_MEDIA
+            },
+        )],
+        // https://help.x.com/en/using-x/picture-descriptions
+        alt_text_limit: Some(1_000),
+        // X Premium allows more, but Piggy does not know who has it.
+        ..manual(X, 280, Counting::X, X_FILES)
+    },
+    Rules {
+        replies: NO_REPLIES,
+        media: &[(
+            Always,
+            MediaRule {
+                max_images: Some(20),
+                ..IMAGES_OR_ONE_VIDEO
+            },
+        )],
+        // The same limit as at Buffer.
+        settings: &[Setting::optional(
+            "firstComment",
+            "first comment",
+            up_to(1_250),
+        )],
+        // https://www.linkedin.com/help/linkedin/answer/a528176
+        ..manual(LINKEDIN, 3_000, Linkedin, LINKEDIN_FILES)
+    },
+    Rules {
+        replies: NO_REPLIES,
+        media: &[
+            (Is("type", &["story"]), ONE_IMAGE_OR_VIDEO),
+            (Is("type", &["reel"]), ONE_VIDEO),
+            (
+                Always,
+                MediaRule {
+                    // https://help.instagram.com/269314186824048
+                    max: Some(20),
+                    max_documents: Some(0),
+                    ..AT_LEAST_ONE
+                },
+            ),
+        ],
+        // The limits of its API: https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media
+        alt_text_limit: Some(1_000),
+        settings: &[
+            // The same names as at Buffer. Without a type, it is an ordinary post.
+            Setting::optional(
+                "type",
+                "post type",
+                Check::OneOf(&["post", "story", "reel"]),
+            ),
+            Setting::optional_if(
+                Not(&Is("type", &["story"])),
+                "firstComment",
+                "first comment",
+                up_to(2_200),
+            ),
+        ],
+        ..manual(INSTAGRAM, 2_200, Instagram, INSTAGRAM_FILES)
     },
 ];
 

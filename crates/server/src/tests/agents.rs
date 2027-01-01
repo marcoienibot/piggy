@@ -1601,6 +1601,27 @@ async fn an_agent_hears_that_a_channel_is_paused() {
 }
 
 #[tokio::test]
+async fn an_agent_writes_for_a_manual_channel_but_publishes_nothing() {
+    let server = Server::new();
+    let browser = Browser::first(&server).await;
+    let x = browser.add_manual("x", "Bakery").await;
+    let agent = browser.agent("Writer").await;
+    let channels = agent.call("list_channels", json!({})).await.unwrap();
+    let channel = &channels["channels"][0];
+    assert_eq!(
+        (&channel["service"], &channel["platform"]),
+        (&json!("direct"), &json!("X"))
+    );
+    assert_eq!(channel["problem"], Value::Null);
+    let draft = json!({ "posts": [{ "text": "a".repeat(281) }], "channels": [{ "id": x }] });
+    let draft = agent.call("create_draft", draft).await.unwrap();
+    assert_eq!(draft["channels"][0]["problems"][0]["severity"], "error");
+    let draft = agent.edit(&draft, "Fresh bread").await.unwrap();
+    assert_eq!(draft["channels"][0]["problems"], json!([]));
+    assert_eq!(browser.rows("delivery").await, []);
+}
+
+#[tokio::test]
 async fn an_agent_hears_which_channels_are_the_same_account() {
     let fake = Fake::start().await;
     fake.service().channels[2]["name"] = "@Bakery".into();

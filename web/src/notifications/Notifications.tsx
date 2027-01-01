@@ -19,7 +19,8 @@ export function Notifications() {
     <>
       <p>
         Piggy can send you a notification when a post needs you, for example because it was not
-        published. It also arrives while Piggy is closed.
+        published, or because it is time to publish it by hand. It also arrives while Piggy is
+        closed.
       </p>
       {isSupported() ? <Switch /> : <p className="muted">{whyNot()}</p>}
     </>

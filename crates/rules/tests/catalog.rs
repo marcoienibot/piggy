@@ -85,6 +85,9 @@ fn every_platform_of_every_service() {
             ("discord", Some(2_000)),
             ("devto", None),
             ("wordpress", None),
+            ("x", Some(280)),
+            ("linkedin", Some(3_000)),
+            ("instagram", Some(2_200)),
         ]
     );
 }
@@ -103,7 +106,7 @@ fn services_have_their_own_names_for_platforms() {
     }
     assert!(find(Service::Buffer, "reddit").is_none());
     assert!(find(Service::Postiz, "substack").is_none());
-    assert!(find(Service::Direct, "x").is_none());
+    assert!(find(Service::Direct, "threads").is_none());
 }
 
 #[test]
@@ -193,6 +196,9 @@ fn smallest_posts() -> Vec<(&'static str, &'static str, Value)> {
         ("direct discord", "", json!({})),
         ("direct devto", "", json!({ "title": "T", "ai_disclosure_level": "no_ai" })),
         ("direct wordpress", "", json!({ "title": "T" })),
+        ("direct x", "", json!({})),
+        ("direct linkedin", "", json!({})),
+        ("direct instagram", "i", json!({})),
     ]
 }
 
@@ -395,6 +401,7 @@ fn every_value_that_a_setting_accepts() {
         ("direct bluesky", "replies", "everyone mentioned following followers nobody"),
         ("direct bluesky", "content_warning", "suggestive nudity adult graphic_media"),
         ("direct devto", "ai_disclosure_level", "no_ai some_ai fully_autonomous not_disclosed"),
+        ("direct instagram", "type", "post story"), // A reel needs a video.
     ];
     for (channel, path, values) in rows {
         for value in values.split(' ') {
@@ -610,6 +617,11 @@ fn settings() {
         ("direct wordpress", none(), "categories", json!([3, 4]), json!("Bread"), SettingInvalid),
         ("direct wordpress", json!({ "categories": [1] }), "categories.0", json!(3), json!("Bread"), SettingInvalid),
         ("direct wordpress", json!({ "tags": ["a"] }), "tags.0", json!("Fresh bread"), letters(201), SettingTooLong),
+        ("direct linkedin", none(), "firstComment", letters(1_250), letters(1_251), SettingTooLong),
+        ("direct instagram", none(), "type", json!("post"), json!("tweet"), SettingInvalid),
+        ("direct instagram", none(), "firstComment", letters(2_200), letters(2_201), SettingTooLong),
+        // A story has no comments.
+        ("direct instagram", json!({ "type": "story" }), "firstComment", letters(1), letters(2_201), Empty),
     ];
     for (channel, others, path, good, bad, code) in rows {
         let mut post = post(channel);
@@ -744,6 +756,15 @@ fn media() {
         ("direct devto", none(), images(10), images(11), vec![MediaTooMany]),
         ("direct devto", none(), "", "vd", vec![MediaUnsupported, MediaUnsupported]),
         ("direct wordpress", none(), "iivv", "d", vec![MediaUnsupported]),
+        ("direct x", none(), "iivv", "iivvv", vec![MediaTooMany]),
+        ("direct x", none(), "", "d", vec![MediaUnsupported]),
+        ("direct linkedin", none(), images(20), images(21), vec![MediaTooMany]),
+        ("direct linkedin", none(), "v", "vv", vec![MediaTooMany]),
+        ("direct linkedin", none(), "v", "iv", vec![MediaMixed]),
+        ("direct instagram", none(), images(20), images(21), vec![MediaTooMany]),
+        ("direct instagram", none(), "iv", "", vec![MediaMissing]),
+        ("direct instagram", story(), "i", "ii", vec![MediaTooMany]),
+        ("direct instagram", reel(), "v", "i", vec![MediaUnsupported]),
     ];
     for (channel, settings, good, bad, expected) in rows {
         let mut post = post(channel);
@@ -825,7 +846,7 @@ fn settings_that_do_not_fit_the_post() {
 /// <https://github.com/gitroomhq/postiz-app/tree/main/libraries/nestjs-libraries/src/integrations/social>
 #[test]
 fn threads_and_comments() {
-    const NONE: [&str; 23] = [
+    const NONE: [&str; 25] = [
         "buffer facebook",
         "buffer gmb",
         "buffer instagram",
@@ -849,6 +870,8 @@ fn threads_and_comments() {
         "postiz youtube",
         "direct devto",
         "direct wordpress",
+        "direct linkedin",
+        "direct instagram",
     ];
     const TEXT_ONLY: [&str; 9] = [
         "postiz instagram",
@@ -975,6 +998,16 @@ fn files_of_each_service() {
         ("image/jpeg image/png image/gif image/webp", 50),
         ("video/mp4 video/webm", 1024),
     ];
+    let x = [
+        ("image/jpeg image/png", 5),
+        ("image/gif", 15),
+        ("video/mp4 video/quicktime", 512),
+    ];
+    let linkedin = [
+        ("image/jpeg image/png image/gif image/webp", 5),
+        ("video/mp4 video/quicktime video/webm", 5 * 1024),
+    ];
+    let instagram = [("image/jpeg image/png video/mp4 video/quicktime", 1024)];
     let channels = [
         ("buffer linkedin", &buffer[..], "image/bmp"),
         ("postiz slack", &postiz[..], "video/quicktime"),
@@ -984,6 +1017,9 @@ fn files_of_each_service() {
         ("direct discord", &discord[..], "image/heic"),
         ("direct devto", &devto[..], "image/svg+xml"),
         ("direct wordpress", &wordpress[..], "video/quicktime"),
+        ("direct x", &x[..], "video/webm"),
+        ("direct linkedin", &linkedin[..], "image/bmp"),
+        ("direct instagram", &instagram[..], "image/gif"),
     ];
     for (channel, types, refused) in channels {
         let types = types
@@ -1052,8 +1088,14 @@ fn files_of_each_service() {
         assert_eq!(codes(&message), expected, "{rest}");
     }
 
-    for channel in ["postiz instagram", "postiz instagram-standalone"] {
+    for channel in [
+        "postiz instagram",
+        "postiz instagram-standalone",
+        "direct instagram",
+        "direct x",
+    ] {
         let mut post = post(channel);
+        post["segments"][0]["media"] = files("i");
         post["segments"][0]["media"][0]["alt_text"] = letters(1_000);
         assert_eq!(codes(&post), []);
         post["segments"][0]["media"][0]["alt_text"] = letters(1_001);
@@ -1126,15 +1168,21 @@ fn reminders() {
         "buffer tiktok",
         "buffer youtube",
     ];
+    // Nobody has to be warned there, because the user does nothing else with these channels.
+    const MANUAL: [&str; 3] = ["direct x", "direct linkedin", "direct instagram"];
     for (channel, ..) in smallest_posts() {
         let mut post = post(channel);
         post["reminder"] = json!(true);
-        let expected = if SUPPORTED.contains(&channel) {
-            Code::ManualPublish
-        } else {
-            Code::ReminderUnsupported
+        let expected = match channel {
+            _ if SUPPORTED.contains(&channel) => vec![Code::ManualPublish],
+            _ if MANUAL.contains(&channel) => vec![],
+            _ => vec![Code::ReminderUnsupported],
         };
-        assert_eq!(codes(&post), [expected], "{channel}");
+        assert_eq!(codes(&post), expected, "{channel}");
+        let (_, platform) = channel.split_once(' ').unwrap();
+        let service = serde_json::from_value(post["service"].clone()).unwrap();
+        let is_manual = find(service, platform).unwrap().is_manual();
+        assert_eq!(is_manual, MANUAL.contains(&channel), "{channel}");
     }
 
     // YouTube refuses `<` in a description, unless a person uploads the video.

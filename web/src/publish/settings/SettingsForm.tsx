@@ -1,3 +1,4 @@
+import { isManual } from "../../channels/manual";
 import type { NamedChannel } from "../../channels/useChannels";
 import { SERVICE_NAMES } from "../../channels/useChannels";
 import type { Rules } from "../../rules/useRules";
@@ -78,6 +79,14 @@ function ReminderChoice(props: { channel: NamedChannel; isReminder: boolean; pos
   const service = SERVICE_NAMES[channel.service];
   if (channel.reminders === "never") {
     return null;
+  }
+  if (isManual(channel)) {
+    return (
+      <p>
+        You publish it there by hand. When it is time, Piggy has the text and the files ready for
+        you.
+      </p>
+    );
   }
   if (channel.reminders === "always") {
     return (

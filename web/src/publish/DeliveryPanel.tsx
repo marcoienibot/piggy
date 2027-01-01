@@ -10,6 +10,7 @@ import {
 import { flushSync } from "react-dom";
 import { useNavigate } from "react-router";
 import { ChannelName } from "../channels/ChannelName";
+import { isManual } from "../channels/manual";
 import {
   type Channels,
   channelOf,
@@ -31,6 +32,7 @@ import {
   unschedule,
 } from "../sync/mutations";
 import { useAction } from "../useAction";
+import { ByHand } from "./ByHand";
 import { ChangeTime } from "./ChangeTime";
 import { isChanged, type MediaById } from "./content";
 import { describe, obstacleTo, toneOf } from "./describe";
@@ -41,6 +43,7 @@ import {
   canTakeBack,
   hasStopped,
   isBeingLookedFor,
+  isDueByHand,
   isLive,
   isOpen,
   isOverdue,
@@ -74,7 +77,9 @@ export function DeliveryPanel({ id, post, progress, channels, media, rules }: Pr
   if (shown.length === 0 && !form.chosen) {
     return null;
   }
-  const stoppable = shown.filter((one) => canTakeBack(one, now));
+  const isDue = (one: Progress) => isDueByHand(one, channelOf(channels, one.channel), now);
+  // Those that are due have their own buttons.
+  const stoppable = shown.filter((one) => canTakeBack(one, now) && !isDue(one));
   const isLocked = shown.some(isOpen);
   return (
     <section ref={form.panel} className="panel" aria-label="Where it is" tabIndex={-1}>
@@ -201,7 +206,8 @@ function DeliveryItem(props: ItemProps) {
           Open on {channel.platformName}
         </a>
       )}
-      {state === "unknown" && <Uncertain {...props} />}
+      {isDueByHand(progress, channel, now) && <ByHand {...props} />}
+      {state === "unknown" && !isManual(channel) && <Uncertain {...props} />}
       {(state === "failed" || leavesDraft(progress, post)) && <LeftDraft {...props} />}
       {state === "failed" && <Failed {...props} />}
       {hasStopped(progress) && <Stopped {...props} />}

@@ -7,10 +7,11 @@ import { type Connection, connect, disconnect, getConnections, refresh, type Ser
 import { Connected } from "./Connected";
 import { Loading } from "./Loading";
 import { LoginForm, type Values } from "./LoginForm";
+import { ManualChannels } from "./ManualChannels";
 import { NextStep } from "./NextStep";
 import { SERVICES } from "./services";
 
-/** Buffer and Postiz, for the networks that Piggy cannot publish to by itself. */
+/** For the networks that Piggy cannot publish to by itself: Buffer, Postiz, or the user. */
 export function Connections() {
   const { value: known, error, load, change } = useLoaded(getConnections, useChannelStates());
   const titleId = useId();
@@ -23,8 +24,10 @@ export function Connections() {
       </h2>
       <p className="muted">
         Piggy cannot publish to X, LinkedIn, Instagram and some others by itself. Buffer and Postiz
-        can, and Piggy can hand your posts to them. For the accounts above, you need neither.
+        can, and Piggy can hand your posts to them. Or you publish there by hand, with the help of
+        Piggy. For the accounts above, you need none of this.
       </p>
+      <ManualChannels />
       {known &&
         (["buffer", "postiz"] as const).map((service) => (
           <ServicePanel

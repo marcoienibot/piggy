@@ -85,7 +85,8 @@ export function Connected(props: {
   );
 }
 
-function Removal(props: {
+/** Asks whether the user really wants to remove something, and says what happens then. */
+export function Removal(props: {
   name: string;
   busy: boolean;
   countPosts: () => Promise<number>;

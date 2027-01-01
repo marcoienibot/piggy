@@ -15,6 +15,7 @@ mod direct;
 mod discord;
 mod discord_posts;
 mod fake;
+mod manual;
 mod mastodon;
 mod media;
 mod notifications;

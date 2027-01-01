@@ -37,6 +37,8 @@ export function LoginForm(props: {
   login: Login;
   /** What the server has already, by the names of the fields. It never sends a secret. */
   known?: object | null;
+  /** For the button. */
+  action?: string;
   onSubmit: (values: Values, signal: AbortSignal) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -126,7 +128,7 @@ export function LoginForm(props: {
       </p>
       <div className="actions">
         <button type="submit" className="button">
-          {busy ? "Trying it…" : "Connect"}
+          {busy ? "Trying it…" : (props.action ?? "Connect")}
         </button>
         <button type="button" className="button secondary" onClick={cancel}>
           Cancel

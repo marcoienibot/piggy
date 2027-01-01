@@ -1,10 +1,11 @@
 import { type SubmitEvent, useId, useRef, useState } from "react";
+import { Copyable } from "../Copyable";
 import { Loading } from "../connections/Loading";
 import { formatTime } from "../publish/time";
 import { useAction } from "../useAction";
 import { useLoaded } from "../useLoaded";
 import { createToken, getTokens, revokeToken, type Token } from "./api";
-import { Copyable, Instructions } from "./Instructions";
+import { Instructions } from "./Instructions";
 
 /** The agents that can write drafts here. */
 export function Tokens() {
@@ -58,7 +59,7 @@ export function Tokens() {
             <strong>This is the only time that Piggy shows this token.</strong> Whoever has it can
             read your posts and change your drafts.
           </p>
-          <Copyable label="Token" text={secret} />
+          <Copyable isCode label="Token" text={secret} />
           <Instructions token={secret} />
           <button type="button" className="button secondary" onClick={close}>
             Done

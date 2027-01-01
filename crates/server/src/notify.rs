@@ -61,6 +61,8 @@ enum Kind {
     Incomplete,
     /// It waits for its time, and the account does not accept the login.
     Blocked,
+    /// It is time for a post on a manual channel, and the user publishes it there.
+    Due,
 }
 
 struct Problem {
@@ -342,6 +344,7 @@ impl Kind {
             State::Failed if is_chosen => Some(Self::Failed),
             // Piggy stops looking if the user removes the account. That is no news for them.
             State::Unknown if channel.state == channel::State::Gone => None,
+            State::Unknown if channel.is_manual() => Some(Self::Due),
             State::Unknown if delivery.check_at.is_none() || is_locked_out || is_lost(delivery) => {
                 Some(Self::Unclear)
             }
@@ -400,6 +403,7 @@ fn about_post(id: Id, problems: &[&Problem]) -> Message {
             Kind::Unclear if problem.delivery.due_at > Some(now) => "Maybe not scheduled on",
             Kind::Unclear => "Maybe not published on",
             Kind::Incomplete => "Published in part on",
+            Kind::Due => "Time to post on",
             Kind::Failed | Kind::Blocked => "Not published on",
         };
         let platform = problem.channel.platform_name();

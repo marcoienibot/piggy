@@ -13,6 +13,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
+use url::Url;
 
 use crate::{
     ai::alt_text,
@@ -111,7 +112,8 @@ pub enum State {
     Published,
     /// Certainly not published.
     Failed,
-    /// It may have reached the service.
+    /// It may have reached the service. On a manual channel: it is time, and only the user knows whether they have
+    /// published it.
     Unknown,
     /// The user took it back.
     Canceled,
@@ -247,13 +249,19 @@ impl Seen {
     }
 }
 
-/// The user looked at the service themselves.
+/// The user looked at the service themselves, or published the post by hand.
 #[derive(Deserialize)]
 pub struct Resolve {
     pub post: Id,
     #[serde(flatten)]
     seen: Seen,
     published: bool,
+    /// Where it is, if the user says so.
+    #[serde(default)]
+    url: Option<String>,
+    /// In milliseconds, by the clock of the device. Older browsers do not say it.
+    #[serde(default)]
+    requested_at: Option<i64>,
 }
 
 /// What a browser knows about a delivery that the server may have lost with a restored backup.
@@ -817,7 +825,8 @@ fn age(push: Push, requested_at: i64) -> i64 {
 fn may_be_sent(push: Push, requested_at: i64, at: Option<i64>, outlet: Outlet, now: i64) -> bool {
     let is_early = outlet.is_direct() && at > Some(now);
     // If only the user can look for it, they are not asked about a device that was offline.
-    push.resent && !is_early && (outlet.can_look() || !is_new(push, requested_at))
+    let can_look = outlet.can_look() || !is_new(push, requested_at);
+    push.resent && !is_early && !outlet.is_manual() && can_look
 }
 
 /// Whether the server would know of a request, because the user made it after the start. The clock of the server says
@@ -882,7 +891,7 @@ fn sentences(mut sentences: Vec<String>) -> Option<String> {
 }
 
 /// Why it is too late to send a post, if that is so. The services take a scheduled post only before its time, and
-/// Piggy sends it itself when it is due, or a bit later if it could not do it then.
+/// Piggy sends it itself when it is due, or a bit later if it could not do it then. For the user, it is never too late.
 fn too_late(
     outlet: Outlet,
     due_at: Option<i64>,
@@ -890,6 +899,7 @@ fn too_late(
     now: i64,
 ) -> Option<&'static str> {
     match due_at {
+        _ if outlet.is_manual() => None,
         Some(due_at) if outlet.is_direct() => (now - due_at > MAX_AGE).then_some(MISSED),
         Some(due_at) => (due_at <= now).then_some(MISSED),
         None => (now - requested_at > MAX_AGE).then_some(TOO_LATE),
@@ -993,6 +1003,20 @@ impl Delivery {
             self.error = None;
         }
         is_kept
+    }
+
+    /// On a manual channel, it waits for its time, and then for the user, who publishes it and says so.
+    pub fn waits_for_user(&mut self, now: i64) {
+        let is_early = self.due_at > Some(now);
+        self.state = if is_early {
+            State::Pending
+        } else {
+            State::Unknown
+        };
+        self.check_at = self.due_at.filter(|_| is_early);
+        self.error = None;
+        // Nothing can be there that they do not know of.
+        self.doubt = None;
     }
 
     pub fn key(&self) -> Id {
@@ -1135,7 +1159,18 @@ pub fn unschedule(conn: &Connection, request: Unschedule) -> rusqlite::Result<Op
             continue;
         }
         let Delivery { request, state, .. } = delivery;
+        let channel = channel::read(conn, seen.channel)?;
+        let is_manual = channel
+            .as_ref()
+            .is_some_and(|stored| stored.outlet().is_manual());
         let too_late = match state {
+            // Nobody else has it.
+            State::Unknown if is_manual => {
+                change(conn, id, request, state, |delivery| {
+                    delivery.state = State::Canceled;
+                })?;
+                false
+            }
             State::Pending => {
                 change(conn, id, request, state, |delivery| {
                     delivery.error = None;
@@ -1165,7 +1200,6 @@ pub fn unschedule(conn: &Connection, request: Unschedule) -> rusqlite::Result<Op
             State::Failed | State::Canceled => false,
         };
         if too_late {
-            let channel = channel::read(conn, seen.channel)?;
             let platform = channel
                 .as_ref()
                 .map(|stored| stored.channel.platform_name());
@@ -1240,34 +1274,59 @@ pub fn reschedule(
 }
 
 /// Returns what to tell the user, if it was refused.
-pub fn resolve(conn: &Connection, answer: &Resolve) -> rusqlite::Result<Option<String>> {
+pub fn resolve(
+    conn: &Connection,
+    answer: &Resolve,
+    push: Push,
+) -> rusqlite::Result<Option<String>> {
     let Seen {
         channel, request, ..
     } = answer.seen;
-    let (id, delivery) = match find(conn, answer.post, channel)? {
-        Some((_, delivery)) if delivery.request != request => return Ok(Some(REPLACED.into())),
-        Some((id, delivery)) if delivery.state == State::Unknown => (id, delivery),
-        _ => return Ok(Some("Piggy knows by now what became of this post.".into())),
-    };
     let stored = channel::read(conn, channel)?;
     let outlet = stored.map(|stored| stored.outlet());
     let can_look = outlet.is_none_or(Outlet::can_look);
     let takes_ids = outlet.is_some_and(Outlet::takes_ids);
+    let is_manual = outlet.is_some_and(Outlet::is_manual);
+    let (id, delivery) = match find(conn, answer.post, channel)? {
+        Some((_, delivery)) if delivery.request != request => return Ok(Some(REPLACED.into())),
+        Some((id, delivery)) if delivery.state == State::Unknown => (id, delivery),
+        // A device knows that it is time, also while the server is off.
+        Some((id, delivery)) if is_manual && delivery.state == State::Pending => (id, delivery),
+        _ => return Ok(Some("Piggy knows by now what became of this post.".into())),
+    };
+    // Every page that shows the post has a link to it.
+    if answer
+        .url
+        .as_deref()
+        .is_some_and(|url| !is_web_address(url))
+    {
+        return Ok(Some(
+            "The link to the post is not a web address. Nothing was changed.".into(),
+        ));
+    }
     let now = unix_now();
     // A request without a time can count as a bit later than it was made, and its post is due anyway.
-    if answer.published && delivery.due_at > Some(now) {
+    if answer.published && !is_manual && delivery.due_at > Some(now) {
         return Ok(Some(
             "This post is not due yet. If it is there, wait until it went out, and say so then."
                 .into(),
         ));
     }
-    change(conn, id, request, State::Unknown, |delivery| {
+    change(conn, id, request, delivery.state, |delivery| {
         if answer.published {
-            delivery.published_at = Some(delivery.time().min(now));
+            let said_at = now - answer.requested_at.map_or(0, |at| age(push, at));
+            delivery.published_at = Some(if is_manual {
+                said_at
+            } else {
+                delivery.time().min(now)
+            });
             delivery.state = State::Published;
             // Piggy knows the address only if it has found another version there.
             let is_another = delivery.url.is_some();
             delivery.error = is_another.then(|| ANOTHER.into());
+            if answer.url.is_some() {
+                delivery.url.clone_from(&answer.url);
+            }
         } else {
             if !can_look {
                 // Nobody knows better than the user, so they are not asked about the same attempt again.
@@ -1296,6 +1355,11 @@ pub fn resolve(conn: &Connection, answer: &Resolve) -> rusqlite::Result<Option<S
         delivery.check_at = None;
     })?;
     Ok(None)
+}
+
+/// Whether an address is safe for a link. One such as `javascript:` would run in Piggy.
+fn is_web_address(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
 }
 
 /// What to do with a delivery that a browser brings back, if the server has another one there.
@@ -1392,6 +1456,8 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
     let (id, known) = known.map_or((id, None), |(id, known)| (id, Some(known)));
     match choice {
         Choice::Keep => return Ok(()),
+        // Piggy never looks there. The user says what became of the one that the server has.
+        Choice::Look if outlet.is_some_and(Outlet::is_manual) => return Ok(()),
         Choice::Look => return doubt(conn, id, &lost.attempt()),
         Choice::Replace => {}
     }

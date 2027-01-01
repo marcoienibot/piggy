@@ -1312,6 +1312,14 @@ button.finding::after {
   max-width: 14rem;
 }
 
+.by-hand {
+  display: grid;
+  justify-items: start;
+  gap: 1rem;
+  width: 100%;
+  margin-top: 0.5rem;
+}
+
 .post-section,
 .services {
   display: grid;
@@ -1712,13 +1720,15 @@ kbd {
   font-size: 1rem;
 }
 
-.tokens {
+.tokens,
+.manual-channels {
   display: grid;
   gap: 0.75rem;
   width: 100%;
 }
 
-.tokens li {
+.tokens li,
+.manual-channels li {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1734,7 +1744,7 @@ kbd {
   width: 100%;
 }
 
-.copyable pre {
+.copyable > :first-child {
   /* On a phone, the button goes below. */
   flex: 1 1 20rem;
   min-width: 0;

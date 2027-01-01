@@ -14,6 +14,7 @@ use tokio::task::JoinHandle;
 use super::{
     direct::{NOWHERE, Setup},
     fake::{Fake, KEY, NEW_KEY, Reaction, works},
+    manual::publish_by_hand,
     mastodon::Toot,
     publishing::{connect, kill, later, publish},
     sync::{Browser, with_id},
@@ -266,6 +267,33 @@ async fn everything_that_needs_the_user_is_told() {
     let browser = setup.browser();
     browser.resolve(&post, &setup.channel, false).await;
     setup.wait(&post, "failed").await;
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+}
+
+#[tokio::test]
+async fn the_user_hears_once_that_it_is_time_to_post() {
+    let connect =
+        async |browser: &Browser<'_>, _: &Fake| browser.add_manual("linkedin", "Bakery").await;
+    let setup = Setup::connect(|_| (), connect).await;
+    let phone = setup.phone().await;
+    let browser = setup.browser();
+    let x = browser.add_manual("x", "Bakery").await;
+    let post = browser.draft("Fresh bread", &[&setup.channel, &x]).await;
+    let request = publish_by_hand(&post, "Fresh bread", later(), &[&setup.channel, &x]);
+    browser.push(request).await;
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+
+    setup.make_due().await;
+    setup.wait(&post, "unknown").await;
+    browser.wait(&post, &x, "unknown").await;
+    let news = about(&post, "Time to post on LinkedIn and X", "Fresh bread");
+    assert_eq!(setup.told(&phone).await, [news]);
+    let setup = setup.crash().await.start();
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+    // What the user says is no news for them.
+    let browser = setup.browser();
+    browser.resolve(&post, &setup.channel, true).await;
+    browser.unschedule(&post, &x).await;
     assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
 }
 

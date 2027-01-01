@@ -447,6 +447,7 @@ export function resolveDelivery(
   post: string,
   { channel, request }: Asked,
   published: boolean,
+  url?: string,
 ) {
   return db.transaction("rw", db.outbox, () =>
     queue(db, "post", post, {
@@ -456,6 +457,8 @@ export function resolveDelivery(
       channel,
       request,
       published,
+      ...(url && { url }),
+      requested_at: Date.now(),
     }),
   );
 }
