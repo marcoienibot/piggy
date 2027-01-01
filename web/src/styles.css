@@ -151,6 +151,8 @@ button {
   background: var(--accent);
   color: var(--on-accent);
   font-weight: 600;
+  /* Large text leaves little room, but the words of a button stay whole. */
+  overflow-wrap: break-word;
 }
 
 a.button {
@@ -334,6 +336,8 @@ main:not(.card-page) {
   /* There is always room for a notice of two lines, so that nothing moves when it goes away. More of them need more. */
   padding: calc(1.5rem + env(safe-area-inset-top)) 1.25rem
     calc(var(--tab-bar) + env(safe-area-inset-bottom) + max(7rem, var(--floating)));
+  /* The names of accounts are in many places, and can be one long word. */
+  overflow-wrap: anywhere;
 }
 
 nav {
@@ -674,6 +678,7 @@ svg {
   gap: 1rem;
   width: 100%;
   font-size: 0.875rem;
+  overflow-wrap: break-word;
 }
 
 .tagging > .growing textarea,
