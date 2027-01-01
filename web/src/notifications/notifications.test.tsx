@@ -16,6 +16,8 @@ let subscribed: { endpoint: string; key: string } | null;
 /** The push service of the browser does not answer. */
 let isDown: boolean;
 let putStatus: number;
+/** Piggy cannot be reached. */
+let offline: boolean;
 /** The notifications on the screen. */
 let shown: { close: () => void }[];
 const worker = new EventTarget();
@@ -63,6 +65,7 @@ beforeEach(() => {
   subscribed = null;
   isDown = false;
   putStatus = 204;
+  offline = false;
   shown = [];
   const registration = { pushManager, getNotifications: async () => shown };
   const serviceWorker = Object.assign(worker, {
@@ -80,6 +83,9 @@ beforeEach(() => {
     },
   });
   fetchMock.mockImplementation(async (path, init) => {
+    if (offline) {
+      throw new TypeError("Failed to fetch");
+    }
     if (path === "/api/notifications") {
       events.push([init.method, init.body].filter(Boolean).join(" "));
       if (init.method === "GET") {
@@ -224,6 +230,51 @@ test("starts again when Piggy has another key", async () => {
   expect(subscribed?.key).toBe(KEY);
 });
 
+test("the settings say that they are off when the browser lost them", async () => {
+  // The server has another key since.
+  turnedOn("b2xk");
+  isDown = true;
+  open();
+  const problem = await screen.findByText(
+    /^The browser could not set up .* \(The push service does not answer\.\)$/,
+  );
+  expect(problem.getAttribute("role")).toBe("alert");
+  await userEvent.click(await button(ON));
+  await vi.waitFor(() => expect(events.filter((event) => event === "unsubscribe")).toHaveLength(4));
+  expect(problem.textContent).toMatch(/^The browser could not set up/);
+
+  isDown = false;
+  await userEvent.click(await button(ON));
+  await button(OFF);
+  expect(problem.textContent).toBe("");
+  expect(subscribed?.key).toBe(KEY);
+});
+
+test("the settings say that they are off when the server does not take them", async () => {
+  turnedOn();
+  putStatus = 422;
+  open();
+  await screen.findByText("No.");
+  await button(ON);
+  expect(screen.queryByText("Notifications are on in this browser.")).toBeNull();
+});
+
+test("the settings say what the browser knows while Piggy is offline", async () => {
+  turnedOn();
+  offline = true;
+  open();
+  await screen.findAllByText(/^Offline/);
+  const state = await screen.findByText("Notifications are on in this browser.");
+  expect(state.parentElement?.querySelector("[role=alert]")?.textContent).toBe("");
+
+  // Now Piggy can say that it does not take them.
+  offline = false;
+  putStatus = 422;
+  await act(() => window.dispatchEvent(new Event("online")));
+  await screen.findByText("No.");
+  await button(ON);
+});
+
 test("asks the server nothing when they are off", async () => {
   open();
   await button(ON);
@@ -233,12 +284,17 @@ test("asks the server nothing when they are off", async () => {
 test("ends them when the user signs out", async () => {
   turnedOn();
   known = "https://push.example/old";
-  const close = vi.fn();
+  const late = vi.fn();
+  const close = vi.fn(() => {
+    // Another one arrives before the browser has ended them.
+    shown = [{ close: late }];
+  });
   shown = [{ close }];
   open();
   await userEvent.click(await button("Sign out"));
   await screen.findByRole("heading", { level: 1, name: "Sign in" });
-  await vi.waitFor(() => expect(close).toHaveBeenCalled());
+  await vi.waitFor(() => expect(late).toHaveBeenCalled());
+  expect(close).toHaveBeenCalledOnce();
   expect(subscribed).toBeNull();
 });
 

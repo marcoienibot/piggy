@@ -16,7 +16,7 @@ use reqwest::{
     header::{AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE},
 };
 use rusqlite::Connection;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::time::sleep;
 use tracing::warn;
 use unicode_segmentation::UnicodeSegmentation;
@@ -25,6 +25,7 @@ use url::Url;
 use self::web_push::{Identity, Target};
 use crate::{
     channel::{self, Channel},
+    db::Name,
     delivery::{self, Delivery, OVERDUE, State},
     http::App,
     id::Id,
@@ -36,8 +37,9 @@ pub use subscription::{MAX_SUBSCRIPTION, status, turn_off, turn_on};
 
 /// Whoever pressed the button so many seconds ago still sees on the page what became of the post.
 const ON_THE_PAGE: i64 = 30;
-/// The first look for a post comes sooner than this, in seconds. After an hour without an answer, Piggy waits longer.
-const FIRST_LOOK: i64 = 5 * 60;
+/// If Piggy looks for a post in less than so many seconds, it may not have had a chance to find it yet: it was stopped, or
+/// another post was going out.
+const SOON: i64 = 5 * 60;
 /// How long a push service keeps a message for a browser that it cannot reach, in seconds. Later, the user has probably
 /// seen the problem somewhere else.
 const KEEP: u32 = 24 * 60 * 60;
@@ -49,10 +51,11 @@ const MAX_TEXT: usize = 250;
 
 /// Why a delivery needs the user. The web app also counts posts that Piggy has only just begun to look for, and those
 /// that wait for an account that the user has removed.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 enum Kind {
     Failed,
-    /// Only the user can find out what became of it, or Piggy has looked for it in vain for an hour.
+    /// Only the user can find out what became of it, or Piggy cannot do it within an hour.
     Unclear,
     /// Only the beginning of a thread is out.
     Incomplete,
@@ -68,8 +71,9 @@ struct Problem {
     kind: Kind,
 }
 
-/// The ids of a delivery and of its request. If another request goes wrong, that is news.
-type Key = (Id, Id);
+/// The ids of a delivery and of its request, and what is wrong. If another request goes wrong, or the same one in another
+/// way, that is news.
+type Key = (Id, Id, Kind);
 
 /// What the service worker shows.
 #[derive(Debug, PartialEq, Serialize)]
@@ -161,15 +165,16 @@ fn next(conn: &Connection, is_watched: bool) -> rusqlite::Result<Option<News>> {
         return Ok(None);
     };
     let problems = problems(conn)?;
-    forget_solved(conn, &problems)?;
     let known = known(conn)?;
+    forget_solved(conn, &known, &problems)?;
     let just_now = unix_now() - ON_THE_PAGE;
     let is_on_the_page = |problem: &Problem| is_watched && problem.delivery.requested_at > just_now;
     let news = problems
         .iter()
         .filter(|problem| !known.contains(&problem.key()));
-    let (seen, news): (Vec<_>, Vec<_>) = news.partition(|problem| is_on_the_page(problem));
-    for problem in seen {
+    let (old, news): (Vec<_>, Vec<_>) =
+        news.partition(|problem| is_on_the_page(problem) || problem.was_announced(&known));
+    for problem in old {
         note(conn, problem)?;
     }
     let Some(first) = news.first() else {
@@ -225,37 +230,47 @@ pub fn note_login(conn: &Connection, channel: Id) -> rusqlite::Result<()> {
         .try_for_each(|problem| note(conn, &problem))
 }
 
+/// Notes what is wrong now, and nothing else: while notifications were off, nobody kept track of what is over.
 fn note_all(conn: &Connection) -> rusqlite::Result<()> {
     let problems = problems(conn)?;
+    forget_solved(conn, &known(conn)?, &problems)?;
     problems.iter().try_for_each(|problem| note(conn, problem))
 }
 
 fn note(conn: &Connection, problem: &Problem) -> rusqlite::Result<()> {
-    let sql = "INSERT OR REPLACE INTO known_problem (delivery_id, request) VALUES (?1, ?2)";
-    conn.execute(sql, problem.key()).map(drop)
+    let (id, request, kind) = problem.key();
+    let sql =
+        "INSERT OR IGNORE INTO known_problem (delivery_id, request, kind) VALUES (?1, ?2, ?3)";
+    conn.execute(sql, (id, request, Name(kind))).map(drop)
 }
 
 fn known(conn: &Connection) -> rusqlite::Result<HashSet<Key>> {
-    conn.prepare("SELECT delivery_id, request FROM known_problem")?
-        .query_map((), |row| Ok((row.get(0)?, row.get(1)?)))?
+    conn.prepare("SELECT delivery_id, request, kind FROM known_problem")?
+        .query_map((), |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get::<_, Name<_>>(2)?.0))
+        })?
         .collect()
 }
 
-fn forget(conn: &Connection, key: Key) -> rusqlite::Result<()> {
-    let sql = "DELETE FROM known_problem WHERE delivery_id = ?1 AND request = ?2";
-    conn.execute(sql, key).map(drop)
+fn forget(conn: &Connection, (id, request, kind): Key) -> rusqlite::Result<()> {
+    let sql = "DELETE FROM known_problem WHERE delivery_id = ?1 AND request = ?2 AND kind = ?3";
+    conn.execute(sql, (id, request, Name(kind))).map(drop)
 }
 
 /// Forgets what is over, so that it is news if it comes back. That is not so for a post that Piggy looks for once more,
 /// for example because the user wants it. It can find the same again.
-fn forget_solved(conn: &Connection, problems: &[Problem]) -> rusqlite::Result<()> {
+fn forget_solved(
+    conn: &Connection,
+    known: &HashSet<Key>,
+    problems: &[Problem],
+) -> rusqlite::Result<()> {
     let now: HashSet<Key> = problems.iter().map(Problem::key).collect();
-    for (id, request) in known(conn)?.difference(&now) {
+    for key @ (id, request, kind) in known.difference(&now) {
         let delivery = delivery::read(conn, *id)?;
         let is_open =
             |delivery: Delivery| delivery.state == State::Unknown && delivery.request == *request;
-        if !delivery.is_some_and(is_open) {
-            forget(conn, (*id, *request))?;
+        if *kind != Kind::Unclear || !delivery.is_some_and(is_open) {
+            forget(conn, *key)?;
         }
     }
     Ok(())
@@ -287,7 +302,15 @@ impl Problem {
     }
 
     fn key(&self) -> Key {
-        (self.id, self.delivery.request)
+        (self.id, self.delivery.request, self.kind)
+    }
+
+    /// The user has heard that the post would not go out, and its account still has no login. So Piggy did not even try.
+    fn was_announced(&self, known: &HashSet<Key>) -> bool {
+        self.kind == Kind::Failed
+            && self.delivery.submitted_at.is_none()
+            && is_locked_out(&self.channel)
+            && known.contains(&(self.id, self.delivery.request, Kind::Blocked))
     }
 
     /// What its message is about, together with all others of the same: the post. But if an account does not accept the
@@ -305,8 +328,7 @@ impl Kind {
     fn of(delivery: &Delivery, channel: &Channel, post: &Post) -> Option<Self> {
         // The user can take the channel out of the post, and is done with it then.
         let is_chosen = post.channels.contains(&delivery.channel);
-        let is_locked_out =
-            channel.service == Service::Direct && channel.state == channel::State::Reconnect;
+        let is_locked_out = is_locked_out(channel);
         let is_cut_off = (1..delivery.content.segments.len()).contains(&delivery.parts.len());
         match delivery.state {
             State::Failed if is_chosen => Some(Self::Failed),
@@ -324,14 +346,19 @@ impl Kind {
     }
 }
 
-/// Piggy goes on looking for the post, but has not got an answer for an hour. Before its first look, it can also have been
-/// stopped for so long. If the user takes the post back, they see that there is no answer.
+/// An account that does not accept the login any more.
+fn is_locked_out(channel: &Channel) -> bool {
+    channel.service == Service::Direct && channel.state == channel::State::Reconnect
+}
+
+/// Piggy got no answer, and its next look for the post comes more than an hour after it was sent. That is clear right after
+/// the last look, so nothing has to wake up later. If the user takes the post back, they see that there is no answer.
 fn is_lost(delivery: &Delivery) -> bool {
-    let now = unix_now();
-    let sent_at = Some(delivery.requested_at).max(delivery.submitted_at);
+    let sent_at = delivery.submitted_at.max(Some(delivery.requested_at));
+    let too_late = sent_at.map(|at| at + OVERDUE);
     !delivery.canceling
-        && sent_at <= Some(now - OVERDUE)
-        && delivery.check_at > Some(now + FIRST_LOOK)
+        && delivery.check_at >= too_late
+        && delivery.check_at > Some(unix_now() + SOON)
 }
 
 /// `all` are the problems of the same post or account.

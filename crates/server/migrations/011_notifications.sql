@@ -18,9 +18,12 @@ CREATE TABLE push_key (
 
 -- The deliveries that need the user, and that they have heard of. See notify.rs.
 CREATE TABLE known_problem (
-    delivery_id TEXT PRIMARY KEY,
+    delivery_id TEXT NOT NULL,
     -- The one of the delivery at that time.
-    request TEXT NOT NULL
+    request TEXT NOT NULL,
+    -- What was wrong.
+    kind TEXT NOT NULL,
+    PRIMARY KEY (delivery_id, request, kind)
 ) STRICT, WITHOUT ROWID;
 
 -- Those that can need the user.

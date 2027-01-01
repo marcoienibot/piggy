@@ -329,6 +329,49 @@ async fn an_account_that_lost_its_login_is_one_problem() {
     assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
 }
 
+/// The user has repaired the account, and thinks that the post goes out.
+#[tokio::test]
+async fn what_goes_wrong_after_that_is_another_problem() {
+    let gone = || Reaction::Answer(401, &[], json!({}));
+    for problem in [refusal(), gone()] {
+        let setup = mastodon().await;
+        let phone = setup.phone().await;
+        let post = setup.publish("Fresh bread", later()).await;
+        setup.fake.next(TOOT, gone());
+        let other = setup.publish("Fresh cake", None).await;
+        setup.wait(&other, "failed").await;
+        assert_eq!(setup.told(&phone).await.len(), 2);
+        // Before Piggy looks again what is wrong.
+        setup.browser().connect_mastodon(&setup.fake, NEW_KEY).await;
+        setup.fake.next(TOOT, problem);
+        setup.make_due().await;
+        setup.wait(&post, "failed").await;
+        let news = about(&post, "Not published on Mastodon", "Fresh bread");
+        assert_eq!(setup.told(&phone).await, [news]);
+    }
+}
+
+#[tokio::test]
+async fn what_is_over_while_notifications_are_off_can_come_back() {
+    let setup = mastodon().await;
+    let phone = setup.phone().await;
+    let browser = setup.browser();
+    setup.publish("Fresh bread", later()).await;
+    let lose_login = async || {
+        setup.fake.next(TOOT, Reaction::Answer(401, &[], json!({})));
+        let post = setup.publish("Fresh cake", None).await;
+        setup.wait(&post, "failed").await;
+        let told = setup.told(&phone).await;
+        told.first().map(|news| news["title"].clone())
+    };
+    let news = Some(json!("A scheduled post will not go out on Mastodon"));
+    assert_eq!(lose_login().await, news);
+    browser.send(Method::DELETE, PATH, Body::empty()).await;
+    browser.connect_mastodon(&setup.fake, NEW_KEY).await;
+    browser.turn_on(&phone).await;
+    assert_eq!(lose_login().await, news);
+}
+
 /// The settings say it already.
 #[tokio::test]
 async fn what_the_user_does_to_an_account_is_no_news() {
@@ -503,9 +546,29 @@ async fn a_post_that_piggy_cannot_find_for_an_hour_is_told() {
         assert_eq!(looks_again(1_000).await["state"], "unknown");
         assert_eq!(setup.told(&phone).await, told);
     }
+    // Now the user can publish it again.
     setup.server.pass_an_hour(0).await;
     setup.wait(&post, "failed").await;
-    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+    let news = about(&post, "Not published on Mastodon", "Fresh bread");
+    assert_eq!(setup.told(&phone).await, [news]);
+}
+
+/// Nothing happens in the meantime that could tell it later.
+#[tokio::test]
+async fn a_network_that_takes_no_questions_for_hours_is_told_at_once() {
+    let setup = mastodon().await;
+    let phone = setup.phone().await;
+    setup.fake.next(TOOT, busy());
+    let limit = Reaction::Answer(429, &[("Retry-After", "36000")], json!({}));
+    setup.fake.next(LOOK, limit);
+    let post = setup.publish("Fresh bread", None).await;
+    let waits = |delivery: &Value| delivery["check_at"].as_i64() > Some(unix_now() + 30_000);
+    setup
+        .browser()
+        .wait_until(&post, &setup.channel, waits)
+        .await;
+    let news = about(&post, "Maybe not published on Mastodon", "Fresh bread");
+    assert_eq!(setup.told(&phone).await, [news]);
 }
 
 #[tokio::test]
@@ -570,6 +633,27 @@ async fn an_answer_of_the_user_is_no_news() {
     // Before Piggy has told them.
     setup.browser().resolve(&post, &setup.channel, false).await;
     setup.wait(&post, "failed").await;
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+}
+
+#[tokio::test]
+async fn a_message_that_nobody_took_does_not_take_back_an_answer() {
+    let setup = Setup::telegram(NEWS).await;
+    let phone = setup.phone().await;
+    setup.fake.next("POST sendMessage", busy());
+    let post = setup.publish("Fresh bread", None).await;
+    setup.wait(&post, "unknown").await;
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next("POST /push/phone", Reaction::Wait(ready));
+    let meanwhile = async {
+        setup.fake.until("POST /push/phone").await;
+        setup.browser().resolve(&post, &setup.channel, false).await;
+        setup.wait(&post, "failed").await;
+        go_on.send(Some(busy())).unwrap();
+    };
+    assert!(!tokio::join!(setup.server.tell(), meanwhile).0);
+    let news = about(&post, "Maybe not published on Telegram", "Fresh bread");
+    assert_eq!(phone.messages(&setup.fake), [news]);
     assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
 }
 

@@ -63,7 +63,7 @@ All ids are UUIDv7 made by whoever creates the row, so the browser can create ro
 - `token`: name, hash, when it was created and last used, to five minutes.
 - `subscription`: where a browser gets its notifications, and its keys for them. It belongs to a session.
 - `push_key`: what the push services know this Piggy by.
-- `known_problem`: the deliveries that need the user, and that they have heard of, with the request that went wrong.
+- `known_problem`: the deliveries that need the user, and that they have heard of, with the request that went wrong, and how.
 - `seen_draft`: what agents read, as the base for merging what they write. Kept for a week.
 - `setting`: key and value.
 
@@ -195,9 +195,9 @@ The HTTP client is `reqwest` with `rustls`, `aws-lc-rs` and the certificates of 
 
 Posts on direct accounts go out while no browser is open, so Piggy has to say when one needs the user. It uses [Web Push](https://www.rfc-editor.org/rfc/rfc8030), with the encryption of [RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) and the signature of [RFC 8292](https://www.rfc-editor.org/rfc/rfc8292) (VAPID). That is about a hundred lines with `aws-lc-rs`, which is there for TLS anyway.
 
-- **Only problems.** A delivery needs the user if nothing happens any more without them: it was not published, or only the beginning of a thread, or nobody but the user can find out, or Piggy has looked for it in vain for an hour, or it waits for an account that does not accept the login. Next to "Scheduled", the web app also counts posts that Piggy has only just begun to look for, and those that wait for an account that the user has removed.
+- **Only problems.** A delivery needs the user if nothing happens any more without them: it was not published, or only the beginning of a thread, or nobody but the user can find out, or Piggy cannot do it within an hour, or it waits for an account that does not accept the login. Next to "Scheduled", the web app also counts posts that Piggy has only just begun to look for, and those that wait for an account that the user has removed.
 - **One message for each post**, with all its channels. Piggy waits three seconds, because they often fail together. If an account does not accept the login, that is one message too, however many posts wait for it.
-- **Lost rather than wrong.** What Piggy tells is stored before it is sent, so nothing is told twice, also after a crash. It sends one message after the other, and looks before each one what is wrong by then and who wants to know. If no push service can take a message, it tries again after pauses that grow up to an hour. A problem that is over and comes back is a new one, but not if Piggy has only looked for the same post once more.
+- **Lost rather than wrong.** What Piggy tells is stored before it is sent, so nothing is told twice, also after a crash. It sends one message after the other, and looks before each one what is wrong by then and who wants to know. If no push service can take a message, it tries again after pauses that grow up to an hour. A problem that is over and comes back is a new one, but not if Piggy has only looked for the same post once more. Another problem of the same post is news too: first its account does not accept the login, and once that is repaired, the network refuses the post.
 - **Not what the user sees anyway**: what they change or answer themselves, what their own test of an account finds, what goes wrong in the first 30 seconds while a browser is open, and what was there before the first browser turned notifications on.
 - **Apart from publishing.** A task of its own reads what the publisher has stored, and sleeps until something changes. A push service that does not answer holds up nothing but other notifications.
 - Buffer and Postiz are still asked only while a browser is open, so what goes wrong there after Piggy has handed a post over can be told late.
