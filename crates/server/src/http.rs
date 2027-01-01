@@ -220,8 +220,8 @@ async fn set_default_headers(mut response: Response) -> Response {
             "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
         ),
     );
-    // Another site that opens Piggy cannot use the same window again. So it takes a click for each draft that it starts
-    // with a link to `/share`.
+    // Another site that opens Piggy cannot use the same window again. Otherwise it could open `/share` there again and
+    // again, and each time would start a draft.
     headers.insert(
         header::HeaderName::from_static("cross-origin-opener-policy"),
         HeaderValue::from_static("same-origin"),

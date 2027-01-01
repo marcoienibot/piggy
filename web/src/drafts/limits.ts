@@ -30,6 +30,9 @@ export function cannotStore(error: unknown) {
   return `This browser cannot store files. It may be out of space, or this is a private window. (${error})`;
 }
 
+/** What did not get into a new draft, and why, by the id of the draft. Its page says it once. */
+export const missing = new Map<string, string>();
+
 /** Why a file cannot be used. Checked here too, because the server may only see it much later. */
 function problemWith(file: File): string | null {
   if (!ACCEPTED_TYPES.includes(file.type)) {

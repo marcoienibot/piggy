@@ -1,45 +1,53 @@
-import { cannotStore, MAX_TEXT, sortOut } from "../drafts/limits";
-import { type Db, getRow, view } from "../sync/db";
+import { cannotStore, MAX_TEXT, missing, sortOut } from "../drafts/limits";
+import { type Db, getRow } from "../sync/db";
 import { newId } from "../sync/ids";
 import { inOrder, savePost } from "../sync/mutations";
 import { forgetShare, keptShares, readShare } from "./kept";
 
-/** The same things shared again within this time are a second tap, and not a second post. */
-const AGAIN_MS = 60_000;
-const LAST = "last-share";
 /** Titles and links that another part repeats are not longer. */
 const MAX_REPEATED = 2_000;
 
+/** What became of one share. */
 export interface Shared {
-  /** The id of the draft, if there was something to make one of. */
+  /** The id of its draft, if it has one. */
   draft?: string;
-  /** What is missing in it, and why. */
+  /** What is missing in the draft, or why there is none. */
   problem: string;
+  /** The browser could not store it. It is still there, so another try can help. */
+  isWaiting?: boolean;
 }
 
-/** Makes a draft of what the address of the page names: a share that the service worker kept, or the text of a link. */
-export async function takeShared(db: Db, address: URLSearchParams): Promise<Shared> {
-  const id = address.get("id");
-  if (!id) {
-    return startShared(db, newId(), address);
+const NOTHING =
+  "Piggy takes texts, links, images and videos. If you shared one of these, this browser may be out of space. Make some room, and share it again.";
+
+/**
+ * Makes a draft of what the address of the page names: a share that the service worker kept, or the text of a link.
+ * With a share, those before it get drafts too, if they still wait. For example, nobody was signed in.
+ */
+export async function takeShared(db: Db, address: URLSearchParams): Promise<Shared[]> {
+  const own = address.get("id");
+  const older = own ? (await keptShares()).filter((id) => id < own) : [];
+  const all: Shared[] = [];
+  for (const id of [...older, own]) {
+    try {
+      const shared = await (id ? takeKept(db, id) : startShared(db, newId(), address));
+      if (shared) {
+        all.push(shared);
+      } else if (id === own) {
+        all.push({ problem: NOTHING });
+      }
+    } catch (error) {
+      all.push({ problem: `It may be out of space. (${error})`, isWaiting: true });
+    }
   }
-  // With those from before, which can wait because nobody was signed in. A later one has a page of its own.
-  const older = (await keptShares()).filter((kept) => kept < id);
-  const problems: string[] = [];
-  let draft: string | undefined;
-  for (const kept of [...older, id]) {
-    const shared = await takeKept(db, kept);
-    draft = shared.draft;
-    problems.push(shared.problem);
-  }
-  return { draft, problem: problems.filter(Boolean).join(" ") };
+  return all;
 }
 
-async function takeKept(db: Db, id: string): Promise<Shared> {
+async function takeKept(db: Db, id: string): Promise<Shared | undefined> {
   const form = await readShare(id);
   if (!form) {
     // Another window can have been faster.
-    return { draft: (await getRow(db, "post", id)) && id, problem: "" };
+    return (await getRow(db, "post", id)) && { draft: id, problem: "" };
   }
   const shared = await startShared(db, id, form);
   // Only now. If the page closes before that, the next one finds the draft by its id.
@@ -47,6 +55,7 @@ async function takeKept(db: Db, id: string): Promise<Shared> {
   return shared;
 }
 
+/** Throws if the browser could store nothing of it. */
 async function startShared(
   db: Db,
   id: string,
@@ -57,47 +66,38 @@ async function startShared(
   const text = all.slice(0, MAX_TEXT).replace(/[\uD800-\uDBFF]$/, "");
   const chosen = shared.getAll("files").filter((file) => file instanceof File);
   const { files, problems } = sortOut(chosen);
+  if (!text && files.length === 0) {
+    return { problem: problems.join(" ") || NOTHING };
+  }
   if (text !== all) {
     problems.push(
       `The text is too long. Only its first ${MAX_TEXT.toLocaleString("en")} characters are here.`,
     );
   }
-  let draft: string | undefined;
-  if (files.length > 0) {
-    try {
-      draft = await inOrder(() => startOnce(db, id, text, files));
-    } catch (error) {
-      problems.push(cannotStore(error));
+  const start = (files: File[]) => inOrder(() => startOnce(db, id, text, files));
+  try {
+    await start(files);
+  } catch (error) {
+    if (!text || files.length === 0) {
+      throw error;
     }
+    problems.push(cannotStore(error));
+    await start([]);
   }
-  if (!draft && text) {
-    draft = await inOrder(() => startOnce(db, id, text, []));
-  }
-  return { draft, problem: problems.join(" ") };
+  const problem = problems.join(" ");
+  missing.set(id, problem);
+  return { draft: id, problem };
 }
 
-/** Returns the draft that there is already if two windows do this, or if the user shared the same thing twice. */
-function startOnce(db: Db, id: string, text: string, files: File[]): Promise<string> {
-  return db.transaction("rw", db.rows, db.outbox, db.blobs, db.meta, async () => {
-    const isThere = async (id: string) => {
-      const post = view(await getRow(db, "post", id));
-      return post !== null && !post.deleted_at;
-    };
-    const what = JSON.stringify([text, files.map(({ name, size }) => [name, size])]);
-    const last = (await db.meta.get(LAST))?.value as
-      | { what: string; id: string; at: number }
-      | undefined;
-    if (last?.what === what && Date.now() - last.at < AGAIN_MS && (await isThere(last.id))) {
-      return last.id;
-    }
+/** Two windows can do this for the same share. */
+function startOnce(db: Db, id: string, text: string, files: File[]): Promise<void> {
+  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
     if (await getRow(db, "post", id)) {
-      return id;
+      return;
     }
     const stored = files.map((file) => ({ id: newId(), blob: file, name: file.name }));
     await db.blobs.bulkPut(stored);
     await savePost(db, id, [], [{ id: newId(), text, media_ids: stored.map(({ id }) => id) }]);
-    await db.meta.put({ key: LAST, value: { what, id, at: Date.now() } });
-    return id;
   });
 }
 
@@ -130,7 +130,9 @@ function has(text: string, part: string) {
   for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + 1)) {
     const before = text.slice(0, at).slice(-1);
     const after = text.slice(at + words.length);
-    if (/^[\s\p{P}]?$/u.test(before) && /^\p{P}{0,3}(\s|$)/u.test(after)) {
+    // A title can be the end of a link, as in "/wiki/Bread" or "#Bread". That does not say it again.
+    const isStart = /^[\s\p{P}]?$/u.test(before) && !/[/#.&?%@_-]/.test(before);
+    if (isStart && /^\p{P}{0,3}(\s|$)/u.test(after)) {
       return true;
     }
   }

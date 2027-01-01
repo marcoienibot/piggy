@@ -12,6 +12,7 @@ import { showFocused } from "./keyboard";
 import { PageHeading } from "./PageHeading";
 import { AddressBook } from "./people/AddressBook";
 import { PostingTimes } from "./publish/PostingTimes";
+import { forgetAllShares } from "./share/kept";
 import { db, unsavedChanges, wipe } from "./sync/db";
 import { Tokens } from "./tokens/Tokens";
 
@@ -102,6 +103,7 @@ function Session({ stopSync, onSignedOut }: Props) {
     try {
       // It does nothing if this browser got a change to lose that the user was not asked about.
       const isWiped = await wipe(db, isWarning ? unsaved : []);
+      await forgetAllShares();
       onSignedOut(
         isWiped
           ? undefined

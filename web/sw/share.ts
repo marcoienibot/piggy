@@ -1,5 +1,8 @@
 /** The same as in src/share/kept.ts. This file imports nothing from there, because sw.js has to be a single file. */
 const CACHE = "piggy-shares";
+const SEEN = "&seen";
+/** More pages than this do not load at the same time. */
+const MAX_UNSEEN = 3;
 
 /** What another app sends when the user chooses Piggy in the share menu. See `share_target` in the manifest. */
 export function isShare({ method, url }: Pick<Request, "method" | "url">, origin: string) {
@@ -19,6 +22,10 @@ export async function keepShare(request: Request): Promise<Response> {
     const headers = { "Content-Type": request.headers.get("Content-Type") ?? "" };
     const cache = await caches.open(CACHE);
     await cache.put(address, new Response(body, { headers }));
+    // Another website can send any number that nobody gets to see, also at the same time. Only the last ones stay.
+    const kept = (await cache.keys()).map(({ url }) => url).sort();
+    const unseen = kept.filter((url) => !url.endsWith(SEEN) && !kept.includes(url + SEEN));
+    await Promise.all(unseen.slice(0, -MAX_UNSEEN).map((url) => cache.delete(url)));
   } catch (error) {
     // For example, there is no space left. The page finds nothing, and says so.
     console.error(error);

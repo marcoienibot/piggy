@@ -4,11 +4,13 @@ import { SetUp, SignIn } from "./Auth";
 import { CrashScreen } from "./CrashScreen";
 import { OfflineContext } from "./offline";
 import { Shell } from "./Shell";
+import { useSeeShare } from "./share/SharePage";
 import { Unreachable } from "./Unreachable";
 import { UpdateBanner } from "./UpdateBanner";
 import { useSession } from "./useSession";
 
 export function App() {
+  useSeeShare();
   return (
     <>
       <CrashScreen>

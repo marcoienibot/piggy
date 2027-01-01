@@ -8,7 +8,6 @@ import { App } from "../App";
 import { ACCEPTED_TYPES, MAX_TEXT } from "../drafts/limits";
 import { db, type Row, rowsOf, view } from "../sync/db";
 import { newId } from "../sync/ids";
-import { deletePost } from "../sync/mutations";
 import { closeBrowser, fetchMock, openBrowser, rememberSignedIn, session } from "../testing";
 import { takeShared, textOf } from "./draft";
 import { readForm } from "./form";
@@ -16,6 +15,8 @@ import { readForm } from "./form";
 const BOUNDARY = "----WebKitFormBoundaryPqkK0eQfrbAJMLQu";
 const TYPE = `multipart/form-data; boundary=${BOUNDARY}`;
 const PNG = { name: "pig.png", type: "image/png", content: "a pig" };
+const PDF = { name: "menu.pdf", type: "application/pdf", content: "%PDF" };
+const HEIC = { name: "a.heic", type: "image/heic", content: "x" };
 
 interface Sent {
   name: string;
@@ -37,8 +38,9 @@ function formOf(texts: Record<string, string>, files: Sent[] = []): Blob {
   ]);
 }
 
-/** What the service worker keeps, by its address. */
+/** What the service worker keeps, by its address, and the marks that somebody saw it. */
 const kept = new Map<string, { body: Blob; type: string }>();
+const waiting = () => [...kept.keys()].filter((address) => !address.endsWith("&seen"));
 const put = vi.fn<(address: string, response: Response) => Promise<void>>();
 
 /** Shares something while the app is closed, and returns the address that the service worker opens. */
@@ -58,6 +60,24 @@ function open(address: string) {
   history.replaceState(null, "", address);
   return render(<App />);
 }
+
+/** Shares something while nobody is signed in, and closes the app when it asks for the password. */
+async function shareSignedOut(...shared: Parameters<typeof share>) {
+  localStorage.clear();
+  fetchMock.mockImplementation(async () => session("signed_out"));
+  open(await share(...shared));
+  await screen.findByText("Sign in to get a draft with what was shared.");
+  close();
+}
+
+/** Closes the app. The next time, somebody is signed in. */
+function close() {
+  cleanup();
+  rememberSignedIn();
+  fetchMock.mockImplementation(async () => session("signed_in"));
+}
+
+const pause = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
 
 beforeEach(async () => {
   openBrowser();
@@ -81,17 +101,20 @@ beforeEach(async () => {
     const type = response.headers.get("Content-Type") ?? "";
     kept.set(address, { body: (await response.blob()) as Blob, type });
   });
+  const match = async (address: string) => {
+    const found = kept.get(address);
+    const headers = { "Content-Type": found?.type ?? "" };
+    return found && new Response(found.body as BodyInit, { headers });
+  };
   vi.stubGlobal("caches", {
     open: async () => ({
       put,
+      match,
       keys: async () => [...kept.keys()].map((url) => ({ url })),
       delete: async (address: string) => kept.delete(address),
     }),
-    match: async (address: string) => {
-      const found = kept.get(address);
-      const headers = { "Content-Type": found?.type ?? "" };
-      return found && new Response(found.body as BodyInit, { headers });
-    },
+    match,
+    delete: async () => kept.clear(),
   });
 });
 afterEach(async () => {
@@ -134,6 +157,16 @@ test.each([
   ["another link", { text: `${LINK}/recipe`, url: LINK }, `${LINK}/recipe\n\n${LINK}`],
   ["the title twice", { title: "Rye (new)", text: `Rye (new) - ${LINK}` }, `Rye (new) - ${LINK}`],
   ["a title with the text", { title: "Rye is here", text: "Rye" }, "Rye is here"],
+  [
+    "a title that ends the link",
+    { title: "Bread", text: "https://en.wikipedia.org/wiki/Bread" },
+    "Bread\n\nhttps://en.wikipedia.org/wiki/Bread",
+  ],
+  [
+    "a title that is a place in the link",
+    { title: "Rye", url: `${LINK}#Rye` },
+    `Rye\n\n${LINK}#Rye`,
+  ],
   ["a part of a word", { title: "Cat", text: "Category: pets" }, "Cat\n\nCategory: pets"],
   [
     "a slash and a very long title",
@@ -232,31 +265,102 @@ test("a share waits until somebody signs in", async () => {
   expect((await textField()).value).toBe("Fresh rye");
 });
 
-test("finds what was shared again after the app was closed", async () => {
-  await share({ text: "Old rye" }, [{ name: "a.heic", type: "image/heic", content: "x" }]);
-  const address = await share({ text: "Fresh rye" });
+test("the next start makes drafts of all shares that were seen, and each says what it misses", async () => {
+  await shareSignedOut({ text: "Old rye" }, [HEIC]);
+  await shareSignedOut({ text: "Fresh rye" }, [PNG]);
+  await shareSignedOut({}, [PDF]);
+  expect(await drafts()).toEqual([]);
   open("/");
+  // The newest one that fits into a draft.
   expect((await textField()).value).toBe("Fresh rye");
-  screen.getByText(/^“a.heic” cannot be used/);
-  const texts = (await drafts()).map(({ segments }) => segments[0]?.text);
-  expect(texts).toEqual(["Old rye", "Fresh rye"]);
+  await screen.findByText("2 new drafts with a part of what was shared");
+  screen.getByText(/^Another share made no draft\. “menu.pdf” cannot be used/);
+  expect(screen.queryByText(/a\.heic/)).toBeNull();
+  const [old, ...others] = await drafts();
+  expect(others.map(({ segments }) => segments[0]?.text)).toEqual(["Fresh rye"]);
+  expect(kept.size).toBe(0);
 
-  // Another window wanted to do the same, but the user looks at it only now.
+  await userEvent.click(screen.getByRole("link", { name: "Drafts" }));
+  await userEvent.click(await screen.findByRole("link", { name: /Old rye/ }));
+  expect((await textField()).value).toBe("Old rye");
+  expect(location.pathname).toBe(`/drafts/${old?.id}`);
+  screen.getByText(/^“a\.heic” cannot be used/);
+
+  // Only once: not with the way back, and not after a reload.
+  act(() => history.back());
+  await heading("Drafts");
+  act(() => history.forward());
+  await textField();
+  expect(screen.queryByText(/a\.heic/)).toBeNull();
+});
+
+test("another website cannot make drafts that the user does not see", async () => {
+  // Each one cancels the page of the one before. They cannot fill the disk, also if they arrive at the same time.
+  const fast = await Promise.all([1, 2, 3, 4, 5].map((n) => share({ text: `Spam ${n}` })));
+  expect(waiting()).toHaveLength(3);
+  open("/");
+  await heading("Drafts");
+  await pause();
+  expect(location.pathname).toBe("/drafts");
+  expect(await drafts()).toEqual([]);
+
+  // One of them shows, and is the only one that gets a draft.
   cleanup();
-  open(address);
-  expect((await textField()).value).toBe("Fresh rye");
-  expect(await drafts()).toHaveLength(2);
+  open(fast.toSorted().at(-1) ?? "");
+  expect((await textField()).value).toMatch(/^Spam/);
+  await screen.findByText("New draft with what was shared");
+  expect(await drafts()).toHaveLength(1);
+
+  await share({ text: "Spam 6" });
+  await share({ text: "Spam 7" });
+  expect(waiting()).toHaveLength(3);
+  cleanup();
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61 * 60_000);
+  open("/");
+  await heading("Drafts");
+  await waitFor(() => expect(kept.size).toBe(0));
+  now.mockRestore();
+  expect(await drafts()).toHaveLength(1);
+});
+
+test("a share counts as seen on every page of the app, but not in the background", async () => {
+  localStorage.clear();
+  fetchMock.mockRejectedValue(new Error("Offline"));
+  open(await share({ text: "Seen" }));
+  await heading("Cannot reach Piggy");
+  await waitFor(() => expect(kept.size).toBe(2));
+  cleanup();
+
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  open(await share({ text: "Hidden" }));
+  await heading("Cannot reach Piggy");
+  await pause();
+  cleanup();
+  visibility.mockRestore();
+  expect(waiting()).toHaveLength(2);
+
+  close();
+  open("/");
+  expect((await textField()).value).toBe("Seen");
+  expect(await drafts()).toHaveLength(1);
 });
 
 test("forgets a share that nobody picked up for a week", async () => {
   const day = 24 * 60 * 60_000;
   const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 8 * day);
-  await share({ text: "Old rye" });
+  await shareSignedOut({ text: "Old rye" });
   now.mockRestore();
   open("/");
   await heading("Drafts");
   await waitFor(() => expect(kept.size).toBe(0));
   expect(await drafts()).toEqual([]);
+});
+
+test("a page can be open for longer than a share waits", async () => {
+  const address = await share({ text: "Old rye" });
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 8 * 24 * 60 * 60_000);
+  open(address);
+  expect((await textField()).value).toBe("Old rye");
 });
 
 test("a link starts a draft, and only text comes out of it", async () => {
@@ -268,38 +372,41 @@ test("a link starts a draft, and only text comes out of it", async () => {
   expect(location.search).toBe("");
 });
 
-test("two windows and a second tap make one draft", async () => {
+test("two windows make one draft", async () => {
   const id = (await share({ text: "Rye" }, [PNG])).split("=")[1] ?? "";
-  const again = (await share({ text: "Rye" }, [PNG])).split("=")[1] ?? "";
-  const address = (id: string) => new URLSearchParams({ id });
-  const taken = await Promise.all([id, id, again].map((id) => takeShared(db, address(id))));
-  expect(new Set(taken.map(({ draft }) => draft)).size).toBe(1);
+  const form = kept.get(waiting()[0] ?? "");
+  const address = new URLSearchParams({ id });
+  const taken = await Promise.all([takeShared(db, address), takeShared(db, address)]);
   // The page was closed before it could forget the share.
-  expect((await takeShared(db, address(id))).draft).toBe(taken[0]?.draft);
+  kept.set(`${location.origin}/share?id=${id}`, form as NonNullable<typeof form>);
+  taken.push(await takeShared(db, address), await takeShared(db, address));
+  expect(taken).toEqual(Array(4).fill([{ draft: id, problem: "" }]));
   expect(await drafts()).toHaveLength(1);
   expect(await db.blobs.count()).toBe(1);
-
-  const link = new URLSearchParams({ text: "A link" });
-  const links = await Promise.all([takeShared(db, link), takeShared(db, link)]);
-  expect(links[0]).toEqual(links[1]);
-  expect(await drafts()).toHaveLength(2);
 });
 
-test("the same again is a new draft if the first one is deleted, or later", async () => {
-  const link = new URLSearchParams({ text: "Rye" });
-  const { draft = "" } = await takeShared(db, link);
-  await deletePost(db, draft, { segments: [], copies: [] });
-  const second = await takeShared(db, link);
-  expect(second.draft).not.toBe(draft);
-
-  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
-  expect((await takeShared(db, link)).draft).not.toBe(second.draft);
+test("never takes two shares for the same one", async () => {
+  // Cameras reuse names, and a draft can have changed since.
+  for (const content of ["a pig", "a cat", "a cat"]) {
+    open(await share({ text: "Rye" }, [{ ...PNG, content }]));
+    const field = await textField();
+    expect(field.value).toBe("Rye");
+    await userEvent.type(field, "!");
+    cleanup();
+  }
+  const files = (await drafts()).map(({ segments }) => segments[0]?.media_ids[0] ?? "");
+  const stored = await db.blobs.bulkGet(files);
+  expect(await Promise.all(stored.map((file) => file?.blob.text()))).toEqual([
+    "a pig",
+    "a cat",
+    "a cat",
+  ]);
 });
 
 test("makes no draft before the user sees the page", async () => {
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
   open("/share?text=Rye");
-  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  await pause();
   expect(await drafts()).toEqual([]);
 
   visibility.mockReturnValue("visible");
@@ -308,8 +415,7 @@ test("makes no draft before the user sees the page", async () => {
 });
 
 test("says what does not fit into a draft", async () => {
-  const pdf = { name: "menu.pdf", type: "application/pdf", content: "%PDF" };
-  open(await share({ text: `${"x".repeat(MAX_TEXT - 1)}🐷` }, [pdf, PNG]));
+  open(await share({ text: `${"x".repeat(MAX_TEXT - 1)}🐷` }, [PDF, PNG]));
   const field = await textField();
   // Without half of an emoji.
   expect(field.value).toBe("x".repeat(MAX_TEXT - 1));
@@ -318,16 +424,18 @@ test("says what does not fit into a draft", async () => {
   );
   await screen.findByText("New draft with a part of what was shared");
   expect((await drafts())[0]?.segments[0]?.media_ids).toHaveLength(1);
+
+  // A reload keeps the state of the history.
+  cleanup();
+  render(<App />);
+  await textField();
+  expect(screen.queryByText(/menu\.pdf/)).toBeNull();
 });
 
 test.each([
   ["an empty link", async () => "/share?text=%20", /^Piggy takes texts, links, images and videos/],
   ["a share that is gone", async () => `/share?id=${newId()}`, /^Piggy takes texts/],
-  [
-    "a file of another kind",
-    () => share({}, [{ name: "a.heic", type: "image/heic", content: "x" }]),
-    /^“a.heic” cannot be used/,
-  ],
+  ["a file of another kind", () => share({}, [HEIC]), /^“a.heic” cannot be used/],
   [
     "a share that the browser had no space for",
     () => {
@@ -342,7 +450,7 @@ test.each([
   await heading("No new draft");
   screen.getByText(problem);
   expect(await drafts()).toEqual([]);
-  expect(kept.size).toBe(0);
+  expect(waiting()).toEqual([]);
 });
 
 test("keeps the text if the browser cannot store the files", async () => {
@@ -353,14 +461,45 @@ test("keeps the text if the browser cannot store the files", async () => {
   expect((await drafts())[0]?.segments[0]?.media_ids).toEqual([]);
 });
 
-test("keeps a share that the browser cannot store as a draft", async () => {
-  const add = vi.spyOn(db.outbox, "add").mockRejectedValueOnce(new Error("Disk full"));
-  open(await share({ text: "Rye" }));
+test.each([
+  ["a text", () => vi.spyOn(db.outbox, "add"), { text: "Rye" }, []],
+  ["a file", () => vi.spyOn(db.blobs, "bulkPut"), {}, [PNG]],
+])("keeps %s that the browser cannot store as a draft", async (_, store, texts, files) => {
+  store().mockRejectedValueOnce(new Error("Disk full"));
+  open(await share(texts, files));
   await heading("Not in a draft yet");
   screen.getByText(/Disk full/);
-  expect(kept.size).toBe(1);
+  expect(waiting()).toHaveLength(1);
 
-  add.mockRestore();
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect((await textField()).value).toBe(files.length > 0 ? "" : "Rye");
+  const [draft] = await drafts();
+  expect(draft?.segments[0]?.media_ids).toHaveLength(files.length);
+  expect(waiting()).toEqual([]);
+});
+
+test("tries a share again at the next start, if only another one got a draft", async () => {
+  await shareSignedOut({}, [PNG]);
+  vi.spyOn(db.blobs, "bulkPut").mockRejectedValueOnce(new Error("Disk full"));
+  open(await share({ text: "Rye" }));
   expect((await textField()).value).toBe("Rye");
+  await screen.findByText("New draft with what was shared");
+  screen.getByText(/^This browser could not store another share yet\..*Disk full/);
+
+  cleanup();
+  open("/");
+  await screen.findByText("New draft with what was shared");
+  expect(await drafts()).toHaveLength(2);
+  expect(waiting()).toEqual([]);
+});
+
+test("signing out deletes what was shared", async () => {
+  vi.spyOn(db.blobs, "bulkPut").mockRejectedValue(new Error("Disk full"));
+  open(await share({}, [PNG]));
+  await heading("Not in a draft yet");
+  await userEvent.click(screen.getByRole("link", { name: "Settings" }));
+  fetchMock.mockImplementation(async () => new Response(null, { status: 204 }));
+  await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+  await heading("Sign in");
+  expect(kept.size).toBe(0);
 });
