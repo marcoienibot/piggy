@@ -427,10 +427,11 @@ pub fn save_variant(conn: &Connection, edit: SaveVariant) -> rusqlite::Result<Op
                 // An edit wins over going back to the shared text.
                 None if base == mine => None,
                 None => Some(mine),
-                Some(theirs) if is_blank(&theirs) => Some(mine),
                 Some(theirs) if base.iter().any(|s| theirs.iter().any(|t| t.id == s.id)) => {
                     Some(post.merge_segments(conn, &mut base, &theirs, &mine, &edit.alt_texts)?)
                 }
+                // Both began a text for this channel, and theirs is still blank.
+                Some(theirs) if is_blank(&theirs) => Some(mine),
                 // Both wrote their own text for this channel, and these have nothing in common.
                 Some(theirs) => {
                     let is_theirs = |id| theirs.iter().any(|s| s.media_ids.contains(id));
