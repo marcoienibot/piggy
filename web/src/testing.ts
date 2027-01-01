@@ -35,8 +35,17 @@ export function openBrowser() {
   HTMLElement.prototype.hidePopover = function () {
     this.style.display = "";
   };
+  // Every open dialog of the app is a modal one.
+  Object.assign(HTMLDialogElement.prototype, {
+    matches(selectors: string) {
+      return Element.prototype.matches.call(this, selectors === ":modal" ? "[open]" : selectors);
+    },
+  });
   let before: Element | null;
   HTMLDialogElement.prototype.showModal = function () {
+    if (this.open) {
+      throw new DOMException("It is already open.", "InvalidStateError");
+    }
     before = document.activeElement;
     this.open = true;
   };

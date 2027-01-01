@@ -1,13 +1,13 @@
-import { useLayoutEffect, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 import type { Fit } from "../drafts/fit";
 import { showFocused } from "../keyboard";
+import { AiMenu } from "./AiMenu";
 import { useAi } from "./AiProvider";
 import { type Step, useWork } from "./AiWork";
 import { type Action, useActions } from "./actions";
 import { apply, corrections, follow, touchesSpecial } from "./edits";
 import { maxCharacters, tooLong } from "./limit";
-import { ModelSelect } from "./ModelSelect";
 import { type Result, Review, showEdit } from "./Review";
 import { edit } from "./server";
 import { useSettings } from "./useSettings";
@@ -20,20 +20,22 @@ interface Props {
   /** How long the text may be, and how long another one in its place would be. */
   measure?: (text: string) => Fit | undefined;
   onText: (text: string) => void;
+  /** What comes before the AI in the row of tools. */
+  children: ReactNode;
 }
 
 /**
- * The AI buttons of a text, and what comes of them. The AI only makes suggestions, so the text can be
- * edited all the time, here and on other devices.
+ * The tools of a text with those of the AI at the end, and what comes of them. The AI only makes suggestions, so the text can
+ * be edited all the time, here and on other devices.
  */
-export function AiEditor({ id, text, measure, onText }: Props) {
+export function AiEditor({ id, text, measure, onText, children }: Props) {
   const { offline, isReady, check } = useAi();
   const settings = useSettings();
   const actions = useActions()?.actions;
   const work = useWork(id);
+  const menu = useRef<HTMLButtonElement>(null);
   const isOther = work.from !== undefined && work.from !== text;
   const step = isOther ? dropped(work.step) : work.step;
-  const [model, setModel] = useState("");
   // Now, because the buttons go away with their step.
   const hadFocus = isOther && hasFocus();
   useLayoutEffect(() => {
@@ -84,7 +86,6 @@ export function AiEditor({ id, text, measure, onText }: Props) {
 
   async function run(action: Action, model: string) {
     const { cancel, versions } = work.startRun(text);
-    setModel("");
     go({ name: "working", action, isQueued: false });
     const fit = measure?.(text);
     const request = {
@@ -141,74 +142,83 @@ export function AiEditor({ id, text, measure, onText }: Props) {
   }
 
   const canRun = isReady && settings && !offline && text.trim() !== "";
+  const news = message(step, measure);
   return (
-    <section id={work.key} className="ai" aria-label="AI" tabIndex={-1} onFocus={showFocused}>
-      <p role="status" className={step.name === "review" ? "visually-hidden" : "ai-status"}>
-        {message(step, measure)}
-      </p>
-      {step.name === "failed" && (
-        <div className="actions">
-          <button
-            type="button"
-            className="button secondary"
-            disabled={!canRun}
-            onClick={() => run(step.action, step.model)}
-          >
-            Try again
-          </button>
-          <button type="button" className="button secondary" onClick={() => go({ name: "ready" })}>
-            Dismiss
-          </button>
-        </div>
-      )}
-      {step.name === "working" && (
-        <button
-          type="button"
-          className="button secondary"
-          onClick={() => work.run()?.cancel.abort()}
-        >
-          Cancel
-        </button>
-      )}
-      {step.name === "reviewed" && step.undo.length > 0 && (
-        <button type="button" className="button secondary" onClick={() => undo(step)}>
-          Undo
-        </button>
-      )}
-      {step.name === "review" && (
-        <Review
-          text={text}
-          open={step.open}
-          measure={measure}
-          onText={onText}
-          onChange={(open) => work.setStep({ ...step, open })}
-          onEnd={(result) => go({ name: "reviewed", ...result })}
-        />
-      )}
-      {(step.name === "ready" || step.name === "reviewed") && isReady && !offline && (
-        <div className="ai-actions">
-          {actions?.map((action) => (
+    <div className="ai-tools">
+      <div className="tools">
+        {children}
+        {isReady && !offline && actions && actions.length > 0 && (
+          <AiMenu
+            ref={menu}
+            actions={actions}
+            disabled={!canRun || step.name === "working" || step.name === "review"}
+            onRun={(action, model) => {
+              run(action, model);
+              section()?.focus();
+            }}
+          />
+        )}
+      </div>
+      <section
+        id={work.key}
+        className="ai"
+        // Otherwise a screen reader would list one for each post.
+        aria-label={news && "AI"}
+        tabIndex={-1}
+        onFocus={showFocused}
+      >
+        <p role="status" className={step.name === "review" ? "visually-hidden" : "ai-status"}>
+          {news}
+        </p>
+        {step.name === "failed" && (
+          <div className="actions">
             <button
-              key={action.id}
               type="button"
               className="button secondary"
               disabled={!canRun}
-              onClick={() => run(action, model)}
+              onClick={() => run(step.action, step.model)}
             >
-              {action.label}
+              Try again
             </button>
-          ))}
-          {actions && actions.length > 0 && (
-            <ModelSelect
-              aria-label="Model for the next AI run"
-              empty="Usual model"
-              value={model}
-              onChange={setModel}
-            />
-          )}
-        </div>
-      )}
-    </section>
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() => {
+                go({ name: "ready" });
+                // This section has nothing to say any more.
+                menu.current?.focus();
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+        {step.name === "working" && (
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => work.run()?.cancel.abort()}
+          >
+            Cancel
+          </button>
+        )}
+        {step.name === "reviewed" && step.undo.length > 0 && (
+          <button type="button" className="button secondary" onClick={() => undo(step)}>
+            Undo
+          </button>
+        )}
+        {step.name === "review" && (
+          <Review
+            text={text}
+            open={step.open}
+            measure={measure}
+            onText={onText}
+            onChange={(open) => work.setStep({ ...step, open })}
+            onEnd={(result) => go({ name: "reviewed", ...result })}
+          />
+        )}
+      </section>
+    </div>
   );
 }
 

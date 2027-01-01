@@ -131,11 +131,31 @@ const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const press = async (name: string | RegExp) =>
   userEvent.click(await screen.findByRole("button", { name }));
 const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Text" });
+const model = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "Model for this run" });
 
-/** Starts a run and returns it. */
-async function start(name = "Fix grammar") {
+/** Presses a button with the keyboard. Right after the mouse was in the menu, it could not press what was below that. */
+async function enter(name: string, index = 0) {
+  const buttons = await screen.findAllByRole("button", { name });
+  buttons[index]?.focus();
+  await userEvent.keyboard("{Enter}");
+}
+
+/** Opens the menu of a post. */
+async function openMenu(index?: number) {
+  await enter("AI", index);
+  return screen.getByRole("dialog", { name: "AI" });
+}
+
+/** Starts a run from the menu of a post and returns it. */
+async function start(name = "Fix grammar", index?: number) {
+  await openMenu(index);
+  return started(name);
+}
+
+/** Starts a run with a button that can be seen, and returns it. */
+async function started(name: string) {
   const count = runs.length;
-  await press(name);
+  await enter(name);
   return vi.waitFor(() => {
     const run = runs[count];
     if (!run) {
@@ -386,22 +406,21 @@ test("leaving the draft cancels the run", async () => {
 
 test("explains a failure, and tries again with the text as it is then", async () => {
   await open(segment("Hello"));
-  await userEvent.selectOptions(
-    await screen.findByRole("combobox", { name: "Model for the next AI run" }),
-    "claude/opus",
-  );
-  const run = await start();
+  await openMenu();
+  fireEvent.change(model(), { target: { value: "claude/opus" } });
+  const run = await started("Fix grammar");
   expect(run.request.model).toBe("claude/opus");
   run.end({ state: "failed", problem: "The usage limit of your Claude plan is reached." });
   await announced("The usage limit of your Claude plan is reached.");
   await userEvent.type(field(), "!");
-  const again = await start("Try again");
+  const again = await started("Try again");
   expect(again.request).toMatchObject({ post: "Hello!", model: "claude/opus" });
 
   // The connection breaks.
   again.end({ state: "running" });
   await announced(/^Cannot reach Piggy/);
   await press("Dismiss");
+  expect(document.activeElement).toBe(button("AI"));
   // The other model was for that run only.
   expect((await start()).request.model).toBe("");
 });
@@ -423,12 +442,11 @@ test("uses the instruction, the model and the order that the user chose", async 
     position: 0,
   });
   await open(segment("Hello"));
-  await screen.findByRole("button", { name: "Shout" });
-  const names = within(screen.getByRole("region", { name: "AI" }))
+  const names = within(await openMenu())
     .getAllByRole("button")
     .map(({ textContent }) => textContent);
   expect(names).toEqual(["Shout", "Fix grammar", "Simplify", "Shorten to fit", "Make it punchier"]);
-  const run = await start("Shout");
+  const run = await started("Shout");
   expect(run.request).toMatchObject({ instruction: "Louder", model: "claude/opus" });
 });
 
@@ -436,13 +454,14 @@ test("a button that was removed does not come back without its instruction", asy
   // What is left when it was renamed offline at the same time.
   await saveAiAction(db, newId(), { label: "Shout" });
   await open(segment("Hello"));
-  await screen.findByRole("button", { name: "Fix grammar" });
+  await openMenu();
+  button("Fix grammar");
   expect(screen.queryByRole("button", { name: "Shout" })).toBeNull();
 });
 
 test("the keyboard brings the whole button into view", async () => {
   await open(segment("Hello"));
-  await screen.findByRole("button", { name: "Fix grammar" });
+  await openMenu();
   const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
   act(() => button("Fix grammar").focus());
   await userEvent.tab();
@@ -451,19 +470,108 @@ test("the keyboard brings the whole button into view", async () => {
   expect(scroll).toHaveBeenLastCalledWith({ block: "nearest", inline: "nearest" });
 });
 
+test("choosing what the AI does closes the menu, and leads to what comes of it", async () => {
+  await open(segment("Hello"));
+  const run = await start("Simplify");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: "AI" }));
+  await announced("Simplify: the AI is working…");
+  // The button keeps its place until the user has decided.
+  expect(button("AI").matches(":disabled")).toBe(true);
+  run.done("Hi");
+  await press("Accept");
+  expect(button("AI").matches(":disabled")).toBe(false);
+});
+
+test("a press outside of the menu closes it, and forgets its model", async () => {
+  await open(segment("Hello"));
+  const menu = await openMenu();
+  await userEvent.selectOptions(model(), "claude/opus");
+  await userEvent.click(screen.getByText("Model for this run"));
+  expect(menu.matches("[open]")).toBe(true);
+  // For the browser, what is around it is the dialog itself.
+  await userEvent.click(menu);
+  expect(menu.matches("[open]")).toBe(false);
+  expect(document.activeElement).toBe(button("AI"));
+  await openMenu();
+  expect(model().value).toBe("");
+});
+
+test("the menu goes away with what can be chosen", async () => {
+  const id = await open(segment("Hello"));
+  await openMenu();
+  // On another device.
+  await setText(id, "");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(button("AI").matches(":disabled")).toBe(true);
+  await setText(id, "Hello");
+  await openMenu();
+  for (const number of [1, 2, 3, 4]) {
+    await act(() =>
+      saveAiAction(db, `00000000-0000-7000-8000-00000000000${number}`, { removed: true }),
+    );
+  }
+  await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.queryByRole("button", { name: "AI" })).toBeNull();
+});
+
+// Firefox says 1 for both taps of a finger.
+test.each([2, 1])("a second click (%i) does nothing in the menu that opened", async (detail) => {
+  await open(segment("Hello"));
+  fireEvent.click(await screen.findByRole("button", { name: "AI" }), { detail: 1 });
+  const menu = screen.getByRole("dialog");
+  // Around it, and on what it has.
+  for (const element of [menu, button("Simplify")]) {
+    expect(fireEvent.click(element, { detail })).toBe(false);
+  }
+  expect(menu.matches("[open]")).toBe(true);
+  expect(runs).toEqual([]);
+});
+
+test.each([2, 1])("a second click (%i) presses nothing that was below the menu", async (detail) => {
+  await open(segment("Hello"));
+  await openMenu();
+  fireEvent.click(button("Fix grammar"), { detail: 1 });
+  const add = button("Add to thread");
+  // A list of the browser opens before the click.
+  expect(fireEvent.mouseDown(add, { detail })).toBe(false);
+  expect(fireEvent.click(add, { detail })).toBe(false);
+  await announced("Fix grammar: the AI is working…");
+  expect(screen.queryByRole("region", { name: "Post 2 of 2" })).toBeNull();
+  // A press that comes later is meant.
+  const { timeStamp } = new Event("click");
+  vi.spyOn(Event.prototype, "timeStamp", "get").mockReturnValue(timeStamp + 300);
+  fireEvent.click(add, { detail: 1 });
+  screen.getByRole("region", { name: "Post 2 of 2" });
+});
+
+test("the menu closes when another tab moves its post", async () => {
+  const first = segment("One");
+  const second = segment("Two");
+  const id = await open(first, second);
+  const menu = await openMenu(0);
+  // In a browser, the dialog is out of the page for a moment. It stays open, but it is not a modal one any more.
+  vi.spyOn(menu, "matches").mockImplementation(
+    (selectors) => selectors !== ":modal" && Element.prototype.matches.call(menu, selectors),
+  );
+  await act(() => savePost(db, id, [first, second], [second, first]));
+  await vi.waitFor(() => expect(menu.matches("[open]")).toBe(false));
+  expect(document.activeElement).toBe(screen.getAllByRole("button", { name: "AI" })[1]);
+});
+
 test("has no buttons that cannot work", async () => {
   await open(segment(""));
-  const fix = await screen.findByRole<HTMLButtonElement>("button", { name: "Fix grammar" });
-  expect(fix.disabled).toBe(true);
+  const ai = await screen.findByRole<HTMLButtonElement>("button", { name: "AI" });
+  expect(ai.disabled).toBe(true);
   await userEvent.type(field(), "Hello");
-  expect(fix.disabled).toBe(false);
+  expect(ai.disabled).toBe(false);
 
   // The owner signs out of the provider on the server.
   status = SIGNED_OUT;
   (await start()).end({ state: "failed", problem: "Claude is signed out." });
   await screen.findByText(/The AI cannot be used now/);
   await press("Dismiss");
-  expect(screen.queryByRole("button", { name: "Fix grammar" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "AI" })).toBeNull();
 });
 
 test("nobody hears of the AI in a draft if the server has none", async () => {
@@ -480,7 +588,7 @@ test("says that the AI needs the server when offline", async () => {
   isOffline = true;
   await open(segment("Hello"));
   await screen.findByText(/The AI needs the server/);
-  expect(screen.queryByRole("button", { name: "Fix grammar" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "AI" })).toBeNull();
 });
 
 /** Opens a draft with an image that is on the server. */
@@ -642,7 +750,6 @@ test("a run and its review go on while another tab is open", async () => {
   await openTab(/^X/);
   expect(run.signal.aborted).toBe(false);
   // The same text, but not the same one to edit.
-  await screen.findByRole("button", { name: "Fix grammar" });
   expect(screen.queryByText(/the AI is working/)).toBeNull();
   run.done("The cat sat on the mat");
   const other = await start("Simplify");
@@ -672,22 +779,22 @@ test("a run and its review go on while another tab is open", async () => {
   );
 });
 
-/** Changes the shared text while the tab of X is open, which shows it too. */
-async function changeShared(id: string, text: string) {
+/** Changes the text somewhere else. It can be the shared one while the tab of X is open, which shows it too. */
+async function setText(id: string, text: string) {
   const segments = (await storedPost(id))?.segments ?? [];
   const changed = segments.map((segment) => ({ ...segment, text }));
   await act(() => savePost(db, id, segments, changed));
   await vi.waitFor(() => expect(field().value).toBe(text));
 }
 
-/** Nothing of the AI is left but this sentence, and the buttons for another run. */
+/** Nothing of the AI is left but this sentence, and the button for another run. */
 async function expectDropped(what: string) {
   await announced(`The text is another one now, so ${what}.`);
   const ai = within(screen.getByRole("region", { name: "AI" }));
   for (const name of [/^Accept/, "Undo", "Cancel"]) {
     expect(ai.queryByRole("button", { name })).toBeNull();
   }
-  await ai.findByRole("button", { name: "Fix grammar" });
+  expect((await screen.findByRole("button", { name: "AI" })).matches(":disabled")).toBe(false);
 }
 
 test("an undo is gone if the text changed while another tab was open", async () => {
@@ -698,8 +805,8 @@ test("an undo is gone if the text changed while another tab was open", async () 
   await screen.findByRole("button", { name: "Undo" });
   await openTab(/^X/);
   // Nobody can tell from the last one alone which of the two lines is gone.
-  await changeShared(id, "The list:\nCall @bob on Tuesday.");
-  await changeShared(id, "The list:\nCall @bob on Tuesday. Thanks!");
+  await setText(id, "The list:\nCall @bob on Tuesday.");
+  await setText(id, "The list:\nCall @bob on Tuesday. Thanks!");
   await openTab(/^All/);
   await expectDropped("“Undo” is gone");
   expect(field().value).toBe("The list:\nCall @bob on Tuesday. Thanks!");
@@ -710,7 +817,7 @@ test("suggestions are gone if the text changed while another tab was open", asyn
   const run = await start();
   await openTab(/^X/);
   run.done("The cat");
-  await changeShared(id, "Teh cat!");
+  await setText(id, "Teh cat!");
   await openTab(/^All/);
   await expectDropped("the suggestions are gone");
   // Now it is about the new text.
@@ -723,7 +830,7 @@ test("a run stops if the text changed while another tab was open", async () => {
   const { id } = await openFor([X], segment("Teh cat"));
   const run = await start();
   await openTab(/^X/);
-  await changeShared(id, "Teh cat!");
+  await setText(id, "Teh cat!");
   expect(run.signal.aborted).toBe(false);
   await openTab(/^All/);
   await expectDropped("the AI stopped");
@@ -900,12 +1007,8 @@ test("leaving the draft cancels the runs of all tabs", async () => {
 
 test("removing a post of a thread cancels its run, and no other one", async () => {
   await openFor([X], segment("Frist"), segment("Secnod"));
-  for (const [index, fix] of (
-    await screen.findAllByRole("button", { name: "Fix grammar" })
-  ).entries()) {
-    await userEvent.click(fix);
-    await vi.waitFor(() => expect(runs).toHaveLength(index + 1));
-  }
+  await start("Fix grammar", 0);
+  await start("Fix grammar", 1);
   await press("Remove post 2");
   await vi.waitFor(() => expect(runs.map(({ signal }) => signal.aborted)).toEqual([false, true]));
   runs[0]?.done("First");
@@ -914,12 +1017,7 @@ test("removing a post of a thread cancels its run, and no other one", async () =
 
 test("a run whose channel or post is gone does not hold up the next one", async () => {
   await openFor([X, LINKEDIN], segment("Frist"), segment("Secnod"));
-  const fix = async (index: number) => {
-    const count = runs.length;
-    const fixes = await screen.findAllByRole("button", { name: "Fix grammar" });
-    await userEvent.click(fixes[index] as HTMLElement);
-    await vi.waitFor(() => expect(runs).toHaveLength(count + 1));
-  };
+  const fix = (index: number) => start("Fix grammar", index);
   const aborted = () => runs.map(({ signal }) => signal.aborted);
   await openTab(/^X/);
   await fix(0);
@@ -935,7 +1033,7 @@ test("a run whose channel or post is gone does not hold up the next one", async 
   await userEvent.click(screen.getByRole("checkbox", { name: /^X/ }));
   await openTab(/^X/);
   await announced("Canceled.");
-  await screen.findByRole("button", { name: "Fix grammar" });
+  await start();
 });
 
 const onRender = vi.fn();
@@ -970,12 +1068,9 @@ test("a step of the AI does not render the whole thread again", async () => {
 test("an edit in one post of a thread leaves the others alone", async () => {
   const { id, channels } = await openFor([X, LINKEDIN], segment("Frist"), segment("Secnod"));
   await openTab(/^X/);
-  const [, second] = await screen.findAllByRole("button", { name: "Fix grammar" });
-  second?.click();
-  await vi.waitFor(() =>
-    expect(runs[0]?.request).toMatchObject({ post: "Secnod", max_characters: 280 }),
-  );
-  runs[0]?.done("Second");
+  const run = await start("Fix grammar", 1);
+  expect(run.request).toMatchObject({ post: "Secnod", max_characters: 280 });
+  run.done("Second");
   await press("Accept");
   await vi.waitFor(async () =>
     expect(await textsOf(id)).toEqual({

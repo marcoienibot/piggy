@@ -543,14 +543,15 @@ test("the focus comes back if the list goes away, but not what is behind it", as
 test("single keys can be turned off, and the settings still show them", async () => {
   const draft = await storeDraft();
   show("/settings");
+  // Not with the mouse, which cannot press anything right after a dialog opened or closed.
   const open = async () =>
-    userEvent.click(await screen.findByRole("button", { name: "Keyboard shortcuts" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Keyboard shortcuts" }));
   const box = () =>
     screen.getByRole<HTMLInputElement>("checkbox", { name: "Use single keys as shortcuts" });
   await open();
-  await userEvent.click(box());
+  fireEvent.click(box());
   expect(box().checked).toBe(false);
-  await userEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
   for (const key of ["n", "?", "g", "d"]) {
     expect(press(key)).toBe(true);
   }
@@ -571,8 +572,8 @@ test("single keys can be turned off, and the settings still show them", async ()
   screen.getByRole("link", { name: "Settings" }).click();
   await open();
   expect(box().checked).toBe(false);
-  await userEvent.click(box());
-  await userEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(box());
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
   press("n");
   await textbox();
 });

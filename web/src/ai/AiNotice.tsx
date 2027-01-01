@@ -1,13 +1,13 @@
 import { Link } from "react-router";
 import { useAi } from "./AiProvider";
 
-/** Says why the AI buttons are missing, unless the owner has no AI at all. */
+/** Says why the AI button is missing, unless the owner has no AI at all. */
 export function AiNotice() {
   const { offline, status, isReady } = useAi();
   if (offline && (isReady || !status)) {
     return (
       <p className="muted">
-        You are offline. The AI needs the server, so its buttons come back with the connection.
+        You are offline. The AI needs the server, so its button comes back with the connection.
       </p>
     );
   }

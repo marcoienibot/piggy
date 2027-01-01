@@ -1037,15 +1037,65 @@ svg {
   display: grid;
   min-width: min(16rem, 100%);
   max-width: 100%;
+  pointer-events: auto;
+}
+
+/* In the middle of the screen, unless the browser can find the button that opens it. */
+.menu {
+  width: fit-content;
+  max-width: min(20rem, 100vw - 2rem);
+}
+
+.menu::backdrop {
+  background: none;
+}
+
+/* The menu is above the bars of the page. With room for them, the browser would scroll the page and its button away. */
+:root:has(.menu[open]) {
+  scroll-padding: 0;
+}
+
+/* Above or below the button, where there is more room. What does not fit there scrolls. */
+@supports (anchor-scope: --menu) {
+  /* Each post has a button and a menu. */
+  .tools {
+    anchor-scope: --menu;
+  }
+
+  .tools > [aria-haspopup="dialog"] {
+    anchor-name: --menu;
+  }
+
+  .menu {
+    position-anchor: --menu;
+    position-area: bottom;
+    position-try-order: most-height;
+    position-try-fallbacks: flip-block;
+    inset: auto;
+    max-height: calc(100% - 0.5rem);
+    margin: 0.25rem;
+  }
+}
+
+.menu > .field {
+  margin-top: 0.25rem;
+  padding: 0.5rem 0.75rem 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.people-to-tag [role="listbox"],
+.menu {
   padding: 0.25rem;
   border: 1px solid var(--control-border);
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: 0 0.5rem 2rem rgb(0 0 0 / 0.2);
-  pointer-events: auto;
 }
 
-.people-to-tag [role="option"] {
+.people-to-tag [role="option"],
+.menu [type="button"] {
+  display: block;
+  width: 100%;
   min-height: 2.75rem;
   padding: 0.25rem 0.75rem;
   border: 0;
@@ -1056,7 +1106,8 @@ svg {
 }
 
 @media (hover: hover) {
-  .people-to-tag [role="option"]:hover {
+  .people-to-tag [role="option"]:hover,
+  .menu [type="button"]:hover {
     background: var(--accent-soft);
     color: var(--on-accent-soft);
   }

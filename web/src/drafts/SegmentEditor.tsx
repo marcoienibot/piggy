@@ -112,7 +112,12 @@ export function SegmentEditor(props: Props) {
         </button>
       )}
       {props.splitProblem && <p className="muted">{props.splitProblem}</p>}
-      <div className="tools">
+      <AiEditor
+        id={segment.id}
+        text={segment.text}
+        measure={props.measure}
+        onText={props.onReplaceText}
+      >
         <IconButton
           icon={ICONS.image}
           label="Add images or videos"
@@ -127,7 +132,7 @@ export function SegmentEditor(props: Props) {
         ) : (
           <IconButton icon={ICONS.at} label="Tag somebody" onClick={tagging.start} />
         )}
-      </div>
+      </AiEditor>
       <input
         ref={picker}
         type="file"
@@ -139,12 +144,6 @@ export function SegmentEditor(props: Props) {
           // Otherwise choosing the same file again does nothing.
           currentTarget.value = "";
         }}
-      />
-      <AiEditor
-        id={segment.id}
-        text={segment.text}
-        measure={props.measure}
-        onText={props.onReplaceText}
       />
       <p role="alert" className="error">
         {props.problem}
