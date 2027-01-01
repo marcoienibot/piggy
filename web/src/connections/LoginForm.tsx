@@ -161,7 +161,7 @@ function LoginField(props: {
         <>
           {/* React would write a value that it controls into the HTML. */}
           <input {...common} type="password" />
-          <p className="muted">It stays on your server, and nobody can read it there again.</p>
+          <p className="muted">It stays on your server, and no browser gets it back.</p>
         </>
       ) : (
         <input

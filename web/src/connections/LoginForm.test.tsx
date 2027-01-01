@@ -63,6 +63,9 @@ test("explains the secrets once, and keeps them out of the page", async () => {
     expect(secret.type).toBe("password");
     expect(secret.getAttribute("value")).toBeNull();
   }
+  expect(screen.getAllByText("It stays on your server, and no browser gets it back.")).toHaveLength(
+    2,
+  );
 });
 
 test("only the secrets have to be entered again", async () => {
