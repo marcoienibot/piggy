@@ -126,7 +126,7 @@ async function addBakery() {
   await accounts.findByText("Connected to example.social.");
 }
 
-const nextStep = () => screen.queryByText(/^You can publish to/);
+const nextStep = () => screen.queryByText(/^You can choose/);
 
 test("after connecting an account, a link leads back to the draft that needed it", async () => {
   const draft = `/drafts/${newId()}?at=4000000000`;
@@ -138,7 +138,7 @@ test("after connecting an account, a link leads back to the draft that needed it
   expect(nextStep()).toBeNull();
   await act(() => receive("channel", BAKERY, account.channel));
   await vi.waitFor(() =>
-    expect(nextStep()?.textContent).toMatch(/^You can publish to Mastodon now/),
+    expect(nextStep()?.textContent).toMatch(/^You can choose Mastodon in a draft now\./),
   );
   expect(location.pathname).toBe("/settings");
   const heading = screen.getByRole("heading", { name: /The Bakery/ });

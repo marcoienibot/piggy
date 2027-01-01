@@ -158,7 +158,7 @@ function AccountItem(props: {
       </h3>
       {isNew && (
         <NextStep
-          where={`to ${channel?.platformName}`}
+          what={channel?.platformName ?? name}
           isReady={channel?.state === "ready" && !problem}
         />
       )}

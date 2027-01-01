@@ -82,7 +82,7 @@ function ServicePanel(props: {
       </h3>
       {connection && isNew && (
         <NextStep
-          where={`through ${name}`}
+          what={`the channels of ${name}`}
           isReady={
             !connection.error &&
             channels.some((channel) => channel.service === service && channel.state === "ready")
