@@ -24,8 +24,9 @@ export type Step =
 interface Run {
   tab: string | null;
   text: string;
+  /** A reason that is a text is for the user. */
   cancel: AbortController;
-  /** The text whenever it changed since the start, so that the edits can follow it one by one. */
+  /** The text at the start, and whenever it changed in the open tab since then, so that the edits can follow it. */
   versions: string[];
 }
 
@@ -69,19 +70,33 @@ const READY: Step = { name: "ready" };
 export function useWork(text: string) {
   const { tab, steps, setSteps, runs } = use(WorkContext);
   const key = `ai-${tab}-${text}`;
+  const step = steps[key] ?? READY;
   return {
     key,
-    step: steps[key] ?? READY,
+    step,
+    /** What the text was when its tab was open last, if the AI did something for that one. */
+    lastText: lastText(step, runs.get(key)),
     setStep: (step: Step) => setSteps((steps) => ({ ...steps, [key]: step })),
     /** The one that is going on. */
     run: () => runs.get(key),
-    startRun() {
-      const run: Run = { tab, text, cancel: new AbortController(), versions: [] };
+    startRun(from: string) {
+      const run: Run = { tab, text, cancel: new AbortController(), versions: [from] };
       runs.set(key, run);
       return run;
     },
     endRun: () => runs.delete(key),
   };
+}
+
+function lastText(step: Step, run?: Run) {
+  switch (step.name) {
+    case "working":
+      return run?.versions.at(-1);
+    case "review":
+      return step.open.from;
+    case "reviewed":
+      return step.from;
+  }
 }
 
 /** Tells which texts the open tab has. Nobody waits any more for what the AI does for one that is gone. */

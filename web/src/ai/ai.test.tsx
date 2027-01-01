@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { App } from "../App";
 import { channelLike, deliveryLike, receive, sendAll, storedPost } from "../publish/testing";
 import {
@@ -9,12 +9,13 @@ import {
   db,
   getRow,
   type Media,
+  type Post,
   type Segment,
   type Variant,
   view,
 } from "../sync/db";
 import { newId } from "../sync/ids";
-import { addChannel, saveAiAction, saveAiSettings, savePost } from "../sync/mutations";
+import { addChannel, inOrder, saveAiAction, saveAiSettings, savePost } from "../sync/mutations";
 import { finishPull } from "../sync/outbox";
 import {
   closeBrowser,
@@ -649,17 +650,15 @@ test("a run and its review go on while another tab is open", async () => {
 
   await openTab(/^All/);
   await screen.findByText("Edit 1 of 2: Replace “Teh” with “The”");
-  await press("Accept");
   await openTab(/^X/);
-  // It still had the shared text, and the word that is different now is not that of this edit.
   await press("Accept");
+  await screen.findByText(/^This text is only for X/);
   await openTab(/^All/);
-  await screen.findByText("Edit 1 of 1: Replace “teh” with “the”");
-  await press("Accept");
+  await press("Accept all");
   await vi.waitFor(async () =>
     expect(await textsOf(id)).toEqual({
       all: "The cat sat on the mat",
-      [x]: "The cat sat on a mat",
+      [x]: "Teh cat sat on a mat",
     }),
   );
   await openTab(/^X/);
@@ -668,31 +667,103 @@ test("a run and its review go on while another tab is open", async () => {
   await screen.findByText("2 edits accepted.");
   await press("Undo");
   await vi.waitFor(async () =>
-    expect(await textsOf(id)).toEqual({ all: before, [x]: "The cat sat on a mat" }),
+    expect(await textsOf(id)).toEqual({ all: before, [x]: "Teh cat sat on a mat" }),
   );
 });
 
-test("a review follows what changed while another tab was open", async () => {
-  const { id } = await openFor([X], segment("Teh cat sat on teh mat, happyly"));
-  const change = async (text: string) => {
-    const segments = (await storedPost(id))?.segments ?? [];
-    const changed = segments.map((segment) => ({ ...segment, text }));
-    await act(() => savePost(db, id, segments, changed));
-    // This tab still has the shared text.
-    await vi.waitFor(() => expect(field().value).toBe(text));
-  };
+/** Changes the shared text while the tab of X is open, which shows it too. */
+async function changeShared(id: string, text: string) {
+  const segments = (await storedPost(id))?.segments ?? [];
+  const changed = segments.map((segment) => ({ ...segment, text }));
+  await act(() => savePost(db, id, segments, changed));
+  await vi.waitFor(() => expect(field().value).toBe(text));
+}
+
+/** Nothing of the AI is left but this sentence, and the buttons for another run. */
+async function expectDropped(what: string) {
+  await announced(`The text changed while another tab was open, so ${what}.`);
+  for (const name of [/^Accept/, "Undo", "Cancel"]) {
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  }
+  await screen.findByRole("button", { name: "Fix grammar" });
+}
+
+test("an undo is gone if the text changed while another tab was open", async () => {
+  const before = "Teh list:\nCall @ann on Monday.\nCall @bob on Tuesday.";
+  const { id } = await openFor([X], segment(before));
+  (await start()).done("The list:\nCall @bob on Monday.\nCall @bob on Tuesday.");
+  await press("Accept all");
+  await screen.findByRole("button", { name: "Undo" });
+  await openTab(/^X/);
+  // Nobody can tell from the last one alone which of the two lines is gone.
+  await changeShared(id, "The list:\nCall @bob on Tuesday.");
+  await changeShared(id, "The list:\nCall @bob on Tuesday. Thanks!");
+  await openTab(/^All/);
+  await expectDropped("“Undo” is gone");
+  expect(field().value).toBe("The list:\nCall @bob on Tuesday. Thanks!");
+});
+
+test("suggestions are gone if the text changed while another tab was open", async () => {
+  const { id } = await openFor([X], segment("Teh cat"));
   const run = await start();
   await openTab(/^X/);
-  await change("One cat sat on teh mat, happyly");
-  run.done("The cat sat on the mat, happily");
+  run.done("The cat");
+  await changeShared(id, "Teh cat!");
   await openTab(/^All/);
-  await screen.findByText("Edit 1 of 2: Replace “teh” with “the”");
-  await openTab(/^X/);
-  await change("One cat sat on teh mat, happyly!");
-  await openTab(/^All/);
-  await screen.findByText("Edit 1 of 1: Replace “teh” with “the”");
+  await expectDropped("the suggestions are gone");
+  // Now it is about the new text.
+  (await start()).done("The cat!");
   await press("Accept");
-  await stored(id, "One cat sat on the mat, happyly!");
+  await stored(id, "The cat!");
+});
+
+test("a run stops if the text changed while another tab was open", async () => {
+  const { id } = await openFor([X], segment("Teh cat"));
+  const run = await start();
+  await openTab(/^X/);
+  await changeShared(id, "Teh cat!");
+  expect(run.signal.aborted).toBe(false);
+  await openTab(/^All/);
+  await expectDropped("the AI stopped");
+  expect(run.signal.aborted).toBe(true);
+});
+
+test("an undo in a channel does not change the shared text that it gets back", async () => {
+  const { id } = await openFor([X], segment("Call @bob on Monday."));
+  await openTab(/^X/);
+  fireEvent.change(field(), { target: { value: "Call @ann on Tuesday." } });
+  (await start()).done("Call @bob on Tuesday.");
+  await press("Accept");
+  await vi.waitFor(async () =>
+    expect(Object.values(await textsOf(id))).toContain("Call @bob on Tuesday."),
+  );
+  await sendAll();
+  await openTab(/^All/);
+  const post = await storedPost(id);
+  await act(() => receive("post", { ...(post as Post), variants: {} }, id));
+  await openTab(/^X/);
+  await expectDropped("“Undo” is gone");
+  expect(field().value).toBe("Call @bob on Monday.");
+});
+
+test("an edit that is not stored yet when the user comes back to its tab is not lost", async () => {
+  const { id } = await openFor([X], segment("Teh cat on teh mat"));
+  (await start()).done("The cat on the mat");
+  await announced("The AI suggested 2 edits.");
+  let store = () => {};
+  const slow = inOrder(() => new Promise<void>((resolve) => (store = resolve)));
+  onTestFinished(() => store());
+  await press("Accept");
+  await openTab(/^X/);
+  await openTab(/^All/);
+  expect(field().value).toBe("Teh cat on teh mat");
+  await expectDropped("the suggestions are gone");
+  store();
+  await slow;
+  await vi.waitFor(() => expect(field().value).toBe("The cat on teh mat"));
+  (await start()).done("The cat on the mat");
+  await press("Accept");
+  await stored(id, "The cat on the mat");
 });
 
 test("the focus stays at the AI when a run ends that another tab has seen", async () => {
@@ -700,6 +771,8 @@ test("the focus stays at the AI when a run ends that another tab has seen", asyn
   const run = await start();
   await openTab(/^X/);
   await openTab(/^All/);
+  // The edits follow what the user writes from now on.
+  await userEvent.type(field(), " today");
   (await screen.findByRole("button", { name: "Cancel" })).focus();
   run.done("The cat");
   await announced("The AI suggested 1 edit.");

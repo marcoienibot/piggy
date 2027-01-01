@@ -31,10 +31,16 @@ export function AiEditor({ id, text, measure, onText }: Props) {
   const settings = useSettings();
   const actions = useActions()?.actions;
   const work = useWork(id);
-  const step = followed(work.step, text);
+  /** Whether the text changed while its tab was closed, by another device or in the tab "All" for example. */
+  const [isOutdated, setIsOutdated] = useState(() => (work.lastText ?? text) !== text);
+  const step = isOutdated ? outdated(work.step) : followed(work.step, text);
   const [model, setModel] = useState("");
   // Before the text can change again, because the edits follow one change after the other.
   useLayoutEffect(() => {
+    if (isOutdated) {
+      work.run()?.cancel.abort(`${CHANGED} the AI stopped.`);
+      setIsOutdated(false);
+    }
     if (step !== work.step) {
       work.setStep(step);
     }
@@ -59,7 +65,7 @@ export function AiEditor({ id, text, measure, onText }: Props) {
   }
 
   async function run(action: Action, model: string) {
-    const { cancel, versions } = work.startRun();
+    const { cancel, versions } = work.startRun(text);
     setModel("");
     go({ name: "working", action, isQueued: false });
     const fit = measure?.(text);
@@ -88,8 +94,9 @@ export function AiEditor({ id, text, measure, onText }: Props) {
       const open = { from, edits, undo: [], accepted: 0, position: 0 };
       go({ name: "review", from, edits, open });
     } catch (error) {
-      if (cancel.signal.aborted) {
-        go({ name: "ready", message: "Canceled." });
+      const { aborted, reason } = cancel.signal;
+      if (aborted) {
+        go({ name: "ready", message: typeof reason === "string" ? reason : "Canceled." });
         return;
       }
       const problem = error instanceof Error ? error.message : String(error);
@@ -182,7 +189,23 @@ export function AiEditor({ id, text, measure, onText }: Props) {
   );
 }
 
-/** The same step after the text changed, here or on another device. */
+const CHANGED = "The text changed while another tab was open, so";
+
+/**
+ * What is left of a step if the text changed while its tab was closed. An edit can only follow a text if it sees every change
+ * of it. Otherwise it could end up at the same words in another line.
+ */
+function outdated(step: Step): Step {
+  if (step.name === "review") {
+    return { name: "ready", message: `${CHANGED} the suggestions are gone.` };
+  }
+  if (step.name === "reviewed" && step.undo.length > 0) {
+    return { name: "ready", message: `${CHANGED} “Undo” is gone.` };
+  }
+  return step;
+}
+
+/** The same step after the text changed in the open tab, here or on another device. */
 function followed(step: Step, text: string): Step {
   if (step.name === "review" && step.open.from !== text) {
     return { ...step, open: followedReview(step.open, text) };
