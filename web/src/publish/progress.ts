@@ -1,4 +1,4 @@
-import type { Asked, Channel, Content, Delivery, Post, Publish, Waiting } from "../sync/db";
+import type { Asked, Channel, Content, Delivery, Named, Post, Publish, Waiting } from "../sync/db";
 
 /** How far a post got on one channel, including what only this browser knows. */
 export interface Progress extends Asked {
@@ -99,8 +99,10 @@ function withNewTime(progress: Progress, change: Waiting["change"]): Progress {
   };
 }
 
-function isAbout(asked: Asked, { channel, request }: Asked) {
-  return asked.channel === channel && asked.request === request;
+/** As the server sees it. */
+function isAbout(asked: Named, { channel, request }: Asked) {
+  const requests = [asked.request, ...(asked.earlier ?? [])];
+  return asked.channel === channel && requests.includes(request);
 }
 
 /** Whether nothing was published, moved or taken back since the user saw `asked`. */

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { progressOf } from "../publish/progress";
 import { channelLike, deliveryLike } from "../publish/testing";
 import { storedImage } from "../testing";
 import {
@@ -661,6 +662,55 @@ test("taking a post back is about the request that the server knows", async () =
       deliveries: [{ channel: X, request: sent?.id, earlier: [known.request] }],
     },
   ]);
+});
+
+test("a new time still counts if the server refused the one before it", async () => {
+  const delivery = deliveryLike({ post: POST, channel: X, state: "pending", due_at: 1_000 });
+  const first = { channel: X, request: delivery.request };
+  const shown = async () => progressOf([delivery], await db.outbox.toArray());
+  const readNames = async () => {
+    const change = (await changes()).at(-1);
+    return change?.type === "unschedule" || change?.type === "reschedule" ? change.deliveries : [];
+  };
+  for (const isSent of [false, true]) {
+    await reschedule(db, POST, [first, { channel: LINKEDIN, request: newId() }], 2_000);
+    const [refused] = await takeBatch(db, 100);
+    const request = refused?.id ?? "";
+    await reschedule(db, POST, [{ channel: X, request }], 3_000);
+    await finishPush(db, { results: [{ id: request, error: "It is out on LinkedIn." }], rows: [] });
+    expect(await shown()).toMatchObject([{ due_at: 3_000, old_due_at: 1_000 }]);
+
+    // Everything after that names what the server has.
+    await reschedule(db, POST, await shown(), 4_000);
+    expect(await readNames()).toEqual([{ channel: X, request, earlier: [first.request] }]);
+    const last = (await changes()).at(-1)?.id ?? "";
+    if (isSent) {
+      await takeBatch(db, 100);
+    }
+    await unschedule(db, POST, await shown());
+    expect(await readNames()).toEqual([
+      isSent
+        ? { channel: X, request: last, earlier: [request, first.request] }
+        : { channel: X, request, earlier: [first.request] },
+    ]);
+    expect(await shown()).toMatchObject([{ canceling: true }]);
+    await db.outbox.clear();
+  }
+});
+
+test("a tab that does not show the last time yet does not replace it", async () => {
+  const known = { channel: X, request: newId() };
+  await reschedule(db, POST, [known], 1_000);
+  const old = { channel: X, request: (await changes())[0]?.id ?? "" };
+  await reschedule(db, POST, [old], 2_000);
+  const [last] = await changes();
+  await reschedule(db, POST, [old], 3_000);
+  // The server refuses the second one.
+  expect(await changes()).toEqual([
+    last,
+    expect.objectContaining({ type: "reschedule", at: 3_000, deliveries: [old] }),
+  ]);
+  expect(last).toMatchObject({ at: 2_000, deliveries: [known] });
 });
 
 test("an answer of the user is about the request that they saw, not about a newer one", async () => {

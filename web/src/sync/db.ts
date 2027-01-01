@@ -333,7 +333,7 @@ export interface Asked {
   request: string;
 }
 
-interface Named extends Asked {
+export interface Named extends Asked {
   /** If `request` is a new time that has no answer yet, the requests from before it. The server may have refused it. */
   earlier?: string[];
 }

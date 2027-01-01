@@ -201,13 +201,12 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   at that moment stops, and a browser that knows the new time counts as the later one after a backup was restored. If one
   of its `deliveries` is not `pending` any more, or has another `request`, or if the post is also on its way on a channel
   that is not among them, none of them gets the new time. If the new time has passed by more than 15 minutes, the post is
-  `failed`, as with a `publish`, and does not go out at the old time.
+  `failed`, as with a `publish`, and does not go out at the old time. A later `reschedule` is then refused, also if both
+  arrive together, and the user has to schedule the post again.
 - Until the server has a `reschedule`, the old time counts. If the post goes out before, the `reschedule` is refused. The
   browser shows the new time at once, and that the server does not know it yet. If a `publish` in the outbox has all of
-  these deliveries, and was not sent, it only gets the new time there, and a new id. There is never more than one
-  `reschedule` of a post that was not sent: the next one takes its place, and names the requests from before it.
-- If the time of a post had passed before the server got it, and a later `reschedule` arrives together with it, the post
-  gets that time and is not `failed`, because the user chose the later one before they could see that.
+  these deliveries, and was not sent, it only gets the new time there, and a new id. A `reschedule` takes the place of an
+  earlier one that the user saw and that was not sent, and names the requests from before it.
 - Buffer and Postiz hold their posts themselves, and would have to delete them and get them again. So the web app only
   offers another time if Piggy itself has the post for all channels on which it is not out yet.
 - If an earlier attempt may have arrived, Piggy looks for it at once, while the user is there. If it is not there, the
@@ -315,10 +314,9 @@ After a backup was restored, two things keep Piggy from publishing something twi
   relies on one thing: the time that the request is on its way, and what somebody sets back the clock of the device by in
   between, must stay below ten minutes together. The same goes for a `reschedule` whose time has passed. The browser sends
   that one again with the same id, because later changes can name it.
-- If such a `reschedule` is refused now, the post can be out all the same. So the time becomes the one of the attempt that
-  Piggy looks for, unless the post is `published`. Piggy knows what went out if the `request` is still the same, or is the
-  `key` of the delivery or of its `doubt`. Otherwise another device has published something else since, and the delivery
-  becomes `unknown`, so that the user looks.
+- If such a `reschedule` is refused now, the post can be out all the same. If it still has the same `request` or `key`, its
+  time becomes the one of the attempt that Piggy looks for. If there are several, the earliest one counts, because Piggy
+  looks for posts from then on.
 
 Nobody but Piggy has a post that a direct account is to get later, so no service can say that the user has taken it back
 since. So for direct accounts, a browser also sends deliveries that are `failed` or `canceled`, and the latest that anybody
@@ -350,7 +348,9 @@ moment in which Piggy sent a post, deliveries that are `pending`, `unknown` or `
 goes on at once, `scheduled` ones that are not at the service any more, posts for direct accounts that are due before the
 browser that knows better is there, and two requests for a direct account from two devices, if one was offline: the clocks
 say which one is later, and not the order in which they arrived. Also, Piggy forgets an attempt if more of them may be out
-than the one that a delivery has a place for.
+than the one that a delivery has a place for. The same goes for a `reschedule` that got no answer, if another device has
+published another text since, or if the backup does not have the account. And if two of them got no answer, and the post
+went out at the later time, Piggy does not find it on Discord if the bot has written a lot there since.
 
 Agents write drafts through [MCP](MCP.md), with the same merge as `save_post` and the others. Their changes count too, so
 after a backup was restored, all browsers should be opened before an agent writes anything.

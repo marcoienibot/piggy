@@ -69,7 +69,8 @@ export function DeliveryPanel({ id, post, progress, channels, media, rules }: Pr
   const shown = progress.filter(
     (one) => isLive(one) || needsAttention(one, post) || leavesDraft(one, post),
   );
-  if (shown.length === 0) {
+  // While the server answers the first request, this browser can know nothing of the post for a moment.
+  if (shown.length === 0 && !form.chosen) {
     return null;
   }
   const stoppable = shown.filter((one) => canTakeBack(one, now));

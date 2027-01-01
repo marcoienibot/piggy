@@ -249,87 +249,20 @@ async fn a_new_time_that_has_passed_is_not_used_without_a_question() {
     assert_eq!(setup.reschedule(&post, unix_now() - 60).await, Value::Null);
     setup.wait(&post, "published").await;
 
+    // Nobody saw that before choosing a later one, but the user has to schedule the post again all the same.
     let post = setup.publish("Old bread", later()).await;
-    assert_eq!(
-        setup.reschedule(&post, unix_now() - 3600).await,
-        Value::Null
-    );
+    let (browser, channel) = (setup.browser(), &*setup.channel);
+    let missed = browser.new_time(&post, &[channel], unix_now() - 3600).await;
+    let mut last = browser.new_time(&post, &[channel], unix_now() + 7200).await;
+    last["deliveries"][0]["request"] = missed["id"].clone();
+    let answer = browser.push_all(&[missed, last]).await;
+    assert_eq!(answer["results"][0]["error"], Value::Null);
+    assert_eq!(answer["results"][1]["error"], NOT_SCHEDULED);
     assert_eq!(setup.error(&post, "failed").await, MISSED);
     // The old time does not count any more either.
     let sql = "SELECT count(*) FROM delivery WHERE state = 'failed' AND check_at IS NOT NULL";
     assert_eq!(setup.server.sql(sql).await, 0);
     assert_eq!(setup.texts(), ["Fresh bread"]);
-}
-
-/// The device was offline until the first new time had passed. By then, the user had chosen another one.
-#[tokio::test]
-async fn a_new_time_replaces_one_that_passed_before_the_server_heard_of_it() {
-    // The server can also have heard of it, and lost that with a backup. Then Piggy has to look first.
-    for (resent, looks) in [(false, 0), (true, 1)] {
-        let setup = Setup::new().await;
-        let (browser, channel) = (setup.browser(), &*setup.channel);
-        let post = setup.publish("Fresh bread", later()).await;
-        let mut first = browser.new_time(&post, &[channel], unix_now() - 3600).await;
-        first["resent"] = resent.into();
-        let mut last = browser.new_time(&post, &[channel], unix_now() + 7200).await;
-        last["deliveries"][0]["request"] = first["id"].clone();
-        setup.fake.take();
-        let answer = browser.push_all(&[first, last.clone()]).await;
-        assert_eq!(answer["results"][1]["error"], Value::Null, "{answer}");
-        // When Piggy has looked, the post waits for its time.
-        let waits = |delivery: &Value| delivery["check_at"] == last["at"];
-        let delivery = browser.wait_until(&post, channel, waits).await;
-        assert_eq!(
-            (&delivery["state"], &delivery["due_at"], &delivery["error"]),
-            (&json!("pending"), &last["at"], &Value::Null)
-        );
-        assert_eq!(setup.fake.count(APP), looks);
-        setup.make_due().await;
-        setup.wait(&post, "published").await;
-        assert_eq!(setup.texts(), ["Fresh bread"]);
-    }
-
-    // Here the user can have seen that the time had passed.
-    let setup = Setup::new().await;
-    let post = setup.publish("Fresh bread", later()).await;
-    setup.reschedule(&post, unix_now() - 3600).await;
-    let error = setup.reschedule(&post, unix_now() + 7200).await;
-    assert_eq!(error, NOT_SCHEDULED);
-}
-
-/// This also goes for a post that the server never got before its first time had passed. But nothing else that keeps it
-/// from going out is forgotten.
-#[tokio::test]
-async fn a_post_that_missed_its_first_time_goes_out_as_the_user_saw_it() {
-    let setup = Setup::new().await;
-    let (browser, channel, image) = (setup.browser(), &*setup.channel, id());
-    upload_png(&browser, &image).await;
-    let (post, mut first) = browser.draft_with(&image, "", &[channel]).await;
-    first["at"] = (unix_now() - 3600).into();
-    let move_it = |post: &str, first: &Value| {
-        with_id(json!({
-            "type": "reschedule", "post": post, "at": later(), "requested_at": unix_now() * 1000,
-            "deliveries": [{ "channel": channel, "request": first["id"] }],
-        }))
-    };
-    let sql = "UPDATE media SET alt_source = 'pending', alt_due = 1 RETURNING 1";
-    setup.server.sql(sql).await;
-    let last = move_it(&post, &first);
-    browser.push_all(&[first, last]).await;
-    assert_eq!(setup.delivery(&post).await["state"], "pending");
-    // The AI does not write one now that would not go out.
-    let sql = "SELECT count(*) FROM media WHERE alt_source = 'pending'";
-    assert_eq!(setup.server.sql(sql).await, 0);
-
-    let changed = browser.draft("Fresh cake", &[channel]).await;
-    let first = publish(&changed, "Fresh bread", Some(unix_now() - 3600), &[channel]);
-    let last = move_it(&changed, &first);
-    let answer = browser.push_all(&[first, last]).await;
-    assert_eq!(answer["results"][1]["error"], NOT_SCHEDULED);
-    assert_eq!(
-        setup.error(&changed, "failed").await,
-        "This post was changed on another device. Look at it again before you publish it."
-    );
 }
 
 /// A device that got no answer to a new time does not know whether the server took it. Both can be refused, so what comes
@@ -400,6 +333,31 @@ async fn a_new_time_does_not_hide_an_earlier_attempt() {
     go_on.send(None).unwrap();
     setup.wait(&post, "published").await;
     assert_eq!(setup.texts(), ["Fresh bread"]);
+}
+
+/// Piggy has looked for an earlier attempt already, and does that once more when the post is due. Until then, a new time
+/// needs nothing from the network, which could refuse the login.
+#[tokio::test]
+async fn a_new_time_does_not_look_again() {
+    let setup = Setup::new().await;
+    let (browser, channel) = (setup.browser(), &*setup.channel);
+    setup.fake.next(POST, Reaction::Answer(503, &[], json!({})));
+    let post = setup.publish("Fresh bread", None).await;
+    setup.wait(&post, "failed").await;
+    browser
+        .push(publish(&post, "Fresh bread", later(), &[channel]))
+        .await;
+    let waits = |delivery: &Value| delivery["doubt"]["was_looked_for"] == true;
+    browser.wait_until(&post, channel, waits).await;
+    let (_go_on, ready) = oneshot::channel();
+    setup.fake.next(APP, Reaction::Wait(ready));
+    let at = unix_now() + 7200;
+    assert_eq!(setup.reschedule(&post, at).await, Value::Null);
+    let delivery = setup.delivery(&post).await;
+    assert_eq!(
+        (&delivery["check_at"], &delivery["doubt"]["was_looked_for"]),
+        (&json!(at), &json!(true))
+    );
 }
 
 /// Only a browser knows the new time. Another one still has the old one. Both were chosen in the same second, and the
@@ -526,6 +484,68 @@ async fn a_time_from_another_device_does_not_hide_that_the_post_went_out() {
     }
 }
 
+/// The post went out at one of two new times, and both answers got lost. After a backup was restored, Piggy looks from the
+/// earlier one on, whichever comes first.
+#[tokio::test]
+async fn the_earliest_of_two_lost_times_counts() {
+    // Another device can have moved the restored post before. The one that went out can also be from another device than
+    // the later time, so the user can have asked for it before that.
+    for (is_moved, asked_ago) in [(false, 6), (true, 6), (false, 2), (true, 2)] {
+        let setup = Setup::new().await;
+        let (browser, channel) = (setup.browser(), &*setup.channel);
+        let post = setup.publish("Fresh bread", later()).await;
+        let backup = setup.server.back_up().await;
+        let known = setup.delivery(&post).await["request"].take();
+        let mut first = browser.new_time(&post, &[channel], unix_now() + 7200).await;
+        browser.push(first.clone()).await;
+        let mut second = browser.new_time(&post, &[channel], unix_now()).await;
+        browser.push(second.clone()).await;
+        setup.wait(&post, "published").await;
+        drop(browser);
+
+        let setup = setup.crash().await.restore(backup);
+        let browser = setup.browser();
+        let ago = |days: i64| unix_now() - days * 86400;
+        for toot in &mut setup.fake.service().mastodon.toots {
+            toot.created_at = ago(5);
+        }
+        for (request, at, asked_at) in [(&mut first, 1, asked_ago), (&mut second, 5, 6)] {
+            request["at"] = ago(at).into();
+            request["requested_at"] = (ago(asked_at) * 1000).into();
+            request["resent"] = true.into();
+        }
+        second["deliveries"][0]["earlier"] = json!([known]);
+        let mut last = with_id(second.clone());
+        last["at"] = (unix_now() + 3600).into();
+        last["resent"] = false.into();
+        last["deliveries"][0] = json!({
+            "channel": setup.channel, "request": second["id"], "earlier": [first["id"], known],
+        });
+        setup.fake.take();
+        if is_moved {
+            let error = setup.reschedule(&post, unix_now() + 7200).await;
+            assert_eq!(error, Value::Null);
+            assert_eq!(browser.push(first).await.0, REPLACED);
+            // Piggy finds nothing at that time.
+            let was_looked_for = |delivery: &Value| delivery["doubt"]["was_looked_for"] == true;
+            browser
+                .wait_until(&post, &setup.channel, was_looked_for)
+                .await;
+        } else {
+            browser.push_all(&[first, second.clone()]).await;
+        }
+        for request in [second, last] {
+            assert_ne!(browser.push(request).await.0, Value::Null);
+        }
+        let delivery = browser.outcome(&post, &setup.channel).await;
+        assert_eq!(
+            (&delivery["state"], &delivery["remote_id"]),
+            (&json!("published"), &json!("toot-1"))
+        );
+        assert_eq!(setup.fake.count(POST), 0);
+    }
+}
+
 /// The server had got the post after the backup, and then the new time. So it knows nothing of either.
 #[tokio::test]
 async fn a_lost_post_is_looked_for_at_its_new_time() {
@@ -583,50 +603,4 @@ async fn a_lost_post_is_looked_for_at_its_new_time() {
         assert_eq!(delivery["content"]["segments"][0]["text"], "Fresh cake");
         assert_eq!(setup.fake.count(POST), 0);
     }
-}
-
-/// Since the backup was restored, another device has changed the text too. Nobody but the user can find out whether the
-/// version from before is online.
-#[tokio::test]
-async fn the_user_is_asked_if_another_version_may_have_got_the_new_time() {
-    let setup = Setup::new().await;
-    let browser = setup.browser();
-    let post = setup.publish("Fresh bread", later()).await;
-    let backup = setup.server.back_up().await;
-    let mut request = browser.new_time(&post, &[&setup.channel], unix_now()).await;
-    browser.push(request.clone()).await;
-    setup.wait(&post, "published").await;
-    drop(browser);
-
-    let mut stopped = setup.crash().await;
-    stopped.uptime = Duration::from_secs(900);
-    let setup = stopped.restore(backup);
-    let (browser, channel) = (setup.browser(), &*setup.channel);
-    browser.unschedule(&post, channel).await;
-    let (old, new) = (segment(&post, "Fresh bread"), segment(&post, "Fresh cake"));
-    browser.push(save(&post, &[old], &[new])).await;
-    browser
-        .push(publish(&post, "Fresh cake", later(), &[channel]))
-        .await;
-    let before = setup.delivery(&post).await;
-    request["resent"] = true.into();
-    // The server had been running for longer than that, so it would know.
-    let offline = with_id(request.clone());
-    let now = offline["requested_at"].as_i64().unwrap() + 60_000;
-    let body = json!({ "mutations": [offline], "now": now }).to_string();
-    browser.send(Method::POST, "/api/sync/push", body).await;
-    assert_eq!(setup.delivery(&post).await, before);
-
-    assert_eq!(browser.push(request).await.0, REPLACED);
-    assert_eq!(
-        setup.error(&post, "unknown").await,
-        "A device got no answer when it changed the time of this post, so an earlier version of it may be online already. Look on Mastodon, and then say here what you found."
-    );
-    assert_eq!(browser.resolve(&post, channel, false).await, Value::Null);
-    assert_eq!(
-        browser.retry(&post, "Fresh cake", channel).await,
-        Value::Null
-    );
-    setup.wait(&post, "published").await;
-    assert_eq!(setup.texts(), ["Fresh bread", "Fresh cake"]);
 }

@@ -1836,8 +1836,8 @@ test("a new time that is being stored cannot be canceled any more", async () => 
   expect(screen.queryByText(/^The time was not changed/)).toBeNull();
 });
 
-test("an answer of the server does not end the choice of another time", async () => {
-  // There can be many deliveries, so they take longer to read than the outbox.
+/** There can be many deliveries, so they take longer to read than the outbox. */
+function readDeliveriesSlowly() {
   const collection = Object.getPrototypeOf(db.rows.toCollection());
   const { toArray } = collection;
   vi.spyOn(collection, "toArray").mockImplementation(async function (this: unknown, ...args) {
@@ -1847,6 +1847,10 @@ test("an answer of the server does not end the choice of another time", async ()
     }
     return rows;
   });
+}
+
+test("an answer of the server does not end the choice of another time", async () => {
+  readDeliveriesSlowly();
   const { delivery, row } = await openKept(OLD_TIME, MASTODON);
   await act(() => reschedule(db, delivery.post, [delivery], OLD_TIME + 3600));
   await screen.findByText(/^Being moved to/);
@@ -1862,6 +1866,29 @@ test("an answer of the server does not end the choice of another time", async ()
   await screen.findByText(`Scheduled for ${formatTime(OLD_TIME + 3600)}`);
   expect(screen.queryByText(/^The time was not changed/)).toBeNull();
   // It is the same field, with what the user typed.
+  expect(screen.getByLabelText("Date and time")).toBe(time);
+  expect(time.value).toBe(TIMES[1]);
+});
+
+test("the first answer of the server does not end the choice of another time either", async () => {
+  readDeliveriesSlowly();
+  const { id, channels } = await open("Hello", MASTODON);
+  const [channel = ""] = channels;
+  const deliveries = [{ channel, reminder: false, ...content("Hello") }];
+  await act(async () => {
+    await sendAll();
+    await publish(db, id, { at: OLD_TIME, deliveries });
+  });
+  await openTimeForm();
+  const time = screen.getByLabelText<HTMLInputElement>("Date and time");
+  await userEvent.clear(time);
+  await userEvent.type(time, TIMES[1]);
+  const request = (await db.outbox.toArray()).at(-1)?.change.id ?? "";
+  const kept = { post: id, channel, request, due_at: OLD_TIME, content: content("Hello") };
+  const data = deliveryLike({ ...kept, state: "pending" });
+  const rows: WireRow[] = [{ entity: "delivery", id: newId(), seq: Date.now() + 1, data }];
+  await act(() => finishPush(db, { results: [{ id: request, error: null }], rows }));
+  await screen.findByText(`Scheduled for ${formatTime(OLD_TIME)}`);
   expect(screen.getByLabelText("Date and time")).toBe(time);
   expect(time.value).toBe(TIMES[1]);
 });
