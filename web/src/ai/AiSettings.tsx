@@ -161,7 +161,7 @@ function Buttons() {
   return (
     <section className="panel">
       <h2>AI buttons</h2>
-      <p>They are below the text of every draft.</p>
+      <p>They are in the “AI” menu below the text of every draft.</p>
       <ul className="editable">
         {actions.map((action, index) => (
           <li key={action.id}>

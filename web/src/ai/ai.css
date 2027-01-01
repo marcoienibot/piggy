@@ -11,29 +11,17 @@
   outline: none;
 }
 
+.ai-tools {
+  width: 100%;
+}
+
+/* While it says nothing, it takes no room below the tools. */
+.ai:not(:has(> .ai-status:empty)) {
+  margin-top: 0.75rem;
+}
+
 .ai-status {
   overflow-wrap: anywhere;
-}
-
-/* One line that scrolls, so that it leaves room for the text on a phone. */
-.ai-actions {
-  display: flex;
-  gap: 0.5rem;
-  width: 100%;
-  margin: -3px;
-  padding: 3px;
-  scroll-padding: 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.ai-actions > * {
-  flex: none;
-  width: auto;
-}
-
-.ai-actions .button {
-  padding-inline: 0.875rem;
 }
 
 .button:disabled {
@@ -155,12 +143,6 @@ select {
   width: 1.25rem;
   min-height: 1.25rem;
   accent-color: var(--accent);
-}
-
-@media (min-width: 48rem) {
-  .ai-actions {
-    flex-wrap: wrap;
-  }
 }
 
 /* Large text or a zoomed page: the buttons would cover the suggestions. */

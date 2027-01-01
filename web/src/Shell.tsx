@@ -19,6 +19,9 @@ import { useShortcuts } from "./shortcuts/useShortcuts";
 import { useEngine } from "./sync/useSync";
 import { Tooltip } from "./Tooltip";
 
+/** How soon a press belongs to the one before it. */
+const DOUBLE_MS = 300;
+
 export function Shell(props: {
   offline: boolean;
   onTrouble: () => void;
@@ -38,16 +41,34 @@ export function Shell(props: {
   useShortcuts(showList);
   useOpenShared();
   useNotifications(props.offline);
-  /** The page of the last press that did not continue a double click. */
-  const pressedOn = useRef<string>(undefined);
-  /** The second click of a double click on a link arrives on the page that the first one has opened, at whatever is there. */
+  /** The last press of the mouse or a finger: on which page, in which dialog, and when. */
+  const pressed = useRef<{ page?: string; dialog: Element | null; time: number }>({
+    dialog: null,
+    time: 0,
+  });
+  /**
+   * The second click of a double click on a link arrives on the page that the first one has opened, at whatever is there.
+   * In the same way, one that opens or closes a dialog arrives at what is there then.
+   */
   function dropLate(event: MouseEvent) {
-    // It is 0 if it comes from the keyboard or a screen reader.
-    if (event.detail === 1) {
-      pressedOn.current = key;
-    } else if (event.detail > 1 && pressedOn.current !== key) {
+    // It comes from the keyboard or a screen reader.
+    if (event.detail === 0) {
+      return;
+    }
+    const last = pressed.current;
+    const time = event.timeStamp;
+    const dialog = (event.target as Element).closest("dialog");
+    const isOther = last.dialog !== dialog;
+    const isSecond = event.detail > 1 && (isOther || last.page !== key);
+    // Firefox says 1 for both taps of a finger. Nobody can aim at something new that fast.
+    const isSoon = isOther && time - last.time < DOUBLE_MS;
+    if (isSecond || isSoon) {
       event.preventDefault();
       event.stopPropagation();
+      // The click comes after the button of the mouse went down.
+      last.time = time;
+    } else {
+      pressed.current = { page: key, dialog, time };
     }
   }
   return (
