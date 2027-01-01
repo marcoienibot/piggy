@@ -138,6 +138,11 @@ function Editor(props: EditorProps) {
     flushSync(() => setOpen({ tab, isNews }));
   }
 
+  function hasText(tab: string | null, text: string) {
+    const isThere = tab === null || channels.some(({ id }) => id === tab);
+    return isThere && threadOf(post, tab).some(({ id }) => id === text);
+  }
+
   function goTo({ problem, tab }: Finding) {
     show(tab);
     focusOn(problem, threadOf(post, tab));
@@ -172,7 +177,7 @@ function Editor(props: EditorProps) {
           </p>
         )}
         {target && <OwnText id={id} post={post} target={target} />}
-        <AiWork tab={tab}>
+        <AiWork tab={tab} hasText={hasText}>
           <Composer
             key={tab}
             id={id}

@@ -803,6 +803,32 @@ test("removing a post of a thread cancels its run, and no other one", async () =
   await announced("Edit 1 of 1: Replace “Frist” with “First”");
 });
 
+test("a run whose channel or post is gone does not hold up the next one", async () => {
+  await openFor([X, LINKEDIN], segment("Frist"), segment("Secnod"));
+  const fix = async (index: number) => {
+    const count = runs.length;
+    const fixes = await screen.findAllByRole("button", { name: "Fix grammar" });
+    await userEvent.click(fixes[index] as HTMLElement);
+    await vi.waitFor(() => expect(runs).toHaveLength(count + 1));
+  };
+  const aborted = () => runs.map(({ signal }) => signal.aborted);
+  await openTab(/^X/);
+  await fix(0);
+  await openTab(/^LinkedIn/);
+  await fix(1);
+  await fix(0);
+  await openTab(/^All/);
+  await press("Remove post 2");
+  await vi.waitFor(() => expect(aborted()).toEqual([false, true, false]));
+  await userEvent.click(screen.getByRole("checkbox", { name: /^X/ }));
+  await vi.waitFor(() => expect(aborted()).toEqual([true, true, false]));
+  // The channel comes back.
+  await userEvent.click(screen.getByRole("checkbox", { name: /^X/ }));
+  await openTab(/^X/);
+  await announced("Canceled.");
+  await screen.findByRole("button", { name: "Fix grammar" });
+});
+
 test("an edit in one post of a thread leaves the others alone", async () => {
   const { id, channels } = await openFor([X, LINKEDIN], segment("Frist"), segment("Secnod"));
   await openTab(/^X/);

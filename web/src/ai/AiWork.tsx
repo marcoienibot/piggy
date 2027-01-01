@@ -48,7 +48,13 @@ const WorkContext = createContext<Work>({
  * Keeps what the AI does for each text of a post, because the editor of a text goes away when the user opens the tab of
  * another channel.
  */
-export function AiWork({ tab, children }: { tab: string | null; children: ReactNode }) {
+export function AiWork(props: {
+  tab: string | null;
+  /** Whether a tab that is closed is still there, and has this text. */
+  hasText: (tab: string | null, text: string) => boolean;
+  children: ReactNode;
+}) {
+  const { tab, hasText, children } = props;
   const [steps, setSteps] = useState<Record<string, Step>>({});
   const [runs] = useState(() => new Map<string, Run>());
   // Leaving the page cancels the runs.
@@ -60,6 +66,14 @@ export function AiWork({ tab, children }: { tab: string | null; children: ReactN
     },
     [runs],
   );
+  // Nobody could cancel such a run any more, and the next one would wait for it.
+  useEffect(() => {
+    for (const run of runs.values()) {
+      if (run.tab !== tab && !hasText(run.tab, run.text)) {
+        run.cancel.abort();
+      }
+    }
+  });
   const work = useMemo(() => ({ tab, steps, setSteps, runs }), [tab, steps, runs]);
   return <WorkContext value={work}>{children}</WorkContext>;
 }
