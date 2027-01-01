@@ -114,6 +114,25 @@ test.each([
   },
 );
 
+test.each([
+  ["§", { code: "Slash", shiftKey: true }],
+  ["¿", { code: "Slash" }],
+  ["€", { code: "KeyN" }],
+  ["”", { code: "KeyN" }],
+  ["¬", { code: "KeyN" }],
+  // With AltGr, a key can also write a letter.
+  ["µ", { code: "KeyN", modifierAltGraph: true }],
+  ["ν", { code: "KeyN", modifierAltGraph: true }],
+])("%s is only itself on the key of a shortcut", async (key, init) => {
+  await storeDraft();
+  show("/drafts");
+  await screen.findByRole("searchbox");
+  expect(press(key, init)).toBe(true);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(location.pathname).toBe("/drafts");
+  expect(document.activeElement).not.toBe(screen.getByRole("searchbox"));
+});
+
 test("the letter on the key counts, not its place", async () => {
   await deleteDrafts(["A", "B"], ["B"]);
   // Dvorak, AZERTY, and a letter that only some languages have.
