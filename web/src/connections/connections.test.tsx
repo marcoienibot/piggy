@@ -136,11 +136,12 @@ test("shows what is wrong with a connection after a test", async () => {
 test("says what to do if there is nothing to publish to yet", async () => {
   const empty = { ...connection, channels: 0 };
   openSettings({ buffer: empty, postiz: connection });
-  const hint = "No accounts in Buffer yet. Add one there, then use “Test and refresh”.";
+  const hint =
+    "Piggy found no accounts in Buffer that it can publish to. Add one there, then use “Test and refresh”.";
   const buffer = await panel("Buffer");
   buffer.getByText(hint);
   // Its channels are still on their way.
-  expect((await panel("Postiz")).queryByText(/^No accounts/)).toBeNull();
+  expect((await panel("Postiz")).queryByText(/^Piggy found no accounts/)).toBeNull();
 
   const press = () => userEvent.click(buffer.getByRole("button", { name: "Test and refresh" }));
   // Now nobody knows what is there.
@@ -151,6 +152,10 @@ test("says what to do if there is nothing to publish to yet", async () => {
   answer = () => Response.json(empty);
   await press();
   await buffer.findByText(hint);
+  answer = () => Response.json({ error: "Something went wrong." }, { status: 500 });
+  await press();
+  await buffer.findByText("Something went wrong.");
+  expect(buffer.queryByText(hint)).toBeNull();
   answer = () => Response.json(connection);
   await press();
   await expect.poll(() => buffer.queryByText(hint)).toBeNull();

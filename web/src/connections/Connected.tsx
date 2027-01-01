@@ -54,7 +54,7 @@ export function Connected(props: {
           onKeep={() => show("show")}
         />
       )}
-      {mode === "show" && props.hint && <p>{props.hint}</p>}
+      {mode === "show" && !error && props.hint && <p>{props.hint}</p>}
       {mode === "show" && (
         <div className="actions">
           <button type="button" className="button secondary" onClick={() => run(props.onRefresh)}>
