@@ -209,7 +209,9 @@ function Editor(props: EditorProps) {
           />
         )}
       </div>
-      {rules && channels.length === 0 && props.canChoose && <NoChannel plan={plan} />}
+      {channels.length === 0 && (
+        <NoChannel plan={plan} canPublish={rules !== undefined && props.canChoose} />
+      )}
       {rules && targets.length > 0 && (
         <PublishPanel
           {...{ id, rules, media, post, targets, published, plan }}
@@ -223,16 +225,19 @@ function Editor(props: EditorProps) {
 }
 
 /** In the place of the panel that publishes a draft and shows its time. It only comes with the first channel. */
-function NoChannel({ plan }: { plan: ReturnType<typeof useWhen> }) {
+function NoChannel(props: {
+  plan: ReturnType<typeof useWhen>;
+  /** Whether a channel is all that is missing. */
+  canPublish: boolean;
+}) {
+  const { plan, canPublish } = props;
   // The time can pass while the page is open, and the time zone can change.
   const now = useNow();
   const time = plan.due ?? new Date(plan.time).getTime() / 1000;
-  const isPlanned = plan.choice === "later" && time > now;
-  return (
-    <p className="muted">
-      Choose a channel to {isPlanned ? `schedule this for ${formatTime(time)}` : "publish this"}.
-    </p>
-  );
+  if (plan.choice === "later" && time > now) {
+    return <p className="muted">Choose a channel to schedule this for {formatTime(time)}.</p>;
+  }
+  return canPublish ? <p className="muted">Choose a channel to publish this.</p> : null;
 }
 
 function RulesError({ error }: { error: string }) {
