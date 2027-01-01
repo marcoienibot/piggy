@@ -71,6 +71,7 @@ test("a channel that is chosen before the draft arrives adds nothing to its text
   // The user opened a link to it. To this browser, it is a new draft.
   await addChannel(laptop.db, id, channel, {});
   laptop.goOnline();
+  await laptop.sent();
   for (const device of [phone, laptop]) {
     await expectSoon(async () => expect((await device.post(id))?.channels).toEqual([channel]));
     expect(await device.texts(id)).toEqual(["Hello"]);
