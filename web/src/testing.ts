@@ -49,7 +49,8 @@ export function openBrowser() {
     },
   );
   Object.assign(navigator, {
-    locks: { request: (_name: string, _options: object, work: () => unknown) => work() },
+    // Options can come before the work.
+    locks: { request: (_name: string, ...rest: unknown[]) => (rest.at(-1) as () => unknown)() },
   });
 }
 

@@ -12,6 +12,7 @@ mod id;
 mod mcp;
 mod media;
 mod merge;
+mod notify;
 mod person;
 mod post;
 mod posting_times;
@@ -143,6 +144,7 @@ async fn serve(
     let result = tokio::select! {
         result = server => result,
         () = ai::alt_text::work(&app) => unreachable!("it never returns"),
+        () = notify::run(&app) => unreachable!("it never returns"),
         () = deadline => {
             warn!("some requests did not finish in time");
             Ok(())

@@ -19,6 +19,7 @@ use std::{
 };
 
 use piggy_rules::Service;
+use reqwest::{Method, RequestBuilder};
 use rusqlite::{
     ToSql,
     types::{Assign, FromSql, FromSqlResult, ValueRef},
@@ -443,6 +444,8 @@ pub struct Options {
     /// per second: <https://core.telegram.org/bots/faq#broadcasting-to-users>. Discord does not say how many it takes, but
     /// asks for a pause after a few.
     pub message_pause: Duration,
+    /// How long to wait before telling the user about a problem. The other channels of the post often have one too.
+    pub notice_delay: Duration,
 }
 
 /// What Piggy knows about the services until it stops.
@@ -517,6 +520,16 @@ impl Services {
 
     pub fn retry_delay(&self) -> i64 {
         self.options.retry_delay
+    }
+
+    pub fn notice_delay(&self) -> Duration {
+        self.options.notice_delay
+    }
+
+    /// A request to the push service of a browser. It uses the same HTTP client, because a second one would need as much
+    /// memory again.
+    pub async fn request(&self, method: Method, url: Url) -> Result<RequestBuilder, Failure> {
+        self.http.without_key(method, url).await
     }
 
     fn renewing(&self, account: &str) -> Arc<tokio::sync::Mutex<i64>> {

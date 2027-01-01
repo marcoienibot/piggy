@@ -9,6 +9,8 @@ import { ChannelList } from "./channels/ChannelList";
 import { Accounts } from "./connections/Accounts";
 import { Connections } from "./connections/Connections";
 import { showFocused } from "./keyboard";
+import { Notifications } from "./notifications/Notifications";
+import { endNotifications } from "./notifications/push";
 import { PageHeading } from "./PageHeading";
 import { AddressBook } from "./people/AddressBook";
 import { PostingTimes } from "./publish/PostingTimes";
@@ -40,6 +42,7 @@ export function Settings({ onShortcuts, ...props }: Props & { onShortcuts: () =>
           Your drafts are also stored in this browser, so that you can write without a connection.
         </p>
         <StorageNote />
+        <Notifications />
         <button type="button" className="button secondary" onClick={onShortcuts}>
           Keyboard shortcuts
         </button>
@@ -122,6 +125,7 @@ function Session({ stopSync, onSignedOut }: Props) {
       );
       return;
     }
+    endNotifications().catch(console.error);
     // An answer that arrives late must not bring back what is deleted here.
     stopSync();
     try {

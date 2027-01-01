@@ -17,6 +17,7 @@ mod discord_posts;
 mod fake;
 mod mastodon;
 mod media;
+mod notifications;
 mod people;
 mod posting_times;
 mod publishing;
@@ -75,6 +76,7 @@ pub fn services() -> services::Options {
         lookup_delay: 0,
         retry_delay: 1,
         message_pause: Duration::ZERO,
+        notice_delay: Duration::ZERO,
     }
 }
 

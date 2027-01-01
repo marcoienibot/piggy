@@ -27,7 +27,7 @@ use crate::{
     delivery::{self, Publish, Resolve, Restore, Unschedule},
     http::{ApiError, App},
     id::Id,
-    media,
+    media, notify,
     person::{self, SavePerson},
     post::{self, DeletePost, SaveChannels, SavePost, SaveSettings, SaveVariant},
     posting_times::{self, SavePostingTimes},
@@ -249,6 +249,7 @@ pub async fn apply(
     let uptime = app.started_at.elapsed();
     let applied = app
         .write(move |conn| {
+            let untold = notify::untold(conn)?;
             let before = latest_seq(conn)?;
             let mut results = Vec::new();
             let mut rows = Vec::new();
@@ -266,6 +267,7 @@ pub async fn apply(
                 results.push(Outcome { id, error });
             }
             rows.extend(changed_since(conn, before, i64::MAX)?);
+            notify::note_others(conn, &untold)?;
             let mut seen = HashSet::new();
             rows.retain(|row| seen.insert(*row));
             let rows = read_rows(conn, rows)?;

@@ -61,6 +61,9 @@ All ids are UUIDv7 made by whoever creates the row, so the browser can create ro
 - `posting_times`: when the user usually posts, as times on the clock with their days of the week.
 - `person`: somebody in the address book, with a name and what to write for them on each network.
 - `token`: name, hash, when it was created and last used, to five minutes.
+- `subscription`: where a browser gets its notifications, and its keys for them. It belongs to a session.
+- `push_key`: what the push services know this Piggy by.
+- `known_problem`: the deliveries that need the user, and that they have heard of.
 - `seen_draft`: what agents read, as the base for merging what they write. Kept for a week.
 - `setting`: key and value.
 
@@ -188,6 +191,19 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 
 The HTTP client is `reqwest` with `rustls`, `aws-lc-rs` and the certificates of the operating system. `hyper-util` with `ring` would save 2 MB of the binary and no memory, but needs more code of our own, and `rustls` advises against `ring` by now. The client is created for the first request. An answer can take 90 seconds, because a service that publishes a post can be slow. When the user waits for a login, a test or a lookup, it is 20 seconds, and 75 seconds for all requests together, so that the browser still hears what is wrong.
 
+## Notifications
+
+Posts on direct accounts go out while no browser is open, so Piggy has to say when one needs the user. It uses [Web Push](https://www.rfc-editor.org/rfc/rfc8030), with the encryption of [RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) and the signature of [RFC 8292](https://www.rfc-editor.org/rfc/rfc8292) (VAPID). That is about a hundred lines with `aws-lc-rs`, which is there for TLS anyway.
+
+- **Only problems.** A delivery needs the user if nothing happens any more without them: it was not published, or only the beginning of a thread, or nobody but the user can find out, or it waits for an account that does not accept the login. The web app counts the same ones next to "Scheduled".
+- **One message for each post**, with all its channels. Piggy waits three seconds, because they often fail together. If an account does not accept the login, that is one message too, however many posts wait for it.
+- **Lost rather than wrong.** What Piggy tells is stored before it is sent, so nothing is told twice, also after a crash. Only if no push service can be reached does it try again, after pauses that grow up to an hour, and looks again then what is wrong. A problem that is over and comes back is a new one.
+- **Not what the user sees anyway**: what comes from a change of their own, what goes wrong in the first 30 seconds while a browser is open, and what was there before the first browser turned notifications on.
+- **Apart from publishing.** A task of its own reads what the publisher has stored, and sleeps until something changes. A push service that does not answer holds up nothing but other notifications.
+- Buffer and Postiz are still asked only while a browser is open, so what goes wrong there after Piggy has handed a post over can be told late.
+- A tap opens the post in a window that is there already, which goes to the page without loading again.
+- Each start of the web app compares the address that the server has of the browser with the real one, because browsers can change it.
+
 ## Platforms
 
 Everything Buffer, Postiz or Piggy itself can publish to. A limit belongs to a (service, platform) pair, because the services differ: Facebook is 5,000 through Buffer and 63,206 through Postiz. A limit reported by the service at run time wins over the built-in one.
@@ -289,6 +305,8 @@ Streamable HTTP at `/mcp`, with the official `rmcp` crate and revocable bearer t
 - Writes need an `Origin` header equal to the public URL. Sign-in is rate-limited, and changing the password has the same limit.
 - A new password ends all other sessions, and whatever they still ask for is refused. Agents keep their tokens: those have nothing to do with the password, and can be revoked one by one.
 - A token opens only `/mcp`, and the session cookie does not. Requests of an agent are limited for each token.
+- Notifications are encrypted for the browser, so its push service cannot read them. It sees the public URL of Piggy, and never an email address. A subscription ends with its session.
+- A browser says where its push service is, so somebody with a session could make Piggy send requests to other addresses. They have to use HTTPS, except on localhost, redirects are not followed, the answer goes to nobody, and there are at most ten.
 - Uploaded files are served with their sniffed type, `nosniff`, and never as HTML or SVG.
 - The data directory is `0700` and the database `0600`. A lock on `piggy.lock` keeps a second Piggy out. It would take posts that the first one is still sending for interrupted ones, and delete its unfinished uploads.
 

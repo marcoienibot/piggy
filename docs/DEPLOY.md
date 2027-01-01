@@ -151,6 +151,16 @@ Open the address in the browser and sign in.
 The app keeps your drafts on the phone, so that you can write without a connection. On an iPhone, the installed app and
 Safari do not share them, so sign in once more in the app.
 
+**Notifications** tell you when a post needs you, for example because it was not published, or because an account does not
+accept its login any more. Turn them on in the settings, under "This browser", on each device that should get them. An
+iPhone or iPad only has them in the installed app.
+
+They go through the push service of the company that makes the browser, such as Google, Mozilla, Apple or Microsoft. It
+only passes them on: each one is encrypted, and only your browser can read it. The service sees the address of your Piggy,
+and when something arrives. Your server has to be able to reach it over HTTPS. Signing out ends the notifications of that
+browser, and a new password those of all others. For posts that go out through Buffer or Postiz, they can be late, because
+Piggy asks there what became of a post only while it is open.
+
 ## Backups
 
 Everything is in `/var/lib/piggy/data`: the database with your posts, and the images and videos in `media`. Stop Piggy

@@ -57,7 +57,7 @@ impl Browser<'_> {
 
 impl Setup {
     /// A server that publishes to this chat of the fake Telegram.
-    async fn telegram(chat: i64) -> Self {
+    pub async fn telegram(chat: i64) -> Self {
         Self::connect(
             |_| (),
             async |browser: &Browser<'_>, fake: &Fake| {
