@@ -304,6 +304,25 @@ test("without an address book, the button leads to the form that adds somebody",
   expect(document.activeElement).toBe(await button("Add somebody"));
 });
 
+test("that form stays in view when what is above it arrives later", async () => {
+  let answer = (_: Response) => {};
+  const accounts = new Promise<Response>((resolve) => (answer = resolve));
+  fetchMock.mockImplementation(async (path) =>
+    path === "/api/accounts" ? accounts : session("signed_in"),
+  );
+  show("/settings#address-book");
+  await vi.waitFor(() => expect(document.activeElement).toBe(field("Name")));
+  // The other panels have no answer that they understand.
+  await vi.waitFor(() => expect(screen.getAllByText("Loading…")).toHaveLength(1));
+  const isThere = () => screen.queryByRole("button", { name: "Add an account" }) !== null;
+  const scrolled: unknown[] = [];
+  vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+    scrolled.push([this, isThere()]);
+  });
+  answer(Response.json([]));
+  await vi.waitFor(() => expect(scrolled.at(-1)).toEqual([field("Name"), true]));
+});
+
 test("says who the networks get, and counts and publishes that", async () => {
   await receive("person", ALICE);
   const { channels } = await open("Hi @{alice rossi}", X, BLUESKY, LINKEDIN);
