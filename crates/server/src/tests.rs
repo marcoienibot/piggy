@@ -599,7 +599,7 @@ async fn writes_need_the_right_origin() {
             assert_eq!(response.status(), StatusCode::FORBIDDEN, "{origin:?}");
             let error = error(response).await;
             assert!(
-                error.contains(ORIGIN) && error.contains("--public-url"),
+                error.contains(ORIGIN) && error.contains("https address with --public-url"),
                 "{error}"
             );
         }

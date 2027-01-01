@@ -219,7 +219,7 @@ async fn check_origin(State(app): State<Arc<App>>, request: Request, next: Next)
     ApiError::new(
         StatusCode::FORBIDDEN,
         format!(
-            "Piggy does not accept changes from this address. Open it at {expected}. If that is the wrong address, set the right one with --public-url or PIGGY_PUBLIC_URL."
+            "Piggy does not accept changes from this address. Open it at {expected}. If that is the wrong address, set the right https address with --public-url or PIGGY_PUBLIC_URL."
         ),
     )
     .into_response()
