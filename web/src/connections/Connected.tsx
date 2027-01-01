@@ -28,9 +28,10 @@ export function Connected(props: {
 }) {
   const { name, secret, where, checkedAt, problem, heading, form } = props;
   const [mode, setMode] = useState<"show" | "replace" | "remove">("show");
-  const { busy, error, run } = useAction();
+  const { busy, error, run, clearError } = useAction();
 
   function show(next: typeof mode) {
+    clearError();
     setMode(next);
     heading.current?.focus();
   }

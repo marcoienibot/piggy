@@ -156,6 +156,14 @@ test("says what to do if there is nothing to publish to yet", async () => {
   await press();
   await buffer.findByText("Something went wrong.");
   expect(buffer.queryByText(hint)).toBeNull();
+
+  // That was about the old key.
+  answer = () => Response.json(empty);
+  await userEvent.click(buffer.getByRole("button", { name: "Replace the key" }));
+  await userEvent.type(buffer.getByLabelText("API key"), "new");
+  await userEvent.click(buffer.getByRole("button", { name: "Connect" }));
+  await buffer.findByText(hint);
+  expect(buffer.queryByText("Something went wrong.")).toBeNull();
   answer = () => Response.json(connection);
   await press();
   await expect.poll(() => buffer.queryByText(hint)).toBeNull();
