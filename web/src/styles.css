@@ -764,7 +764,7 @@ svg {
 }
 
 /* The name of an account can be one long word. */
-.picker + .actions {
+.picker + .actions .button {
   overflow-wrap: anywhere;
 }
 
