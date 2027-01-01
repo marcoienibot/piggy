@@ -13,6 +13,8 @@ export function Connected(props: {
   checkedAt: number;
   /** What is wrong. */
   problem: string | null;
+  /** What to do next, if there is something, with the buttons that are here. */
+  hint?: string | false;
   /** Gets the focus when a button goes away that had it. */
   heading: RefObject<HTMLElement | null>;
   /** The posts that removing it has consequences for. */
@@ -52,6 +54,7 @@ export function Connected(props: {
           onKeep={() => show("show")}
         />
       )}
+      {mode === "show" && props.hint && <p>{props.hint}</p>}
       {mode === "show" && (
         <div className="actions">
           <button type="button" className="button secondary" onClick={() => run(props.onRefresh)}>

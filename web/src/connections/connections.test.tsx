@@ -11,6 +11,7 @@ const connection: Connection = {
   url: null,
   checked_at: 1_700_000_000,
   error: null,
+  channels: 1,
 };
 
 /** What the server has, and how it answers a request for that. */
@@ -130,6 +131,29 @@ test("shows what is wrong with a connection after a test", async () => {
   const status = buffer.getByRole("status");
   await expect.poll(() => status.textContent).toMatch(/^Buffer cannot be reached\. Last checked/);
   expect(requests[0]?.[0]).toBe("POST /api/connections/buffer/refresh");
+});
+
+test("says what to do if there is nothing to publish to yet", async () => {
+  const empty = { ...connection, channels: 0 };
+  openSettings({ buffer: empty, postiz: connection });
+  const hint = "No accounts in Buffer yet. Add one there, then use “Test and refresh”.";
+  const buffer = await panel("Buffer");
+  buffer.getByText(hint);
+  // Its channels are still on their way.
+  expect((await panel("Postiz")).queryByText(/^No accounts/)).toBeNull();
+
+  const press = () => userEvent.click(buffer.getByRole("button", { name: "Test and refresh" }));
+  // Now nobody knows what is there.
+  answer = () => Response.json({ ...empty, error: "Buffer cannot be reached." });
+  await press();
+  await buffer.findByText(/^Buffer cannot be reached/);
+  expect(buffer.queryByText(hint)).toBeNull();
+  answer = () => Response.json(empty);
+  await press();
+  await buffer.findByText(hint);
+  answer = () => Response.json(connection);
+  await press();
+  await expect.poll(() => buffer.queryByText(hint)).toBeNull();
 });
 
 test("follows what another device connects and removes", async () => {

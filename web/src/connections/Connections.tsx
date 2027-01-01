@@ -82,6 +82,11 @@ function ServicePanel(props: {
           where={[connection.account, connection.url].filter(Boolean).join(", ")}
           checkedAt={connection.checked_at}
           problem={connection.error}
+          hint={
+            connection.channels === 0 &&
+            !connection.error &&
+            `No accounts in ${name} yet. Add one there, then use “Test and refresh”.`
+          }
           heading={heading}
           countPosts={() => countOpenPosts(service)}
           removal={(open) => <Removal {...{ service, open }} />}
