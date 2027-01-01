@@ -196,6 +196,7 @@ const evening = () => screen.findAllByText(free(17, 30));
 
 test("who comes back from a free time without a word is where they were", async () => {
   atEight();
+  await receive("channel", channelLike({}));
   await setTimes({ "09:00": [5], "17:30": [5] });
   show();
   await screen.findByText(/^Nothing is scheduled/);
@@ -269,9 +270,10 @@ const inFull = (seconds: number) =>
 test("a draft without channels says its time until it has passed", async () => {
   vi.stubEnv("TZ", "Europe/Berlin");
   atEight();
+  await receive("channel", channelLike({}));
   const nine = at(1, 9);
   show(`/drafts/${newId()}?at=${nine}`);
-  const hint = () => screen.queryByText(/^Choose a channel to schedule/)?.textContent;
+  const hint = () => screen.queryByText(/^Choose a channel to/)?.textContent;
   const text = () => `Choose a channel to schedule this for ${inFull(nine)}.`;
   await vi.waitFor(() => expect(hint()).toBe(text()));
   // After this, nothing but the clock renders the hint again.
@@ -284,7 +286,7 @@ test("a draft without channels says its time until it has passed", async () => {
   expect(hint()).toBe(text());
   expect(hint()).not.toBe(before);
   await goOn(new Date(nine * 1000));
-  expect(hint()).toBeUndefined();
+  expect(hint()).toBe("Choose a channel to publish this.");
 });
 
 test("the field follows the time zone of the device, but not with what the user typed", async () => {

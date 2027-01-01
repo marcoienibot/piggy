@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { AiWork } from "../ai/AiWork";
-import { type Channels, channelOf, type NamedChannel } from "../channels/useChannels";
+import { type Channels, channelOf, hasAccount, type NamedChannel } from "../channels/useChannels";
 import { Composer } from "../drafts/Composer";
 import { threadOf } from "../drafts/thread";
 import { PeopleInText } from "../people/PeopleInText";
@@ -86,6 +86,7 @@ export function PostEditor(props: {
         <Editor
           {...{ id, row, post, media, rules, channels: free, seen: seen.current, plan }}
           published={live.map(({ channel }) => channelOf(channels, channel))}
+          canChoose={hasAccount(channels)}
         />
       )}
       {error && <RulesError error={error} />}
@@ -101,6 +102,8 @@ interface EditorProps {
   channels: NamedChannel[];
   /** Those that have it already. */
   published: NamedChannel[];
+  /** Whether the user has an account to choose. */
+  canChoose: boolean;
   media: MediaById;
   rules?: PostRules;
   seen: Seen;
@@ -204,7 +207,7 @@ function Editor(props: EditorProps) {
           />
         )}
       </div>
-      {channels.length === 0 && <PlannedTime plan={plan} />}
+      {rules && channels.length === 0 && props.canChoose && <NoChannel plan={plan} />}
       {rules && targets.length > 0 && (
         <PublishPanel
           {...{ id, rules, media, post, targets, published, plan }}
@@ -217,14 +220,17 @@ function Editor(props: EditorProps) {
   );
 }
 
-/** For a draft without channels. The panel that shows the time only comes with the first one. */
-function PlannedTime({ plan }: { plan: ReturnType<typeof useWhen> }) {
+/** In the place of the panel that publishes a draft and shows its time. It only comes with the first channel. */
+function NoChannel({ plan }: { plan: ReturnType<typeof useWhen> }) {
   // The time can pass while the page is open, and the time zone can change.
   const now = useNow();
   const time = plan.due ?? new Date(plan.time).getTime() / 1000;
-  return plan.choice === "later" && time > now ? (
-    <p className="muted">Choose a channel to schedule this for {formatTime(time)}.</p>
-  ) : null;
+  const isPlanned = plan.choice === "later" && time > now;
+  return (
+    <p className="muted">
+      Choose a channel to {isPlanned ? `schedule this for ${formatTime(time)}` : "publish this"}.
+    </p>
+  );
 }
 
 function RulesError({ error }: { error: string }) {

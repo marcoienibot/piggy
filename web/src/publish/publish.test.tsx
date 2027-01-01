@@ -158,6 +158,22 @@ test("a draft without channels leads to the settings", async () => {
   await screen.findByRole("heading", { name: "Accounts" });
 });
 
+test("a draft without channels says how to publish it, if there is an account", async () => {
+  await open("Hello");
+  await screen.findByText(/^To publish this, add an account in the/);
+  const hint = () => screen.queryByText("Choose a channel to publish this.");
+  expect(hint()).toBeNull();
+  await act(() => receive("channel", X));
+  await vi.waitFor(() => expect(hint()).not.toBeNull());
+
+  const chip = screen.getByRole("checkbox", { name: "X Acme" });
+  await userEvent.click(chip);
+  await button("Publish now on X");
+  expect(hint()).toBeNull();
+  await userEvent.click(chip);
+  await vi.waitFor(() => expect(hint()).not.toBeNull());
+});
+
 /** Another post that the user has published, scheduled or tried to. Returns its id. */
 async function asked(channels: string[], delivery: Parameters<typeof deliveryLike>[0] = {}) {
   const post = newId();

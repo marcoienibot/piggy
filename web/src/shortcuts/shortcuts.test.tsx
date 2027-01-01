@@ -370,10 +370,29 @@ test("Ctrl+Enter is left to the browser on a link, and where there is nothing to
   screen.getByRole("link", { name: "Drafts" }).focus();
   expect(press("Enter", { ctrlKey: true })).toBe(true);
 
+  // Without an account, there is nothing to choose either.
+  await db.rows.where("entity").equals("channel").delete();
   await userEvent.keyboard("n");
+  await screen.findByText(/^To publish this, add an account/);
   (await textbox()).focus();
   expect(press("Enter", { ctrlKey: true })).toBe(true);
   expect(document.activeElement).toBe(await textbox());
+});
+
+test("Ctrl+Enter goes to the channels of a draft that has none", async () => {
+  await receive("channel", channelLike({}));
+  await receive("channel", channelLike({ platform: "linkedin" }));
+  show(`/drafts/${newId()}`);
+  (await textbox()).focus();
+  expect(press("Enter", { ctrlKey: true })).toBe(false);
+  const [first] = await screen.findAllByRole<HTMLInputElement>("checkbox");
+  expect(document.activeElement).toBe(first);
+  // It is the user who chooses.
+  expect(first?.checked).toBe(false);
+  await userEvent.keyboard(" ");
+  await screen.findByRole("heading", { name: "Publish" });
+  expect(press("Enter", { ctrlKey: true })).toBe(false);
+  expect(document.activeElement?.textContent).toBe("Publish");
 });
 
 const link = (name: string) => screen.findByRole("link", { name: new RegExp(`^${name}`) });
