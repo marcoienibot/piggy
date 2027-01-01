@@ -1905,6 +1905,18 @@ test("says that a post does not go out if its account does not work", async () =
   screen.getByRole("link", { name: "Scheduled" });
 });
 
+test("the menu says how many posts need attention", async () => {
+  const { id, channels } = await open("Hello", MASTODON);
+  const [channel = ""] = channels;
+  await act(() => receive("delivery", deliveryLike({ post: id, channel, state: "failed" })));
+  await screen.findByRole("link", { name: /^Scheduled\s*1\s*needs your attention$/ });
+  const other = newId();
+  await savePost(db, other, [], [{ id: newId(), text: "Hi", media_ids: [] }]);
+  await addChannel(db, other, channel, {});
+  await act(() => receive("delivery", deliveryLike({ post: other, channel, state: "failed" })));
+  await screen.findByRole("link", { name: /^Scheduled\s*2\s*need your attention$/ });
+});
+
 test("only the account that does not work keeps a post back", async () => {
   const cafe = { ...MASTODON, name: "Cafe", state: "gone" } as const;
   const { id, channels } = await open("Hello", MASTODON, cafe);

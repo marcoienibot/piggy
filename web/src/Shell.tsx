@@ -121,7 +121,9 @@ function Tab(props: {
       {Boolean(props.attention) && (
         <span className="attention">
           {props.attention}
-          <span className="visually-hidden"> need your attention</span>
+          <span className="visually-hidden">
+            {props.attention === 1 ? " needs" : " need"} your attention
+          </span>
         </span>
       )}
     </a>
