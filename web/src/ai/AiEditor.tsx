@@ -8,7 +8,7 @@ import { type Action, useActions } from "./actions";
 import { apply, corrections, follow, touchesSpecial } from "./edits";
 import { maxCharacters, tooLong } from "./limit";
 import { ModelSelect } from "./ModelSelect";
-import { type Result, Review } from "./Review";
+import { type Result, Review, showEdit } from "./Review";
 import { edit } from "./server";
 import { useSettings } from "./useSettings";
 import "./ai.css";
@@ -56,6 +56,19 @@ export function AiEditor({ id, text, measure, onText }: Props) {
     return section()?.contains(document.activeElement) ?? false;
   }
 
+  /** Whether the user waits here, and does not write or read something else. */
+  function isWatched() {
+    const box = section()?.getBoundingClientRect();
+    if (!box || !hasFocus()) {
+      return false;
+    }
+    // What is under the status line or the tab bar cannot be seen.
+    const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(document.documentElement);
+    const top = Number.parseFloat(scrollPaddingTop) || 0;
+    const bottom = innerHeight - (Number.parseFloat(scrollPaddingBottom) || 0);
+    return box.bottom >= top && box.top <= bottom;
+  }
+
   /** Most steps take away the button that the user pressed. */
   function keepFocus(hadFocus: boolean) {
     if (hadFocus && !hasFocus()) {
@@ -97,7 +110,12 @@ export function AiEditor({ id, text, measure, onText }: Props) {
         from = version;
       }
       const open = { from, edits, undo: [], accepted: 0, position: 0 };
+      const wasWatched = isWatched();
       go({ name: "review", from, edits, open });
+      if (wasWatched) {
+        // The review is much higher than what was there, so the edit and the buttons can be off the screen.
+        showEdit(section());
+      }
     } catch (error) {
       const { aborted, reason } = cancel.signal;
       if (aborted) {
