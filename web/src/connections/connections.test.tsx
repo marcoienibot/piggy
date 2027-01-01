@@ -94,6 +94,27 @@ test("connects Buffer, and explains why a key does not work", async () => {
   expect(requests).toEqual(Array(2).fill(["PUT /api/connections/buffer", { api_key: "wrong" }]));
 });
 
+test("only leads to the drafts once Buffer has something to publish to", async () => {
+  openSettings({ buffer: null, postiz: connection });
+  await act(() => receive("channel", channelLike({ service: "postiz" })));
+  const buffer = await panel("Buffer");
+  await userEvent.click(buffer.getByRole("button", { name: "Connect Buffer" }));
+  await userEvent.type(buffer.getByLabelText("API key"), "key");
+  await userEvent.click(buffer.getByRole("button", { name: "Connect" }));
+  await buffer.findByText("Connected to Acme.");
+  const nextStep = () => screen.queryByText(/^You can choose/);
+  expect(nextStep()).toBeNull();
+  const id = await act(() => receive("channel", channelLike({ state: "reconnect" })));
+  await screen.findByRole("region", { name: "Channels in Buffer and Postiz" });
+  expect(nextStep()).toBeNull();
+
+  // A draft can choose it, but nothing goes out before the user resumes it. So this is no promise to publish.
+  await act(() => receive("channel", channelLike({ note: "The queue is paused." }), id));
+  await buffer.findByText(/^You can choose the channels of Buffer in a draft now\./);
+  await userEvent.click(buffer.getByRole("link", { name: "Go to your drafts" }));
+  await screen.findByRole("heading", { level: 1, name: "Drafts" });
+});
+
 test("replaces the key of Postiz and keeps its address", async () => {
   const postiz = { ...connection, url: "https://postiz.example" };
   openSettings({ buffer: null, postiz });

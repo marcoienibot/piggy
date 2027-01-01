@@ -21,7 +21,11 @@ interface Shortcut {
 export const SHORTCUTS: Shortcut[] = [
   { keys: "n", label: "New draft", run: ({ go }) => go(`/drafts/${newId()}`) },
   { keys: "/", label: "Search", run: focusOnSearch },
-  { keys: "Ctrl+Enter", label: "Go to “Publish” in a draft", run: focusOnPublish },
+  {
+    keys: "Ctrl+Enter",
+    label: "Go to “Publish” in a draft, or to the channels if none is chosen",
+    run: focusOnPublish,
+  },
   { keys: "Ctrl+Z", label: "Press the newest “Undo”", run: undoNewest },
   { keys: "g d", label: "Go to Drafts", run: ({ go }) => go("/drafts") },
   { keys: "g s", label: "Go to Scheduled", run: ({ go }) => go("/scheduled") },

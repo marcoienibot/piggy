@@ -1,6 +1,6 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
 import { channelLike, deliveryLike, receive } from "../publish/testing";
 import { now } from "../publish/time";
@@ -31,7 +31,7 @@ let list: () => Response | Promise<Response>;
 const requests: [string, unknown][] = [];
 let answer: () => Response | Promise<Response>;
 
-function openSettings(known: Account[]) {
+function openSettings(known: Account[], path = "/settings") {
   stored = known;
   fetchMock.mockImplementation(async (path, init) => {
     if (path === "/api/connections") {
@@ -46,7 +46,7 @@ function openSettings(known: Account[]) {
     requests.push([`${init.method} ${path}`, init.body && JSON.parse(String(init.body))]);
     return answer();
   });
-  history.replaceState(null, "", "/settings");
+  history.replaceState(null, "", path);
   render(<App />);
 }
 
@@ -113,6 +113,59 @@ test("adds an account, and explains why a token does not work", async () => {
   // Sync brings its name.
   await act(() => receive("channel", BAKERY, account.channel));
   await panel("Mastodon (The Bakery)");
+});
+
+/** Adds the account of the bakery in the form. */
+async function addBakery() {
+  const accounts = await panel("Accounts");
+  await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
+  await userEvent.type(accounts.getByLabelText("Address of your server"), "example.social");
+  await userEvent.type(accounts.getByLabelText("Access token"), "right");
+  stored = [account];
+  await userEvent.click(accounts.getByRole("button", { name: "Connect" }));
+  await accounts.findByText("Connected to example.social.");
+}
+
+const nextStep = () => screen.queryByText(/^You can choose/);
+
+test("after connecting an account, a link leads back to the draft that needed it", async () => {
+  const draft = `/drafts/${newId()}?at=4000000000`;
+  openSettings([], draft);
+  const hint = await screen.findByText(/^To publish this, add an account/);
+  await userEvent.click(within(hint).getByRole("link", { name: "settings" }));
+  await addBakery();
+  // The draft could not offer it yet.
+  expect(nextStep()).toBeNull();
+  await act(() => receive("channel", BAKERY, account.channel));
+  await vi.waitFor(() =>
+    expect(nextStep()?.textContent).toMatch(/^You can choose Mastodon in a draft now\./),
+  );
+  expect(location.pathname).toBe("/settings");
+  const heading = screen.getByRole("heading", { name: /The Bakery/ });
+  expect(document.activeElement).toBe(heading);
+  await userEvent.click(screen.getByRole("link", { name: "Back to your draft" }));
+  await screen.findByRole("checkbox", { name: "Mastodon The Bakery" });
+  expect(location.pathname + location.search).toBe(draft);
+});
+
+test("only an account that was just connected and works leads to the drafts", async () => {
+  await openBakery();
+  expect(nextStep()).toBeNull();
+  // The same one again only gets the new token.
+  await addBakery();
+  expect(nextStep()).toBeNull();
+
+  cleanup();
+  openSettings([]);
+  await addBakery();
+  const link = await screen.findByRole("link", { name: "Go to your drafts" });
+  expect(link.getAttribute("href")).toBe("/drafts");
+  const broken = { ...account, error: "The token is not valid any more." };
+  answer = () => Response.json(broken);
+  stored = [broken];
+  await userEvent.click(screen.getByRole("button", { name: "Test and refresh" }));
+  await screen.findByText(/^The token is not valid any more/);
+  expect(nextStep()).toBeNull();
 });
 
 test("adds an account on Bluesky with an app password", async () => {

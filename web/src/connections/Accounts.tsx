@@ -15,12 +15,15 @@ import {
 import { Connected } from "./Connected";
 import { Loading } from "./Loading";
 import { LoginForm, type Values } from "./LoginForm";
+import { NextStep } from "./NextStep";
 import { NETWORKS } from "./networks";
 
 /** The accounts that Piggy publishes to by itself. */
 export function Accounts() {
   const { value: accounts, error, load, change } = useLoaded(getAccounts, useChannelStates());
   const [isAdding, setIsAdding] = useState(false);
+  /** The channel of the last one that was not there before. */
+  const [added, setAdded] = useState<string>();
   const channels = useChannels();
   const heading = useRef<HTMLHeadingElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
@@ -39,9 +42,11 @@ export function Accounts() {
   }
 
   function add(account: Account) {
+    const isNew = !accounts?.some(({ channel }) => channel === account.channel);
     flushSync(() => {
       store(account);
       setIsAdding(false);
+      setAdded(isNew ? account.channel : undefined);
     });
     document.getElementById(headingId(account))?.focus();
   }
@@ -62,6 +67,7 @@ export function Accounts() {
               key={account.channel}
               account={account}
               channel={channels?.get(account.channel)}
+              isNew={account.channel === added}
               onChange={store}
               onRemoved={() => {
                 change((accounts) => accounts.filter(({ channel }) => channel !== account.channel));
@@ -132,10 +138,12 @@ function AccountItem(props: {
   account: Account;
   /** Missing until it arrives by sync. */
   channel?: NamedChannel;
+  /** The user has just added it. */
+  isNew: boolean;
   onChange: (account: Account) => void;
   onRemoved: () => void;
 }) {
-  const { account, channel, onChange, onRemoved } = props;
+  const { account, channel, isNew, onChange, onRemoved } = props;
   const heading = useRef<HTMLHeadingElement>(null);
   // A newer server can have more networks than this version of the app.
   const network = NETWORKS.find(({ id }) => id === account.network);
@@ -148,6 +156,12 @@ function AccountItem(props: {
       <h3 ref={heading} id={headingId(account)} tabIndex={-1}>
         {channel ? <ChannelName channel={channel} /> : name}
       </h3>
+      {isNew && (
+        <NextStep
+          what={channel?.platformName ?? name}
+          isReady={channel?.state === "ready" && !problem}
+        />
+      )}
       {channel?.state === "gone" ? (
         <p className="error">This account is not connected any more.</p>
       ) : (

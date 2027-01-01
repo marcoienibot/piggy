@@ -2,6 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
+import { channelLike, receive } from "../publish/testing";
 import { db } from "../sync/db";
 import { newId } from "../sync/ids";
 import { savePost } from "../sync/mutations";
@@ -23,17 +24,21 @@ test("the rules can be loaded again, and the focus does not get lost with the bu
   load.mockRejectedValue(new Error("Failed to fetch"));
   const id = newId();
   await savePost(db, id, [], [{ id: newId(), text: "Hello", media_ids: [] }]);
+  await receive("channel", channelLike({}));
   history.replaceState(null, "", `/drafts/${id}`);
   render(<App />);
   const again = await screen.findByRole("button", { name: "Try again" });
   await userEvent.click(again);
   await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
   expect(document.activeElement).toBe(again);
+  // With a channel, nothing could be published either.
+  expect(screen.queryByText(/^Choose a channel/)).toBeNull();
 
   load.mockResolvedValue(undefined);
   await userEvent.click(again);
   await vi.waitFor(() => expect(again.isConnected).toBe(false));
   expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  screen.getByText("Choose a channel to publish this.");
 
   // The user can go on writing in the meantime.
   load.mockRejectedValueOnce(new Error("Failed to fetch"));

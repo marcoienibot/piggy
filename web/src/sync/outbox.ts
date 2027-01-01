@@ -245,15 +245,26 @@ export function finishPull(
     }
     const startOver = rows.length === 0 && seq < seen;
     if (startOver) {
-      await db.meta.delete(SEEN);
+      await db.meta.bulkDelete([SEEN, COMPLETE]);
       await db.rows.toCollection().modify({ seq: 0 });
       await sendDraftsAgain(db);
       await rowsOf(db, "channel").delete();
     }
     await storeRows(db, rows);
     await db.meta.put({ key: "cursor", value: startOver ? 0 : seq });
-    return startOver || rows.length > 0;
+    const hasMore = startOver || rows.length > 0;
+    if (!hasMore) {
+      await db.meta.put({ key: COMPLETE, value: true });
+    }
+    return hasMore;
   });
+}
+
+const COMPLETE = "complete";
+
+/** Whether this browser had everything from the server once. Before that, it cannot tell that there is no draft or account. */
+export async function isComplete(db: Db) {
+  return (await db.meta.get(COMPLETE)) !== undefined;
 }
 
 export interface NextUpload {
