@@ -33,6 +33,7 @@ import { newId } from "./ids";
 import { publishes, settle } from "./outbox";
 import {
   asTyped,
+  firstSegment,
   isEqual,
   isSame,
   isText,
@@ -209,8 +210,10 @@ export function addChannel(db: Db, id: string, channel: string, settings: Settin
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
     const post = view(await getRow(db, "post", id));
     if (!post) {
-      // The server refuses channels for a post that it does not have.
-      await savePost(db, id, [], [{ id: newId(), text: "", media_ids: [] }]);
+      // The server refuses channels for a post that it does not have. If it has the post, and only this browser does not,
+      // this is no edit, and adds nothing to the text.
+      const blank = [firstSegment(id)];
+      await savePost(db, id, blank, blank);
     }
     const isNew = !post?.variants[channel];
     await saveChannels(db, id, [channel], []);
