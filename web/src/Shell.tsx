@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type MouseEvent, useRef, useState } from "react";
 import { Navigate, Route, Routes, useLinkClickHandler, useLocation, useMatch } from "react-router";
 import { AiProvider } from "./ai/AiProvider";
 import { DraftList } from "./drafts/DraftList";
@@ -34,8 +34,20 @@ export function Shell(props: {
   }
   useShortcuts(showList);
   useOpenShared();
+  /** The page of the last click that did not continue a double click. */
+  const clickedOn = useRef<string>(undefined);
+  /** The second click of a double click on a link arrives on the page that the first one has opened, at whatever is there. */
+  function dropLateClick(event: MouseEvent) {
+    // It is 0 if it comes from the keyboard or a screen reader.
+    if (event.detail === 1) {
+      clickedOn.current = key;
+    } else if (event.detail > 1 && clickedOn.current !== key) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
   return (
-    <div className="shell">
+    <div className="shell" onClickCapture={dropLateClick}>
       <nav aria-label="Main">
         <div className="brand">
           <img src="/favicon.svg" alt="" width="28" height="28" />
