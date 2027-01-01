@@ -12,6 +12,7 @@ import {
   emptyRow,
   getRow,
   isByAi,
+  type Named,
   NO_CHANNELS,
   type PersonChanges,
   POSTING_TIMES,
@@ -278,31 +279,94 @@ export function publish(
 }
 
 /**
+ * Gives a post that waits for its time another one, without taking it back. If one request has the whole post and was not
+ * sent yet, it only changes here. Everything else is up to the server, because the post can be going out.
+ *
+ * It takes the place of an earlier new time that was not sent. The server would refuse one that is about another if it
+ * refused that, or if its time has passed by then.
+ */
+export function reschedule(db: Db, post: string, asked: Asked[], at: number) {
+  return db.transaction("rw", db.outbox, async () => {
+    const time = { id: newId(), at, requested_at: Date.now() };
+    const changes = db.outbox.where("[entity+row]").equals(["post", post]);
+    const waiting = await changes.toArray();
+    const known = await dropNewTimes(db, waiting, asked);
+    // What is left of it is about channels where the post does not wait any more. Another tab can have queued one that the
+    // user did not see here. That one stays.
+    const isReplaced = ({ change, sent }: Waiting) =>
+      change.type === "reschedule" && !sent && asked.some(({ request }) => request === change.id);
+    await changes.filter(isReplaced).delete();
+    const entry = waiting.find(({ change }) => known.every(({ request }) => request === change.id));
+    // Then the id of the request has to stay.
+    const isNamed = waiting.some(
+      ({ change }) =>
+        change.type === "reschedule" &&
+        change.deliveries.some(({ request }) => request === entry?.change.id),
+    );
+    if (entry?.change.type === "publish" && !entry.sent && !isNamed) {
+      await db.outbox.put({ ...entry, change: { ...entry.change, ...time } });
+    } else {
+      const deliveries = known.map((one) => nameOf(waiting, one));
+      await queue(db, "post", post, { type: "reschedule", post, ...time, deliveries });
+    }
+  });
+}
+
+/**
  * Takes a post back from channels. Returns those that the server has to take back, because it may have
  * the post for them already.
  */
 export function unschedule<A extends Asked>(db: Db, post: string, asked: A[]): Promise<A[]> {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
-    let rest = asked;
     const waiting = await db.outbox.where("[entity+row]").equals(["post", post]).toArray();
+    let rest = await dropNewTimes(db, waiting, asked);
     for (const entry of waiting) {
       const { change, sent, n } = entry;
       if (change.type !== "publish" || sent) {
         continue;
       }
-      const here = asked.filter(({ request }) => request === change.id);
+      const here = rest.filter(({ request }) => request === change.id);
       const isTaken = (channel: string) => here.some((taken) => taken.channel === channel);
       rest = rest.filter((other) => !here.includes(other));
       change.deliveries = change.deliveries.filter(({ channel }) => !isTaken(channel));
       await (change.deliveries.length > 0 ? db.outbox.put(entry) : db.outbox.delete(n));
     }
     if (rest.length > 0) {
-      const deliveries = rest.map(({ channel, request }) => ({ channel, request }));
+      const deliveries = rest.map((one) => nameOf(waiting, one));
       await queue(db, "post", post, { id: newId(), type: "unschedule", post, deliveries });
     }
     await settle(db, "post", post);
     return rest;
   });
+}
+
+/** What the server knows something as, also if it refuses a new time that has no answer yet. */
+function nameOf(waiting: Waiting[], { channel, request, earlier }: Named): Named {
+  const change = waiting.find(({ change }) => change.id === request)?.change;
+  const before =
+    change?.type === "reschedule" && change.deliveries.find((one) => one.channel === channel);
+  // A new time that was dropped knew this already, and the one before it can have an answer by now.
+  const all = earlier ?? (before && [before.request, ...(before.earlier ?? [])]);
+  return { channel, request, ...(all && { earlier: all }) };
+}
+
+/** Drops a new time that was not sent yet. The server only knows the requests from before, so these are returned. */
+async function dropNewTimes<A extends Asked>(db: Db, waiting: Waiting[], asked: A[]) {
+  let known: (A & Named)[] = asked;
+  for (const entry of waiting) {
+    const { change, sent, n } = entry;
+    if (change.type !== "reschedule" || sent) {
+      continue;
+    }
+    const isAsked = ({ channel }: Asked) =>
+      asked.some((one) => one.channel === channel && one.request === change.id);
+    for (const { channel, ...names } of change.deliveries.filter(isAsked)) {
+      known = known.map((one) => (one.channel === channel ? { ...one, ...names } : one));
+    }
+    change.deliveries = change.deliveries.filter((one) => !isAsked(one));
+    await (change.deliveries.length > 0 ? db.outbox.put(entry) : db.outbox.delete(n));
+  }
+  return known;
 }
 
 /**

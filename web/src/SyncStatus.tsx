@@ -157,6 +157,8 @@ function describe(change: Failure["change"]): { what: string; text: string } {
     }
     case "unschedule":
       return { what: "A post was not taken back", text: "" };
+    case "reschedule":
+      return { what: "The time of a post was not changed", text: "" };
     case "resolve_delivery":
       return { what: "What you said about a post was not saved", text: "" };
     case "restore_delivery":

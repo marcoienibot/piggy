@@ -240,6 +240,7 @@ async fn write_draft(
     submission: &mut Submission,
 ) -> anyhow::Result<bool> {
     let (service, request) = (submission.channel.outlet(), delivery.request);
+    let key = delivery.key();
     let of_doubt = || delivery.doubt.as_ref()?.draft.as_ref();
     let known = delivery.draft.as_ref().or_else(of_doubt);
     submission.draft = known.map(|draft| draft.id.clone());
@@ -248,7 +249,7 @@ async fn write_draft(
         Ok(Some(Written { draft, problem })) => {
             submission.draft = Some(draft.id.clone());
             // Before anybody can see it, so that Piggy always finds it again.
-            app.write(move |conn| delivery::has_draft(conn, id, request, &draft))
+            app.write(move |conn| delivery::has_draft(conn, id, key, &draft))
                 .await?;
             problem
         }

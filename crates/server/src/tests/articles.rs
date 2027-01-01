@@ -1654,6 +1654,37 @@ async fn a_draft_of_a_post_that_was_taken_back_is_not_forgotten() {
     }
 }
 
+/// The post is about another request then, and still the same article.
+#[tokio::test]
+async fn a_draft_of_a_post_that_gets_another_time_is_not_forgotten() {
+    for network in NETWORKS {
+        let setup = network.setup().await;
+        let (go_on, ready) = oneshot::channel();
+        setup.fake.next(network.draft(), Reaction::Wait(ready));
+        let post = setup
+            .article(network, "Fresh bread", Some(unix_now()))
+            .await;
+        setup.fake.until(network.draft()).await;
+        let browser = setup.browser();
+        let at = unix_now() + 3600;
+        let request = browser.new_time(&post, &[&setup.channel], at).await;
+        assert_eq!(browser.push(request).await.0, Value::Null);
+        go_on.send(None).unwrap();
+        let has_draft = |delivery: &Value| !delivery["draft"].is_null();
+        let delivery = browser.wait_until(&post, &setup.channel, has_draft).await;
+        assert_eq!(delivery["draft"]["id"], network.first_id());
+        assert_eq!(
+            (&delivery["state"], &delivery["check_at"]),
+            (&json!("pending"), &json!(at))
+        );
+        assert_eq!(network.published(&setup.fake), [""; 0]);
+
+        setup.make_due().await;
+        setup.wait(&post, "published").await;
+        assert_eq!(network.count(&setup.fake), 1);
+    }
+}
+
 /// Piggy publishes nothing for a later time, so somebody else must have done that.
 #[tokio::test]
 async fn a_post_that_somebody_changed_there_is_left_to_the_user() {

@@ -8,7 +8,7 @@ import { now } from "../src/publish/time";
 import { loadMediaOf } from "../src/publish/usePublishing";
 import { type Delivery, getRow, type Post, type Settings, view } from "../src/sync/db";
 import { newId } from "../src/sync/ids";
-import { addChannel, publish, savePost, unschedule } from "../src/sync/mutations";
+import { addChannel, publish, reschedule, savePost, unschedule } from "../src/sync/mutations";
 import type { FakeBluesky } from "./fakes/bluesky";
 import type { FakeBuffer } from "./fakes/buffer";
 import type { FakeDevto } from "./fakes/devto";
@@ -194,10 +194,20 @@ export async function publishAll(
 
 /** Takes a post back, the way the page does. Returns what the server has to take back. */
 export async function takeBack(device: Device, id: string, channels: NamedChannel[]) {
-  const waiting = await device.db.outbox.where("[entity+row]").equals(["post", id]).toArray();
-  const progress = progressOf(await device.deliveries(id), waiting);
+  const progress = await shownOf(device, id);
   const chosen = progress.filter(({ channel }) => channels.some(({ id }) => id === channel));
   return unschedule(device.db, id, chosen);
+}
+
+/** Gives a scheduled post another time, the way the page does. */
+export async function changeTime(device: Device, id: string, at: number) {
+  await reschedule(device.db, id, await shownOf(device, id), at);
+}
+
+/** What the page shows about a post on each channel. */
+export async function shownOf(device: Device, id: string) {
+  const waiting = await device.db.outbox.where("[entity+row]").equals(["post", id]).toArray();
+  return progressOf(await device.deliveries(id), waiting);
 }
 
 export async function expectStates(device: Device, post: string, ...states: Delivery["state"][]) {

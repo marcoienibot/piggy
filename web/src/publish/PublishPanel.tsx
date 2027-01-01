@@ -13,11 +13,10 @@ import { useAction } from "../useAction";
 import type { Finding, Target } from "./check";
 import { deliveryFor, isBlank, type MediaById, withoutNewsOfAi } from "./content";
 import { Findings } from "./Findings";
-import { WEEKS } from "./nextFree";
-import { formatTime, now, timeZone, toLocalInput } from "./time";
-import { loadNextFree, useNextFree } from "./useNextFree";
+import { useNextFree } from "./useNextFree";
 import { loadMediaOf } from "./usePublishing";
 import type { Choice, useWhen } from "./useWhen";
+import { agreedTime, NextFreeChoice, TimeField, typedTime, WhenChoice } from "./WhenFields";
 
 interface Props {
   id: string;
@@ -36,14 +35,14 @@ interface Props {
 
 export function PublishPanel(props: Props) {
   const { id, post, rules, media, targets, published, findings, plan, onGoTo, showUnseen } = props;
-  const { choice, time, due } = plan;
+  const { choice } = plan;
   const isLater = choice !== "now";
   const next = useNextFree(id);
   // Nobody has to be told that a draft is empty while they start to write it.
   const [hasTried, setHasTried] = useState(false);
   const { busy, error, run, clearError } = useAction();
   const heading = useRef<HTMLHeadingElement>(null);
-  const [titleId, timeId] = [useId(), useId()];
+  const titleId = useId();
   const isOffline = useOffline();
 
   const channels = targets.map(({ channel }) => channel);
@@ -70,7 +69,7 @@ export function PublishPanel(props: Props) {
       return;
     }
     run(async () => {
-      const chosen = choice === "later" ? secondsOf(time, due) : null;
+      const chosen = choice === "later" ? typedTime(plan) : null;
       const contentFor = (post: Post, media: MediaById) =>
         channels
           .filter(({ id }) => post.channels.includes(id))
@@ -92,7 +91,7 @@ export function PublishPanel(props: Props) {
               : "The post was changed just now. Look at it again before you publish it.",
           );
         }
-        const at = choice === "next" ? await agreedTime() : chosen;
+        const at = choice === "next" ? await agreedTime(plan, next, id) : chosen;
         // Not before it is the turn of this, because the last words of the user count as seen by then.
         if (showUnseen()) {
           return;
@@ -101,21 +100,6 @@ export function PublishPanel(props: Props) {
         plan.forget();
       });
     });
-  }
-
-  /** The time that the user has chosen, if the page still shows it and it is still the next free one. */
-  async function agreedTime() {
-    const free = await loadNextFree(db, id);
-    if (free === undefined) {
-      throw new Error("None of your posting times is free. Choose another time.");
-    }
-    if (free !== plan.agreed || free !== next?.due) {
-      plan.agree(free);
-      throw new Error(
-        `The next free time is now ${formatTime(free)}. Press the button again if that is fine.`,
-      );
-    }
-    return free;
   }
 
   const isShown = hasTried || !targets.every(({ outgoing }) => isBlank(outgoing.segments));
@@ -128,56 +112,23 @@ export function PublishPanel(props: Props) {
       <Duplicates rules={rules} channels={channels} published={published} />
       <fieldset>
         <legend>When</legend>
-        <label className="check">
-          <input
-            type="radio"
-            name="when"
-            checked={choice === "now"}
-            onChange={() => choose("now")}
-          />
+        <WhenChoice isChosen={choice === "now"} onChoose={() => choose("now")}>
           Now
-        </label>
-        {/* It stays if another device has removed the last posting time. */}
-        {(next?.hasTimes || choice === "next") && (
-          <label className="check">
-            <input
-              type="radio"
-              name="when"
-              checked={choice === "next"}
-              onChange={() => choose("next", next?.due)}
-            />
-            Next free time
-            {next && `: ${next.due ? formatTime(next.due) : `none in the next ${WEEKS} weeks`}`}
-          </label>
-        )}
-        <label className="check">
-          <input
-            type="radio"
-            name="when"
-            checked={choice === "later"}
-            onChange={() => choose("later")}
-          />
+        </WhenChoice>
+        <NextFreeChoice {...{ plan, next }} onChoose={() => choose("next", next?.due)} />
+        <WhenChoice isChosen={choice === "later"} onChoose={() => choose("later")}>
           Later
-        </label>
+        </WhenChoice>
       </fieldset>
       {choice === "later" && (
-        <div className="field">
-          <label htmlFor={timeId}>Date and time</label>
-          <input
-            id={timeId}
-            type="datetime-local"
-            value={time}
-            min={toLocalInput(new Date())}
-            onChange={({ currentTarget }) => plan.setTime(currentTarget.value)}
-          />
-          <p className="muted">In the time zone of this device: {timeZone()}.</p>
+        <TimeField plan={plan}>
           {next && !next.hasTimes && (
             <p className="muted">
               Do you post at the same times each week? Add them in the{" "}
               <Link to="/settings">settings</Link>, and Piggy finds the next free one for you.
             </p>
           )}
-        </div>
+        </TimeField>
       )}
       {isLater && (
         <>
@@ -210,20 +161,6 @@ export function PublishPanel(props: Props) {
       </button>
     </section>
   );
-}
-
-/** `time` is the value of a `datetime-local` field, and `due` is what it stands for, unless the user has typed it. */
-function secondsOf(time: string, due?: number) {
-  const date = due ? new Date(due * 1000) : new Date(time);
-  const seconds = Math.floor(date.getTime() / 1000);
-  if (!(seconds > now())) {
-    throw new Error("Choose a time in the future.");
-  }
-  // Only what somebody types can be a time that does not exist.
-  if (!due && toLocalInput(date) !== time) {
-    throw new Error("The clocks change on that day, and this time is skipped. Choose another one.");
-  }
-  return seconds;
 }
 
 function labelFor(isLater: boolean, isReminder: boolean, channels: NamedChannel[]) {

@@ -24,7 +24,7 @@ use crate::{
     auth::Session,
     channel, cleanup,
     db::Name,
-    delivery::{self, Publish, Resolve, Restore, Unschedule},
+    delivery::{self, Publish, Reschedule, Resolve, Restore, Unschedule},
     http::{ApiError, App},
     id::Id,
     media, notify,
@@ -119,6 +119,7 @@ pub enum Change {
     SaveSettings(SaveSettings),
     Publish(Publish),
     Unschedule(Unschedule),
+    Reschedule(Reschedule),
     ResolveDelivery(Resolve),
     RestoreDelivery(Box<Restore>),
     SaveAiAction {
@@ -168,6 +169,7 @@ impl Change {
             Self::SaveSettings(edit) => post::save_settings(conn, edit),
             Self::Publish(request) => delivery::publish(conn, request, push),
             Self::Unschedule(request) => delivery::unschedule(conn, request),
+            Self::Reschedule(request) => delivery::reschedule(conn, request, push),
             Self::ResolveDelivery(answer) => delivery::resolve(conn, &answer),
             Self::RestoreDelivery(lost) => delivery::restore(conn, *lost, push).map(|()| None),
             Self::SaveAiAction { action, changes } => {
@@ -196,6 +198,7 @@ impl Change {
             }
             Self::Publish(Publish { post, .. })
             | Self::Unschedule(Unschedule { post, .. })
+            | Self::Reschedule(Reschedule { post, .. })
             | Self::ResolveDelivery(Resolve { post, .. }) => {
                 let deliveries = delivery::ids_of_post(conn, *post)?.into_iter();
                 let deliveries = deliveries.map(|id| (Entity::Delivery, id));
@@ -252,7 +255,11 @@ pub async fn apply(
             let before = latest_seq(conn)?;
             let mut results = Vec::new();
             let mut rows = Vec::new();
+            let mut moves = Vec::new();
             for Mutation { id, resent, change } in mutations {
+                if let Some(Change::Reschedule(_)) = &change {
+                    moves.push(id);
+                }
                 if let Some(change) = &change {
                     rows.extend(change.rows(conn)?);
                 }
@@ -266,7 +273,7 @@ pub async fn apply(
                 results.push(Outcome { id, error });
             }
             let changed = changed_since(conn, before, i64::MAX)?;
-            notify::note_changed(conn, &changed)?;
+            notify::note_changed(conn, &changed, &moves)?;
             rows.extend(changed);
             let mut seen = HashSet::new();
             rows.retain(|row| seen.insert(*row));

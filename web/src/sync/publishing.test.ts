@@ -1,8 +1,10 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { progressOf } from "../publish/progress";
 import { channelLike, deliveryLike } from "../publish/testing";
 import { storedImage } from "../testing";
 import {
+  type Asked,
   Db,
   getRow,
   NO_CHANNELS,
@@ -21,6 +23,7 @@ import {
   joinSegments,
   publish,
   removeChannel,
+  reschedule,
   resolveDelivery,
   restorePost,
   restoreSegment,
@@ -528,6 +531,203 @@ test("the server has to take back what it may have already", async () => {
   ]);
 });
 
+test("a post that was not sent yet gets another time without the server", async () => {
+  await savePost(db, POST, [], text("a"));
+  await publishNow([X, LINKEDIN], text("a"), 1_000);
+  const request = await lastRequest();
+  const asked = [X, LINKEDIN].map((channel) => ({ channel, request }));
+  await reschedule(db, POST, asked, 2_000);
+  expect((await changes()).slice(1)).toMatchObject([
+    { type: "publish", at: 2_000, deliveries: [{ channel: X }, { channel: LINKEDIN }] },
+  ]);
+  // A page that is open takes over the time of another request, and not of the same one.
+  const moved = await lastRequest();
+  expect(moved).not.toBe(request);
+  expect(await unschedule(db, POST, [{ channel: X, request: moved }])).toEqual([]);
+  expect((await changes()).slice(1)).toMatchObject([
+    { type: "publish", at: 2_000, deliveries: [{ channel: LINKEDIN }] },
+  ]);
+});
+
+test("the server only hears of the last time that the user chose", async () => {
+  const first = { channel: X, request: newId() };
+  const lastChange = async () => (await changes()).at(-1)?.id ?? "";
+  await reschedule(db, POST, [first], 1_000);
+  await reschedule(db, POST, [{ channel: X, request: await lastChange() }], 2_000);
+  expect(await changes()).toMatchObject([{ type: "reschedule", at: 2_000, deliveries: [first] }]);
+
+  // It may have that one already.
+  await takeBatch(db, 100);
+  const sent = { channel: X, request: await lastChange() };
+  await reschedule(db, POST, [sent], 3_000);
+  expect(await changes()).toMatchObject([
+    { type: "reschedule", at: 2_000, deliveries: [first] },
+    { type: "reschedule", at: 3_000, deliveries: [{ ...sent, earlier: [first.request] }] },
+  ]);
+
+  // And it may have refused both.
+  await takeBatch(db, 100);
+  const last = { channel: X, request: await lastChange() };
+  await reschedule(db, POST, [last], 4_000);
+  expect((await changes()).at(-1)).toMatchObject({
+    deliveries: [{ ...last, earlier: [sent.request, first.request] }],
+  });
+});
+
+test("a post that the server has for some channels gets another time there as a whole", async () => {
+  await savePost(db, POST, [], text("a"));
+  await publishNow([LINKEDIN], text("a"), 1_000);
+  const known = { channel: X, request: newId() };
+  const unsent = { channel: LINKEDIN, request: await lastRequest() };
+  await reschedule(db, POST, [known, unsent], 2_000);
+  const [, , moved] = await changes();
+  expect((await changes()).slice(1)).toMatchObject([
+    { type: "publish", id: unsent.request, at: 1_000 },
+    { type: "reschedule", at: 2_000, deliveries: [known, unsent] },
+  ]);
+
+  // The server knows none of these requests after a backup was restored.
+  await finishPull(db, { since: 0, seen: 5 }, { rows: [], seq: 0 });
+  expect((await changes()).slice(-2)).toMatchObject([
+    { type: "publish", id: unsent.request },
+    { type: "reschedule", deliveries: [known, unsent] },
+  ]);
+
+  const asked = [known, unsent].map(({ channel }) => ({ channel, request: moved?.id ?? "" }));
+  expect(await unschedule(db, POST, asked)).toEqual([known]);
+  expect((await changes()).slice(1)).toMatchObject([{ type: "unschedule", deliveries: [known] }]);
+});
+
+test("there is one new time however often it changes, also if accounts come in between", async () => {
+  const third = newId();
+  const known = { channel: X, request: newId() };
+  const at = 1_000;
+  let asked = [known];
+  const published: Asked[] = [];
+  const move = async (at: number) => {
+    await reschedule(db, POST, asked, at);
+    const request = (await changes()).at(-1)?.id ?? "";
+    asked = asked.map((one) => ({ ...one, request }));
+  };
+  await move(2_000);
+  for (const channel of [LINKEDIN, third]) {
+    await publishNow([channel], text("a"), at);
+    const unsent = { channel, request: await lastRequest() };
+    published.push(unsent);
+    asked.push(unsent);
+    await move(3_000 + published.length);
+  }
+  // The server can refuse one of the requests, or get them after the first new time.
+  expect(await changes()).toMatchObject([
+    ...published.map(({ request }) => ({ type: "publish", id: request, at })),
+    { type: "reschedule", at: 3_002, deliveries: [known, ...published] },
+  ]);
+  expect(await unschedule(db, POST, asked)).toEqual([known]);
+  expect(await changes()).toMatchObject([{ type: "unschedule", deliveries: [known] }]);
+});
+
+test("a new time is no longer about an account where the post is out", async () => {
+  const [out, waits] = [X, LINKEDIN].map((channel) => ({ channel, request: newId() })) as [
+    Asked,
+    Asked,
+  ];
+  await reschedule(db, POST, [out, waits], 1_000);
+  const [change] = await changes();
+  await reschedule(db, POST, [{ ...waits, request: change?.id ?? "" }], 2_000);
+  expect(await changes()).toMatchObject([{ type: "reschedule", at: 2_000, deliveries: [waits] }]);
+});
+
+test("taking a post back is about the request that the server knows", async () => {
+  const known = { channel: X, request: newId(), state: "pending" };
+  const other = { channel: LINKEDIN, request: known.request };
+  await reschedule(db, POST, [known, other], 1_000);
+  const [change] = await changes();
+  const moved = { ...known, request: change?.id ?? "" };
+  expect(await unschedule(db, POST, [moved])).toEqual([known]);
+  expect(await changes()).toMatchObject([
+    { type: "reschedule", deliveries: [other] },
+    { type: "unschedule", deliveries: [{ channel: X, request: known.request }] },
+  ]);
+  await db.outbox.clear();
+
+  // The server may know the new one, or refuse it.
+  await reschedule(db, POST, [known], 1_000);
+  const [sent] = await takeBatch(db, 100);
+  const asked = { ...known, request: sent?.id ?? "" };
+  expect(await unschedule(db, POST, [asked])).toEqual([asked]);
+  expect(await changes()).toMatchObject([
+    { type: "reschedule" },
+    {
+      type: "unschedule",
+      deliveries: [{ channel: X, request: sent?.id, earlier: [known.request] }],
+    },
+  ]);
+});
+
+test("a new time still counts if the server refused the one before it", async () => {
+  const delivery = deliveryLike({ post: POST, channel: X, state: "pending", due_at: 1_000 });
+  const first = { channel: X, request: delivery.request };
+  const shown = async () => progressOf([delivery], await db.outbox.toArray());
+  const readNames = async () => {
+    const change = (await changes()).at(-1);
+    return change?.type === "unschedule" || change?.type === "reschedule" ? change.deliveries : [];
+  };
+  for (const isSent of [false, true]) {
+    await reschedule(db, POST, [first, { channel: LINKEDIN, request: newId() }], 2_000);
+    const [refused] = await takeBatch(db, 100);
+    const request = refused?.id ?? "";
+    await reschedule(db, POST, [{ channel: X, request }], 3_000);
+    await finishPush(db, { results: [{ id: request, error: "It is out on LinkedIn." }], rows: [] });
+    expect(await shown()).toMatchObject([{ due_at: 3_000, old_due_at: 1_000 }]);
+
+    // Everything after that names what the server has.
+    await reschedule(db, POST, await shown(), 4_000);
+    expect(await readNames()).toEqual([{ channel: X, request, earlier: [first.request] }]);
+    const last = (await changes()).at(-1)?.id ?? "";
+    if (isSent) {
+      await takeBatch(db, 100);
+    }
+    await unschedule(db, POST, await shown());
+    expect(await readNames()).toEqual([
+      isSent
+        ? { channel: X, request: last, earlier: [request, first.request] }
+        : { channel: X, request, earlier: [first.request] },
+    ]);
+    expect(await shown()).toMatchObject([{ canceling: true }]);
+    await db.outbox.clear();
+  }
+});
+
+test("a tab that does not show the last time yet does not replace it", async () => {
+  const known = { channel: X, request: newId() };
+  await reschedule(db, POST, [known], 1_000);
+  const old = { channel: X, request: (await changes())[0]?.id ?? "" };
+  await reschedule(db, POST, [old], 2_000);
+  const [last] = await changes();
+  await reschedule(db, POST, [old], 3_000);
+  // The server refuses the second one.
+  expect(await changes()).toEqual([
+    last,
+    expect.objectContaining({ type: "reschedule", at: 3_000, deliveries: [old] }),
+  ]);
+  expect(last).toMatchObject({ at: 2_000, deliveries: [known] });
+});
+
+test("a new time of another tab does not lose what it names", async () => {
+  await savePost(db, POST, [], text("a"));
+  await publishNow([LINKEDIN], text("a"), 1_000);
+  const known = { channel: X, request: newId() };
+  const unsent = { channel: LINKEDIN, request: await lastRequest() };
+  await reschedule(db, POST, [known, unsent], 2_000);
+  const before = await changes();
+  // This one does not show that yet, and the post is out on X.
+  await reschedule(db, POST, [unsent], 3_000);
+  expect(await changes()).toEqual([
+    ...before,
+    expect.objectContaining({ type: "reschedule", at: 3_000, deliveries: [unsent] }),
+  ]);
+});
+
 test("an answer of the user is about the request that they saw, not about a newer one", async () => {
   const old = { channel: X, request: newId() };
   await savePost(db, POST, [], text("a"));
@@ -735,6 +935,22 @@ test("a schedule that a server may have refused does not go on by itself after a
   const last = (await changes()).at(-1);
   expect(last).toMatchObject({ delivery: { channel: X, state: "unknown", due_at: at } });
   expect(last).not.toHaveProperty("delivery.key");
+});
+
+test("a new time is the same change after a backup was restored", async () => {
+  const delivery = deliveryLike({ post: POST, channel: X, state: "pending", due_at: 1_000 });
+  const rows: WireRow[] = [{ entity: "delivery", id: newId(), seq: 1, data: delivery }];
+  await finishPull(db, { since: 0 }, { rows, seq: 1 });
+  await reschedule(db, POST, [delivery], 2_000);
+  const [sent] = await takeBatch(db, 100);
+  await reschedule(db, POST, [{ channel: X, request: sent?.id ?? "" }], 3_000);
+  await finishPull(db, { since: 1, seen: 5 }, { rows: [], seq: 0 });
+  // The server may have published it at that time, and the second one names the first one.
+  const [restored, first, second] = await takeBatch(db, 100);
+  expect(restored).toMatchObject({ type: "restore_delivery", delivery: { due_at: 1_000 } });
+  expect(first).toEqual({ ...sent, resent: true });
+  expect(second).toMatchObject({ at: 3_000, deliveries: [{ channel: X, request: sent?.id }] });
+  expect(second).not.toHaveProperty("resent");
 });
 
 test("a second tap does not publish twice", async () => {

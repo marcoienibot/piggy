@@ -116,6 +116,19 @@ impl Browser<'_> {
         self.push(with_id(mutation)).await.0
     }
 
+    /// Asks for another time for what the browser shows now.
+    pub async fn new_time(&self, post: &str, channels: &[&str], at: i64) -> Value {
+        let mut seen = Vec::new();
+        for channel in channels {
+            let delivery = self.delivery(post, channel).await.unwrap();
+            seen.push(json!({ "channel": channel, "request": delivery["request"] }));
+        }
+        with_id(json!({
+            "type": "reschedule", "post": post, "at": at, "requested_at": unix_now() * 1000,
+            "deliveries": seen,
+        }))
+    }
+
     /// Says what the user found at the service, and returns the error.
     pub async fn resolve(&self, post: &str, channel: &str, published: bool) -> Value {
         let delivery = self.delivery(post, channel).await.unwrap();

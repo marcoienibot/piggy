@@ -23,6 +23,10 @@ const LIST: &str = "GET /api/v1/accounts/1/statuses";
 const TOOT: &str = "GET /api/v1/statuses/";
 /// Nobody listens there.
 pub const NOWHERE: &str = "http://127.0.0.1:1/";
+/// Of a request from a device whose clock is behind.
+pub const OLD_ID: &str = "01000000-0000-7000-8000-000000000000";
+/// What comes next is not asked for later than what is there now.
+pub const SAME_SECOND: &str = "UPDATE delivery SET requested_at = unixepoch() + 5 RETURNING 1";
 const NOT_THERE: &str =
     "The post is not on Mastodon, so it was not published. You can publish it again.";
 const MISSED: &str =
@@ -61,7 +65,7 @@ pub struct Setup {
 }
 
 impl Setup {
-    async fn new() -> Self {
+    pub async fn new() -> Self {
         Self::with(|_| ()).await
     }
 
@@ -95,7 +99,7 @@ impl Setup {
         self.server.browser(&self.cookie)
     }
 
-    fn texts(&self) -> Vec<String> {
+    pub fn texts(&self) -> Vec<String> {
         let service = self.fake.service();
         let texts = service.mastodon.texts().into_iter();
         texts.map(str::to_owned).collect()
@@ -1474,6 +1478,26 @@ async fn a_thread_goes_on_if_piggy_cannot_ask_whether_a_post_was_dropped() {
         // Piggy did not have to look for one of them.
         assert_eq!(setup.fake.count(LIST), 0);
     }
+}
+
+/// Two devices ask in the same second, and the clock of the second one is behind.
+#[tokio::test]
+async fn a_backup_does_not_bring_back_what_came_before_the_last_request() {
+    let setup = Setup::new().await;
+    let browser = setup.browser();
+    let post = setup.publish("Fresh bread", later()).await;
+    setup.server.sql(SAME_SECOND).await;
+    browser.unschedule(&post, &setup.channel).await;
+    let backup = setup.server.back_up().await;
+    let mut request = publish(&post, "Fresh bread", later(), &[&setup.channel]);
+    request["id"] = OLD_ID.into();
+    browser.push(request).await;
+    let (id, newer) = browser.rows("delivery").await.remove(0);
+    drop(browser);
+
+    let setup = setup.crash().await.restore(backup);
+    setup.browser().restore(&id, newer, 0).await;
+    assert_eq!(setup.wait(&post, "pending").await["request"], OLD_ID);
 }
 
 #[tokio::test]

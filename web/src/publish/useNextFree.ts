@@ -23,20 +23,20 @@ export function usePostingTimes() {
   return useLiveQuery(() => loadTimes(db));
 }
 
-/** The deliveries that can still be in the way. */
+/** The deliveries that can still be in the way, also if their time has passed: they can be about to get another one. */
 async function loadScheduled(db: Db) {
-  const all = await allDeliveries(db);
-  return all.filter((delivery) => isOpen(delivery) && (delivery.due_at ?? 0) > now());
+  return (await allDeliveries(db)).filter(isOpen);
 }
 
 /** What the server does not know yet about when posts go out. */
 async function loadRequests(db: Db) {
   const waiting = await db.outbox.where("entity").equals("post").toArray();
-  return waiting.filter(({ change }) => change.type === "publish" || change.type === "unschedule");
+  const types = ["publish", "reschedule", "unschedule"];
+  return waiting.filter(({ change }) => types.includes(change.type));
 }
 
-/** `post` can have the time that it has already. */
-function find(post: string, times: Times, scheduled: Delivery[], requests: Waiting[]) {
+/** `post` can have the time that it has already. Without it, all posts are in the way. */
+function find(post: string | undefined, times: Times, scheduled: Delivery[], requests: Waiting[]) {
   if (Object.keys(times).length === 0) {
     return undefined;
   }
@@ -44,15 +44,17 @@ function find(post: string, times: Times, scheduled: Delivery[], requests: Waiti
   const deliveries = byPost(scheduled, ({ post }) => post);
   const waiting = byPost(requests, ({ row }) => row);
   const others = new Set([...deliveries.keys(), ...waiting.keys()]);
-  others.delete(post);
+  if (post) {
+    others.delete(post);
+  }
   const progress = [...others].flatMap((other) =>
     progressOf(deliveries.get(other) ?? [], waiting.get(other) ?? []),
   );
   return nextFree(times, takenBy(progress), now());
 }
 
-/** The next posting time that no other post has, in Unix seconds. `undefined` while loading. */
-export function useNextFree(post: string) {
+/** The next posting time that no other post than `post` has, in Unix seconds. `undefined` while loading. */
+export function useNextFree(post?: string) {
   // Separate queries, because the outbox changes with every keystroke, and there can be many deliveries.
   const times = usePostingTimes();
   const scheduled = useLiveQuery(() => loadScheduled(db));
@@ -70,7 +72,7 @@ export function useNextFree(post: string) {
 }
 
 /** What `useNextFree` returns, also if the page does not show it yet. */
-export function loadNextFree(db: Db, post: string) {
+export function loadNextFree(db: Db, post?: string) {
   return db.transaction("r", db.rows, db.outbox, async () =>
     find(post, await loadTimes(db), await loadScheduled(db), await loadRequests(db)),
   );

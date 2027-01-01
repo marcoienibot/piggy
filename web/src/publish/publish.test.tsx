@@ -1,9 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Dexie } from "dexie";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { App } from "../App";
 import {
   type Channel,
+  type Delivery,
   db,
   NO_CHANNELS,
   POSTING_TIMES,
@@ -13,6 +15,7 @@ import {
   rowsOf,
   type Segment,
   type Variant,
+  type WireRow,
 } from "../sync/db";
 import { newId } from "../sync/ids";
 import {
@@ -21,13 +24,14 @@ import {
   inOrder,
   publish,
   removeChannel,
+  reschedule,
   savePost,
   savePostingTimes,
   saveSettings,
   saveVariant,
   unschedule,
 } from "../sync/mutations";
-import { refuseUpload } from "../sync/outbox";
+import { finishPush, refuseUpload } from "../sync/outbox";
 import {
   closeBrowser,
   fetchMock,
@@ -1666,6 +1670,274 @@ test("schedules for a time in the future, and shows the places that are left", a
   expect((await published())[0]?.at).toBe(new Date("2099-01-01T10:00").getTime() / 1000);
 });
 
+const TIMES = ["2099-01-01T10:00", "2099-01-02T10:00"] as const;
+const [OLD_TIME, NEW_TIME] = TIMES.map((time) => new Date(time).getTime() / 1000) as [
+  number,
+  number,
+];
+async function openTimeForm() {
+  await userEvent.click(await button("Change the time"));
+  await screen.findByRole("form", { name: "Change the time" });
+}
+const timeForm = () => screen.queryByRole("form", { name: "Change the time" });
+
+/** Opens a post that Piggy keeps for later on these channels. Returns the delivery on the first one, and its id. */
+async function openKept(due_at: number, ...channels: Channel[]) {
+  const { id, channels: ids } = await open("Hello", ...channels);
+  const kept = { post: id, due_at, check_at: due_at, content: content("Hello") };
+  const rows = await act(() =>
+    Promise.all(
+      ids.map(async (channel) => {
+        const delivery = deliveryLike({ ...kept, channel, state: "pending" });
+        return { delivery, row: await receive("delivery", delivery) };
+      }),
+    ),
+  );
+  const [first] = rows;
+  if (!first) {
+    throw new Error("A post needs a channel.");
+  }
+  return first;
+}
+
+test("a scheduled post gets another time in one step", async () => {
+  const { delivery, row } = await openKept(OLD_TIME, MASTODON);
+  await openTimeForm();
+  const time = screen.getByLabelText<HTMLInputElement>("Date and time");
+  expect(time.value).toBe(TIMES[0]);
+  expect(document.activeElement).toBe(time);
+  // There is nothing else to press, such as a button that takes the post back.
+  expect(screen.queryByRole("button", { name: "Unschedule to edit" })).toBeNull();
+  await userEvent.clear(time);
+  await userEvent.click(await button("Save"));
+  await screen.findByText("Choose a time in the future.");
+  await userEvent.type(time, `${TIMES[1]}{Enter}`);
+  await screen.findByText(`Being moved to ${formatTime(NEW_TIME)}`);
+  expect(timeForm()).toBeNull();
+  expect(document.activeElement).toBe(await button("Change the time"));
+  const [waiting] = await db.outbox.toArray();
+  expect(waiting?.change).toMatchObject({
+    type: "reschedule",
+    at: NEW_TIME,
+    deliveries: [{ channel: delivery.channel, request: delivery.request }],
+  });
+
+  // The server has it.
+  const moved = { ...delivery, request: waiting?.change.id ?? "", due_at: NEW_TIME };
+  await act(async () => {
+    await db.outbox.clear();
+    await receive("delivery", moved, row);
+  });
+  await screen.findByText(`Scheduled for ${formatTime(NEW_TIME)}`);
+});
+
+test("nothing changes without another time", async () => {
+  await openKept(OLD_TIME, MASTODON);
+  const leave = [
+    () => userEvent.click(screen.getByRole("button", { name: "Cancel" })),
+    () => userEvent.keyboard("{Escape}"),
+  ];
+  for (const close of leave) {
+    await openTimeForm();
+    const time = screen.getByLabelText("Date and time");
+    await userEvent.clear(time);
+    await userEvent.type(time, TIMES[1]);
+    await close();
+    expect(timeForm()).toBeNull();
+    expect(document.activeElement).toBe(await button("Change the time"));
+  }
+  await openTimeForm();
+  await userEvent.click(await button("Save"));
+  await vi.waitFor(() => expect(timeForm()).toBeNull());
+  expect(await db.outbox.count()).toBe(0);
+  screen.getByText(`Scheduled for ${formatTime(OLD_TIME)}`);
+});
+
+test("a post can move to the next free time, which is not the one that it has", async () => {
+  await atEight();
+  await openKept(nineIn(0), MASTODON);
+  await openTimeForm();
+  await shows(nineIn(1));
+  const other = screen.getByRole("radio", { name: "Another time" });
+  await vi.waitFor(() => expect(document.activeElement).toBe(other));
+  await userEvent.click(await next());
+  expect(screen.queryByLabelText("Date and time")).toBeNull();
+  await act(() => receive("delivery", deliveryLike({ due_at: nineIn(1) })));
+  await shows(nineIn(2));
+  await userEvent.click(await button("Save"));
+  await screen.findByText(`The next free time is now ${formatTime(nineIn(2))}.`, { exact: false });
+  expect(await db.outbox.count()).toBe(0);
+  const save = await button("Save");
+  fireEvent.click(save, { detail: 2 });
+  expect(await db.outbox.count()).toBe(0);
+  await userEvent.click(save);
+  await screen.findByText(`Being moved to ${formatTime(nineIn(2))}`);
+});
+
+test("the others get the old time of a post that moves, and not the new one", async () => {
+  await atEight();
+  // The old time has passed, and nobody knows here whether the post is out.
+  const passed = deliveryLike({ state: "pending", due_at: now() - 60 });
+  const ahead = deliveryLike({ state: "pending", due_at: nineIn(0) });
+  await receive("delivery", passed);
+  await receive("delivery", ahead);
+  expect(await loadNextFree(db, newId())).toBe(nineIn(1));
+  await reschedule(db, ahead.post, [ahead], nineIn(1));
+  expect(await loadNextFree(db, newId())).toBe(nineIn(0));
+  await reschedule(db, passed.post, [passed], nineIn(0));
+  expect(await loadNextFree(db, newId())).toBe(nineIn(2));
+});
+
+test("only a post that Piggy has completely can move", async () => {
+  const { delivery, row } = await openKept(OLD_TIME, MASTODON, BLUESKY);
+  await button("Change the time");
+  await act(async () => {
+    const x = await receive("channel", X);
+    const due = { post: delivery.post, due_at: OLD_TIME };
+    await receive("delivery", deliveryLike({ ...due, channel: x }));
+  });
+  await screen.findByText("Buffer has this post, so you have to unschedule it to change its time.");
+  await button("Unschedule to edit");
+  expect(screen.queryByRole("button", { name: "Change the time" })).toBeNull();
+  await act(() => receive("delivery", { ...delivery, state: "unknown" }, row));
+  await screen.findByText(/^Piggy does not know if it is scheduled/);
+  expect(screen.queryByRole("button", { name: "Change the time" })).toBeNull();
+});
+
+test.each<{ what: string; news: Partial<Delivery> }>([
+  { what: "the post goes out", news: { state: "submitting" } },
+  { what: "another device replaces the post", news: { request: newId(), content: content("No") } },
+])("$what while the user chooses another time, so that is over", async ({ news }) => {
+  const { delivery, row } = await openKept(OLD_TIME, MASTODON);
+  await openTimeForm();
+  await userEvent.clear(screen.getByLabelText("Date and time"));
+  await userEvent.type(screen.getByLabelText("Date and time"), TIMES[1]);
+  await act(() => receive("delivery", { ...delivery, ...news }, row));
+  await screen.findByText(/^The time was not changed. The post is going out, or it was changed/);
+  expect(timeForm()).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: "Where it is" }));
+  expect(await db.outbox.count()).toBe(0);
+});
+
+test("a new time that is being stored cannot be canceled any more", async () => {
+  await openKept(OLD_TIME, MASTODON);
+  await openTimeForm();
+  await userEvent.clear(screen.getByLabelText("Date and time"));
+  await userEvent.type(screen.getByLabelText("Date and time"), TIMES[1]);
+  let goOn = () => {};
+  inOrder(() => new Promise<void>((resolve) => (goOn = resolve)));
+  await userEvent.click(await button("Save"));
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(await button("Cancel"));
+  expect(timeForm()).not.toBeNull();
+  await act(async () => goOn());
+  await screen.findByText(`Being moved to ${formatTime(NEW_TIME)}`);
+  expect(timeForm()).toBeNull();
+  expect(screen.queryByText(/^The time was not changed/)).toBeNull();
+});
+
+/** There can be many deliveries, so they take longer to read than the outbox. */
+function readDeliveriesSlowly() {
+  const collection = Object.getPrototypeOf(db.rows.toCollection());
+  const { toArray } = collection;
+  vi.spyOn(collection, "toArray").mockImplementation(async function (this: unknown, ...args) {
+    const rows = await toArray.apply(this, args);
+    if (!Dexie.currentTransaction && rows?.[0]?.entity === "delivery") {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    return rows;
+  });
+}
+
+test("an answer of the server does not end the choice of another time", async () => {
+  readDeliveriesSlowly();
+  const { delivery, row } = await openKept(OLD_TIME, MASTODON);
+  await act(() => reschedule(db, delivery.post, [delivery], OLD_TIME + 3600));
+  await screen.findByText(/^Being moved to/);
+  await openTimeForm();
+  const time = screen.getByLabelText<HTMLInputElement>("Date and time");
+  await userEvent.clear(time);
+  await userEvent.type(time, TIMES[1]);
+  const [moved] = await db.outbox.toArray();
+  const request = moved?.change.id ?? "";
+  const data = { ...delivery, request, due_at: OLD_TIME + 3600 };
+  const rows: WireRow[] = [{ entity: "delivery", id: row, seq: Date.now() + 1, data }];
+  await act(() => finishPush(db, { results: [{ id: request, error: null }], rows }));
+  await screen.findByText(`Scheduled for ${formatTime(OLD_TIME + 3600)}`);
+  expect(screen.queryByText(/^The time was not changed/)).toBeNull();
+  // It is the same field, with what the user typed.
+  expect(screen.getByLabelText("Date and time")).toBe(time);
+  expect(time.value).toBe(TIMES[1]);
+});
+
+test("the first answer of the server does not end the choice of another time either", async () => {
+  readDeliveriesSlowly();
+  const { id, channels } = await open("Hello", MASTODON);
+  const [channel = ""] = channels;
+  const deliveries = [{ channel, reminder: false, ...content("Hello") }];
+  await act(async () => {
+    await sendAll();
+    await publish(db, id, { at: OLD_TIME, deliveries });
+  });
+  await openTimeForm();
+  const time = screen.getByLabelText<HTMLInputElement>("Date and time");
+  await userEvent.clear(time);
+  await userEvent.type(time, TIMES[1]);
+  const request = (await db.outbox.toArray()).at(-1)?.change.id ?? "";
+  const kept = { post: id, channel, request, due_at: OLD_TIME, content: content("Hello") };
+  const data = deliveryLike({ ...kept, state: "pending" });
+  const rows: WireRow[] = [{ entity: "delivery", id: newId(), seq: Date.now() + 1, data }];
+  await act(() => finishPush(db, { results: [{ id: request, error: null }], rows }));
+  await screen.findByText(`Scheduled for ${formatTime(OLD_TIME)}`);
+  expect(screen.getByLabelText("Date and time")).toBe(time);
+  expect(time.value).toBe(TIMES[1]);
+});
+
+const oldTimeHint = (time: string) =>
+  `The new time is not confirmed yet. If Piggy does not have it, the post goes out at the old one${time}.`;
+const IF_LATE =
+  "If Piggy gets the new one more than 15 minutes late, it does not publish the post, and asks you again.";
+
+test("says offline what becomes of a post whose new time the server does not know", async () => {
+  fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+  const { delivery } = await openKept(OLD_TIME, MASTODON);
+  await act(() => reschedule(db, delivery.post, [delivery], NEW_TIME));
+  const old = oldTimeHint(`, ${formatTime(OLD_TIME)}`);
+  await screen.findByText(old);
+  const lastRequest = async () => ({
+    ...delivery,
+    request: (await db.outbox.toArray()).at(-1)?.change.id ?? "",
+  });
+  const earlier = await lastRequest();
+  await act(() => reschedule(db, delivery.post, [earlier], OLD_TIME - 3600));
+  await screen.findByText(`${old} ${IF_LATE}`);
+  // The answer to that one got lost, so nobody here knows which time Piggy has.
+  const lost = await lastRequest();
+  await act(async () => {
+    await db.outbox.toCollection().modify({ sent: true });
+    await reschedule(db, delivery.post, [lost], NEW_TIME);
+  });
+  await screen.findByText(`${oldTimeHint("")} ${IF_LATE}`);
+  // The list shows the new time too.
+  const nav = within(screen.getByRole("navigation"));
+  await userEvent.click(nav.getByRole("link", { name: /^Scheduled/ }));
+  const scheduled = await screen.findByRole("region", { name: "Scheduled" });
+  await within(scheduled).findByText(/Being moved to /);
+});
+
+test("names no old time offline if the accounts had different ones", async () => {
+  fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+  const { delivery } = await openKept(OLD_TIME, MASTODON);
+  const bluesky = await act(() => receive("channel", BLUESKY));
+  const other = deliveryLike({
+    ...{ post: delivery.post, channel: bluesky, state: "pending", content: content("Hello") },
+    due_at: OLD_TIME + 3600,
+  });
+  await act(() => receive("delivery", other));
+  await act(() => reschedule(db, delivery.post, [delivery, other], NEW_TIME));
+  await screen.findByText(`${oldTimeHint("")} ${IF_LATE}`);
+});
+
 test("says clearly when the service only sends a reminder", async () => {
   const tiktok = channelLike({ platform: "tiktok", reminders: "choice", default_reminder: true });
   await open("Hello", tiktok);
@@ -1694,6 +1966,38 @@ test("a channel that failed can be tried again while others are scheduled", asyn
   await userEvent.click(await button("Schedule it again"));
   await vi.waitFor(() => expect(screen.queryByText("LinkedIn said no.")).toBeNull());
   expect(await published()).toMatchObject([{ at: due_at, deliveries: [{ channel: linkedin }] }]);
+});
+
+test.each([
+  { what: "moved since", failed: OLD_TIME, others: [OLD_TIME, OLD_TIME], at: NEW_TIME },
+  { what: "moved after that time", failed: 1_000, others: [OLD_TIME, OLD_TIME], at: NEW_TIME },
+  { what: "other times", failed: OLD_TIME, others: [NEW_TIME, NEW_TIME + 60], at: OLD_TIME },
+])("a channel is tried again at the time that the page shows: $what", async (times) => {
+  const { id, channels } = await open("Hello", MASTODON, BLUESKY, TELEGRAM);
+  const [shared = segment("")] = (await storedPost(id))?.segments ?? [];
+  const segments = [{ id: shared.id, text: "Hello", media: [] }];
+  const due = [times.failed, ...times.others];
+  const common = { post: id, content: { segments, settings: {} } };
+  const deliveries = channels.map((channel, index) =>
+    deliveryLike({
+      ...{ ...common, channel, due_at: due[index] ?? null },
+      state: index === 0 ? "failed" : "pending",
+    }),
+  );
+  await act(async () => {
+    for (const delivery of deliveries) {
+      await receive("delivery", delivery);
+    }
+    if (times.at === NEW_TIME) {
+      await reschedule(db, id, deliveries.slice(1), NEW_TIME);
+    }
+  });
+  await userEvent.click(await button("Schedule it again"));
+  await vi.waitFor(async () =>
+    expect(await published()).toMatchObject([
+      { at: times.at, deliveries: [{ channel: channels[0] }] },
+    ]),
+  );
 });
 
 test("an old text is not offered again, because the server would refuse it", async () => {

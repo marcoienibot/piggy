@@ -446,6 +446,45 @@ async fn what_the_user_knows_is_no_news() {
     assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
 }
 
+/// It is another request, but not another problem.
+#[tokio::test]
+async fn a_new_time_is_only_news_if_it_comes_too_late() {
+    let setup = mastodon().await;
+    let phone = setup.phone().await;
+    let at = unix_now() + 7200;
+    let post = setup.refuse("Fresh bread").await;
+    let news = about(&post, "Not published on Mastodon", "Fresh bread");
+    assert_eq!(setup.told(&phone).await, from_ref(&news));
+    let again = publish(&post, "Fresh bread", later(), &[&setup.channel]);
+    setup.browser().push(again).await;
+    assert_eq!(setup.reschedule(&post, at).await, Value::Null);
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+    setup.fake.next(TOOT, refusal());
+    setup.make_due().await;
+    setup.wait(&post, "failed").await;
+    assert_eq!(setup.told(&phone).await, [news]);
+
+    // The user counts on a post that was scheduled before.
+    let post = setup.publish("Fresh cake", later()).await;
+    let late = unix_now() - 3600;
+    assert_eq!(setup.reschedule(&post, late).await, Value::Null);
+    let news = about(&post, "Not published on Mastodon", "Fresh cake");
+    assert_eq!(setup.told(&phone).await, [news]);
+
+    // They have heard already that this one will not go out.
+    let post = setup.publish("Fresh rolls", later()).await;
+    let gone = Reaction::Answer(401, &[], json!({}));
+    setup.fake.next(TOOT, gone);
+    let other = setup.publish("Rye bread", None).await;
+    setup.wait(&other, "failed").await;
+    assert_eq!(setup.told(&phone).await.len(), 2);
+    assert_eq!(setup.reschedule(&post, at).await, Value::Null);
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+    setup.make_due().await;
+    setup.wait(&post, "failed").await;
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+}
+
 #[tokio::test]
 async fn a_message_waits_until_a_push_service_can_be_reached() {
     let setup = mastodon().await;

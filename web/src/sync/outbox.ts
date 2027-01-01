@@ -387,13 +387,19 @@ async function sendDraftsAgain(db: Db) {
   await sendAiAgain(db);
   await sendPostingTimesAgain(db);
   await sendPeopleAgain(db);
-  // As new changes, because one that was sent can get other files now.
   for (const { entity, row, change, sent } of waiting) {
     if (change.type === "publish" && sent) {
       await restoreSentDeliveries(db, change);
       continue;
     }
-    await db.outbox.add({ entity, row, change: { ...change, id: newId() }, sent: false });
+    // A new time can name a request that was not sent yet. It stays the same itself, because a later one can name it, and a
+    // server that did it before may have sent the post.
+    if (!sent || change.type === "reschedule") {
+      await db.outbox.add({ entity, row, change, sent });
+    } else {
+      // As a new change, because it can get other files now.
+      await db.outbox.add({ entity, row, change: { ...change, id: newId() }, sent: false });
+    }
     if (isText(change)) {
       // It can bring back an image that the server had no post for.
       await sendAltTexts(change.post, change.segments);
