@@ -859,6 +859,35 @@ test("the focus stays at the AI when a run ends that another tab has seen", asyn
   expect(document.activeElement).toBe(screen.getByRole("region", { name: "AI" }));
 });
 
+test("the first edit comes into view when the user waits for it", async () => {
+  await open(segment("Teh cat"));
+  const run = await start();
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  run.done("The cat");
+  await announced("The AI suggested 1 edit.");
+  expect(scroll.mock.contexts).toEqual([document.querySelector(".edit.current")]);
+  expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+});
+
+test.each([
+  ["writes", () => userEvent.type(field(), " today")],
+  [
+    "has scrolled to something else",
+    async () => {
+      const ai = screen.getByRole("region", { name: "AI" });
+      vi.spyOn(ai, "getBoundingClientRect").mockReturnValue(new DOMRect(0, -101, 300, 100));
+    },
+  ],
+])("the page stays where it is when the AI answers while the user %s", async (_, leave) => {
+  await open(segment("Teh cat"));
+  const run = await start();
+  await leave();
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  run.done("The cat");
+  await announced("The AI suggested 1 edit.");
+  expect(scroll).not.toHaveBeenCalled();
+});
+
 test("leaving the draft cancels the runs of all tabs", async () => {
   await openFor([X], segment("Hello"));
   await start();

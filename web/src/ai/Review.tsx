@@ -41,6 +41,13 @@ export function followedReview(open: OpenReview, text: string): OpenReview {
   };
 }
 
+/** Brings the edit that the buttons are about into view, above them. `section` has both. */
+export function showEdit(section?: HTMLElement | null) {
+  const height = section?.querySelector<HTMLElement>(".decision")?.offsetHeight ?? 0;
+  section?.style.setProperty("--decision", `${height}px`);
+  section?.querySelector(".current")?.scrollIntoView?.({ block: "nearest" });
+}
+
 /** Shows edits in the text that they change, and asks about each of them. */
 export function Review({ text, open, measure, onText, onChange, onEnd }: Props) {
   const { edits } = open;
@@ -53,7 +60,7 @@ export function Review({ text, open, measure, onText, onChange, onEnd }: Props) 
     // Only after the user pressed a button here, because they can be writing somewhere else.
     if (isMoving.current) {
       isMoving.current = false;
-      marks.current?.children[index]?.scrollIntoView?.({ block: "nearest" });
+      showEdit(marks.current?.parentElement);
     }
   });
 
