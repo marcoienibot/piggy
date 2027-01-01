@@ -758,6 +758,11 @@ svg {
   scroll-padding: 1.25rem;
 }
 
+/* The name of an account can be one long word. */
+.picker + .actions {
+  overflow-wrap: anywhere;
+}
+
 .chips {
   display: flex;
   flex-wrap: wrap;

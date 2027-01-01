@@ -1,5 +1,5 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import {
   type Db,
   type Delivery,
@@ -13,10 +13,22 @@ import {
 } from "../sync/db";
 import { mediaOf, segmentsOf } from "../sync/segments";
 import type { MediaById } from "./content";
-import { hasStopped, isBlocked, needsAttention, type Progress, progressOf } from "./progress";
+import {
+  hasStopped,
+  isBlocked,
+  isLive,
+  needsAttention,
+  type Progress,
+  progressOf,
+} from "./progress";
+import { latestOf } from "./useWhen";
 
-export async function allDeliveries(db: Db) {
-  const rows = (await rowsOf(db, "delivery").toArray()) as Row<"delivery">[];
+export function allDeliveries(db: Db) {
+  return deliveriesOf(rowsOf(db, "delivery"));
+}
+
+async function deliveriesOf(found: ReturnType<typeof rowsOf>) {
+  const rows = (await found.toArray()) as Row<"delivery">[];
   return rows.map(view).filter((delivery) => delivery !== null);
 }
 
@@ -37,6 +49,36 @@ export function useProgress(post: string): Progress[] | undefined {
     () => deliveries && waiting && progressOf(deliveries, waiting),
     [deliveries, waiting],
   );
+}
+
+/**
+ * The channels that have the last post or are about to get it, without `post` itself. Drafts do not count: the user may not
+ * be done with them, and an agent can choose channels too.
+ */
+function loadLastChannels(post: string): Promise<string[]> {
+  return db.transaction("r", db.rows, db.outbox, async () => {
+    // There can be thousands, and every draft waits for this. The ids sort by when the user asked for the first time.
+    const newest = await deliveriesOf(rowsOf(db, "delivery").reverse().limit(100));
+    const deliveries = byPost(newest, ({ post }) => post);
+    const requests = await db.outbox.where("entity").equals("post").toArray();
+    const waiting = byPost(requests, ({ row }) => row);
+    const others = new Set([...deliveries.keys(), ...waiting.keys()]);
+    others.delete(post);
+    const posts = [...others].map((other) =>
+      progressOf(deliveries.get(other) ?? [], waiting.get(other) ?? []).filter(
+        (one) => isLive(one) && !one.canceling,
+      ),
+    );
+    const last = latestOf(posts.flat());
+    return (last && posts.find((live) => live.includes(last)))?.map(({ channel }) => channel) ?? [];
+  });
+}
+
+/** What the last post had when the page opened. Undefined while loading. */
+export function useLastChannels(post: string): string[] | undefined {
+  const channels = useRef<string[]>(undefined);
+  // The outbox changes with every keystroke, so this reads nothing any more once it has an answer.
+  return useLiveQuery(async () => (channels.current ??= await loadLastChannels(post)), [post]);
 }
 
 /** The files of a post by id, as far as this browser knows them. */

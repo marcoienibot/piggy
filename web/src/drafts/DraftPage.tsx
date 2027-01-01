@@ -4,7 +4,7 @@ import { useChannels } from "../channels/useChannels";
 import { PageHeading } from "../PageHeading";
 import { PostEditor } from "../publish/PostEditor";
 import { isLive, isOpen, type Progress } from "../publish/progress";
-import { useProgress } from "../publish/usePublishing";
+import { useLastChannels, useProgress } from "../publish/usePublishing";
 import { db, getRow, view } from "../sync/db";
 import { inOrder, savePost } from "../sync/mutations";
 import { previewOf } from "./preview";
@@ -24,9 +24,10 @@ function Draft({ id }: { id: string }) {
   const row = useLiveQuery(async () => (await getRow(db, "post", id)) ?? null, [id]);
   const progress = useProgress(id);
   const channels = useChannels();
+  const lastChannels = useLastChannels(id);
   const deleteDraft = useDeleteDraft();
   const navigate = useNavigate();
-  if (row === undefined || !progress || !channels) {
+  if (row === undefined || !progress || !channels || !lastChannels) {
     return null;
   }
 
@@ -85,7 +86,7 @@ function Draft({ id }: { id: string }) {
           </div>
         )}
       </div>
-      <PostEditor {...{ id, row, progress, channels }} />
+      <PostEditor {...{ id, row, progress, channels, lastChannels }} />
     </>
   );
 }

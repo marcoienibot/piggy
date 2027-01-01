@@ -15,6 +15,7 @@ import {
 import { newId } from "./ids";
 import {
   addChannel,
+  addChannels,
   deletePost,
   filesOf,
   joinSegments,
@@ -136,6 +137,26 @@ test("the first channel of a new draft creates the draft, with its settings", as
   expect(await shown()).toMatchObject({
     channels: [X],
     variants: { [X]: { segments: null, settings: { type: "post" }, reminder: null } },
+  });
+});
+
+test("several channels are added together or not at all", async () => {
+  // Nothing can store a function.
+  const broken = { title: () => {} };
+  await expect(
+    addChannels(db, POST, [
+      [X, {}],
+      [LINKEDIN, broken],
+    ]),
+  ).rejects.toThrow();
+  expect(await shown()).toBeNull();
+  await addChannels(db, POST, [
+    [X, {}],
+    [LINKEDIN, { type: "post" }],
+  ]);
+  expect(await shown()).toMatchObject({
+    channels: [X, LINKEDIN],
+    variants: { [LINKEDIN]: { settings: { type: "post" } } },
   });
 });
 
