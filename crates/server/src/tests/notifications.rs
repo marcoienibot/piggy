@@ -14,15 +14,18 @@ use tokio::task::JoinHandle;
 use super::{
     direct::{NOWHERE, Setup},
     fake::{Fake, KEY, NEW_KEY, Reaction, works},
-    publishing::{kill, later, publish},
+    mastodon::Toot,
+    publishing::{connect, kill, later, publish},
     sync::{Browser, with_id},
     telegram::NEWS,
     *,
 };
-use crate::{notify, time::unix_now};
+use crate::{delivery, notify, time::unix_now};
 
 const PATH: &str = "/api/notifications";
 const TOOT: &str = "POST /api/v1/statuses";
+/// The first request of a look for a post.
+const LOOK: &str = "GET /api/v1/apps/verify_credentials";
 const SKEET: &str = "POST /xrpc/com.atproto.repo.applyWrites";
 
 /// A browser at the push service.
@@ -105,6 +108,10 @@ fn derive(secret: &Prk, info: &[&[u8]], length: usize) -> Vec<u8> {
     key
 }
 
+fn busy() -> Reaction {
+    Reaction::Answer(503, &[], json!({}))
+}
+
 fn refusal() -> Reaction {
     Reaction::Answer(422, &[], json!({ "error": "Validation failed: No" }))
 }
@@ -127,6 +134,16 @@ impl Server {
     /// Lets Piggy look once whether there is something to tell. Returns whether it is done with that.
     async fn tell(&self) -> bool {
         notify::tell(&self.app).await.unwrap()
+    }
+
+    /// As if all posts were an hour older. Piggy looks for those again in so many seconds that it has not found.
+    async fn pass_an_hour(&self, next_look: i64) {
+        let sql = format!(
+            "UPDATE delivery SET requested_at = requested_at - 3600, submitted_at = submitted_at - 3600,
+             check_at = iif(state = 'unknown', unixepoch() + {next_look}, check_at) RETURNING 1"
+        );
+        self.sql(&sql).await;
+        self.app.publisher.wake();
     }
 }
 
@@ -240,8 +257,7 @@ async fn everything_that_needs_the_user_is_told() {
     // Telegram does not say what became of a post.
     let setup = Setup::telegram(NEWS).await;
     let phone = setup.phone().await;
-    let unclear = Reaction::Answer(503, &[], json!({}));
-    setup.fake.next("POST sendMessage", unclear);
+    setup.fake.next("POST sendMessage", busy());
     let post = setup.publish("Fresh bread", None).await;
     setup.wait(&post, "unknown").await;
     let news = about(&post, "Maybe not published on Telegram", "Fresh bread");
@@ -285,29 +301,61 @@ async fn an_account_that_lost_its_login_is_one_problem() {
         setup.publish("Fresh bread", later()).await,
         setup.publish("Fresh cake", later()).await,
     ];
+    let gone = || Reaction::Answer(401, &[], json!({}));
     let lose_login = async || {
-        let gone = Reaction::Answer(401, &[], json!({}));
-        setup.fake.next("GET /api/v2/instance", gone);
-        browser.refresh_account(&setup.channel).await;
+        setup.fake.next(TOOT, gone());
+        let post = setup.publish("Fresh rolls", None).await;
+        setup.wait(&post, "failed").await;
+        about(&post, "Not published on Mastodon", "Fresh rolls")
     };
-    lose_login().await;
     let news = message(
         "2 scheduled posts will not go out on Mastodon",
         "Mastodon does not accept the access token any more. Replace it in the settings of Piggy.",
         &setup.channel,
         "/settings",
     );
-    assert_eq!(setup.told(&phone).await, from_ref(&news));
+    let post = lose_login().await;
+    assert_eq!(setup.told(&phone).await, [news.clone(), post]);
 
-    // That they really did not go out, the user can guess.
     browser.connect_mastodon(&setup.fake, NEW_KEY).await;
     assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
-    lose_login().await;
-    assert_eq!(setup.told(&phone).await, [news]);
+    let post = lose_login().await;
+    assert_eq!(setup.told(&phone).await, [news, post]);
+    // That they really did not go out, the user can guess.
     setup.make_due().await;
     for post in &posts {
         setup.wait(post, "failed").await;
     }
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+}
+
+/// The settings say it already.
+#[tokio::test]
+async fn what_the_user_does_to_an_account_is_no_news() {
+    let setup = mastodon().await;
+    let phone = setup.phone().await;
+    let browser = setup.browser();
+    setup.publish("Fresh bread", later()).await;
+    let gone = Reaction::Answer(401, &[], json!({}));
+    setup.fake.next("GET /api/v2/instance", gone);
+    browser.refresh_account(&setup.channel).await;
+    let state = browser.channel_data(&setup.channel).await["state"].take();
+    assert_eq!(state, "reconnect");
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+
+    // Piggy stops looking for a post because of that.
+    browser.connect_mastodon(&setup.fake, NEW_KEY).await;
+    setup.fake.next(TOOT, busy());
+    setup.fake.next(LOOK, busy());
+    let post = setup.publish("Fresh cake", None).await;
+    let has_looked = |delivery: &Value| delivery["check_at"].as_i64() > Some(unix_now() + 30);
+    browser.wait_until(&post, &setup.channel, has_looked).await;
+    browser.remove_account(&setup.channel).await;
+    browser.check().await;
+    let has_given_up = |delivery: &Value| delivery["check_at"].is_null();
+    browser
+        .wait_until(&post, &setup.channel, has_given_up)
+        .await;
     assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
 }
 
@@ -359,7 +407,6 @@ async fn what_the_user_knows_is_no_news() {
 async fn a_message_waits_until_a_push_service_can_be_reached() {
     let setup = mastodon().await;
     let phone = setup.phone().await;
-    let busy = || Reaction::Answer(503, &[], json!({}));
     let post = setup.refuse("Fresh bread").await;
     setup.fake.next("POST /push/", busy());
     assert!(!setup.server.tell().await);
@@ -379,12 +426,183 @@ async fn a_message_waits_until_a_push_service_can_be_reached() {
 }
 
 #[tokio::test]
+async fn a_message_that_no_push_service_takes_waits_alone() {
+    let setup = mastodon().await;
+    let phone = setup.phone().await;
+    let posts = [setup.refuse("One").await, setup.refuse("Two").await];
+    let news = |index: usize, text| about(&posts[index], "Not published on Mastodon", text);
+    setup.fake.next("POST /push/", works());
+    let limit = Reaction::Answer(429, &[], json!({}));
+    setup.fake.next("POST /push/", limit);
+    assert!(!setup.server.tell().await);
+    assert_eq!(
+        phone.messages(&setup.fake),
+        [news(0, "One"), news(1, "Two")]
+    );
+    // Only the second one was not taken.
+    assert_eq!(setup.told(&phone).await, [news(1, "Two")]);
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+}
+
+/// A push service can take its time, and the other messages wait for it.
+#[tokio::test]
+async fn a_message_that_has_waited_is_still_right() {
+    let setup = mastodon().await;
+    let browser = setup.browser();
+    let other = Browser::sign_in(&setup.server).await;
+    let [phone, laptop] = ["phone", "laptop"].map(|name| Phone::new(&setup.fake, name));
+    browser.turn_on(&phone).await;
+    other.turn_on(&laptop).await;
+    let first = setup.refuse("One").await;
+    let solved = setup.refuse("Two").await;
+    let last = setup.refuse("Three").await;
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next("POST /push/phone", Reaction::Wait(ready));
+    let meanwhile = async {
+        setup.fake.until("POST /push/phone").await;
+        // Nobody waits for the push service of another browser.
+        setup.fake.until("POST /push/laptop").await;
+        other
+            .send(Method::DELETE, "/api/session", Body::empty())
+            .await;
+        browser.retry(&solved, "Two", &setup.channel).await;
+        setup.wait(&solved, "published").await;
+        go_on.send(None).unwrap();
+    };
+    assert!(tokio::join!(setup.server.tell(), meanwhile).0);
+    let news = |post: &str, text| about(post, "Not published on Mastodon", text);
+    let first = news(&first, "One");
+    assert_eq!(laptop.messages(&setup.fake), from_ref(&first));
+    assert_eq!(phone.messages(&setup.fake), [first, news(&last, "Three")]);
+}
+
+#[tokio::test]
+async fn a_post_that_piggy_cannot_find_for_an_hour_is_told() {
+    let setup = mastodon().await;
+    let phone = setup.phone().await;
+    setup.fake.next(TOOT, busy());
+    setup.fake.next(LOOK, busy());
+    let post = setup.publish("Fresh bread", None).await;
+    let browser = setup.browser();
+    // In seconds from now.
+    let looks_again = async |after: i64| {
+        let is_it = |delivery: &Value| delivery["check_at"].as_i64() > Some(unix_now() + after);
+        browser.wait_until(&post, &setup.channel, is_it).await
+    };
+    looks_again(30).await;
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+
+    // It was stopped for an hour, and looks in a moment.
+    setup.server.pass_an_hour(30).await;
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+
+    let news = about(&post, "Maybe not published on Mastodon", "Fresh bread");
+    for told in [vec![news], vec![]] {
+        setup.fake.next(LOOK, busy());
+        setup.server.pass_an_hour(0).await;
+        assert_eq!(looks_again(1_000).await["state"], "unknown");
+        assert_eq!(setup.told(&phone).await, told);
+    }
+    setup.server.pass_an_hour(0).await;
+    setup.wait(&post, "failed").await;
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+}
+
+#[tokio::test]
+async fn a_service_that_does_not_accept_the_key_any_more_hides_no_problem() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    server.publisher();
+    let phone = Phone::new(&fake, "phone");
+    browser.turn_on(&phone).await;
+    let x = browser.channel("twitter").await;
+    let post = browser.draft("Fresh bread", &[&x]).await;
+    let gone = || Reaction::Answer(401, &[], json!({}));
+    fake.next("CreatePost", busy());
+    fake.next("CreatedPosts", gone());
+    browser
+        .push(publish(&post, "Fresh bread", None, &[&x]))
+        .await;
+    browser.wait(&post, &x, "unknown").await;
+    fake.until("CreatedPosts").await;
+    fake.next("CreatedPosts", gone());
+    server.pass_an_hour(0).await;
+    let looks_later = |delivery: &Value| delivery["check_at"].as_i64() > Some(unix_now() + 1_000);
+    browser.wait_until(&post, &x, looks_later).await;
+    assert!(server.tell().await);
+    let news = about(&post, "Maybe not published on X", "Fresh bread");
+    assert_eq!(phone.messages(&fake), [news]);
+}
+
+#[tokio::test]
+async fn another_look_that_finds_the_same_is_no_news() {
+    let setup = mastodon().await;
+    let phone = setup.phone().await;
+    let browser = setup.browser();
+    // The user writes something in the app at the same time.
+    let other = Toot::new("other", "Good morning");
+    setup.fake.service().mastodon.toots.push(other);
+    setup.fake.next(TOOT, busy());
+    let post = setup.publish("Fresh bread", None).await;
+    let is_clear =
+        |delivery: &Value| delivery["state"] == "unknown" && delivery["check_at"].is_null();
+    browser.wait_until(&post, &setup.channel, is_clear).await;
+    let news = about(&post, "Maybe not published on Mastodon", "Fresh bread");
+    assert_eq!(setup.told(&phone).await, [news]);
+
+    setup.fake.next(LOOK, busy());
+    browser.check().await;
+    assert!(!is_clear(&setup.wait(&post, "unknown").await));
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+    browser.check().await;
+    browser.wait_until(&post, &setup.channel, is_clear).await;
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+}
+
+#[tokio::test]
+async fn an_answer_of_the_user_is_no_news() {
+    let setup = Setup::telegram(NEWS).await;
+    let phone = setup.phone().await;
+    setup.fake.next("POST sendMessage", busy());
+    let post = setup.publish("Fresh bread", None).await;
+    setup.wait(&post, "unknown").await;
+    // Before Piggy has told them.
+    setup.browser().resolve(&post, &setup.channel, false).await;
+    setup.wait(&post, "failed").await;
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+}
+
+#[tokio::test]
+async fn a_save_only_looks_at_what_it_changes() {
+    let setup = mastodon().await;
+    let phone = setup.phone().await;
+    let post = setup.refuse("Fresh bread").await;
+    setup.publish("Fresh cake", later()).await;
+    let troubled = async || {
+        let read = |conn: &mut rusqlite::Connection| delivery::troubled(conn);
+        setup.server.app.db.call(read).await.unwrap().len()
+    };
+    // There can be hundreds that wait for an account that works.
+    assert_eq!(troubled().await, 1);
+    setup
+        .browser()
+        .draft("Fresh rolls", &[&setup.channel])
+        .await;
+    let news = about(&post, "Not published on Mastodon", "Fresh bread");
+    assert_eq!(setup.told(&phone).await, [news]);
+    let gone = Reaction::Answer(401, &[], json!({}));
+    setup.fake.next("GET /api/v2/instance", gone);
+    setup.browser().refresh_account(&setup.channel).await;
+    assert_eq!(troubled().await, 2);
+}
+
+#[tokio::test]
 async fn messages_go_out_by_themselves_and_hold_up_nothing() {
     let setup = mastodon().await;
     let phone = setup.phone().await;
     let notifier = setup.server.notifier();
-    let busy = Reaction::Answer(503, &[], json!({}));
-    setup.fake.next("POST /push/", busy);
+    setup.fake.next("POST /push/", busy());
     let (_never, ready) = oneshot::channel();
     setup.fake.next("POST /push/", Reaction::Wait(ready));
     let post = setup.refuse("Fresh bread").await;

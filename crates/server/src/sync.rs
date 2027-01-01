@@ -249,7 +249,6 @@ pub async fn apply(
     let uptime = app.started_at.elapsed();
     let applied = app
         .write(move |conn| {
-            let untold = notify::untold(conn)?;
             let before = latest_seq(conn)?;
             let mut results = Vec::new();
             let mut rows = Vec::new();
@@ -266,8 +265,9 @@ pub async fn apply(
                 let error = apply_once(conn, change, push)?;
                 results.push(Outcome { id, error });
             }
-            rows.extend(changed_since(conn, before, i64::MAX)?);
-            notify::note_others(conn, &untold)?;
+            let changed = changed_since(conn, before, i64::MAX)?;
+            notify::note_changed(conn, &changed)?;
+            rows.extend(changed);
             let mut seen = HashSet::new();
             rows.retain(|row| seen.insert(*row));
             let rows = read_rows(conn, rows)?;

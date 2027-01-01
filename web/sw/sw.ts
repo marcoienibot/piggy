@@ -42,8 +42,9 @@ self.addEventListener("message", (event) => {
 
 self.addEventListener("push", (event) => {
   const { title, path, ...options } = readMessage(event.data?.text());
-  const notification = { ...options, icon: "/icons/icon-192.png", data: path };
-  event.waitUntil(self.registration.showNotification(title, notification));
+  // Without `renotify`, another problem of the same post would take the place of the first one without a sound.
+  const more = { icon: "/icons/icon-192.png", data: path, renotify: true };
+  event.waitUntil(self.registration.showNotification(title, { ...options, ...more }));
 });
 
 self.addEventListener("notificationclick", (event) => {

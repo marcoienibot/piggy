@@ -19,6 +19,7 @@ use crate::{
     db,
     http::{ApiError, App},
     id::Id,
+    notify,
     services::{
         Cause, Failure,
         direct::{self, Form, Login, Place, discord, telegram},
@@ -207,7 +208,8 @@ pub async fn refresh(
         match channel {
             Ok(stored) => channel::store(conn, stored),
             Err(failure) if failure.cause == Cause::Unauthorized => {
-                has_no_access(conn, id, &failure.message)
+                has_no_access(conn, id, &failure.message)?;
+                notify::note_login(conn, id)
             }
             Err(_) => Ok(()),
         }

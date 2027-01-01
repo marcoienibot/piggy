@@ -13,28 +13,46 @@ let answer: NotificationPermission;
 let known: string | null;
 /** The address that the browser has now, and the key that it is for. */
 let subscribed: { endpoint: string; key: string } | null;
+/** The push service of the browser does not answer. */
+let isDown: boolean;
 let putStatus: number;
 /** The notifications on the screen. */
 let shown: { close: () => void }[];
 const worker = new EventTarget();
 
 const pushManager = {
-  getSubscription: async () =>
-    subscribed && {
-      endpoint: subscribed.endpoint,
-      unsubscribe: async () => {
+  async getSubscription() {
+    if (!subscribed) {
+      return null;
+    }
+    const { endpoint, key } = subscribed;
+    return {
+      endpoint,
+      options: { applicationServerKey: new Uint8Array(Buffer.from(key, "base64url")).buffer },
+      toJSON: () => ({ endpoint }),
+      async unsubscribe() {
         events.push("unsubscribe");
+        if (isDown) {
+          throw new DOMException("The push service does not answer.", "AbortError");
+        }
         subscribed = null;
       },
-    },
+    };
+  },
   async subscribe({ applicationServerKey: key }: { applicationServerKey: string }) {
+    if (isDown) {
+      throw new DOMException("The push service does not answer.", "AbortError");
+    }
     if (subscribed && subscribed.key !== key) {
       throw new DOMException("There is one for another key.", "InvalidStateError");
     }
     subscribed ??= { endpoint: "https://push.example/new", key };
-    return { toJSON: () => ({ endpoint: subscribed?.endpoint }) };
+    return pushManager.getSubscription();
   },
 };
+
+/** With every letter that base64 has for URLs only, and without the end that it has elsewhere. */
+const KEY = Buffer.from([4, 251, 255, 190]).toString("base64url");
 
 beforeEach(() => {
   openBrowser();
@@ -43,6 +61,7 @@ beforeEach(() => {
   answer = "granted";
   known = null;
   subscribed = null;
+  isDown = false;
   putStatus = 204;
   shown = [];
   const registration = { pushManager, getNotifications: async () => shown };
@@ -64,7 +83,7 @@ beforeEach(() => {
     if (path === "/api/notifications") {
       events.push([init.method, init.body].filter(Boolean).join(" "));
       if (init.method === "GET") {
-        return Response.json({ key: "key", endpoint: known });
+        return Response.json({ key: KEY, endpoint: known });
       }
       return init.method === "PUT" && putStatus !== 204
         ? Response.json({ error: "No." }, { status: putStatus })
@@ -94,7 +113,7 @@ function open(path = "/settings") {
 }
 
 /** As the browser is after somebody has turned them on. */
-function turnedOn(key = "key") {
+function turnedOn(key = KEY) {
   Object.assign(Notification, { permission: "granted" });
   subscribed = { endpoint: "https://push.example/old", key };
 }
@@ -179,11 +198,30 @@ test.each([
   await vi.waitFor(() => expect(events).toEqual(["GET", ...sent]));
 });
 
+test("keeps an address that works while the push service is down", async () => {
+  turnedOn();
+  isDown = true;
+  open("/drafts");
+  // After another sign-in, the server does not know it.
+  await vi.waitFor(() =>
+    expect(events).toEqual(["GET", 'PUT {"endpoint":"https://push.example/old"}']),
+  );
+  expect(subscribed?.endpoint).toBe("https://push.example/old");
+});
+
+test("says so when the push service is down", async () => {
+  isDown = true;
+  open();
+  await userEvent.click(await button(ON));
+  await screen.findByText(/^The browser could not set up notifications\. .* \(The push service/);
+  await button(ON);
+});
+
 test("starts again when Piggy has another key", async () => {
-  turnedOn("older key");
+  turnedOn("b2xk");
   open("/drafts");
   await vi.waitFor(() => expect(events).toEqual(["GET", "unsubscribe", PUT]));
-  expect(subscribed?.key).toBe("key");
+  expect(subscribed?.key).toBe(KEY);
 });
 
 test("asks the server nothing when they are off", async () => {
@@ -202,6 +240,19 @@ test("ends them when the user signs out", async () => {
   await screen.findByRole("heading", { level: 1, name: "Sign in" });
   await vi.waitFor(() => expect(close).toHaveBeenCalled());
   expect(subscribed).toBeNull();
+});
+
+test("takes notifications from the screen also if the browser cannot end them", async () => {
+  turnedOn();
+  known = "https://push.example/old";
+  isDown = true;
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const close = vi.fn();
+  shown = [{ close }];
+  open();
+  await userEvent.click(await button("Sign out"));
+  await screen.findByRole("heading", { level: 1, name: "Sign in" });
+  await vi.waitFor(() => expect(close).toHaveBeenCalled());
 });
 
 test("a tap on a notification opens its page in the window that is open", async () => {

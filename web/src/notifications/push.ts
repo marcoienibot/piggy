@@ -54,9 +54,13 @@ export async function endNotifications() {
   if (!isSupported()) {
     return;
   }
-  await alone(unsubscribe);
+  // One has to work also if the other one does not.
+  await Promise.all([closeShown(), alone(unsubscribe)]);
+}
+
+/** Those that are still on the screen show the beginning of a post. */
+async function closeShown() {
   const registration = await navigator.serviceWorker.getRegistration();
-  // Those that are still on the screen show the beginning of a post.
   for (const notification of (await registration?.getNotifications()) ?? []) {
     notification.close();
   }
@@ -95,26 +99,35 @@ async function unsubscribe() {
   await (await subscription())?.unsubscribe();
 }
 
-async function subscribe(applicationServerKey: string) {
+/** Keeps the address that the browser has, if it is for this key. */
+async function subscribe(key: string) {
   if (!(await navigator.serviceWorker.getRegistration())) {
     throw new Error("Piggy is not ready for this yet. Reload the page and try again.");
   }
   const { pushManager } = await navigator.serviceWorker.ready;
-  const create = () => pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
-  const created = await create()
-    .catch(async (error) => {
-      const old = await pushManager.getSubscription();
-      if (!old) {
-        throw error;
-      }
-      // It is for another key, from before Piggy was set up again.
-      await old.unsubscribe();
-      return create();
-    })
-    .catch((error) => {
-      throw new Error(
-        `The browser could not set up notifications. Check your connection and try again. (${error.message})`,
-      );
-    });
-  await call("PUT", PATH, created);
+  let subscription = await pushManager.getSubscription();
+  if (subscription && keyOf(subscription) !== key) {
+    // It is from before Piggy was set up again, and would be in the way of a new one.
+    await subscription.unsubscribe();
+    subscription = null;
+  }
+  subscription ??= await create(pushManager, key);
+  await call("PUT", PATH, subscription);
+}
+
+async function create(pushManager: PushManager, applicationServerKey: string) {
+  try {
+    return await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+  } catch (error) {
+    throw new Error(
+      `The browser could not set up notifications. Check your connection and try again. (${(error as Error).message})`,
+    );
+  }
+}
+
+/** The key that a subscription is for, as the server writes it: base64 for URLs, without an end. */
+function keyOf({ options }: PushSubscription) {
+  const bytes = new Uint8Array(options.applicationServerKey ?? new ArrayBuffer());
+  const text = btoa(String.fromCharCode(...bytes));
+  return text.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }

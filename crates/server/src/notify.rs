@@ -9,6 +9,7 @@ mod web_push;
 
 use std::{collections::HashSet, time::Duration};
 
+use futures_util::future::join_all;
 use piggy_rules::Service;
 use reqwest::{
     Method, StatusCode,
@@ -19,20 +20,24 @@ use serde::Serialize;
 use tokio::time::sleep;
 use tracing::warn;
 use unicode_segmentation::UnicodeSegmentation;
+use url::Url;
 
 use self::web_push::{Identity, Target};
 use crate::{
     channel::{self, Channel},
-    delivery::{self, Delivery, State},
+    delivery::{self, Delivery, OVERDUE, State},
     http::App,
     id::Id,
     post::{self, Post},
+    sync::Entity,
     time::unix_now,
 };
 pub use subscription::{MAX_SUBSCRIPTION, status, turn_off, turn_on};
 
 /// Whoever pressed the button so many seconds ago still sees on the page what became of the post.
 const ON_THE_PAGE: i64 = 30;
+/// The first look for a post comes sooner than this, in seconds. After an hour without an answer, Piggy waits longer.
+const FIRST_LOOK: i64 = 5 * 60;
 /// How long a push service keeps a message for a browser that it cannot reach, in seconds. Later, the user has probably
 /// seen the problem somewhere else.
 const KEEP: u32 = 24 * 60 * 60;
@@ -42,12 +47,12 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(60 * 60);
 /// In bytes, for each part of a message. A phone shows less.
 const MAX_TEXT: usize = 250;
 
-/// Why nothing happens any more with a delivery unless the user does something. The web app decides the same in
-/// `needsAttention` and `isBlocked`.
+/// Why a delivery needs the user. The web app also counts posts that Piggy has only just begun to look for, and those
+/// that wait for an account that the user has removed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     Failed,
-    /// Only the user can find out what became of it.
+    /// Only the user can find out what became of it, or Piggy has looked for it in vain for an hour.
     Unclear,
     /// Only the beginning of a thread is out.
     Incomplete,
@@ -62,6 +67,9 @@ struct Problem {
     channel: Channel,
     kind: Kind,
 }
+
+/// The ids of a delivery and of its request. If another request goes wrong, that is news.
+type Key = (Id, Id);
 
 /// What the service worker shows.
 #[derive(Debug, PartialEq, Serialize)]
@@ -94,155 +102,202 @@ pub async fn run(app: &App) {
     }
 }
 
-/// Sends what the user does not know yet. Returns `false` if no push service can be reached, so that it has to be tried
-/// again.
+/// Sends what the user does not know yet, one message after the other. A push service can take its time, so each message
+/// is about what is wrong by then. Returns `false` if no push service can be reached, so that it has to be tried again.
 pub async fn tell(app: &App) -> anyhow::Result<bool> {
-    let is_watched = app.latest_seq.receiver_count() > 0;
-    let read = move |conn: &mut Connection| {
-        let transaction = conn.transaction()?;
-        let round = prepare(&transaction, is_watched)?;
-        transaction.commit()?;
-        Ok(round)
-    };
-    let Some(round) = app.db.call(read).await? else {
-        return Ok(true);
-    };
-    let identity = Identity::read(&round.identity)?;
-    let messages = round.messages.iter().map(serde_json::to_vec);
-    let messages = messages.collect::<Result<Vec<_>, _>>()?;
-    let (mut has_arrived, mut is_silent) = (false, false);
-    for browser in round.browsers {
-        for message in &messages {
-            match send(app, &browser, &identity, message).await? {
-                Answer::Taken => has_arrived = true,
-                Answer::Refused => {}
-                Answer::Gone => {
-                    let endpoint = browser.endpoint.clone();
-                    let forget = move |conn: &mut _| subscription::forget(conn, &endpoint);
-                    app.db.call(forget).await?;
-                    break;
-                }
-                // One that does not answer must not hold up the others for long.
-                Answer::Silent => {
-                    is_silent = true;
-                    break;
-                }
+    loop {
+        let is_watched = app.latest_seq.receiver_count() > 0;
+        let read = move |conn: &mut Connection| {
+            let transaction = conn.transaction()?;
+            let news = next(&transaction, is_watched)?;
+            transaction.commit()?;
+            Ok(news)
+        };
+        let Some(news) = app.db.call(read).await? else {
+            return Ok(true);
+        };
+        let identity = Identity::read(&news.identity)?;
+        let message = serde_json::to_vec(&news.message)?;
+        // All at the same time: while one waits for the push service of another one, its session could end.
+        let sending = news.browsers.iter();
+        let sending = sending.map(|browser| send(app, browser, &identity, &message));
+        let answers = join_all(sending).await.into_iter();
+        let answers = answers.collect::<anyhow::Result<Vec<_>>>()?;
+        let is_lost = !answers.contains(&Answer::Taken) && answers.contains(&Answer::Silent);
+        let browsers = news.browsers.into_iter().zip(answers);
+        let gone = browsers.filter(|(_, answer)| *answer == Answer::Gone);
+        let gone: Vec<Url> = gone.map(|(browser, _)| browser.endpoint).collect();
+        let store = move |conn: &mut Connection| {
+            for endpoint in &gone {
+                subscription::forget(conn, endpoint)?;
             }
+            if is_lost {
+                // Nobody knows of it yet. The next try looks again what is wrong then.
+                let mut about = news.about.into_iter();
+                about.try_for_each(|key| forget(conn, key))?;
+            }
+            Ok(())
+        };
+        app.db.call(store).await?;
+        if is_lost {
+            return Ok(false);
         }
     }
-    let is_done = has_arrived || !is_silent;
-    if !is_done {
-        // Nobody knows of it yet. The next round looks again what is wrong then.
-        app.db
-            .call(move |conn| round.news.iter().try_for_each(|id| forget(conn, *id)))
-            .await?;
-    }
-    Ok(is_done)
 }
 
-struct Round {
-    messages: Vec<Message>,
+struct News {
+    message: Message,
+    /// What the user did not know before.
+    about: Vec<Key>,
     browsers: Vec<Target>,
     identity: Vec<u8>,
-    /// The deliveries that the messages are about.
-    news: Vec<Id>,
 }
 
-/// Notes that the user knows of every problem that there is, and returns what to send for that.
-fn prepare(conn: &Connection, is_watched: bool) -> rusqlite::Result<Option<Round>> {
-    if !subscription::exist(conn)? {
-        return Ok(None);
-    }
-    let problems = problems(conn)?;
-    let mut news = note(conn, &problems, &[])?;
-    let just_now = unix_now() - ON_THE_PAGE;
-    let is_on_the_page = |problem: &Problem| is_watched && problem.delivery.requested_at > just_now;
-    for problem in problems.iter().filter(|problem| is_on_the_page(problem)) {
-        news.remove(&problem.id);
-    }
-    let messages = messages(&problems, &news);
-    let identity = subscription::identity(conn)?.filter(|_| !messages.is_empty());
-    let Some(identity) = identity else {
+/// The next message, if there is something to tell. Notes that the user knows what is in it.
+fn next(conn: &Connection, is_watched: bool) -> rusqlite::Result<Option<News>> {
+    let has_browsers = subscription::exist(conn)?;
+    let identity = subscription::identity(conn)?;
+    let Some(identity) = identity.filter(|_| has_browsers) else {
         return Ok(None);
     };
-    Ok(Some(Round {
-        messages,
+    let problems = problems(conn)?;
+    forget_solved(conn, &problems)?;
+    let known = known(conn)?;
+    let just_now = unix_now() - ON_THE_PAGE;
+    let is_on_the_page = |problem: &Problem| is_watched && problem.delivery.requested_at > just_now;
+    let news = problems
+        .iter()
+        .filter(|problem| !known.contains(&problem.key()));
+    let (seen, news): (Vec<_>, Vec<_>) = news.partition(|problem| is_on_the_page(problem));
+    for problem in seen {
+        note(conn, problem)?;
+    }
+    let Some(first) = news.first() else {
+        return Ok(None);
+    };
+    let is_about_it = |problem: &&Problem| problem.about() == first.about();
+    let news: Vec<_> = news.iter().copied().filter(is_about_it).collect();
+    for problem in &news {
+        note(conn, problem)?;
+    }
+    let all: Vec<_> = problems.iter().filter(is_about_it).collect();
+    Ok(Some(News {
+        message: message(first, &all),
+        about: news.into_iter().map(Problem::key).collect(),
         browsers: subscription::all(conn)?,
         identity,
-        news: news.into_iter().collect(),
     }))
 }
 
-/// The problems that the user has not been told about. Call this before a change that the user makes, and
-/// [`note_others`] after it.
-pub fn untold(conn: &Connection) -> rusqlite::Result<Vec<Id>> {
+/// Notes that the user knows what is wrong with the posts that they have just changed. They see it on the page, or have
+/// said it themselves.
+pub fn note_changed(conn: &Connection, changed: &[(Entity, Id)]) -> rusqlite::Result<()> {
     if !subscription::exist(conn)? {
-        return Ok(Vec::new());
+        return Ok(());
     }
-    let known = known(conn)?;
-    let ids = problems(conn)?.into_iter().map(|problem| problem.id);
-    Ok(ids.filter(|id| !known.contains(id)).collect())
-}
-
-/// Notes that the user knows of every problem except the `untold` ones. What comes from a change of their own, they see on
-/// the page.
-pub fn note_others(conn: &Connection, untold: &[Id]) -> rusqlite::Result<()> {
-    if subscription::exist(conn)? {
-        note(conn, &problems(conn)?, untold)?;
+    // Only these, because reading all that wait for an account would slow down every save.
+    for (entity, id) in changed {
+        let ids = match entity {
+            Entity::Delivery => vec![*id],
+            Entity::Post => delivery::ids_of_post(conn, *id)?,
+            _ => continue,
+        };
+        for id in ids {
+            let Some(delivery) = delivery::read(conn, id)? else {
+                continue;
+            };
+            if let Some(problem) = Problem::find(conn, id, delivery)? {
+                note(conn, &problem)?;
+            }
+        }
     }
     Ok(())
 }
 
+/// Notes that the user knows that an account does not accept its login any more, because they have just tested it.
+pub fn note_login(conn: &Connection, channel: Id) -> rusqlite::Result<()> {
+    if !subscription::exist(conn)? {
+        return Ok(());
+    }
+    let problems = problems(conn)?.into_iter();
+    problems
+        .filter(|problem| problem.kind == Kind::Blocked && problem.delivery.channel == channel)
+        .try_for_each(|problem| note(conn, &problem))
+}
+
 fn note_all(conn: &Connection) -> rusqlite::Result<()> {
-    note(conn, &problems(conn)?, &[]).map(drop)
+    let problems = problems(conn)?;
+    problems.iter().try_for_each(|problem| note(conn, problem))
 }
 
-/// Notes that the user knows of these problems, and returns the ones that were news. Those that are over are forgotten, so
-/// they are news if they come back.
-fn note(conn: &Connection, problems: &[Problem], untold: &[Id]) -> rusqlite::Result<HashSet<Id>> {
-    let now: HashSet<Id> = problems.iter().map(|problem| problem.id).collect();
-    let known = known(conn)?;
-    for id in known.difference(&now) {
-        forget(conn, *id)?;
-    }
-    let mut news = &now - &known;
-    news.retain(|id| !untold.contains(id));
-    for id in &news {
-        conn.execute("INSERT INTO known_problem (delivery_id) VALUES (?1)", [id])?;
-    }
-    Ok(news)
+fn note(conn: &Connection, problem: &Problem) -> rusqlite::Result<()> {
+    let sql = "INSERT OR REPLACE INTO known_problem (delivery_id, request) VALUES (?1, ?2)";
+    conn.execute(sql, problem.key()).map(drop)
 }
 
-fn known(conn: &Connection) -> rusqlite::Result<HashSet<Id>> {
-    conn.prepare("SELECT delivery_id FROM known_problem")?
-        .query_map((), |row| row.get(0))?
+fn known(conn: &Connection) -> rusqlite::Result<HashSet<Key>> {
+    conn.prepare("SELECT delivery_id, request FROM known_problem")?
+        .query_map((), |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect()
 }
 
-fn forget(conn: &Connection, id: Id) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM known_problem WHERE delivery_id = ?1", [id])
-        .map(drop)
+fn forget(conn: &Connection, key: Key) -> rusqlite::Result<()> {
+    let sql = "DELETE FROM known_problem WHERE delivery_id = ?1 AND request = ?2";
+    conn.execute(sql, key).map(drop)
+}
+
+/// Forgets what is over, so that it is news if it comes back. That is not so for a post that Piggy looks for once more,
+/// for example because the user wants it. It can find the same again.
+fn forget_solved(conn: &Connection, problems: &[Problem]) -> rusqlite::Result<()> {
+    let now: HashSet<Key> = problems.iter().map(Problem::key).collect();
+    for (id, request) in known(conn)?.difference(&now) {
+        let delivery = delivery::read(conn, *id)?;
+        let is_open =
+            |delivery: Delivery| delivery.state == State::Unknown && delivery.request == *request;
+        if !delivery.is_some_and(is_open) {
+            forget(conn, (*id, *request))?;
+        }
+    }
+    Ok(())
 }
 
 /// Everything that needs the user now.
 fn problems(conn: &Connection) -> rusqlite::Result<Vec<Problem>> {
-    let mut problems = Vec::new();
-    for (id, delivery) in delivery::troubled(conn)? {
+    let troubled = delivery::troubled(conn)?.into_iter();
+    troubled
+        .filter_map(|(id, delivery)| Problem::find(conn, id, delivery).transpose())
+        .collect()
+}
+
+impl Problem {
+    /// Looks whether something is wrong with a delivery.
+    fn find(conn: &Connection, id: Id, delivery: Delivery) -> rusqlite::Result<Option<Self>> {
         let post = post::read(conn, delivery.post)?.filter(|post| post.deleted_at.is_none());
         let channel = channel::read(conn, delivery.channel)?;
         let (Some(post), Some(channel::Stored { channel, .. })) = (post, channel) else {
-            continue;
+            return Ok(None);
         };
-        if let Some(kind) = Kind::of(&delivery, &channel, &post) {
-            problems.push(Problem {
-                id,
-                delivery,
-                channel,
-                kind,
-            });
+        let kind = Kind::of(&delivery, &channel, &post);
+        Ok(kind.map(|kind| Self {
+            id,
+            delivery,
+            channel,
+            kind,
+        }))
+    }
+
+    fn key(&self) -> Key {
+        (self.id, self.delivery.request)
+    }
+
+    /// What its message is about, together with all others of the same: the post. But if an account does not accept the
+    /// login any more, that is one problem, however many posts wait for it.
+    fn about(&self) -> Id {
+        match self.kind {
+            Kind::Blocked => self.delivery.channel,
+            _ => self.delivery.post,
         }
     }
-    Ok(problems)
 }
 
 impl Kind {
@@ -250,13 +305,16 @@ impl Kind {
     fn of(delivery: &Delivery, channel: &Channel, post: &Post) -> Option<Self> {
         // The user can take the channel out of the post, and is done with it then.
         let is_chosen = post.channels.contains(&delivery.channel);
-        // An account that the user has removed is no news for them.
         let is_locked_out =
             channel.service == Service::Direct && channel.state == channel::State::Reconnect;
         let is_cut_off = (1..delivery.content.segments.len()).contains(&delivery.parts.len());
         match delivery.state {
             State::Failed if is_chosen => Some(Self::Failed),
-            State::Unknown if delivery.check_at.is_none() || is_locked_out => Some(Self::Unclear),
+            // Piggy stops looking if the user removes the account. That is no news for them.
+            State::Unknown if channel.state == channel::State::Gone => None,
+            State::Unknown if delivery.check_at.is_none() || is_locked_out || is_lost(delivery) => {
+                Some(Self::Unclear)
+            }
             State::Published if is_cut_off && delivery.check_at.is_none() && is_chosen => {
                 Some(Self::Incomplete)
             }
@@ -266,30 +324,22 @@ impl Kind {
     }
 }
 
-/// One for each post that has news, about all of its problems. But if an account does not accept the login any more, that
-/// is one problem, however many posts wait for it.
-fn messages(problems: &[Problem], news: &HashSet<Id>) -> Vec<Message> {
-    let mut groups: Vec<(Id, Vec<&Problem>)> = Vec::new();
-    for problem in problems {
-        let about = match problem.kind {
-            Kind::Blocked => problem.delivery.channel,
-            _ => problem.delivery.post,
-        };
-        match groups.iter_mut().find(|(id, _)| *id == about) {
-            Some((_, group)) => group.push(problem),
-            None => groups.push((about, vec![problem])),
-        }
+/// Piggy goes on looking for the post, but has not got an answer for an hour. Before its first look, it can also have been
+/// stopped for so long. If the user takes the post back, they see that there is no answer.
+fn is_lost(delivery: &Delivery) -> bool {
+    let now = unix_now();
+    let sent_at = Some(delivery.requested_at).max(delivery.submitted_at);
+    !delivery.canceling
+        && sent_at <= Some(now - OVERDUE)
+        && delivery.check_at > Some(now + FIRST_LOOK)
+}
+
+/// `all` are the problems of the same post or account.
+fn message(first: &Problem, all: &[&Problem]) -> Message {
+    match first.kind {
+        Kind::Blocked => about_account(first.about(), &first.channel, all.len()),
+        _ => about_post(first.about(), all),
     }
-    groups.retain(|(_, group)| group.iter().any(|problem| news.contains(&problem.id)));
-    let messages = groups.into_iter().map(|(about, group)| match group[0] {
-        Problem {
-            kind: Kind::Blocked,
-            channel,
-            ..
-        } => about_account(about, channel, group.len()),
-        _ => about_post(about, &group),
-    });
-    messages.collect()
 }
 
 fn about_account(id: Id, channel: &Channel, waiting: usize) -> Message {
@@ -363,6 +413,7 @@ fn shorten(text: &str) -> String {
 }
 
 /// What became of a message at a push service.
+#[derive(PartialEq)]
 enum Answer {
     /// The service has it, or may have it.
     Taken,
