@@ -298,7 +298,8 @@ async fn is_done(
     channel: &Stored,
 ) -> anyhow::Result<Result<bool, Failure>> {
     let of_draft = || delivery.draft.is_some().then(|| delivery.attempt());
-    let Some(mut attempt) = delivery.doubt.clone().or_else(of_draft) else {
+    let doubt = delivery.doubt.clone();
+    let Some(mut attempt) = doubt.clone().or_else(of_draft) else {
         return Ok(Ok(false));
     };
     let (service, request) = (channel.outlet(), delivery.request);
@@ -317,6 +318,8 @@ async fn is_done(
         let mut is_done = is_out || verdict != Verdict::NotThere;
         let looked_for = attempt.draft.as_ref().map(|draft| draft.id.clone());
         let is_pending = change(conn, id, request, State::Pending, |delivery| {
+            // During the look, a browser can have brought back another attempt. This look says nothing about that one.
+            let newer = delivery.doubt.take_if(|now| Some(&*now) != doubt.as_ref());
             if let Some(draft) = &gone {
                 delivery.lost_draft(draft);
             }
@@ -335,7 +338,7 @@ async fn is_done(
             }
             match &verdict {
                 Verdict::NotThere => {
-                    let waits = delivery.waits(service, unix_now());
+                    let waits = newer.is_none() && delivery.waits(service, unix_now());
                     if !delivery.has_rival(service) {
                         delivery.doubt.take_if(|_| !waits);
                         if let Some(doubt) = &mut delivery.doubt {
@@ -347,7 +350,7 @@ async fn is_done(
                     let has_another = draft.is_some() && draft != looked_for.as_ref();
                     is_done = has_another || waits;
                     // The delivery is not what it was when this began.
-                    is_done |= gone.is_some();
+                    is_done |= gone.is_some() || newer.is_some();
                 }
                 Verdict::Found(remote_id) => {
                     delivery.is_earlier_attempt();
@@ -362,6 +365,9 @@ async fn is_done(
                     delivery.is_earlier_attempt();
                     delivery.is_another(url.clone(), service);
                 }
+            }
+            if newer.is_some() {
+                delivery.doubt = newer;
             }
         })?;
         // The user can have taken it back during the look.

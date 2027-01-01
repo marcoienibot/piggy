@@ -1152,6 +1152,37 @@ async fn piggy_looks_for_an_attempt_that_a_browser_brings_back_while_a_retry_wai
     assert_eq!(setup.texts(), ["Fresh cake"]);
 }
 
+/// It is not there when Piggy looks for the first one, or it is so near to that one that the user has to look.
+#[tokio::test]
+async fn an_attempt_that_a_browser_brings_back_during_the_last_look_is_not_repeated() {
+    for age in [3600, 0] {
+        let setup = Setup::new().await;
+        let browser = setup.browser();
+        let post = setup.let_a_retry_wait().await;
+        let (go_on, ready) = oneshot::channel();
+        setup.fake.next(LIST, Reaction::Wait(ready));
+        setup.make_due().await;
+        setup.fake.until(LIST).await;
+        let out = Toot {
+            created_at: unix_now() - age,
+            ..Toot::new("out", "Fresh tea")
+        };
+        setup.fake.service().mastodon.toots.push(out);
+        let lost = publish(&post, "Fresh tea", None, &[&setup.channel]);
+        browser.restore(&id(), sent(&lost, -age), 0).await;
+        go_on.send(None).unwrap();
+        let delivery = browser.outcome(&post, &setup.channel).await;
+        if age == 0 {
+            assert_eq!(delivery["state"], "unknown");
+            browser.resolve(&post, &setup.channel, false).await;
+            browser.retry(&post, "Fresh cake", &setup.channel).await;
+        }
+        let delivery = setup.wait(&post, "published").await;
+        assert_eq!(delivery["remote_id"], "out");
+        assert_eq!(setup.texts(), ["Fresh tea"]);
+    }
+}
+
 /// Mastodon only lists 40 at once, and the first attempt could be behind them.
 #[tokio::test]
 async fn a_retry_for_later_goes_out_although_the_user_wrote_a_lot_since() {
