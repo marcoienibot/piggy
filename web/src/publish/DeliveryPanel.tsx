@@ -104,7 +104,7 @@ export function DeliveryPanel({ id, post, progress, channels, media, rules }: Pr
                 className="button secondary"
                 onClick={form.open}
               >
-                Change the time
+                Change time
               </button>
             )}
           </TakeBack>
@@ -198,7 +198,7 @@ function DeliveryItem(props: ItemProps) {
       {obstacle ? <p className="error">{obstacle}</p> : error && <p>{error}</p>}
       {url && (
         <a className="post-link" href={url} target="_blank" rel="noreferrer">
-          Open it on {channel.platformName}
+          Open on {channel.platformName}
         </a>
       )}
       {state === "unknown" && <Uncertain {...props} />}
@@ -281,7 +281,7 @@ function Stopped({ id, post, progress, channel }: ItemProps) {
             run(async () => navigate(`/drafts/${await inOrder(() => copyRest(db, id, progress))}`))
           }
         >
-          Copy the missing posts to a new draft
+          Copy missing posts to a new draft
         </button>
         {needsAttention(progress, post) && (
           <button
@@ -379,7 +379,7 @@ function Uncertain({ id, progress, channel, now }: ItemProps) {
       )}
       {page && (
         <a className="post-link" href={page} target="_blank" rel="noreferrer">
-          Open it on {channel.platformName}
+          Open on {channel.platformName}
         </a>
       )}
       <AskAgain {...action} isUseful={canLook}>

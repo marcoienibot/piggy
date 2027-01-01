@@ -1,4 +1,6 @@
 import { useRef, useState } from "react";
+import { Icon } from "../Icon";
+import { ICONS } from "../icons";
 import { isByAi, type Media } from "../sync/db";
 import { useAi } from "./AiProvider";
 import { writeAltText } from "./server";
@@ -51,8 +53,14 @@ export function AltTextAi(props: {
         {messages.filter(Boolean).join(" ")}
       </p>
       {canWrite && !isPending && isReady && isSynced && !offline && (
-        <button type="button" className="button secondary" disabled={isAsking} onClick={write}>
-          {media.alt_text ? "Write it again with AI" : "Write with AI"}
+        <button
+          type="button"
+          className="button secondary quiet"
+          disabled={isAsking}
+          onClick={write}
+        >
+          <Icon path={ICONS.ai} />
+          {media.alt_text ? "Write again" : "Write with AI"}
         </button>
       )}
     </section>

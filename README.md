@@ -94,7 +94,7 @@ both:
 - **Postiz**: the address of your server, and the key from Settings → Developers there.
 
 The tokens, app passwords and keys stay on your server, and no browser gets them back. When you add an account to Buffer or
-Postiz, use “Test and refresh” in the settings to see it in Piggy.
+Postiz, use “Refresh” in the settings to see it in Piggy.
 
 ## Share to Piggy
 

@@ -59,12 +59,12 @@ test("shows a new token once, with the commands that need it", async () => {
   const name = await agents.findByLabelText("Name of the agent");
   answer = () => Response.json({ error: "There is a token with this name." }, { status: 409 });
   await userEvent.type(name, " Claude Code ");
-  await userEvent.click(agents.getByRole("button", { name: "Create a token" }));
+  await userEvent.click(agents.getByRole("button", { name: "Create token" }));
   await agents.findByText("There is a token with this name.");
 
   answer = () => Response.json({ ...token, secret: "piggy_123" });
   tokens = [token];
-  await userEvent.click(agents.getByRole("button", { name: "Create a token" }));
+  await userEvent.click(agents.getByRole("button", { name: "Create token" }));
   await agents.findByText("piggy_123");
   expect(requests).toEqual(Array(2).fill(["POST /api/tokens", { name: "Claude Code" }]));
   const header = "Authorization: Bearer piggy_123";

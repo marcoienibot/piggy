@@ -37,7 +37,7 @@ export function OwnText({ id, post, target }: { id: string; post: Post; target: 
     <div className="own-text">
       <p>This text is only for {channel.label}.</p>
       <button type="button" className="button secondary" onClick={reset}>
-        Use the shared text again
+        Use shared text
       </button>
     </div>
   ) : (

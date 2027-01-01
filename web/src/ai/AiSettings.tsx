@@ -214,11 +214,11 @@ function Buttons() {
             className="button secondary"
             onClick={() => setEditing("new")}
           >
-            Add a button
+            Add button
           </button>
           {isChanged && (
             <button type="button" className="button secondary" onClick={reset}>
-              Reset to the defaults
+              Reset to defaults
             </button>
           )}
         </div>

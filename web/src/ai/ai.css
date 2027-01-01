@@ -116,7 +116,16 @@ select {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem;
+  column-gap: 0.5rem;
+}
+
+/* Like in a title line, the room around the button does not count. */
+.ai-alt-text > .button {
+  margin-inline: -0.625rem;
+}
+
+.ai-alt-text > :empty {
+  margin-inline-end: -0.5rem;
 }
 
 .ai-alt-text:focus {

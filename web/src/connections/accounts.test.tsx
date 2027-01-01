@@ -71,13 +71,13 @@ afterEach(closeBrowser);
 test("adds an account, and explains why a token does not work", async () => {
   openSettings([]);
   const accounts = await panel("Accounts");
-  const add = await accounts.findByRole("button", { name: "Add an account" });
+  const add = await accounts.findByRole("button", { name: "Add account" });
   const others = /^X, LinkedIn, Instagram and some others are further down/;
   expect(accounts.queryByText(others)).toBeNull();
   await userEvent.click(add);
   accounts.getByText(others);
   // The form can be far below the button that was there.
-  expect(document.activeElement).toBe(accounts.getByRole("heading", { name: "Add an account" }));
+  expect(document.activeElement).toBe(accounts.getByRole("heading", { name: "Add account" }));
   expect(accounts.getByRole<HTMLInputElement>("radio", { name: "Mastodon" }).checked).toBe(true);
   accounts.getByText("write:statuses");
   expect(accounts.queryByRole("link", { name: "Open that page" })).toBeNull();
@@ -122,7 +122,7 @@ test("adds an account, and explains why a token does not work", async () => {
 /** Adds the account of the bakery in the form. */
 async function addBakery() {
   const accounts = await panel("Accounts");
-  await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
+  await userEvent.click(await accounts.findByRole("button", { name: "Add account" }));
   await userEvent.type(accounts.getByLabelText("Address of your server"), "example.social");
   await userEvent.type(accounts.getByLabelText("Access token"), "right");
   stored = [account];
@@ -147,7 +147,7 @@ test("after connecting an account, a link leads back to the draft that needed it
   expect(location.pathname).toBe("/settings");
   const heading = screen.getByRole("heading", { name: /The Bakery/ });
   expect(document.activeElement).toBe(heading);
-  await userEvent.click(screen.getByRole("link", { name: "Back to your draft" }));
+  await userEvent.click(screen.getByRole("link", { name: "Back to draft" }));
   await screen.findByRole("checkbox", { name: "Mastodon The Bakery" });
   expect(location.pathname + location.search).toBe(draft);
 });
@@ -162,12 +162,12 @@ test("only an account that was just connected and works leads to the drafts", as
   cleanup();
   openSettings([]);
   await addBakery();
-  const link = await screen.findByRole("link", { name: "Go to your drafts" });
+  const link = await screen.findByRole("link", { name: "Go to drafts" });
   expect(link.getAttribute("href")).toBe("/drafts");
   const broken = { ...account, error: "The token is not valid any more." };
   answer = () => Response.json(broken);
   stored = [broken];
-  await userEvent.click(screen.getByRole("button", { name: "Test and refresh" }));
+  await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
   await screen.findByText(/^The token is not valid any more/);
   expect(nextStep()).toBeNull();
 });
@@ -178,7 +178,7 @@ test("adds an account on Bluesky with an app password", async () => {
   accounts.getByText(
     /^Piggy publishes to your accounts on Mastodon, Bluesky, Telegram, Discord, Dev\.to and WordPress by itself/,
   );
-  await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
+  await userEvent.click(await accounts.findByRole("button", { name: "Add account" }));
   await userEvent.click(accounts.getByRole("radio", { name: "Bluesky" }));
   expect(accounts.queryByLabelText("Access token")).toBeNull();
   expect(accounts.getByRole("link", { name: "Open that page" }).getAttribute("href")).toBe(
@@ -199,7 +199,7 @@ test("adds an account on Bluesky with an app password", async () => {
   const login = { handle: "@bakery.example", password: "abcd-efgh-ijkl-mnop" };
   expect(requests).toEqual([["POST /api/accounts", { network: "bluesky", ...login }]]);
 
-  await userEvent.click(accounts.getByRole("button", { name: "Replace the app password" }));
+  await userEvent.click(accounts.getByRole("button", { name: "Replace app password" }));
   expect(accounts.getByLabelText<HTMLInputElement>("Handle").value).toBe("bakery.example");
   expect(accounts.getByLabelText<HTMLInputElement>("App password").value).toBe("");
 });
@@ -223,7 +223,7 @@ const chat: Account = {
 test("finds the channels and groups of a bot on Telegram", async () => {
   openSettings([]);
   const accounts = await panel("Accounts");
-  await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
+  await userEvent.click(await accounts.findByRole("button", { name: "Add account" }));
   await userEvent.click(accounts.getByRole("radio", { name: "Telegram" }));
   accounts.getByRole("link", { name: "@BotFather" });
   accounts.getByText(/^Enter the @username of the channel or group/);
@@ -266,7 +266,7 @@ test("finds the channels and groups of a bot on Telegram", async () => {
 test("what was found on Telegram can be told apart, can be incomplete, and is for one bot", async () => {
   openSettings([]);
   const accounts = await panel("Accounts");
-  await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
+  await userEvent.click(await accounts.findByRole("button", { name: "Add account" }));
   await userEvent.click(accounts.getByRole("radio", { name: "Telegram" }));
   const token = accounts.getByLabelText("Token of the bot");
   await userEvent.type(token, "123:secret");
@@ -296,10 +296,10 @@ test("a new token for a chat does not need the chat again", async () => {
   await receive("channel", NEWS, chat.channel);
   openSettings([chat]);
   const shown = await panel("Telegram (Acme News)");
-  await userEvent.click(shown.getByRole("button", { name: "Replace the token" }));
+  await userEvent.click(shown.getByRole("button", { name: "Replace token" }));
   answer = () => Response.json(chat);
   await userEvent.type(shown.getByLabelText("Token of the bot"), "123:new{Enter}");
-  await shown.findByRole("button", { name: "Replace the token" });
+  await shown.findByRole("button", { name: "Replace token" });
   const login = { network: "telegram", token: "123:new", chat: "-1001234567890" };
   expect(requests).toEqual([[`PUT /api/accounts/${chat.channel}`, login]]);
 });
@@ -322,7 +322,7 @@ const room: Account = {
 test("adds the bot to a server on Discord, and finds its channels", async () => {
   openSettings([]);
   const accounts = await panel("Accounts");
-  await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
+  await userEvent.click(await accounts.findByRole("button", { name: "Add account" }));
   await userEvent.click(accounts.getByRole("radio", { name: "Discord" }));
   accounts.getByRole("link", { name: "make a new application" });
   const token = accounts.getByLabelText("Token of the bot");
@@ -363,10 +363,10 @@ test("a new token for a channel on Discord does not need the link again", async 
   await receive("channel", TOWN, room.channel);
   openSettings([room]);
   const shown = await panel("Discord (Acme #news)");
-  await userEvent.click(shown.getByRole("button", { name: "Replace the token" }));
+  await userEvent.click(shown.getByRole("button", { name: "Replace token" }));
   answer = () => Response.json(room);
   await userEvent.type(shown.getByLabelText("Token of the bot"), "new{Enter}");
-  await shown.findByRole("button", { name: "Replace the token" });
+  await shown.findByRole("button", { name: "Replace token" });
   const login = { network: "discord", token: "new", link: room.link };
   expect(requests).toEqual([[`PUT /api/accounts/${room.channel}`, login]]);
 });
@@ -374,7 +374,7 @@ test("a new token for a channel on Discord does not need the link again", async 
 test("adds an account on Dev.to with its key only", async () => {
   openSettings([]);
   const accounts = await panel("Accounts");
-  await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
+  await userEvent.click(await accounts.findByRole("button", { name: "Add account" }));
   await userEvent.click(accounts.getByRole("radio", { name: "Dev.to" }));
   expect(accounts.getByRole("link", { name: "Open that page" }).getAttribute("href")).toBe(
     "https://dev.to/settings/extensions",
@@ -386,14 +386,14 @@ test("adds an account on Dev.to with its key only", async () => {
   await userEvent.type(accounts.getByLabelText("API key"), "key");
   await userEvent.click(accounts.getByRole("button", { name: "Connect" }));
   await accounts.findByText("Connected.");
-  accounts.getByRole("button", { name: "Replace the API key" });
+  accounts.getByRole("button", { name: "Replace API key" });
   expect(requests).toEqual([["POST /api/accounts", { network: "devto", key: "key" }]]);
 });
 
 test("adds a site with WordPress, and leads to the page with its passwords", async () => {
   openSettings([]);
   const accounts = await panel("Accounts");
-  await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
+  await userEvent.click(await accounts.findByRole("button", { name: "Add account" }));
   await userEvent.click(accounts.getByRole("radio", { name: "WordPress" }));
   const address = accounts.getByLabelText("Address of your site");
   const profile = "/wp-admin/profile.php#application-passwords-section";
@@ -423,7 +423,7 @@ test("adds a site with WordPress, and leads to the page with its passwords", asy
   ]);
 
   // Only the password is missing when it is replaced.
-  await userEvent.click(accounts.getByRole("button", { name: "Replace the application password" }));
+  await userEvent.click(accounts.getByRole("button", { name: "Replace application password" }));
   const values = ["Address of your site", "Username", "Application password"].map(
     (name) => accounts.getByLabelText<HTMLInputElement>(name).value,
   );
@@ -433,7 +433,7 @@ test("adds a site with WordPress, and leads to the page with its passwords", asy
 test("the network cannot be changed while the server tries the login", async () => {
   openSettings([]);
   const accounts = await panel("Accounts");
-  await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
+  await userEvent.click(await accounts.findByRole("button", { name: "Add account" }));
   await userEvent.type(accounts.getByLabelText("Address of your server"), "example.social");
   await userEvent.type(accounts.getByLabelText("Access token"), "token");
   let finish = (_: Response) => {};
@@ -446,7 +446,7 @@ test("the network cannot be changed while the server tries the login", async () 
   expect(network.matches(":disabled")).toBe(false);
 
   await userEvent.click(accounts.getByRole("button", { name: "Cancel" }));
-  expect(document.activeElement).toBe(accounts.getByRole("button", { name: "Add an account" }));
+  expect(document.activeElement).toBe(accounts.getByRole("button", { name: "Add account" }));
 });
 
 test("shows whose account it is, where, and whether it works", async () => {
@@ -457,7 +457,7 @@ test("shows whose account it is, where, and whether it works", async () => {
 
   stored = [{ ...account, error: "Mastodon cannot be reached." }];
   answer = () => Response.json(stored[0]);
-  await userEvent.click(shown.getByRole("button", { name: "Test and refresh" }));
+  await userEvent.click(shown.getByRole("button", { name: "Refresh" }));
   const status = shown.getByRole("status");
   await expect.poll(() => status.textContent).toMatch(/^Mastodon cannot be reached\. Last checked/);
   expect(requests).toEqual([[`POST /api/accounts/${account.channel}/refresh`, undefined]]);
@@ -552,7 +552,7 @@ test("says why the accounts cannot be shown, and tries again", async () => {
   const alert = await shown.findByRole("alert");
   expect(alert.textContent).toBe("Something went wrong.");
   // It is not clear whether there are any.
-  expect(shown.queryByRole("button", { name: "Add an account" })).toBeNull();
+  expect(shown.queryByRole("button", { name: "Add account" })).toBeNull();
   if (load) {
     fetchMock.mockImplementation(load);
   }
@@ -565,7 +565,7 @@ test("says why the accounts cannot be shown, and tries again", async () => {
 
 test("replaces a token, but not with that of another account", async () => {
   const shown = await openBakery();
-  await userEvent.click(shown.getByRole("button", { name: "Replace the token" }));
+  await userEvent.click(shown.getByRole("button", { name: "Replace token" }));
   expect(document.activeElement?.textContent).toContain("The Bakery");
   const server = shown.getByLabelText<HTMLInputElement>("Address of your server");
   expect(server.value).toBe("https://example.social/");
@@ -578,7 +578,7 @@ test("replaces a token, but not with that of another account", async () => {
 
   answer = () => Response.json(account);
   await userEvent.click(shown.getByRole("button", { name: "Connect" }));
-  await shown.findByRole("button", { name: "Replace the token" });
+  await shown.findByRole("button", { name: "Replace token" });
   const login = { network: "mastodon", server: "https://example.social/", token: "new" };
   // The server has to know which account it is for.
   expect(requests).toEqual(Array(2).fill([`PUT /api/accounts/${account.channel}`, login]));

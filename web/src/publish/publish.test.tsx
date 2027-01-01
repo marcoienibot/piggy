@@ -470,7 +470,7 @@ test("writing in the tab of a channel changes only its text", async () => {
     expect(post?.variants[channels[1] ?? ""]?.segments?.[0]?.text).toBe("Hello network");
   });
 
-  await userEvent.click(await button("Use the shared text again"));
+  await userEvent.click(await button("Use shared text"));
   await vi.waitFor(() => expect(textbox().value).toBe("Hello"));
   expect(document.activeElement).toBe(await tab(/^LinkedIn/));
   await userEvent.click(await button("Undo"));
@@ -496,7 +496,7 @@ test("the text of a channel can be brought back before an older change, also at 
   const own = async () => (await storedPost(id))?.variants[channels[0] ?? ""]?.segments;
   await vi.waitFor(async () => expect(await own()).toMatchObject([{ text: "More" }]));
   const release = pause();
-  await userEvent.click(await button("Use the shared text again"));
+  await userEvent.click(await button("Use shared text"));
   screen.getByText("X has the shared text again");
   await userEvent.click(await button("Undo"));
   release();
@@ -516,7 +516,7 @@ test("what comes after the undo of a reset is stored after it, also on a slow de
   await vi.waitFor(async () => expect(await own()).toMatchObject([{ text: "Hello X" }]));
   const resetAndUndo = async () => {
     const release = pause();
-    await userEvent.click(await button("Use the shared text again"));
+    await userEvent.click(await button("Use shared text"));
     await userEvent.click(await button("Undo"));
     return release;
   };
@@ -529,7 +529,7 @@ test("what comes after the undo of a reset is stored after it, also on a slow de
   expect(textbox().value).toBe("Hello X and more");
 
   const resetting = await resetAndUndo();
-  await userEvent.click(await button("Use the shared text again"));
+  await userEvent.click(await button("Use shared text"));
   resetting();
   await vi.waitFor(() => expect(textbox().value).toBe("Hello"));
   await inOrder(async () => {});
@@ -544,7 +544,7 @@ test("an image of a channel comes back even if the channel got the shared text a
   await userEvent.click(await button("Remove image"));
   const own = async () => (await storedPost(id))?.variants[channels[0] ?? ""]?.segments;
   await vi.waitFor(async () => expect(await own()).toMatchObject([{ media_ids: [] }]));
-  await userEvent.click(await button("Use the shared text again"));
+  await userEvent.click(await button("Use shared text"));
   await vi.waitFor(async () => expect(await own()).toBeNull());
   await screen.findByText("X has the shared text again");
   await userEvent.click(await button("Undo"));
@@ -629,7 +629,7 @@ function expectTexts(id: string, texts: string[], channel?: string) {
   });
 }
 
-const SPLIT = "Split into several posts";
+const SPLIT = "Split into posts";
 const [ONE, TWO, THREE] = ["One", "Two", "Three"].map(
   (word) => `${word} pigs.${" Oink!".repeat(30)}`,
 );
@@ -1311,7 +1311,7 @@ test.each<[string, () => Promise<() => unknown>]>([
       const post = (await storedPost(id)) ?? NO_POST;
       await act(() => receive("post", { ...post, variants: { [channels[0] ?? ""]: own } }, id));
       await userEvent.click(await tab(/^X.*Own text/));
-      const reset = await button("Use the shared text again");
+      const reset = await button("Use shared text");
       return () => reset.click();
     },
   ],
@@ -1348,7 +1348,7 @@ test.each<[string, Channel, Partial<Variant>, () => Promise<() => unknown>]>([
     LINKEDIN,
     { segments: [segment("For LinkedIn")] },
     async () => {
-      const reset = await button("Use the shared text again");
+      const reset = await button("Use shared text");
       return () => reset.click();
     },
   ],
@@ -1752,10 +1752,10 @@ const [OLD_TIME, NEW_TIME] = TIMES.map((time) => new Date(time).getTime() / 1000
   number,
 ];
 async function openTimeForm() {
-  await userEvent.click(await button("Change the time"));
-  await screen.findByRole("form", { name: "Change the time" });
+  await userEvent.click(await button("Change time"));
+  await screen.findByRole("form", { name: "Change time" });
 }
-const timeForm = () => screen.queryByRole("form", { name: "Change the time" });
+const timeForm = () => screen.queryByRole("form", { name: "Change time" });
 
 /** Opens a post that Piggy keeps for later on these channels. Returns the delivery on the first one, and its id. */
 async function openKept(due_at: number, ...channels: Channel[]) {
@@ -1790,7 +1790,7 @@ test("a scheduled post gets another time in one step", async () => {
   await userEvent.type(time, `${TIMES[1]}{Enter}`);
   await screen.findByText(`Being moved to ${formatTime(NEW_TIME)}`);
   expect(timeForm()).toBeNull();
-  expect(document.activeElement).toBe(await button("Change the time"));
+  expect(document.activeElement).toBe(await button("Change time"));
   const [waiting] = await db.outbox.toArray();
   expect(waiting?.change).toMatchObject({
     type: "reschedule",
@@ -1820,7 +1820,7 @@ test("nothing changes without another time", async () => {
     await userEvent.type(time, TIMES[1]);
     await close();
     expect(timeForm()).toBeNull();
-    expect(document.activeElement).toBe(await button("Change the time"));
+    expect(document.activeElement).toBe(await button("Change time"));
   }
   await openTimeForm();
   await userEvent.click(await button("Save"));
@@ -1866,7 +1866,7 @@ test("the others get the old time of a post that moves, and not the new one", as
 
 test("only a post that Piggy has completely can move", async () => {
   const { delivery, row } = await openKept(OLD_TIME, MASTODON, BLUESKY);
-  await button("Change the time");
+  await button("Change time");
   await act(async () => {
     const x = await receive("channel", X);
     const due = { post: delivery.post, due_at: OLD_TIME };
@@ -1874,10 +1874,10 @@ test("only a post that Piggy has completely can move", async () => {
   });
   await screen.findByText("Buffer has this post, so you have to unschedule it to change its time.");
   await button("Unschedule to edit");
-  expect(screen.queryByRole("button", { name: "Change the time" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Change time" })).toBeNull();
   await act(() => receive("delivery", { ...delivery, state: "unknown" }, row));
   await screen.findByText(/^Piggy does not know if it is scheduled/);
-  expect(screen.queryByRole("button", { name: "Change the time" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Change time" })).toBeNull();
 });
 
 test.each<{ what: string; news: Partial<Delivery> }>([
@@ -2399,7 +2399,7 @@ test("the user decides about the rest of a thread that stopped", async () => {
   // On some networks, nobody knows whether the next one is there.
   screen.getByText(/Look on Mastodon first\./);
   await sendAll();
-  await userEvent.click(await button("Copy the missing posts to a new draft"));
+  await userEvent.click(await button("Copy missing posts to a new draft"));
   await screen.findByRole("heading", { level: 1, name: "Draft" });
   const texts = await screen.findAllByRole<HTMLTextAreaElement>("textbox", { name: /^Text/ });
   expect(texts.map(({ value }) => value)).toEqual(["Two", "Three"]);
@@ -2720,14 +2720,14 @@ test("leads to a post in WordPress that somebody made private there", async () =
   const url = "https://blog.example/wp-admin/post.php?post=1&action=edit";
   const unclear = deliveryLike({ post: id, channel: channels[0], state: "unknown" });
   const row = await act(() => receive("delivery", { ...unclear, draft: { id: "1", url } }));
-  const link = await screen.findByRole("link", { name: "Open it on WordPress" });
+  const link = await screen.findByRole("link", { name: "Open on WordPress" });
   expect(link.getAttribute("href")).toBe(url);
 
   // Another version is online, and that is what the user has to look at.
   const other = { ...unclear, url: "https://blog.example/hello/", draft: { id: "1", url } };
   await act(() => receive("delivery", other, row));
   await vi.waitFor(() => {
-    const links = screen.getAllByRole("link", { name: "Open it on WordPress" });
+    const links = screen.getAllByRole("link", { name: "Open on WordPress" });
     expect(links.map((one) => one.getAttribute("href"))).toEqual([other.url]);
   });
 });
@@ -3100,7 +3100,7 @@ test("every post is on the page where it belongs", async () => {
   await nav.findByRole("link", { name: /^Scheduled.*1/ });
   await userEvent.click(nav.getByRole("link", { name: "Published" }));
   await screen.findByText("Done");
-  expect(screen.getByRole("link", { name: "Open it on X" }).getAttribute("href")).toBe(
+  expect(screen.getByRole("link", { name: "Open on X" }).getAttribute("href")).toBe(
     "https://x.example/1",
   );
   expect(screen.queryByText("Not yet")).toBeNull();

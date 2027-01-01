@@ -332,7 +332,7 @@ test("without an address book, the button leads to the form that adds somebody",
   await userEvent.keyboard("Alice Rossi");
   await userEvent.type(field("X"), "@alice{Enter}");
   await screen.findByText("@alice on X");
-  expect(document.activeElement).toBe(await button("Add somebody"));
+  expect(document.activeElement).toBe(await button("Add person"));
 });
 
 test("that form stays in view when what is above it arrives later", async () => {
@@ -502,7 +502,7 @@ test("a copy has the names, and not what went out", async () => {
   await act(() => receive("delivery", stopped));
   for (const [button, ...texts] of [
     ["Duplicate", "One", names],
-    ["Copy the missing posts to a new draft", names],
+    ["Copy missing posts to a new draft", names],
   ]) {
     await userEvent.click(await screen.findByRole("button", { name: button }));
     await screen.findByRole("heading", { level: 1, name: "Draft" });
@@ -551,7 +551,7 @@ test("the address book can be edited in the settings", async () => {
 
 test("shows what was not saved because another device added the same name", async () => {
   show("/settings");
-  await userEvent.click(await button("Add somebody"));
+  await userEvent.click(await button("Add person"));
   await userEvent.type(field("Name"), "Bob{Enter}");
   await screen.findByRole("button", { name: "Edit Bob" });
   const [change] = await takeBatch(db, 1);
@@ -566,7 +566,7 @@ test("shows what was not saved because another device added the same name", asyn
 test("refuses a name that is taken or that cannot be in a text", async () => {
   await receive("person", ALICE);
   show("/settings");
-  await userEvent.click(await button("Add somebody"));
+  await userEvent.click(await button("Add person"));
   screen.getByText(/^Connect an account first/);
   for (const [name, problem] of [
     [" ", "Write their name."],

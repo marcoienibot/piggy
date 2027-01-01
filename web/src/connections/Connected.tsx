@@ -59,7 +59,7 @@ export function Connected(props: {
       {mode === "show" && (
         <div className="actions">
           <button type="button" className="button secondary" onClick={() => run(props.onRefresh)}>
-            {busy ? "Asking…" : "Test and refresh"}
+            {busy ? "Asking…" : "Refresh"}
           </button>
           {form && (
             <button
@@ -68,7 +68,7 @@ export function Connected(props: {
               disabled={busy}
               onClick={() => show("replace")}
             >
-              Replace the {secret}
+              Replace {secret}
             </button>
           )}
           <button

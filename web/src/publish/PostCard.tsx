@@ -62,7 +62,7 @@ export const PostCard = memo(function PostCard({ entry, channels, now, time }: P
               )}
               {one.url && (
                 <a className="post-link" href={one.url} target="_blank" rel="noreferrer">
-                  Open it on {named[0]?.platformName}
+                  Open on {named[0]?.platformName}
                 </a>
               )}
             </li>

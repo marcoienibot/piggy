@@ -36,7 +36,7 @@ export function ChannelList() {
           channels={channels.filter((channel) => channel.service === service)}
         />
       ))}
-      <p className="muted">Something is missing? Add it there, then use “Test and refresh”.</p>
+      <p className="muted">Something is missing? Add it there, then use “Refresh”.</p>
     </section>
   );
 }
