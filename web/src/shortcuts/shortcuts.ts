@@ -30,8 +30,29 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "?", label: "Show this list", run: ({ showList }) => showList() },
 ];
 
+/** A letter of another alphabet, or a mark that is one on a keyboard for Hindi, or the question mark of Arabic. */
+const FOREIGN = /^(?!\p{Script=Latin})[\p{L}\p{M}\u061f]$/u;
+
+/**
+ * What a key writes, which is where the user finds the letter on a keyboard such as AZERTY. But with a Russian or an Arabic
+ * one, for example, it writes none of ours. Then it is what the same key writes on a keyboard of the US.
+ */
+function keyOf(event: KeyboardEvent) {
+  const { key, code, shiftKey } = event;
+  // With AltGr, the user wants just that letter.
+  if (!FOREIGN.test(key) || event.getModifierState("AltGraph")) {
+    return key;
+  }
+  if (code === "Slash") {
+    return shiftKey ? "?" : "/";
+  }
+  return /^Key([A-Z])$/.exec(code)?.[1] ?? key;
+}
+
 /** Leaves out Shift for single keys, because many keyboards need it for "/". Ctrl also stands for the Cmd of a Mac. */
-export function nameOf({ key, ctrlKey, metaKey, shiftKey }: KeyboardEvent) {
+export function nameOf(event: KeyboardEvent) {
+  const { ctrlKey, metaKey, shiftKey } = event;
+  const key = keyOf(event);
   if (!ctrlKey && !metaKey) {
     return key.toLowerCase();
   }

@@ -78,17 +78,12 @@ function Draft({ id }: { id: string }) {
       <div className="page-header">
         <PageHeading title={titleFor(progress)} />
         {row && post && (
-          // The second click of a double click on "Duplicate" arrives on the page of the copy, where each of these
-          // buttons can be at that place. So neither takes it, if the browser counts the clicks. Safari on iOS does not.
           <div className="actions">
             {!progress.some(isOpen) && (
               <button
                 type="button"
                 className="button secondary"
-                onClick={({ detail }) => {
-                  if (detail > 1) {
-                    return;
-                  }
+                onClick={() => {
                   navigate("/drafts");
                   deleteDraft(
                     row,

@@ -67,11 +67,7 @@ export function ChannelPicker(props: {
     (isSelected ? choose([channel]) : takeOut(channel)).catch(console.error);
   }
 
-  function chooseAgain({ currentTarget, detail }: MouseEvent) {
-    // The second click of a double click on a draft in the list arrives here.
-    if (detail > 1) {
-      return;
-    }
+  function chooseAgain({ currentTarget }: MouseEvent) {
     focusAround(currentTarget);
     run(async () => {
       await choose(again);

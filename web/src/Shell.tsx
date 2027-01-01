@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type MouseEvent, useRef, useState } from "react";
 import { Navigate, Route, Routes, useLinkClickHandler, useLocation, useMatch } from "react-router";
 import { AiProvider } from "./ai/AiProvider";
 import { DraftList } from "./drafts/DraftList";
@@ -34,8 +34,21 @@ export function Shell(props: {
   }
   useShortcuts(showList);
   useOpenShared();
+  /** The page of the last press that did not continue a double click. */
+  const pressedOn = useRef<string>(undefined);
+  /** The second click of a double click on a link arrives on the page that the first one has opened, at whatever is there. */
+  function dropLate(event: MouseEvent) {
+    // It is 0 if it comes from the keyboard or a screen reader.
+    if (event.detail === 1) {
+      pressedOn.current = key;
+    } else if (event.detail > 1 && pressedOn.current !== key) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
   return (
-    <div className="shell">
+    // The list of a select opens when the button of the mouse goes down.
+    <div className="shell" onMouseDownCapture={dropLate} onClickCapture={dropLate}>
       <nav aria-label="Main">
         <div className="brand">
           <img src="/favicon.svg" alt="" width="28" height="28" />
@@ -121,7 +134,9 @@ function Tab(props: {
       {Boolean(props.attention) && (
         <span className="attention">
           {props.attention}
-          <span className="visually-hidden"> need your attention</span>
+          <span className="visually-hidden">
+            {props.attention === 1 ? " needs" : " need"} your attention
+          </span>
         </span>
       )}
     </a>

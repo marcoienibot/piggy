@@ -583,7 +583,8 @@ test("an undo brings back the files that only a channel had", async () => {
   expect(await db.blobs.count()).toBe(0);
 
   await restorePost(db, POST, text("a", media), files, before?.variants);
-  expect(await shown()).toEqual(before);
+  // The server sent no row, so this browser had forgotten the post. To get it back is an edit, maybe a second later.
+  expect(await shown()).toEqual({ ...before, edited_at: expect.any(Number) });
   expect(view(await getRow(db, "media", own))).toMatchObject({ alt_text: "A pig" });
   expect(await nextUpload(db)).toMatchObject({ id: media });
   expect(await nextUpload(db, new Set([media]))).toMatchObject({ id: own });

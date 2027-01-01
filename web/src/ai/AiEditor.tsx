@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Fit } from "../drafts/fit";
 import { showFocused } from "../keyboard";
 import { useAi } from "./AiProvider";
+import { type Step, useWork } from "./AiWork";
 import { type Action, useActions } from "./actions";
-import { apply, corrections, type Edit, follow, touchesSpecial } from "./edits";
+import { apply, corrections, follow, touchesSpecial } from "./edits";
 import { maxCharacters, tooLong } from "./limit";
 import { ModelSelect } from "./ModelSelect";
 import { type Result, Review } from "./Review";
@@ -13,57 +14,63 @@ import { useSettings } from "./useSettings";
 import "./ai.css";
 
 interface Props {
+  /** Of the text. */
+  id: string;
   text: string;
   /** How long the text may be, and how long another one in its place would be. */
   measure?: (text: string) => Fit | undefined;
   onText: (text: string) => void;
 }
 
-type Step =
-  | { name: "ready"; message?: string }
-  | { name: "working"; action: Action; isQueued: boolean }
-  | { name: "failed"; action: Action; model: string; problem: string }
-  /** The edits are for the text `from`. */
-  | { name: "review"; from: string; edits: Edit[] }
-  | ({ name: "reviewed" } & Result);
-
 /**
  * The AI buttons of a text, and what comes of them. The AI only makes suggestions, so the text can be
  * edited all the time, here and on other devices.
  */
-export function AiEditor({ text, measure, onText }: Props) {
+export function AiEditor({ id, text, measure, onText }: Props) {
   const { offline, isReady, check } = useAi();
   const settings = useSettings();
   const actions = useActions()?.actions;
-  const [step, setStep] = useState<Step>({ name: "ready" });
+  const work = useWork(id);
+  const isOther = work.from !== undefined && work.from !== text;
+  const step = isOther ? dropped(work.step) : work.step;
   const [model, setModel] = useState("");
-  const section = useRef<HTMLElement>(null);
-  const cancel = useRef(new AbortController());
-  /** During a run, every text since its start, so that the edits can follow them one by one. */
-  const versions = useRef<string[]>(undefined);
-  useEffect(() => {
-    versions.current?.push(text);
-  }, [text]);
-  if (step.name === "reviewed" && step.from !== text) {
-    setStep({ ...step, from: text, undo: follow(step.undo, step.from, text) });
-  }
-  // Leaving the page cancels the run.
-  useEffect(() => () => cancel.current.abort(), []);
+  // Now, because the buttons go away with their step.
+  const hadFocus = isOther && hasFocus();
+  useLayoutEffect(() => {
+    if (!isOther) {
+      return;
+    }
+    work.run()?.cancel.abort(`${OTHER} the AI stopped.`);
+    if (step !== work.step) {
+      work.setStep(step);
+      keepFocus(hadFocus);
+    }
+  });
 
-  /** Keeps the focus here if it was here: most steps take away the button that the user pressed. */
-  function go(next: Step) {
-    const hadFocus = section.current?.contains(document.activeElement);
-    flushSync(() => setStep(next));
-    if (hadFocus && !section.current?.contains(document.activeElement)) {
-      section.current?.focus();
+  /** The user can have opened another tab and come back since a run started, so this looks for the section each time. */
+  function section() {
+    return document.getElementById(work.key);
+  }
+
+  function hasFocus() {
+    return section()?.contains(document.activeElement) ?? false;
+  }
+
+  /** Most steps take away the button that the user pressed. */
+  function keepFocus(hadFocus: boolean) {
+    if (hadFocus && !hasFocus()) {
+      section()?.focus();
     }
   }
 
+  function go(next: Step) {
+    const hadFocus = hasFocus();
+    flushSync(() => work.setStep(next));
+    keepFocus(hadFocus);
+  }
+
   async function run(action: Action, model: string) {
-    cancel.current = new AbortController();
-    const { signal } = cancel.current;
-    const texts: string[] = [];
-    versions.current = texts;
+    const { cancel, versions } = work.startRun(text);
     setModel("");
     go({ name: "working", action, isQueued: false });
     const fit = measure?.(text);
@@ -77,7 +84,7 @@ export function AiEditor({ text, measure, onText }: Props) {
       const answer = await edit(
         request,
         (state) => go({ name: "working", action, isQueued: state === "queued" }),
-        signal,
+        cancel.signal,
       );
       let edits = corrections(text, answer);
       if (edits.length === 0) {
@@ -85,14 +92,16 @@ export function AiEditor({ text, measure, onText }: Props) {
         return;
       }
       let from = text;
-      for (const version of texts) {
+      for (const version of versions) {
         edits = follow(edits, from, version);
         from = version;
       }
-      go({ name: "review", from, edits });
+      const open = { from, edits, undo: [], accepted: 0, position: 0 };
+      go({ name: "review", from, edits, open });
     } catch (error) {
-      if (signal.aborted) {
-        go({ name: "ready", message: "Canceled." });
+      const { aborted, reason } = cancel.signal;
+      if (aborted) {
+        go({ name: "ready", message: typeof reason === "string" ? reason : "Canceled." });
         return;
       }
       const problem = error instanceof Error ? error.message : String(error);
@@ -100,7 +109,7 @@ export function AiEditor({ text, measure, onText }: Props) {
       // The owner may have signed out of a provider.
       check();
     } finally {
-      versions.current = undefined;
+      work.endRun();
     }
   }
 
@@ -115,7 +124,7 @@ export function AiEditor({ text, measure, onText }: Props) {
 
   const canRun = isReady && settings && !offline && text.trim() !== "";
   return (
-    <section ref={section} className="ai" aria-label="AI" tabIndex={-1} onFocus={showFocused}>
+    <section id={work.key} className="ai" aria-label="AI" tabIndex={-1} onFocus={showFocused}>
       <p role="status" className={step.name === "review" ? "visually-hidden" : "ai-status"}>
         {message(step, measure)}
       </p>
@@ -135,7 +144,11 @@ export function AiEditor({ text, measure, onText }: Props) {
         </div>
       )}
       {step.name === "working" && (
-        <button type="button" className="button secondary" onClick={() => cancel.current.abort()}>
+        <button
+          type="button"
+          className="button secondary"
+          onClick={() => work.run()?.cancel.abort()}
+        >
           Cancel
         </button>
       )}
@@ -147,10 +160,10 @@ export function AiEditor({ text, measure, onText }: Props) {
       {step.name === "review" && (
         <Review
           text={text}
-          from={step.from}
-          edits={step.edits}
+          open={step.open}
           measure={measure}
           onText={onText}
+          onChange={(open) => work.setStep({ ...step, open })}
           onEnd={(result) => go({ name: "reviewed", ...result })}
         />
       )}
@@ -179,6 +192,19 @@ export function AiEditor({ text, measure, onText }: Props) {
       )}
     </section>
   );
+}
+
+const OTHER = "The text is another one now, so";
+
+/** What is left of a step if its text became another one in any other way than by typing, such as on another device. */
+function dropped(step: Step): Step {
+  if (step.name === "review") {
+    return { name: "ready", message: `${OTHER} the suggestions are gone.` };
+  }
+  if (step.name === "reviewed" && step.undo.length > 0) {
+    return { name: "ready", message: `${OTHER} “Undo” is gone.` };
+  }
+  return step;
 }
 
 function message(step: Step, measure: Props["measure"]) {

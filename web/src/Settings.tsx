@@ -23,6 +23,7 @@ interface Props {
 }
 
 export function Settings({ onShortcuts, ...props }: Props & { onShortcuts: () => void }) {
+  useFocusInView();
   return (
     <>
       <PageHeading title="Settings" />
@@ -47,6 +48,29 @@ export function Settings({ onShortcuts, ...props }: Props & { onShortcuts: () =>
       <Session {...props} />
     </>
   );
+}
+
+/**
+ * The panels get their content one after the other, and each one pushes down what is below it. That could take the field that
+ * has the focus off the screen while the user writes there.
+ */
+function useFocusInView() {
+  useEffect(() => {
+    const observer = new ResizeObserver(showFocused);
+    observer.observe(document.body);
+    // Whoever scrolls is looking at something else.
+    const stop = () => observer.disconnect();
+    const events = ["wheel", "touchmove"];
+    for (const event of events) {
+      addEventListener(event, stop, { passive: true });
+    }
+    return () => {
+      stop();
+      for (const event of events) {
+        removeEventListener(event, stop);
+      }
+    };
+  }, []);
 }
 
 function StorageNote() {

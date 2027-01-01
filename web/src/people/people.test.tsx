@@ -133,6 +133,14 @@ test("suggests people while their name is written, and puts the chosen one into 
   );
 });
 
+test("suggests people in a text that has no spaces", async () => {
+  await receive("person", ALICE);
+  await open("感谢");
+  await userEvent.type(await textbox(), "@");
+  await userEvent.click(screen.getByRole("option", { name: "Alice Rossi" }));
+  expect((await textbox()).value).toBe("感谢@{Alice Rossi}");
+});
+
 test("the arrow keys go through the people, and the focus stays in the text", async () => {
   for (const name of ["Alice", "Alina", "Bob"]) {
     await receive("person", { name, texts: {} });
@@ -275,6 +283,29 @@ test("a button writes the @ where the cursor is", async () => {
   expect(suggested()).toEqual([]);
 });
 
+test("a button that is pressed again shows the people again, and writes no other @", async () => {
+  await receive("person", ALICE);
+  await open("Hi");
+  const text = await textbox();
+  const tag = await button("Tag somebody");
+  await userEvent.click(tag);
+  await userEvent.click(tag);
+  await userEvent.click(document.body);
+  expect(suggested()).toEqual([]);
+  await userEvent.click(tag);
+  expect(text.value).toBe("Hi @");
+  expect(document.activeElement).toBe(text);
+  await userEvent.click(screen.getByRole("option", { name: "Alice Rossi" }));
+  expect(text.value).toBe("Hi @{Alice Rossi}");
+  // That one is done.
+  await userEvent.click(tag);
+  expect(text.value).toBe("Hi @{Alice Rossi} @");
+  // A name that the user has started can also be a handle.
+  await userEvent.keyboard("al");
+  await userEvent.click(tag);
+  expect(text.value).toBe("Hi @{Alice Rossi} @al @");
+});
+
 test("a button writes the @ at the end if the user was not in the text yet", async () => {
   await receive("person", ALICE);
   await open("Hi and bye");
@@ -302,6 +333,35 @@ test("without an address book, the button leads to the form that adds somebody",
   await userEvent.type(field("X"), "@alice{Enter}");
   await screen.findByText("@alice on X");
   expect(document.activeElement).toBe(await button("Add somebody"));
+});
+
+test("that form stays in view when what is above it arrives later", async () => {
+  /** What happens when the size of the page changes, which it never does in jsdom. */
+  const watching = new Map<object, () => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe: (element: Element) => void;
+      disconnect = () => watching.delete(this);
+      constructor(onResize: () => void) {
+        this.observe = (element) => element === document.body && watching.set(this, onResize);
+      }
+    },
+  );
+  const grow = () => {
+    for (const onResize of watching.values()) {
+      onResize();
+    }
+  };
+  show("/settings#address-book");
+  await vi.waitFor(() => expect(document.activeElement).toBe(field("Name")));
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  grow();
+  expect(scroll.mock.contexts).toEqual([field("Name")]);
+  // Whoever scrolls away stays there.
+  fireEvent.wheel(document.body);
+  grow();
+  expect(scroll).toHaveBeenCalledTimes(1);
 });
 
 test("says who the networks get, and counts and publishes that", async () => {

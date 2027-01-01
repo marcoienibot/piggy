@@ -79,6 +79,76 @@ test.each([
   expect(history.length).toBe(length);
 });
 
+test.each([
+  // Of g, e, n, / and ?. The last one is with Shift.
+  ["Russian", ["п", "у", "т"]],
+  ["Greek", ["γ", "ε", "ν"]],
+  ["Hebrew", ["ע", "ק", "מ"]],
+  ["Arabic", ["ل", "ث", "ى", "ظ", "؟"]],
+  // The first two are no letters of their own.
+  ["Hindi", ["ु", "ा", "ल", "य"]],
+])(
+  "single keys work on a keyboard for %s",
+  async (_, [g = "", e = "", n = "", slash, question]) => {
+    await storeDraft();
+    show("/drafts");
+    const search = await screen.findByRole("searchbox");
+    if (slash) {
+      expect(press(slash, { code: "Slash" })).toBe(false);
+      expect(document.activeElement).toBe(search);
+      // There, it is a letter.
+      expect(press(slash, { code: "Slash" })).toBe(true);
+      search.blur();
+    }
+    if (question) {
+      press(question, { code: "Slash", shiftKey: true });
+      await list();
+      await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    }
+    press(g, { code: "KeyG" });
+    press(e, { code: "KeyE" });
+    await heading("Settings");
+    // With Caps Lock.
+    expect(press(n.toUpperCase(), { code: "KeyN" })).toBe(false);
+    await textbox();
+  },
+);
+
+test.each([
+  ["§", { code: "Slash", shiftKey: true }],
+  ["¿", { code: "Slash" }],
+  ["€", { code: "KeyN" }],
+  ["”", { code: "KeyN" }],
+  ["¬", { code: "KeyN" }],
+  // With AltGr, a key can also write a letter.
+  ["µ", { code: "KeyN", modifierAltGraph: true }],
+  ["ν", { code: "KeyN", modifierAltGraph: true }],
+])("%s is only itself on the key of a shortcut", async (key, init) => {
+  await storeDraft();
+  show("/drafts");
+  await screen.findByRole("searchbox");
+  expect(press(key, init)).toBe(true);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(location.pathname).toBe("/drafts");
+  expect(document.activeElement).not.toBe(screen.getByRole("searchbox"));
+});
+
+test("the letter on the key counts, not its place", async () => {
+  await deleteDrafts(["A", "B"], ["B"]);
+  // Dvorak, AZERTY, and a letter that only some languages have.
+  for (const [key, code] of [
+    [";", "KeyZ"],
+    ["w", "KeyZ"],
+    ["ż", "KeyZ"],
+  ] as const) {
+    expect(press(key, { ctrlKey: true, code })).toBe(true);
+  }
+  press("g", { code: "KeyU" });
+  press("e", { code: "KeyD" });
+  await heading("Settings");
+  expect(press("z", { ctrlKey: true, code: "KeyW" })).toBe(false);
+});
+
 test("the settings are another step in the history than their address book", async () => {
   show("/settings#address-book");
   await heading("Settings");
@@ -329,6 +399,9 @@ test.each<[string, string, KeyboardEventInit]>([
   ["Ctrl+Z", "z", { ctrlKey: true }],
   ["Cmd+Z", "z", { metaKey: true }],
   ["Ctrl+Z with Caps Lock", "Z", { ctrlKey: true }],
+  ["Ctrl+Z on a Russian keyboard", "я", { ctrlKey: true, code: "KeyZ" }],
+  // Some keyboards of a Mac write Latin letters with Cmd.
+  ["Cmd+Z on a Russian keyboard", "z", { metaKey: true, code: "KeyZ" }],
 ])("%s brings back what was deleted, one after the other", async (_, key, init) => {
   await deleteDrafts(["A", "B", "C", "D"], ["B", "C", "D"]);
   const left = await link("A");

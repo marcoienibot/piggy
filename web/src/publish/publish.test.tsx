@@ -1905,6 +1905,42 @@ test("says that a post does not go out if its account does not work", async () =
   screen.getByRole("link", { name: "Scheduled" });
 });
 
+test("the second click of a double click on a link does nothing on the page that it opens", async () => {
+  await receive("channel", MASTODON);
+  history.replaceState(null, "", "/drafts");
+  render(<App />);
+  fireEvent.click(await button("New draft"), { detail: 1 });
+  const channel = await screen.findByRole<HTMLInputElement>("checkbox", { name: /^Mastodon/ });
+  const add = await button("Add a post to the thread");
+  const fields = () => screen.getAllByRole("textbox", { name: /^Text/ });
+  for (const detail of [2, 3]) {
+    // A list of the browser opens before the click.
+    expect(fireEvent.mouseDown(channel, { detail })).toBe(false);
+    expect(fireEvent.click(channel, { detail })).toBe(false);
+    fireEvent.click(add, { detail });
+  }
+  expect(channel.checked).toBe(false);
+  expect(fields()).toHaveLength(1);
+  // From the keyboard, and then a double click that stays on the page.
+  for (const detail of [0, 1, 2]) {
+    expect(fireEvent.mouseDown(add, { detail })).toBe(true);
+    fireEvent.click(add, { detail });
+  }
+  expect(fields()).toHaveLength(4);
+});
+
+test("the menu says how many posts need attention", async () => {
+  const { id, channels } = await open("Hello", MASTODON);
+  const [channel = ""] = channels;
+  await act(() => receive("delivery", deliveryLike({ post: id, channel, state: "failed" })));
+  await screen.findByRole("link", { name: /^Scheduled\s*1\s*needs your attention$/ });
+  const other = newId();
+  await savePost(db, other, [], [{ id: newId(), text: "Hi", media_ids: [] }]);
+  await addChannel(db, other, channel, {});
+  await act(() => receive("delivery", deliveryLike({ post: other, channel, state: "failed" })));
+  await screen.findByRole("link", { name: /^Scheduled\s*2\s*need your attention$/ });
+});
+
 test("only the account that does not work keeps a post back", async () => {
   const cafe = { ...MASTODON, name: "Cafe", state: "gone" } as const;
   const { id, channels } = await open("Hello", MASTODON, cafe);
