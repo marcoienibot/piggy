@@ -1,6 +1,6 @@
 //! Posts that Piggy publishes by itself: when they go out, and what became of them. Mastodon is a fake one here.
 
-use std::slice::from_ref;
+use std::{collections::HashMap, slice::from_ref};
 
 use tokio::{sync::oneshot, task::JoinHandle};
 
@@ -810,14 +810,14 @@ async fn only_a_post_from_about_the_same_time_can_be_the_one() {
     }
 }
 
-/// Mastodon does not list more than 40.
+/// Mastodon does not list more than 40 at once, and Piggy does not ask for more than 400.
 #[tokio::test]
 async fn a_post_can_be_behind_many_others() {
     for (oldest, state) in [(0, "unknown"), (-3600, "failed")] {
         let setup = Setup::new().await;
-        let answers = (0..40).map(|index| Toot {
+        let answers = (0..400).map(|index| Toot {
             reply_to: Some("somebody".into()),
-            created_at: unix_now() + if index == 0 { oldest } else { 0 },
+            created_at: unix_now() + if index == 0 { oldest } else { 3600 },
             ..Toot::new(&format!("answer-{index}"), "Thank you")
         });
         setup.fake.service().mastodon.toots.extend(answers);
@@ -914,6 +914,29 @@ async fn a_post_that_is_being_sent_is_not_taken_for_another_one() {
     }
 }
 
+/// One of them arrived, and nobody knows which one.
+#[tokio::test]
+async fn two_lost_posts_with_the_same_text_are_left_to_the_user() {
+    let setup = Setup::with(|options| options.lookup_delay = 3600).await;
+    let mut posts = Vec::new();
+    for reaction in [Reaction::Lost, problem()] {
+        setup.fake.next(POST, reaction);
+        let post = setup.publish("Fresh bread", None).await;
+        setup.wait(&post, "unknown").await;
+        posts.push(post);
+    }
+    let sql = "UPDATE delivery SET check_at = unixepoch() RETURNING 1";
+    setup.server.sql(sql).await;
+    let browser = setup.browser();
+    browser.check().await;
+    for post in &posts {
+        let delivery = browser.outcome(post, &setup.channel).await;
+        assert_eq!(delivery["state"], "unknown");
+        let error = delivery["error"].as_str().unwrap();
+        assert!(error.contains("cannot tell"), "{error}");
+    }
+}
+
 /// So if the first attempt was only slow, Mastodon answers with that one.
 #[tokio::test]
 async fn a_retry_with_the_same_content_has_the_same_key() {
@@ -988,7 +1011,7 @@ async fn a_retry_of_a_post_that_was_deleted_says_so() {
     );
 }
 
-/// While the user is there, and not when the post is due.
+/// While the user is there, and once more when the post is due.
 #[tokio::test]
 async fn piggy_looks_at_once_for_a_post_that_goes_out_later() {
     let down = "Mastodon has a problem at the moment (503 Service Unavailable). Piggy tries again.";
@@ -1017,13 +1040,150 @@ async fn piggy_looks_at_once_for_a_post_that_goes_out_later() {
 
         let delivery = setup.wait(&post, "published").await;
         assert!(delivery["published_at"].as_i64().unwrap() >= at);
-        let look = if is_down { &[APP, LIST][..] } else { &[] };
-        let send = ["POST /api/v2/media", POST, &toot("toot-1")];
-        assert_eq!(setup.fake.take(), [look, &send].concat());
+        let toot = toot("toot-1");
+        let requests = [APP, LIST, "POST /api/v2/media", POST, &toot];
+        assert_eq!(setup.fake.take(), requests);
     }
 }
 
-/// Mastodon only lists the last 40, so Piggy could not tell any more whether the first attempt is there.
+#[tokio::test]
+async fn a_first_attempt_that_arrives_while_the_retry_waits_is_not_repeated() {
+    let setup = Setup::new().await;
+    let browser = setup.browser();
+    setup.fake.next(POST, problem());
+    let post = setup.publish("Fresh bread", None).await;
+    setup.wait(&post, "failed").await;
+    let (old, new) = (segment(&post, "Fresh bread"), segment(&post, "Fresh cake"));
+    browser.push(save(&post, &[old], &[new])).await;
+    let request = publish(&post, "Fresh cake", later(), &[&setup.channel]);
+    browser.push(request).await;
+    let waits = |delivery: &Value| delivery["check_at"] == delivery["due_at"];
+    browser.wait_until(&post, &setup.channel, waits).await;
+    let late = Toot::new("late", "Fresh bread");
+    setup.fake.service().mastodon.toots.push(late);
+    setup.make_due().await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["remote_id"], "late");
+    assert_eq!(delivery["content"]["segments"][0]["text"], "Fresh bread");
+    assert_eq!(
+        delivery["error"],
+        "The post had arrived at Mastodon the first time, so it was not sent again."
+    );
+    assert_eq!(setup.texts(), ["Fresh bread"]);
+}
+
+impl Setup {
+    /// Schedules a retry with another text, for which Piggy has looked for the first attempt already.
+    async fn let_a_retry_wait(&self) -> String {
+        let browser = self.browser();
+        self.fake.next(POST, problem());
+        let post = self.publish("Fresh bread", None).await;
+        self.wait(&post, "failed").await;
+        let (old, new) = (segment(&post, "Fresh bread"), segment(&post, "Fresh cake"));
+        browser.push(save(&post, &[old], &[new])).await;
+        let request = publish(&post, "Fresh cake", later(), &[&self.channel]);
+        browser.push(request).await;
+        let waits = |delivery: &Value| delivery["check_at"] == delivery["due_at"];
+        browser.wait_until(&post, &self.channel, waits).await;
+        self.fake.take();
+        post
+    }
+}
+
+#[tokio::test]
+async fn a_retry_that_waits_can_be_taken_back_without_another_look() {
+    for is_down in [false, true] {
+        let setup = Setup::new().await;
+        let post = setup.let_a_retry_wait().await;
+        let browser = setup.browser();
+        let waiting = browser.delivery(&post, &setup.channel).await.unwrap();
+        if is_down {
+            setup.server.move_account(NOWHERE).await;
+        }
+        browser.unschedule(&post, &setup.channel).await;
+        let canceled = browser.delivery(&post, &setup.channel).await.unwrap();
+        assert_eq!(canceled["state"], "canceled");
+        for field in ["content", "due_at", "doubt", "error"] {
+            assert_eq!(canceled[field], waiting[field], "{field}");
+        }
+        assert_eq!(setup.fake.take(), [""; 0]);
+
+        // Another attempt, which only a browser knows about, does not change that.
+        let lost = publish(&post, "Fresh tea", None, &[&setup.channel]);
+        browser.restore(&id(), sent(&lost, -60), 0).await;
+        let delivery = browser.delivery(&post, &setup.channel).await.unwrap();
+        assert_eq!(delivery["state"], "canceled");
+        assert_eq!(
+            delivery["doubt"]["content"]["segments"][0]["text"],
+            "Fresh tea"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_retry_that_waits_fails_if_its_account_is_gone() {
+    let setup = Setup::new().await;
+    let post = setup.let_a_retry_wait().await;
+    setup.browser().remove_account(&setup.channel).await;
+    setup.make_due().await;
+    let delivery = setup.wait(&post, "failed").await;
+    assert_eq!(delivery["error"], "This channel is not connected any more.");
+    assert_eq!(delivery["content"]["segments"][0]["text"], "Fresh cake");
+}
+
+/// Piggy has looked for the first one already, but not for the one that only the browser knows about.
+#[tokio::test]
+async fn piggy_looks_for_an_attempt_that_a_browser_brings_back_while_a_retry_waits() {
+    let setup = Setup::new().await;
+    let browser = setup.browser();
+    setup.fake.next(POST, problem());
+    let post = setup.publish("Fresh bread", None).await;
+    setup.wait(&post, "failed").await;
+    let request = publish(&post, "Fresh bread", later(), &[&setup.channel]);
+    browser.push(request).await;
+    let waits = |delivery: &Value| delivery["check_at"] == delivery["due_at"];
+    browser.wait_until(&post, &setup.channel, waits).await;
+    let out = Toot::new("out", "Fresh cake");
+    setup.fake.service().mastodon.toots.push(out);
+    let lost = publish(&post, "Fresh cake", None, &[&setup.channel]);
+    browser.restore(&id(), sent(&lost, 60), 0).await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["remote_id"], "out");
+    assert_eq!(setup.texts(), ["Fresh cake"]);
+}
+
+/// It is not there when Piggy looks for the first one, or it is so near to that one that the user has to look.
+#[tokio::test]
+async fn an_attempt_that_a_browser_brings_back_during_the_last_look_is_not_repeated() {
+    for age in [3600, 0] {
+        let setup = Setup::new().await;
+        let browser = setup.browser();
+        let post = setup.let_a_retry_wait().await;
+        let (go_on, ready) = oneshot::channel();
+        setup.fake.next(LIST, Reaction::Wait(ready));
+        setup.make_due().await;
+        setup.fake.until(LIST).await;
+        let out = Toot {
+            created_at: unix_now() - age,
+            ..Toot::new("out", "Fresh tea")
+        };
+        setup.fake.service().mastodon.toots.push(out);
+        let lost = publish(&post, "Fresh tea", None, &[&setup.channel]);
+        browser.restore(&id(), sent(&lost, -age), 0).await;
+        go_on.send(None).unwrap();
+        let delivery = browser.outcome(&post, &setup.channel).await;
+        if age == 0 {
+            assert_eq!(delivery["state"], "unknown");
+            browser.resolve(&post, &setup.channel, false).await;
+            browser.retry(&post, "Fresh cake", &setup.channel).await;
+        }
+        let delivery = setup.wait(&post, "published").await;
+        assert_eq!(delivery["remote_id"], "out");
+        assert_eq!(setup.texts(), ["Fresh tea"]);
+    }
+}
+
+/// Mastodon only lists 40 at once, and the first attempt could be behind them.
 #[tokio::test]
 async fn a_retry_for_later_goes_out_although_the_user_wrote_a_lot_since() {
     let setup = Setup::new().await;
@@ -1035,7 +1195,10 @@ async fn a_retry_for_later_goes_out_although_the_user_wrote_a_lot_since() {
     browser.push(request).await;
     let waits = |delivery: &Value| delivery["check_at"] == delivery["due_at"];
     browser.wait_until(&post, &setup.channel, waits).await;
-    let answers = (0..45).map(|index| Toot::new(&format!("answer-{index}"), "Thank you"));
+    let answers = (0..45).map(|index| Toot {
+        created_at: unix_now() + 1800,
+        ..Toot::new(&format!("answer-{index}"), "Thank you")
+    });
     setup.fake.service().mastodon.toots.extend(answers);
     setup.make_due().await;
     let delivery = browser.outcome(&post, &setup.channel).await;
@@ -1530,6 +1693,108 @@ async fn a_newer_request_replaces_a_post_that_a_backup_still_has() {
     assert_eq!(delivery["error"], NOT_THERE);
 }
 
+/// The user had chosen another time, which only the browser still knows. So the restored server sends the post at the
+/// old one, and gets no answer.
+#[tokio::test]
+async fn an_attempt_of_a_restored_server_is_not_forgotten() {
+    let setup = Setup::new().await;
+    let browser = setup.browser();
+    let post = setup.publish("Fresh bread", later()).await;
+    let backup = setup.server.back_up().await;
+    browser.unschedule(&post, &setup.channel).await;
+    let request = publish(&post, "Fresh bread", later(), &[&setup.channel]);
+    browser.push(request).await;
+    let (id, newer) = browser.rows("delivery").await.remove(0);
+    assert_eq!(newer["state"], "pending");
+    drop(browser);
+
+    let setup = setup.crash().await.restore(backup);
+    setup.fake.next(POST, Reaction::Lost);
+    setup.fake.next(APP, Reaction::Silent);
+    setup.make_due().await;
+    setup.wait(&post, "unknown").await;
+    setup.fake.until(APP).await;
+    setup.browser().restore(&id, newer, 0).await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["remote_id"], "toot-1");
+    assert_eq!(setup.texts(), ["Fresh bread"]);
+}
+
+/// The restored server has sent the first one, which did not arrive, and one browser knows that the third one may be out.
+/// Another browser brings back the second one, which has a place for only one of them.
+#[tokio::test]
+async fn what_a_browser_has_in_doubt_counts_before_an_attempt_of_a_restored_server() {
+    let setup = Setup::new().await;
+    let browser = setup.browser();
+    let post = setup.publish("One", later()).await;
+    let backup = setup.server.back_up().await;
+    browser.unschedule(&post, &setup.channel).await;
+    let (old, new) = (segment(&post, "One"), segment(&post, "Two"));
+    browser.push(save(&post, &[old], &[new])).await;
+    let request = publish(&post, "Two", later(), &[&setup.channel]);
+    browser.push(request).await;
+    let (id, second) = browser.rows("delivery").await.remove(0);
+    drop(browser);
+
+    let setup = setup.crash().await.restore(backup);
+    let browser = setup.browser();
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next(POST, problem());
+    setup.fake.next(APP, Reaction::Wait(ready));
+    setup.make_due().await;
+    setup.fake.until(APP).await;
+    let third = Toot::new("three", "Three");
+    setup.fake.service().mastodon.toots.push(third);
+    let third = publish(&post, "Three", None, &[&setup.channel]);
+    browser.restore(&self::id(), sent(&third, 60), 0).await;
+    browser.restore(&id, second, 0).await;
+    go_on.send(None).unwrap();
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["remote_id"], "three");
+    assert_eq!(setup.texts(), ["Three"]);
+}
+
+/// The other browser did not see that the user took it back.
+#[tokio::test]
+async fn an_older_browser_does_not_bring_back_what_was_canceled_next_to_an_attempt() {
+    let setup = Setup::new().await;
+    let browser = setup.browser();
+    let post = setup.publish("Fresh bread", later()).await;
+    let backup = setup.server.back_up().await;
+    browser.unschedule(&post, &setup.channel).await;
+    let (old, new) = (segment(&post, "Fresh bread"), segment(&post, "Fresh cake"));
+    let edit = save(&post, &[old], &[new]);
+    browser.push(edit.clone()).await;
+    let request = publish(&post, "Fresh cake", later(), &[&setup.channel]);
+    browser.push(request).await;
+    let (id, older) = browser.rows("delivery").await.remove(0);
+    browser.unschedule(&post, &setup.channel).await;
+    let (_, newer) = browser.rows("delivery").await.remove(0);
+    assert_eq!([&older["state"], &newer["state"]], ["pending", "canceled"]);
+    drop(browser);
+
+    let setup = setup.crash().await.restore(backup);
+    let browser = setup.browser();
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next(POST, Reaction::Lost);
+    setup.fake.next(APP, Reaction::Wait(ready));
+    setup.make_due().await;
+    setup.fake.until(APP).await;
+    browser.restore(&id, newer, 0).await;
+    browser.restore(&id, older, 0).await;
+    go_on.send(None).unwrap();
+    // This one waits for the look that is running.
+    browser.check().await;
+    setup.wait(&post, "canceled").await;
+
+    // What the restored server has sent is not forgotten.
+    browser.push(edit).await;
+    browser.retry(&post, "Fresh cake", &setup.channel).await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["remote_id"], "toot-1");
+    assert_eq!(setup.texts(), ["Fresh bread"]);
+}
+
 /// It may never have arrived.
 #[tokio::test]
 async fn a_request_without_an_answer_does_not_replace_a_post_that_waits() {
@@ -1541,7 +1806,9 @@ async fn a_request_without_an_answer_does_not_replace_a_post_that_waits() {
     browser.restore(&id(), sent(&lost, 60), 0).await;
     setup.fake.until(LIST).await;
     let waits = |delivery: &Value| delivery["check_at"] == delivery["due_at"];
-    let delivery = browser.wait_until(&post, &setup.channel, waits).await;
+    let mut delivery = browser.wait_until(&post, &setup.channel, waits).await;
+    // Piggy looks once more when the post is due.
+    assert_eq!(delivery["doubt"].take()["was_looked_for"], true);
     assert_eq!(delivery, known);
 }
 
@@ -1960,6 +2227,40 @@ async fn a_thread_that_has_begun_is_published_although_it_was_canceled_later() {
     assert_eq!(delivery["parts"], json!(["toot-1"]));
 }
 
+/// The look fails, which says nothing about a thread that is complete by now.
+#[tokio::test]
+async fn a_browser_can_complete_a_thread_during_a_look() {
+    let setup = Setup::new().await;
+    let backup = setup.server.back_up().await;
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next(POST, works());
+    setup.fake.next(POST, Reaction::Wait(ready));
+    let post = setup.publish_thread(&["One", "Two"]).await;
+    let browser = setup.browser();
+    let has_begun = |delivery: &Value| delivery["parts"] == json!(["toot-1"]);
+    browser.wait_until(&post, &setup.channel, has_begun).await;
+    let (id, begun) = browser.rows("delivery").await.remove(0);
+    go_on.send(None).unwrap();
+    let complete = setup.wait(&post, "published").await;
+    drop(browser);
+
+    let setup = setup.crash().await.restore(backup);
+    let browser = setup.browser();
+    setup.fake.take();
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next(APP, Reaction::Wait(ready));
+    browser.restore(&id, begun, 0).await;
+    setup.fake.until(APP).await;
+    browser.restore(&id, complete.clone(), 0).await;
+    go_on.send(Some(problem())).unwrap();
+    // This one waits for the look that is running.
+    browser.check().await;
+    let delivery = browser.delivery(&post, &setup.channel).await.unwrap();
+    for field in ["state", "parts", "error", "check_at"] {
+        assert_eq!(delivery[field], complete[field], "{field}");
+    }
+}
+
 #[tokio::test]
 async fn a_post_for_later_in_a_backup_is_not_published_twice() {
     let setup = Setup::new().await;
@@ -1991,6 +2292,7 @@ async fn a_first_attempt_that_arrives_late_is_not_repeated() {
             Some(KEY),
             &Method::POST,
             "/api/v1/statuses",
+            &HashMap::new(),
             &headers,
             &body,
         );

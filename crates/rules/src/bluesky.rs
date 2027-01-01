@@ -93,9 +93,9 @@ fn find(text: &str) -> Vec<Found> {
             '#' | '＃' if after_space => tag(rest),
             _ if scheme_length(rest) > 0 => {
                 let is_glued = previous.is_some_and(|c: char| c.is_ascii_alphanumeric());
-                (!is_glued).then(|| link(rest)).flatten()
+                (!is_glued).then(|| link(previous, rest)).flatten()
             }
-            _ if is_start => bare_link(rest),
+            _ if is_start => bare_link(previous, rest),
             _ => None,
         };
         let length = match one {
@@ -119,20 +119,20 @@ fn find(text: &str) -> Vec<Found> {
 /// How many bytes of the text belong to it, what it leads to, and what the post shows.
 type One = (usize, Target, String);
 
-fn link(text: &str) -> Option<One> {
-    let link = address(text);
+fn link(before: Option<char>, text: &str) -> Option<One> {
+    let link = address(before, text);
     let host = link.get(scheme_length(text)..)?;
     let is_real = host.starts_with(char::is_alphanumeric);
     is_real.then(|| (link.len(), Target::Link(link.into()), shorten(host)))
 }
 
 /// A link without `https://`. The app does not shorten these.
-fn bare_link(text: &str) -> Option<One> {
+fn bare_link(before: Option<char>, text: &str) -> Option<One> {
     let domain = domain(text)?;
     if !domain.starts_with(|c: char| c.is_ascii_alphabetic()) {
         return None;
     }
-    let link = address(text);
+    let link = address(before, text);
     let link = match link.get(domain.len()..)?.as_bytes() {
         // Another script can follow without a space.
         [] | [b'/' | b'?' | b'#', ..] => link,

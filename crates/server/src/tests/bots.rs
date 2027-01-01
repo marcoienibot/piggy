@@ -868,6 +868,49 @@ async fn a_thread_without_an_answer_is_never_continued() {
     assert_eq!(setup.fake.take(), [""; 0]);
 }
 
+/// Piggy cannot look for the second post itself.
+#[tokio::test]
+async fn a_browser_that_saw_more_of_a_published_thread_counts() {
+    let setup = Setup::telegram(NEWS).await;
+    let backup = setup.server.back_up().await;
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next(TEXT, works());
+    setup.fake.next(TEXT, Reaction::Wait(ready));
+    let post = setup.publish_thread(&["One", "Two"]).await;
+    let browser = setup.browser();
+    let has_begun = |delivery: &Value| delivery["parts"] == json!(["1"]);
+    browser.wait_until(&post, &setup.channel, has_begun).await;
+    let (id, begun) = browser.rows("delivery").await.remove(0);
+    go_on.send(None).unwrap();
+    let complete = setup.wait(&post, "published").await;
+    assert_eq!(complete["parts"], json!(["1", "2"]));
+    drop(browser);
+
+    let setup = setup.crash().await.restore(backup);
+    let browser = setup.browser();
+    browser.restore(&id, begun.clone(), 0).await;
+    let has_looked = |delivery: &Value| delivery["check_at"].is_null();
+    let delivery = browser.wait_until(&post, &setup.channel, has_looked).await;
+    assert_eq!(delivery["parts"], json!(["1"]));
+    let error = delivery["error"].as_str().unwrap();
+    assert!(error.contains("the rest may be missing"), "{error}");
+
+    // This is another thread, whatever its request says.
+    let mut other = complete.clone();
+    other["parts"] = json!(["7", "8"]);
+    browser.restore(&id, other, 0).await;
+    let known = browser.delivery(&post, &setup.channel).await;
+    assert_eq!(known, Some(delivery));
+    // The one that saw less changes nothing any more.
+    for known in [complete.clone(), begun] {
+        browser.restore(&id, known, 0).await;
+        let delivery = setup.wait(&post, "published").await;
+        for field in ["parts", "error", "check_at", "url"] {
+            assert_eq!(delivery[field], complete[field], "{field}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_limit_only_delays_a_post() {
     let setup = Setup::telegram(BAKERS).await;
@@ -1322,6 +1365,32 @@ async fn a_backup_publishes_nothing_twice() {
     let body = json!({ "mutations": [again], "now": now }).to_string();
     browser.send(Method::POST, "/api/sync/push", body).await;
     assert_eq!(setup.error(&post, "unknown").await, MAY_BE_THERE);
+    assert_eq!(setup.sent_texts(), ["Fresh bread"]);
+}
+
+/// The user had chosen another time, which only the browser still knows.
+#[tokio::test]
+async fn piggy_asks_about_a_post_that_a_restored_server_sent() {
+    let setup = Setup::telegram(NEWS).await;
+    let browser = setup.browser();
+    let post = setup.publish("Fresh bread", later()).await;
+    let backup = setup.server.back_up().await;
+    browser.unschedule(&post, &setup.channel).await;
+    let request = publish(&post, "Fresh bread", later(), &[&setup.channel]);
+    browser.push(request.clone()).await;
+    let (id, newer) = browser.rows("delivery").await.remove(0);
+    drop(browser);
+
+    let setup = setup.crash().await.restore(backup);
+    setup.fake.next(TEXT, Reaction::Lost);
+    setup.make_due().await;
+    setup.wait(&post, "unknown").await;
+    let browser = setup.browser();
+    browser.restore(&id, newer, 0).await;
+    let is_asked =
+        |delivery: &Value| delivery["request"] == request["id"] && delivery["state"] == "unknown";
+    let delivery = browser.wait_until(&post, &setup.channel, is_asked).await;
+    assert_eq!(delivery["error"], MAY_BE_THERE);
     assert_eq!(setup.sent_texts(), ["Fresh bread"]);
 }
 

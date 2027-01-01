@@ -477,6 +477,38 @@ async fn what_the_user_writes_at_the_same_time_stays() {
 }
 
 #[tokio::test]
+async fn a_text_that_the_user_cleared_for_a_channel_stays_away() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = connect(&server, &fake).await;
+    let agent = browser.agent("Writer").await;
+    let x = browser.channel("twitter").await;
+    let draft = agent.create("Fresh bread").await;
+    let own = json!([{ "id": x, "posts": [{ "text": "Offer: 12 dollars" }] }]);
+    let draft = agent
+        .update(&draft, json!({ "channels": own }))
+        .await
+        .unwrap();
+    let own = draft["channels"][0]["posts"][0]["id"].as_str().unwrap();
+    let clear = json!({
+        "type": "save_variant", "post": draft["id"], "channel": x,
+        "base": [segment(own, "Offer: 12 dollars")], "segments": [segment(own, "")],
+    });
+    assert_eq!(browser.push(with_id(clear)).await.0, Value::Null);
+
+    // The agent did not read the draft again.
+    let edit = json!([{ "id": x, "posts": [{ "id": own, "text": "Offer: 10 dollars" }] }]);
+    let after = agent
+        .update(&draft, json!({ "channels": edit }))
+        .await
+        .unwrap();
+    assert_eq!(texts(&after["channels"][0]["posts"]), [""]);
+    assert_eq!(texts(&after["other_versions"]), ["Offer: 10 dollars"]);
+    let note = after["notes"][0].as_str().unwrap();
+    assert!(note.contains("in the meantime"), "{note}");
+}
+
+#[tokio::test]
 async fn an_agent_changes_what_it_wrote() {
     let fake = Fake::start().await;
     let server = Server::with_services(fake.options());

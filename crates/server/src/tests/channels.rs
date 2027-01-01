@@ -162,6 +162,38 @@ async fn a_channel_can_have_a_text_of_its_own() {
 }
 
 #[tokio::test]
+async fn a_text_that_was_cleared_for_a_channel_does_not_come_back() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let laptop = connect(&server, &fake).await;
+    let phone = Browser::sign_in(&server).await;
+    let x = laptop.channel("twitter").await;
+    let post = laptop.draft("Fresh bread", &[&x]).await;
+    let (own, other) = (id(), id());
+    let text = |id: &str, text: &str| Some(json!([segment(id, text)]));
+
+    // One that was blank from the beginning gives way to any other.
+    laptop.push(vary(&post, &x, None, text(&other, ""))).await;
+    phone
+        .push(vary(&post, &x, None, text(&own, "Good day")))
+        .await;
+    let row = laptop.post(&post).await;
+    assert_eq!(
+        row["variants"][&x]["segments"],
+        json!(text(&own, "Good day"))
+    );
+    assert_eq!(row["copies"], json!([]));
+
+    let clear = vary(&post, &x, text(&own, "Good day"), text(&own, ""));
+    laptop.push(clear).await;
+    let edit = vary(&post, &x, text(&own, "Good day"), text(&own, "Great day"));
+    phone.push(edit).await;
+    let row = laptop.post(&post).await;
+    assert_eq!(row["variants"][&x]["segments"], json!(text(&own, "")));
+    assert_eq!(row["copies"][0]["text"], "Great day");
+}
+
+#[tokio::test]
 async fn settings_are_changed_one_by_one() {
     let fake = Fake::start().await;
     let server = Server::with_services(fake.options());

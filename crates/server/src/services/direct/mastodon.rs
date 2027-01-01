@@ -25,8 +25,10 @@ use crate::{
 /// In the catalog.
 pub const PLATFORM: &str = "mastodon";
 const NAME: &str = "Mastodon";
-/// How many posts a server lists at most.
+/// How many posts a server lists at once.
 const PAGE: usize = 40;
+/// How many times Piggy asks for older posts before it leaves the question to the user.
+const MAX_PAGES: usize = 10;
 /// A video can take minutes.
 const LONGEST_PROCESSING: Duration = Duration::from_secs(10 * 60);
 /// How often to ask about the same file again after a lost answer.
@@ -348,24 +350,13 @@ impl Mastodon<'_> {
         check(&answer).map(|_| false)
     }
 
-    /// Costs two requests, and one more for each post that came at the same time.
+    /// Costs two requests, one more for each post that came at the same time, and one more for every 40 posts since.
     pub async fn posts(&self, attempt: &Attempt) -> Result<Posts, Failure> {
         // Nothing is sent before it is due.
         let time = attempt.submitted_at.max(attempt.due_at.unwrap_or(0));
         // The user can give it another name.
         let own = self.application().await?.name;
-        let account = &self.login.account;
-        let mut url = self.address(&["api", "v1", "accounts", account, "statuses"]);
-        url.query_pairs_mut()
-            .append_pair("limit", &PAGE.to_string())
-            .append_pair("exclude_reblogs", "true");
-        let answer = self.send(self.request(Method::GET, url).await?).await?;
-        let statuses: Vec<Status> = read(check(&answer)?)?;
-        // The newest one comes first.
-        let is_all = statuses.len() < PAGE
-            || statuses
-                .last()
-                .is_some_and(|oldest| oldest.time() < time - EARLY);
+        let (statuses, is_all) = self.statuses(time - EARLY).await?;
         let mut posts = Vec::new();
         for status in statuses {
             let at = status.time();
@@ -397,6 +388,31 @@ impl Mastodon<'_> {
             });
         }
         Ok(Posts { posts, is_all })
+    }
+
+    /// The posts of the account, and whether these are all that came after `start`.
+    async fn statuses(&self, start: i64) -> Result<(Vec<Status>, bool), Failure> {
+        let account = &self.login.account;
+        let mut statuses: Vec<Status> = Vec::new();
+        for _ in 0..MAX_PAGES {
+            let mut url = self.address(&["api", "v1", "accounts", account, "statuses"]);
+            url.query_pairs_mut()
+                .append_pair("limit", &PAGE.to_string())
+                .append_pair("exclude_reblogs", "true");
+            if let Some(oldest) = statuses.last() {
+                url.query_pairs_mut().append_pair("max_id", &oldest.id);
+            }
+            let answer = self.send(self.request(Method::GET, url).await?).await?;
+            let page: Vec<Status> = read(check(&answer)?)?;
+            // The newest one comes first.
+            let is_last =
+                page.len() < PAGE || page.last().is_some_and(|oldest| oldest.time() < start);
+            statuses.extend(page);
+            if is_last {
+                return Ok((statuses, true));
+            }
+        }
+        Ok((statuses, false))
     }
 
     /// What was written, without what Mastodon made of it. `None` if the post is gone.

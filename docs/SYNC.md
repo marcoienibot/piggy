@@ -162,12 +162,16 @@ Otherwise it is `pending`, and `crates/server/src/publisher.rs` takes over:
   - A single post with the same text and time is the one, and the delivery is `scheduled`. That does not count for a
     thread, because only its first text can be compared.
   - If nothing is like it, the delivery is `failed`, and a retry looks again before it sends anything.
-  - In every other case the user has to look, and answers with `resolve_delivery`. That is so if a post has only the same
-    text or the same time, if there are two of them, if there is no text to compare, or if the service lists only a part
-    of its posts. If they say that it is not there, the delivery is `failed`. A retry looks again if Piggy had not finished
-    looking.
-- While an earlier attempt may be at the service, the delivery is about that one. If Piggy cannot look for it, or the user
-  takes the post back, the delivery is `unknown` until it is clear what became of the attempt.
+  - In every other case the user has to look, and answers with `resolve_delivery`. That is so if a post has only the
+    same text or the same time, if there are two of them, if there is no text to compare, or if the service lists only a
+    part of its posts. It is also so if another delivery on the channel may have sent the same text at about the same
+    time, and Piggy does not know the id of that one either. If they say that it is not there, the delivery is `failed`.
+    A retry looks again if Piggy had not finished looking.
+  - While another post with the same text is being sent to the channel, the two can be mixed up, so Piggy looks again a
+    minute later.
+- While an earlier attempt may be at the service, and Piggy has not looked for it yet, the delivery is about that one. If
+  Piggy cannot look for it, or the user takes the post back, the delivery is `unknown` until it is clear what became of the
+  attempt.
 - To take back a post that the service has, it stores `canceling`, asks whether the post is still waiting, and
   deletes it there. If a deletion gets no clear answer, it asks again. If that does not work either, the delivery is
   `unknown` and stays `canceling`: Piggy asks again after a minute, and goes on from there.
@@ -188,9 +192,11 @@ Otherwise it is `pending`, and `crates/server/src/publisher.rs` takes over:
 Piggy holds these posts itself, so some things are simpler, and some are up to Piggy:
 
 - A post for later stays `pending`, and `check_at` is its time. `unschedule` cancels it at once, until the moment in
-  which it becomes `submitting`.
-- If an earlier attempt may have arrived, Piggy looks for it at once, while the user is there, and not when the post is
-  due. If it is not there, the post waits for its time.
+  which it becomes `submitting`. Only if Piggy has not looked yet for an earlier attempt in `doubt`, it does that first.
+- If an earlier attempt may have arrived, Piggy looks for it at once, while the user is there. If it is not there, the
+  post waits for its time. The attempt stays in `doubt` with `was_looked_for`, and Piggy looks once more right before it
+  sends the post, because a slow server can have published the attempt since. If the user takes the post back
+  before that, the attempt stays in `doubt` for the next `publish`. A newer doubt takes its place.
 - While one is waiting, Piggy sleeps for at most a minute, because its timers stand still while the computer sleeps.
 - If it is late, it still goes out up to 15 minutes after its time, or after `requested_at` if it is for now. Later than
   that it is `failed`. Only the start has to be in time: after a long upload, it still goes out up to an hour late. The
@@ -298,10 +304,11 @@ knows counts:
 
 - The delivery with the later `requested_at` replaces the other one. In the same second, the ids of the requests tell which
   one is later. If both are about the same request, `published` comes last, and `pending` first.
-- What is `submitting` or `published` on the server stays.
+- What is `submitting` or `published` on the server stays. Only the beginning of a thread that is `published` gives way
+  to the same one with more `parts`.
 - One with an earlier `requested_at` that may be out does not replace a `failed` or `canceled` one. It becomes the `doubt`,
   so Piggy looks for it before it sends anything there again. But if some of its posts are certainly out, or there is
-  another `doubt` already, it replaces the other one, and Piggy looks at once.
+  another `doubt` for which Piggy has not looked yet, it replaces the other one, and Piggy looks at once.
 - If both are about the same request, the one with more `parts` counts.
 - A `publish` that no server has answered may never have arrived. So it does not replace what can still go out, and Piggy
   only looks for it, also if it is for later: the server may have refused it, or another device may have taken it back.
@@ -309,7 +316,9 @@ knows counts:
   the backup does not have its account, it is `failed`, and `error` says to add the account again. What was `failed` or
   `canceled` comes back without the account too.
 - A thread of which some posts are out is `published`, and Piggy looks for the next one.
-- A `doubt` stays, whether the server or the browser has it.
+- A `doubt` stays, whether the server or the browser has it. If Piggy has looked for it already, or there is none, and a
+  later delivery replaces one that is `unknown` or `submitting`, that one becomes the `doubt`: the restored server can have
+  sent it at the old time. If the later one is `failed` or `canceled`, Piggy only looks when the post is published again.
 
 Everything that a stop interrupted could have arrived, and the database could be a backup. So at a start,
 `submitting` becomes `unknown`, and a `pending` post that is due is only sent after a look whether it is there already.
@@ -317,7 +326,8 @@ Every change before a browser pulls could hide from it that a backup was restore
 moment in which Piggy sent a post, deliveries that are `pending`, `unknown` or `canceling` in the backup, with which Piggy
 goes on at once, `scheduled` ones that are not at the service any more, posts for direct accounts that are due before the
 browser that knows better is there, and two requests for a direct account from two devices, if one was offline: the clocks
-say which one is later, and not the order in which they arrived.
+say which one is later, and not the order in which they arrived. Also, Piggy forgets an attempt if more of them may be out
+than the one that a delivery has a place for.
 
 Agents write drafts through [MCP](MCP.md), with the same merge as `save_post` and the others. Their changes count too, so
 after a backup was restored, all browsers should be opened before an agent writes anything.

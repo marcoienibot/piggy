@@ -119,6 +119,16 @@ fn piggy_finds_some_more_links() {
         ("**https://foo.com/a*b**", &["https://foo.com/a*b"]),
         ("_https://foo.com/a_b_", &["https://foo.com/a_b"]),
         ("`https://foo.com/a`b`", &["https://foo.com/a`b"]),
+        // An address can end with an underscore, as many codes do, if that is no sign for slanted text.
+        ("https://foo.com/a_", &["https://foo.com/a_"]),
+        ("(https://foo.com/a__).", &["https://foo.com/a__"]),
+        ("**https://foo.com/?a=_**", &["https://foo.com/?a=_"]),
+        (
+            "foo.com/a_, foo.com/_",
+            &["https://foo.com/a_", "https://foo.com/_"],
+        ),
+        ("_(https://foo.com/a)_", &["https://foo.com/a"]),
+        ("https://foo.com_ https://foo.com*", &["https://foo.com"; 2]),
         (
             "https://foo.com/a… https://foo.com…",
             &["https://foo.com/a", "https://foo.com"],

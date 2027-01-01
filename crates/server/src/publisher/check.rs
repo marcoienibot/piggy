@@ -125,7 +125,7 @@ async fn give_up(
                 // Nobody looked for it.
                 if service.can_look() {
                     let attempt = delivery.attempt();
-                    delivery.doubt.get_or_insert(attempt);
+                    delivery.may_turn_up(attempt);
                 }
                 delivery.is_unclear(GONE, service);
             })?;
@@ -209,19 +209,23 @@ async fn find(
     let login = login.clone();
     app.write(move |conn| {
         let found = look.as_ref().ok().map(|(look, _)| look);
-        let interference = interference(conn, id, service, found)?;
+        let interference = interference(conn, id, service, &attempt, found)?;
         let is_busy = interference.is_some();
         let look = match interference {
             Some(failure) => look.and(Err(failure)),
             None => look,
         };
         let claimed = delivery::claimed(conn, id)?;
+        let has_twin = delivery::has_twin(conn, id, &attempt)?;
         change(
             conn,
             id,
             delivery.request,
             delivery.state,
             |delivery| match &look {
+                // During the look, a browser brought back that all of the thread is out.
+                _ if !delivery.parts.is_empty()
+                    && delivery.parts.len() >= delivery.content.segments.len() => {}
                 Ok((look, gone)) => {
                     if let Some(draft) = gone {
                         delivery.lost_draft(draft);
@@ -230,7 +234,8 @@ async fn find(
                     if is_earlier {
                         delivery.is_earlier_attempt();
                     }
-                    let (parts, verdict) = look.judge(&attempt, &delivery.parts, &claimed);
+                    let (parts, verdict) =
+                        look.judge(&attempt, &delivery.parts, &claimed, has_twin);
                     if delivery.was_found(&parts, &verdict, service) {
                         if is_earlier {
                             delivery.had_arrived(service);
@@ -250,7 +255,7 @@ async fn find(
                                 delivery.doubt = None;
                             }
                             // An older attempt was not looked for.
-                            delivery.doubt.get_or_insert_with(|| attempt.clone());
+                            delivery.may_turn_up(attempt.clone());
                         }
                         Verdict::Unsure(reason) => {
                             // Another look would find the same again.

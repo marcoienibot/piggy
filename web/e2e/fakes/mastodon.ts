@@ -224,8 +224,9 @@ export class FakeMastodon extends Fake {
 
   #list(account: string, token: MastodonToken, params: URLSearchParams): Answer {
     const limit = Math.min(Number(params.get("limit") ?? 20), 40);
-    const toots = this.toots.filter((toot) => toot.account === account);
-    const latest = toots.toReversed().slice(0, limit);
+    const toots = this.toots.filter((toot) => toot.account === account).toReversed();
+    const start = toots.findIndex(({ id }) => id === params.get("max_id")) + 1;
+    const latest = toots.slice(start, start + limit);
     return { body: latest.map((toot) => this.#status(toot, token)) };
   }
 

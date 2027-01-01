@@ -169,7 +169,7 @@ async fn fail(
                 return;
             }
             let is_known = has_looked && delivery.has_rival(service);
-            if !is_known && delivery.is_earlier_attempt() {
+            if !is_known && delivery.is_in_doubt() && delivery.is_earlier_attempt() {
                 delivery.could_not_look(service, &failure);
             } else {
                 delivery.is_gone(&failure.message, failure.retry_at());
@@ -298,7 +298,8 @@ async fn is_done(
     channel: &Stored,
 ) -> anyhow::Result<Result<bool, Failure>> {
     let of_draft = || delivery.draft.is_some().then(|| delivery.attempt());
-    let Some(mut attempt) = delivery.doubt.clone().or_else(of_draft) else {
+    let doubt = delivery.doubt.clone();
+    let Some(mut attempt) = doubt.clone().or_else(of_draft) else {
         return Ok(Ok(false));
     };
     let (service, request) = (channel.outlet(), delivery.request);
@@ -308,14 +309,17 @@ async fn is_done(
         Err(failure) => return Ok(Err(failure)),
     };
     app.write(move |conn| {
-        if let Some(failure) = interference(conn, id, service, Some(&look))? {
+        if let Some(failure) = interference(conn, id, service, &attempt, Some(&look))? {
             return Ok(Err(failure));
         }
-        let (parts, verdict) = look.judge(&attempt, &[], &delivery::claimed(conn, id)?);
+        let has_twin = delivery::has_twin(conn, id, &attempt)?;
+        let (parts, verdict) = look.judge(&attempt, &[], &delivery::claimed(conn, id)?, has_twin);
         let is_out = !parts.is_empty();
         let mut is_done = is_out || verdict != Verdict::NotThere;
         let looked_for = attempt.draft.as_ref().map(|draft| draft.id.clone());
         let is_pending = change(conn, id, request, State::Pending, |delivery| {
+            // During the look, a browser can have brought back another attempt. This look says nothing about that one.
+            let newer = delivery.doubt.take_if(|now| Some(&*now) != doubt.as_ref());
             if let Some(draft) = &gone {
                 delivery.lost_draft(draft);
             }
@@ -334,15 +338,19 @@ async fn is_done(
             }
             match &verdict {
                 Verdict::NotThere => {
+                    let waits = newer.is_none() && delivery.waits(service, unix_now());
                     if !delivery.has_rival(service) {
-                        delivery.doubt = None;
+                        delivery.doubt.take_if(|_| !waits);
+                        if let Some(doubt) = &mut delivery.doubt {
+                            doubt.was_looked_for = true;
+                        }
                     }
                     // Then Piggy looks for that one, too.
                     let draft = delivery.draft.as_ref().map(|draft| &draft.id);
                     let has_another = draft.is_some() && draft != looked_for.as_ref();
-                    is_done = has_another || delivery.waits(service, unix_now());
+                    is_done = has_another || waits;
                     // The delivery is not what it was when this began.
-                    is_done |= gone.is_some();
+                    is_done |= gone.is_some() || newer.is_some();
                 }
                 Verdict::Found(remote_id) => {
                     delivery.is_earlier_attempt();
@@ -357,6 +365,9 @@ async fn is_done(
                     delivery.is_earlier_attempt();
                     delivery.is_another(url.clone(), service);
                 }
+            }
+            if newer.is_some() {
+                delivery.doubt = newer;
             }
         })?;
         // The user can have taken it back during the look.

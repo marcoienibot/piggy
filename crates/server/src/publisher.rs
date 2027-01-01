@@ -303,7 +303,7 @@ async fn look(
         return Ok((look, None));
     }
     let gone = attempt.draft.take().map(|draft| draft.id);
-    if delivery.state == State::Pending && delivery.doubt.is_none() {
+    if delivery.state == State::Pending && !delivery.is_in_doubt() {
         return Ok((look, gone));
     }
     *attempt = Attempt {
@@ -317,11 +317,12 @@ async fn look(
 
 /// Why a look for a delivery counts for nothing, if that is so. Another post that is going out on the account can be
 /// online already, and Piggy does not know its id yet. That is no problem if Piggy looks for an id, and not for a text.
-/// `look` is what it found, if there was an answer.
+/// `look` is what it found for the `attempt`, if there was an answer.
 fn interference(
     conn: &Connection,
     id: Id,
     network: Outlet,
+    attempt: &Attempt,
     look: Option<&Look>,
 ) -> rusqlite::Result<Option<Failure>> {
     let is_known = matches!(
@@ -329,8 +330,10 @@ fn interference(
         Some(Look::Keyed(_) | Look::Rival(_) | Look::Gone | Look::Other(_) | Look::Unsure(_))
     );
     let by_id = network.takes_ids() || is_known;
-    let compares = network.is_direct() && network.can_look() && !by_id;
-    let is_so = compares && delivery::is_sending_other(conn, id)?;
+    let compares = network.can_look() && !by_id;
+    // A service can take long, so there Piggy does not wait for a post with another text.
+    let like = (!network.is_direct()).then_some(attempt);
+    let is_so = compares && delivery::is_sending_other(conn, id, like)?;
     let message = || format!("Another post is going out on {network} at the moment.");
     Ok(is_so.then(|| Failure::unclear(message())))
 }
