@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { AiNotice } from "../ai/AiNotice";
+import { useTextsForAi } from "../ai/AiWork";
 import { showFocused } from "../keyboard";
 import { UNDO_MS, useNotify } from "../Notice";
 import { type Copy, db, type Row, type Segment, view } from "../sync/db";
@@ -56,6 +57,7 @@ export function Composer({ id, row, channel = null, measure, takesThreads }: Pro
       return saveThread(db, id, channel, from, to, dropCopies);
     },
   );
+  useTextsForAi(segments.map(({ id }) => id));
   const key = `${id}/${channel}`;
   useEffect(() => {
     editors.set(key, edit);

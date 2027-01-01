@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef } from "react";
 import type { Fit } from "../drafts/fit";
 import { Icon } from "../Icon";
 import { apply, type Edit, follow, inverse, shift, touchesSpecial } from "./edits";
@@ -13,39 +13,38 @@ export interface Result {
   undo: Edit[];
 }
 
+export interface OpenReview extends Result {
+  /** Those that the user still has to decide about, for the text `from`. */
+  edits: Edit[];
+  /** The one that is shown. It can be one too many after a decision. */
+  position: number;
+}
+
 interface Props {
   text: string;
-  /** The text that the edits are for. */
-  from: string;
-  edits: Edit[];
+  open: OpenReview;
   measure?: (text: string) => Fit | undefined;
   onText: (text: string) => void;
+  onChange: (open: OpenReview) => void;
   onEnd: (result: Result) => void;
 }
 
-/** Shows edits in the text that they change, and asks about each of them. */
-export function Review({ text, measure, onText, onEnd, ...props }: Props) {
-  const [open, setOpen] = useState({
-    from: props.from,
-    edits: props.edits,
-    undo: [] as Edit[],
-    accepted: 0,
-  });
-  const [position, setPosition] = useState(0);
-  if (open.from !== text) {
-    // The text can change during the review. Whoever wrote the newer words wins against an edit.
-    const before = follow(open.edits.slice(0, position), open.from, text);
+/** The text can change during the review. Whoever wrote the newer words wins against an edit. */
+export function followedReview(open: OpenReview, text: string): OpenReview {
+  return {
+    ...open,
+    from: text,
+    edits: follow(open.edits, open.from, text),
+    undo: follow(open.undo, open.from, text),
     // The same edit as before, or the next one if it is gone.
-    setPosition(before.length);
-    setOpen({
-      ...open,
-      from: text,
-      edits: follow(open.edits, open.from, text),
-      undo: follow(open.undo, open.from, text),
-    });
-  }
+    position: follow(open.edits.slice(0, open.position), open.from, text).length,
+  };
+}
+
+/** Shows edits in the text that they change, and asks about each of them. */
+export function Review({ text, open, measure, onText, onChange, onEnd }: Props) {
   const { edits } = open;
-  const index = Math.min(position, edits.length - 1);
+  const index = Math.min(open.position, edits.length - 1);
   const edit = edits[index];
 
   const marks = useRef<HTMLDivElement>(null);
@@ -60,7 +59,7 @@ export function Review({ text, measure, onText, onEnd, ...props }: Props) {
 
   function select(index: number) {
     isMoving.current = true;
-    setPosition(index);
+    onChange({ ...open, position: index });
   }
 
   function decide(decided: Edit[], accept: boolean) {
@@ -68,6 +67,7 @@ export function Review({ text, measure, onText, onEnd, ...props }: Props) {
     const accepted = accept ? decided : [];
     const rest = edits.filter((edit) => !decided.includes(edit));
     const next = {
+      ...open,
       from: apply(text, accepted),
       edits: shift(rest, accepted),
       undo: [...shift(open.undo, accepted), ...inverse(accepted)].sort((a, b) => a.at - b.at),
@@ -79,7 +79,7 @@ export function Review({ text, measure, onText, onEnd, ...props }: Props) {
     if (rest.length === 0) {
       onEnd(next);
     } else {
-      setOpen(next);
+      onChange(next);
     }
   }
 

@@ -120,7 +120,12 @@ export function SegmentEditor(props: Props) {
         </button>
       )}
       {props.splitProblem && <p className="muted">{props.splitProblem}</p>}
-      <AiEditor text={segment.text} measure={props.measure} onText={props.onReplaceText} />
+      <AiEditor
+        id={segment.id}
+        text={segment.text}
+        measure={props.measure}
+        onText={props.onReplaceText}
+      />
       {copies
         .filter((copy) => copy.of === segment.id)
         .map((copy) => (

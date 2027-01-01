@@ -632,6 +632,104 @@ test("edits the text of the open tab and no other one", async () => {
   await expectTexts({ all: "The cat sat on the mat", [x]: "A cat sat on teh mat" });
 });
 
+test("a run and its review go on while another tab is open", async () => {
+  const before = "Teh cat sat on teh mat";
+  const { id, channels } = await openFor([X, LINKEDIN], segment(before));
+  const [x = ""] = channels;
+  const run = await start();
+  await openTab(/^X/);
+  expect(run.signal.aborted).toBe(false);
+  // The same text, but not the same one to edit.
+  await screen.findByRole("button", { name: "Fix grammar" });
+  expect(screen.queryByText(/the AI is working/)).toBeNull();
+  run.done("The cat sat on the mat");
+  const other = await start("Simplify");
+  other.done("Teh cat sat on a mat");
+  await screen.findByText("Edit 1 of 1: Replace “teh” with “a”");
+
+  await openTab(/^All/);
+  await screen.findByText("Edit 1 of 2: Replace “Teh” with “The”");
+  await press("Accept");
+  await openTab(/^X/);
+  // It still had the shared text, and the word that is different now is not that of this edit.
+  await press("Accept");
+  await openTab(/^All/);
+  await screen.findByText("Edit 1 of 1: Replace “teh” with “the”");
+  await press("Accept");
+  await vi.waitFor(async () =>
+    expect(await textsOf(id)).toEqual({
+      all: "The cat sat on the mat",
+      [x]: "The cat sat on a mat",
+    }),
+  );
+  await openTab(/^X/);
+  await screen.findByText("1 edit accepted.");
+  await openTab(/^All/);
+  await screen.findByText("2 edits accepted.");
+  await press("Undo");
+  await vi.waitFor(async () =>
+    expect(await textsOf(id)).toEqual({ all: before, [x]: "The cat sat on a mat" }),
+  );
+});
+
+test("a review follows what changed while another tab was open", async () => {
+  const { id } = await openFor([X], segment("Teh cat sat on teh mat, happyly"));
+  const change = async (text: string) => {
+    const segments = (await storedPost(id))?.segments ?? [];
+    const changed = segments.map((segment) => ({ ...segment, text }));
+    await act(() => savePost(db, id, segments, changed));
+    // This tab still has the shared text.
+    await vi.waitFor(() => expect(field().value).toBe(text));
+  };
+  const run = await start();
+  await openTab(/^X/);
+  await change("One cat sat on teh mat, happyly");
+  run.done("The cat sat on the mat, happily");
+  await openTab(/^All/);
+  await screen.findByText("Edit 1 of 2: Replace “teh” with “the”");
+  await openTab(/^X/);
+  await change("One cat sat on teh mat, happyly!");
+  await openTab(/^All/);
+  await screen.findByText("Edit 1 of 1: Replace “teh” with “the”");
+  await press("Accept");
+  await stored(id, "One cat sat on the mat, happyly!");
+});
+
+test("the focus stays at the AI when a run ends that another tab has seen", async () => {
+  await openFor([X], segment("Teh cat"));
+  const run = await start();
+  await openTab(/^X/);
+  await openTab(/^All/);
+  (await screen.findByRole("button", { name: "Cancel" })).focus();
+  run.done("The cat");
+  await announced("The AI suggested 1 edit.");
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: "AI" }));
+});
+
+test("leaving the draft cancels the runs of all tabs", async () => {
+  await openFor([X], segment("Hello"));
+  await start();
+  await openTab(/^X/);
+  await start();
+  expect(runs.map(({ signal }) => signal.aborted)).toEqual([false, false]);
+  await userEvent.click(screen.getByRole("link", { name: "Drafts" }));
+  await vi.waitFor(() => expect(runs.map(({ signal }) => signal.aborted)).toEqual([true, true]));
+});
+
+test("removing a post of a thread cancels its run, and no other one", async () => {
+  await openFor([X], segment("Frist"), segment("Secnod"));
+  for (const [index, fix] of (
+    await screen.findAllByRole("button", { name: "Fix grammar" })
+  ).entries()) {
+    await userEvent.click(fix);
+    await vi.waitFor(() => expect(runs).toHaveLength(index + 1));
+  }
+  await press("Remove post 2");
+  await vi.waitFor(() => expect(runs.map(({ signal }) => signal.aborted)).toEqual([false, true]));
+  runs[0]?.done("First");
+  await announced("Edit 1 of 1: Replace “Frist” with “First”");
+});
+
 test("an edit in one post of a thread leaves the others alone", async () => {
   const { id, channels } = await openFor([X, LINKEDIN], segment("Frist"), segment("Secnod"));
   await openTab(/^X/);
