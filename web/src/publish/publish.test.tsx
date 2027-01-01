@@ -125,6 +125,32 @@ test("a channel is chosen and taken out with one tap", async () => {
   expect((await storedPost(id))?.channels).toEqual([]);
 });
 
+test("a channel that is chosen right before the first word does not add a blank post", async () => {
+  await receive("channel", X);
+  show(`/drafts/${newId()}`);
+  const chip = await screen.findByRole("checkbox", { name: "X Acme" });
+  // Like a slow device: the editor does not show what the channel has stored before the user types.
+  const release = pause();
+  await userEvent.click(chip);
+  await userEvent.type(textbox(), "Hello");
+  expect(await db.outbox.count()).toBe(0);
+  release();
+  await tab(/^X/);
+
+  const changes = await vi.waitFor(async () => {
+    const entries = await db.outbox.orderBy("n").toArray();
+    expect(entries).toHaveLength(3);
+    return entries.map(({ change }) => change);
+  });
+  // The server would keep both if the text was for another post than the blank one.
+  const [blank] = changes[0]?.type === "save_post" ? changes[0].segments : [];
+  expect(changes).toMatchObject([
+    { type: "save_post", base: [blank], segments: [{ text: "" }] },
+    { type: "save_channels" },
+    { type: "save_post", base: [blank], segments: [{ ...blank, text: "Hello" }] },
+  ]);
+});
+
 test("the same account in both services can be told apart, and Piggy warns about it", async () => {
   const twin = channelLike({ service: "postiz", platform: "x" });
   await open("Hello", X, twin);
