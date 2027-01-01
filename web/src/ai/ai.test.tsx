@@ -25,6 +25,7 @@ import {
   session,
   storedImage,
 } from "../testing";
+import { AiWork, useTextsForAi, useWork } from "./AiWork";
 import type { EditRequest, Status } from "./server";
 
 const CLAUDE = {
@@ -827,6 +828,35 @@ test("a run whose channel or post is gone does not hold up the next one", async 
   await openTab(/^X/);
   await announced("Canceled.");
   await screen.findByRole("button", { name: "Fix grammar" });
+});
+
+const onRender = vi.fn();
+
+function Thread() {
+  useTextsForAi(["a"]);
+  onRender();
+  return <StepButton />;
+}
+
+function StepButton() {
+  const { step, setStep } = useWork("a");
+  return (
+    <button type="button" onClick={() => setStep({ name: "ready", message: "New" })}>
+      {(step.name === "ready" && step.message) || "Old"}
+    </button>
+  );
+}
+
+test("a step of the AI does not render the whole thread again", async () => {
+  render(
+    <AiWork tab={null} hasText={() => true}>
+      <Thread />
+    </AiWork>,
+  );
+  onRender.mockClear();
+  await press("Old");
+  await screen.findByRole("button", { name: "New" });
+  expect(onRender).not.toHaveBeenCalled();
 });
 
 test("an edit in one post of a thread leaves the others alone", async () => {

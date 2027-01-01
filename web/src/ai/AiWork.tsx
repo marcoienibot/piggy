@@ -32,17 +32,13 @@ interface Run {
 
 interface Work {
   tab: string | null;
-  steps: Record<string, Step>;
   setSteps: Dispatch<SetStateAction<Record<string, Step>>>;
   runs: Map<string, Run>;
 }
 
-const WorkContext = createContext<Work>({
-  tab: null,
-  steps: {},
-  setSteps: () => {},
-  runs: new Map(),
-});
+const WorkContext = createContext<Work>({ tab: null, setSteps: () => {}, runs: new Map() });
+/** Apart from the rest, because a step can change with every key, and most of the page does not show it. */
+const StepsContext = createContext<Record<string, Step>>({});
 
 /**
  * Keeps what the AI does for each text of a post, because the editor of a text goes away when the user opens the tab of
@@ -74,17 +70,21 @@ export function AiWork(props: {
       }
     }
   });
-  const work = useMemo(() => ({ tab, steps, setSteps, runs }), [tab, steps, runs]);
-  return <WorkContext value={work}>{children}</WorkContext>;
+  const work = useMemo(() => ({ tab, setSteps, runs }), [tab, runs]);
+  return (
+    <WorkContext value={work}>
+      <StepsContext value={steps}>{children}</StepsContext>
+    </WorkContext>
+  );
 }
 
 const READY: Step = { name: "ready" };
 
 /** For one text of the open tab. Two tabs can have a text with the same id. */
 export function useWork(text: string) {
-  const { tab, steps, setSteps, runs } = use(WorkContext);
+  const { tab, setSteps, runs } = use(WorkContext);
   const key = `ai-${tab}-${text}`;
-  const step = steps[key] ?? READY;
+  const step = use(StepsContext)[key] ?? READY;
   return {
     key,
     step,
