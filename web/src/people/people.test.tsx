@@ -336,22 +336,32 @@ test("without an address book, the button leads to the form that adds somebody",
 });
 
 test("that form stays in view when what is above it arrives later", async () => {
-  let answer = (_: Response) => {};
-  const accounts = new Promise<Response>((resolve) => (answer = resolve));
-  fetchMock.mockImplementation(async (path) =>
-    path === "/api/accounts" ? accounts : session("signed_in"),
+  /** What happens when the size of the page changes, which it never does in jsdom. */
+  const watching = new Map<object, () => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe: (element: Element) => void;
+      disconnect = () => watching.delete(this);
+      constructor(onResize: () => void) {
+        this.observe = (element) => element === document.body && watching.set(this, onResize);
+      }
+    },
   );
+  const grow = () => {
+    for (const onResize of watching.values()) {
+      onResize();
+    }
+  };
   show("/settings#address-book");
   await vi.waitFor(() => expect(document.activeElement).toBe(field("Name")));
-  // The other panels have no answer that they understand.
-  await vi.waitFor(() => expect(screen.getAllByText("Loading…")).toHaveLength(1));
-  const isThere = () => screen.queryByRole("button", { name: "Add an account" }) !== null;
-  const scrolled: unknown[] = [];
-  vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
-    scrolled.push([this, isThere()]);
-  });
-  answer(Response.json([]));
-  await vi.waitFor(() => expect(scrolled.at(-1)).toEqual([field("Name"), true]));
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  grow();
+  expect(scroll.mock.contexts).toEqual([field("Name")]);
+  // Whoever scrolls away stays there.
+  fireEvent.wheel(document.body);
+  grow();
+  expect(scroll).toHaveBeenCalledTimes(1);
 });
 
 test("says who the networks get, and counts and publishes that", async () => {
