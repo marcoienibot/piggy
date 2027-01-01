@@ -54,7 +54,7 @@ export async function endNotifications() {
   if (!isSupported()) {
     return;
   }
-  await closeShown();
+  await closeShown().catch(console.error);
   // Another one can arrive until the browser has ended them, and it may not be able to do that.
   await alone(unsubscribe).finally(closeShown);
 }

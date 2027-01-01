@@ -311,6 +311,17 @@ test("takes notifications from the screen also if the browser cannot end them", 
   await vi.waitFor(() => expect(close).toHaveBeenCalled());
 });
 
+test("ends them also if the browser does not say what is on the screen", async () => {
+  turnedOn();
+  const registration =
+    (await navigator.serviceWorker.getRegistration()) as ServiceWorkerRegistration;
+  vi.spyOn(registration, "getNotifications").mockRejectedValueOnce(new Error("Broken"));
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  open();
+  await userEvent.click(await button("Sign out"));
+  await vi.waitFor(() => expect(subscribed).toBeNull());
+});
+
 test("a tap on a notification opens its page in the window that is open", async () => {
   open("/drafts");
   await screen.findByRole("heading", { level: 1, name: "Drafts" });
