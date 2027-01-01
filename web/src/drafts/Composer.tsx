@@ -21,7 +21,7 @@ import { CopyNotice } from "./CopyNotice";
 import { changeField } from "./changeField";
 import type { Fit } from "./fit";
 import { focusOnPart, neighborOf } from "./focus";
-import { cannotStore, MAX_SEGMENTS, missing, sortOut } from "./limits";
+import { MAX_SEGMENTS, missing, sortOut } from "./limits";
 import { SegmentEditor } from "./SegmentEditor";
 import { canSplit, split } from "./split";
 import { blankSegment, saveThread, threadOf } from "./thread";
@@ -116,7 +116,9 @@ export function Composer({ id, row, channel = null, measure, takesThreads }: Pro
           ),
         );
       } catch (error) {
-        problems.push(cannotStore(error));
+        problems.push(
+          `This browser cannot store files. It may be out of space, or this is a private window. (${error})`,
+        );
       }
     }
     setProblem({ part: segmentId, text: problems.join(" ") });

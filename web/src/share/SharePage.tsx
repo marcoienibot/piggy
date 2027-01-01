@@ -3,76 +3,90 @@ import { useLocation, useNavigate } from "react-router";
 import { EmptyPage } from "../EmptyPage";
 import { useNotify } from "../Notice";
 import { db } from "../sync/db";
-import { type Shared, takeShared, textOf } from "./draft";
-import { keptShares, markSeen } from "./kept";
+import { newId } from "../sync/ids";
+import { type Taken, takeShared, textOf } from "./draft";
+import { forgetShare, keptShares, markSeen } from "./kept";
 
 /** Where the share menu of a phone and links from elsewhere lead. It makes a new draft, and opens that instead. */
 export function SharePage() {
-  const { search } = useLocation();
+  const { search, state } = useLocation();
   const navigate = useNavigate();
   const notify = useNotify();
   /** What was shared, if nothing of it is in a draft. */
-  const [failed, setFailed] = useState<Shared[]>();
-  const [tries, setTries] = useState(0);
+  const [failed, setFailed] = useState<Taken[]>();
+  const kept = new URLSearchParams(search).get("id");
+  /** A link gets one here, and not in its address: that is what another website can write. */
+  const id: string | undefined = kept || state?.id;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: another try does the same again
   useEffect(() => {
-    let isOpen = true;
-    async function take() {
+    if (!id) {
+      navigate({ search }, { replace: true, state: { id: newId() } });
+      return;
+    }
+    const page = new AbortController();
+    async function take(id: string) {
       await untilVisible();
-      const all = isOpen ? await takeShared(db, new URLSearchParams(search)) : [];
-      if (!isOpen) {
+      const all = await takeShared(db, id, kept ? null : new URLSearchParams(search), page.signal);
+      if (page.signal.aborted) {
         return;
       }
-      const started = all.filter(({ draft }) => draft);
-      const newest = started.at(-1);
+      const drafts = all.filter(({ result }) => result === "draft");
+      const newest = drafts.at(-1);
       if (!newest) {
         setFailed(all);
         return;
       }
       // In the place of this page, so that the way back does not lead here.
-      navigate(`/drafts/${newest.draft}`, { replace: true });
+      navigate(`/drafts/${newest.id}`, { replace: true });
       // Each draft says what is missing in it, but that can be below large images.
-      const isPart = started.some(({ problem }) => problem);
+      const isPart = drafts.some(({ problem }) => problem);
       notify({
-        text: `${started.length > 1 ? `${started.length} new drafts` : "New draft"} with ${isPart ? "a part of " : ""}what was shared`,
+        text: `${drafts.length > 1 ? `${drafts.length} new drafts` : "New draft"} with ${isPart ? "a part of " : ""}what was shared`,
       });
-      for (const { problem, isWaiting } of all.filter(({ draft }) => !draft)) {
+      for (const { result, problem } of all.filter(({ result }) => result !== "draft")) {
         notify({
-          text: `${isWaiting ? "This browser could not store another share yet." : "Another share made no draft."} ${problem}`,
+          text: `${result === "waiting" ? "This browser could not store another share yet." : "Another share made no draft."} ${problem}`,
         });
       }
     }
-    take();
-    return () => {
-      isOpen = false;
-    };
-  }, [search, tries, navigate, notify]);
+    take(id);
+    return () => page.abort();
+  }, [id, kept, search, navigate, notify]);
 
   if (failed) {
-    const isWaiting = failed.some(({ isWaiting }) => isWaiting);
+    const waiting = failed.filter(({ result }) => result === "waiting").map(({ id }) => id);
+    const newest = waiting.at(-1);
+    const problem = failed.map(({ problem }) => problem).join(" ");
+    if (!newest) {
+      return (
+        <EmptyPage title="No new draft" heading="Nothing arrived that fits into a draft">
+          {problem}
+        </EmptyPage>
+      );
+    }
+    // The page of one that can still work. The others are forgotten.
+    const tryAgain = () =>
+      navigate({ search: newest === id ? search : `?id=${newest}` }, { replace: true, state });
+    async function forget() {
+      await Promise.all(waiting.map(forgetShare));
+      navigate("/drafts", { replace: true });
+    }
     return (
       <EmptyPage
-        title={isWaiting ? "Not in a draft yet" : "No new draft"}
-        heading={
-          isWaiting
-            ? "This browser could not store what was shared"
-            : "Nothing arrived that fits into a draft"
+        title="Not in a draft yet"
+        heading="This browser could not store what was shared"
+        actions={
+          <>
+            <button type="button" className="button" onClick={tryAgain}>
+              Try again
+            </button>
+            <button type="button" className="button secondary" onClick={forget}>
+              Delete it
+            </button>
+          </>
         }
       >
-        {failed.map(({ problem }) => problem).join(" ")}{" "}
-        {isWaiting && (
-          <button
-            type="button"
-            className="button"
-            onClick={() => {
-              setFailed(undefined);
-              setTries(tries + 1);
-            }}
-          >
-            Try again
-          </button>
-        )}
+        {problem}
       </EmptyPage>
     );
   }

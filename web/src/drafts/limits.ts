@@ -26,10 +26,6 @@ export function sortOut(chosen: File[], count = 0): { files: File[]; problems: s
   return { files, problems };
 }
 
-export function cannotStore(error: unknown) {
-  return `This browser cannot store files. It may be out of space, or this is a private window. (${error})`;
-}
-
 /** What did not get into a new draft, and why, by the id of the draft. Its page says it once. */
 export const missing = new Map<string, string>();
 

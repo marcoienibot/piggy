@@ -229,14 +229,15 @@ An installed Piggy is in the share menu of the system (`share_target` in the man
 `/share` with `title`, `text` and `url` does the same without files.
 
 - The share menu sends a form with `POST /share`. The service worker stores it as it is in a cache (`piggy-shares`), and opens
-  `/share?id=…`. So it works offline, and while nobody is signed in. The page makes the draft and forgets the form. If the
-  app was closed before that, or the browser could not store the draft, its next start does it. What is still there after a
-  week is deleted, and so is all of it when the user signs out.
+  `/share?id=…`. So it works offline, and while nobody is signed in. The page makes the draft and forgets the form. If it
+  went away before that, the next start of the app does it. What is still there after a week is deleted, and so is all of
+  it when the user signs out.
+- A share is stored as a whole or not at all. If the browser cannot store it, it waits, and the user can try again or delete
+  it.
 - Only a share whose page the user had in front of them can become a draft. The page marks it, whatever it shows. Another
-  website can send any number of forms and go on before a page shows. Of those that nobody
-  saw, the service worker keeps only the last three, whose pages may still load. A start of the app deletes them once they
-  are an hour old.
-- The next start can find several shares. Each one that fits becomes a draft that says itself what it misses. The newest one
+  website can send any number of forms and go on before a page shows. Of those that nobody saw, the service worker keeps
+  only the last three, whose pages may still load. A start of the app deletes them once they are an hour old.
+- A page takes all shares that wait. Each one that fits becomes a draft that says itself what it misses. The newest one
   opens, and a notice says how many there are, and why another one is none.
 - The page reads the form itself. `formData()` needs as much memory as the files have bytes, which a phone may not have for
   a video.
@@ -245,10 +246,11 @@ An installed Piggy is in the share menu of the system (`share_target` in the man
   link or form from a share. But it gets no further than that: it is a new draft with plain text and files and without
   channels, it opens in front of the user, and one tap deletes it. Its images can get alt texts of the AI, like all others.
   A website can go to Piggy instead of its own page, which makes one draft without a click. It cannot use the window again in
-  which it opened Piggy (`Cross-Origin-Opener-Policy`), and the popup blocker of the browser wants a click for another one.
-- The id of the draft is the one of the share, so a reload, the way back and a second window make no other one. Two shares
-  are never taken for the same one, also if they look like it: cameras reuse the names of photos, and a draft too many is
-  harmless.
+  which it opened Piggy (`Cross-Origin-Opener-Policy`), and a popup blocker lets it open one or two others for a click.
+- The id of the draft is the one of the share, so a reload, the way back and a second window make no other one. A link gets
+  its id from the page, which puts it into the state of the history. An id in the address could come from another website.
+  Two shares are never taken for the same one, also if they look like it: cameras reuse the names of photos, and a draft
+  too many is harmless.
 - If there is no service worker yet, or an old one, the form goes to the server. That does not store it, because nobody may
   be signed in. It answers with a page that says so, and what to do.
 

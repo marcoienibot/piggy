@@ -130,6 +130,9 @@ async function drafts() {
   });
 }
 
+/** Takes a kept share like its page does. */
+const take = (id: string) => takeShared(db, id, null, new AbortController().signal);
+
 const textField = () => screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Text" });
 const heading = (name: string) => screen.findByRole("heading", { level: 1, name });
 
@@ -156,12 +159,19 @@ test.each([
   ["the link with a slash less", { text: LINK, url: `${LINK}/` }, LINK],
   ["another link", { text: `${LINK}/recipe`, url: LINK }, `${LINK}/recipe\n\n${LINK}`],
   ["the title twice", { title: "Rye (new)", text: `Rye (new) - ${LINK}` }, `Rye (new) - ${LINK}`],
-  ["a title with the text", { title: "Rye is here", text: "Rye" }, "Rye is here"],
+  ["the title in a line", { title: "Rye", text: `New:\nRye\n${LINK}` }, `New:\nRye\n${LINK}`],
+  ["the title for the text", { title: "One\nTwo", text: "One\nTwo" }, "One\nTwo"],
   [
     "a title that ends the link",
-    { title: "Bread", text: "https://en.wikipedia.org/wiki/Bread" },
-    "Bread\n\nhttps://en.wikipedia.org/wiki/Bread",
+    { title: "Bread", text: "https://en.wikipedia.org/wiki/Category:Bread" },
+    "Bread\n\nhttps://en.wikipedia.org/wiki/Category:Bread",
   ],
+  [
+    "the link in another one",
+    { text: `https://archive.example/${LINK}`, url: LINK },
+    `https://archive.example/${LINK}\n\n${LINK}`,
+  ],
+  ["the link next to a word", { text: `Look:${LINK}`, url: LINK }, `Look:${LINK}`],
   [
     "a title that is a place in the link",
     { title: "Rye", url: `${LINK}#Rye` },
@@ -230,8 +240,7 @@ test.each([0, 1, 20, BOUNDARY.length + 3])(
 );
 
 test("opens what was shared as a new draft", async () => {
-  const other = newId();
-  await takeShared(db, new URLSearchParams({ text: `Another ${other}` }));
+  await take((await share({ text: "Another" })).split("=")[1] ?? "");
   const address = await share({ title: "Rye", text: LINK, url: "" }, [PNG]);
   const length = history.length;
   open(address);
@@ -375,14 +384,43 @@ test("a link starts a draft, and only text comes out of it", async () => {
 test("two windows make one draft", async () => {
   const id = (await share({ text: "Rye" }, [PNG])).split("=")[1] ?? "";
   const form = kept.get(waiting()[0] ?? "");
-  const address = new URLSearchParams({ id });
-  const taken = await Promise.all([takeShared(db, address), takeShared(db, address)]);
+  const taken = await Promise.all([take(id), take(id)]);
   // The page was closed before it could forget the share.
   kept.set(`${location.origin}/share?id=${id}`, form as NonNullable<typeof form>);
-  taken.push(await takeShared(db, address), await takeShared(db, address));
-  expect(taken).toEqual(Array(4).fill([{ draft: id, problem: "" }]));
+  taken.push(await take(id), await take(id));
+  expect(taken).toEqual(Array(4).fill([{ id, result: "draft", problem: "" }]));
   expect(await drafts()).toHaveLength(1);
   expect(await db.blobs.count()).toBe(1);
+});
+
+test("a link makes one draft, also if its page is built again", async () => {
+  const add = db.outbox.add.bind(db.outbox);
+  vi.spyOn(db.outbox, "add").mockImplementationOnce((entry) => {
+    // The server says in this moment that nobody is signed in any more.
+    cleanup();
+    return add(entry);
+  });
+  open("/share?text=Rye");
+  await vi.waitFor(async () => expect(await drafts()).toHaveLength(1));
+  expect(location.pathname).toBe("/share");
+
+  render(<App />);
+  expect((await textField()).value).toBe("Rye");
+  expect(await drafts()).toHaveLength(1);
+
+  // The same link again is another one.
+  cleanup();
+  open("/share?text=Rye");
+  await textField();
+  expect(await drafts()).toHaveLength(2);
+});
+
+test("a link also takes the shares that waited before it", async () => {
+  await shareSignedOut({ text: "Old rye" });
+  open("/share?text=Fresh+rye");
+  expect((await textField()).value).toBe("Fresh rye");
+  await screen.findByText("2 new drafts with what was shared");
+  expect(waiting()).toEqual([]);
 });
 
 test("never takes two shares for the same one", async () => {
@@ -453,29 +491,58 @@ test.each([
   expect(waiting()).toEqual([]);
 });
 
-test("keeps the text if the browser cannot store the files", async () => {
-  vi.spyOn(db.blobs, "bulkPut").mockRejectedValueOnce(new Error("Disk full"));
-  open(await share({ text: "Rye" }, [PNG]));
-  expect((await textField()).value).toBe("Rye");
-  screen.getByText(/^This browser cannot store files.*Disk full/);
-  expect((await drafts())[0]?.segments[0]?.media_ids).toEqual([]);
-});
-
 test.each([
-  ["a text", () => vi.spyOn(db.outbox, "add"), { text: "Rye" }, []],
-  ["a file", () => vi.spyOn(db.blobs, "bulkPut"), {}, [PNG]],
-])("keeps %s that the browser cannot store as a draft", async (_, store, texts, files) => {
+  ["a text", () => vi.spyOn(db.outbox, "add"), "Rye", []],
+  ["a file", () => vi.spyOn(db.blobs, "bulkPut"), "", [PNG]],
+  ["a text with a file", () => vi.spyOn(db.blobs, "bulkPut"), "Rye", [PNG]],
+])("stores %s as a whole or not at all", async (_, store, text, files) => {
   store().mockRejectedValueOnce(new Error("Disk full"));
-  open(await share(texts, files));
+  open(await share({ text }, files));
   await heading("Not in a draft yet");
   screen.getByText(/Disk full/);
   expect(waiting()).toHaveLength(1);
+  expect(await drafts()).toEqual([]);
 
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
-  expect((await textField()).value).toBe(files.length > 0 ? "" : "Rye");
+  expect((await textField()).value).toBe(text);
   const [draft] = await drafts();
   expect(draft?.segments[0]?.media_ids).toHaveLength(files.length);
   expect(waiting()).toEqual([]);
+});
+
+test("tries a link again", async () => {
+  vi.spyOn(db.outbox, "add").mockRejectedValueOnce(new Error("Disk full"));
+  open("/share?text=Rye");
+  await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  expect((await textField()).value).toBe("Rye");
+});
+
+test("only tries those again that can still work", async () => {
+  await shareSignedOut({}, [PNG]);
+  vi.spyOn(db.blobs, "bulkPut").mockRejectedValueOnce(new Error("Disk full"));
+  open(await share({}, [PDF]));
+  await heading("Not in a draft yet");
+  screen.getByText(/Disk full.*“menu.pdf” cannot be used/);
+
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByText("New draft with what was shared");
+  expect(screen.queryByText(/^Another share/)).toBeNull();
+  expect(await drafts()).toHaveLength(1);
+});
+
+test("deletes what the browser cannot store", async () => {
+  vi.spyOn(db.blobs, "bulkPut").mockRejectedValue(new Error("Disk full"));
+  await shareSignedOut({}, [PNG]);
+  open(await share({ text: "Rye" }, [PNG]));
+  await userEvent.click(await screen.findByRole("button", { name: "Delete it" }));
+  await heading("Drafts");
+  expect(kept.size).toBe(0);
+
+  cleanup();
+  open("/");
+  await heading("Drafts");
+  await pause();
+  expect(location.pathname).toBe("/drafts");
 });
 
 test("tries a share again at the next start, if only another one got a draft", async () => {
@@ -493,13 +560,65 @@ test("tries a share again at the next start, if only another one got a draft", a
   expect(waiting()).toEqual([]);
 });
 
-test("signing out deletes what was shared", async () => {
-  vi.spyOn(db.blobs, "bulkPut").mockRejectedValue(new Error("Disk full"));
-  open(await share({}, [PNG]));
-  await heading("Not in a draft yet");
+/** Goes to the settings and signs out there. */
+async function signOut() {
   await userEvent.click(screen.getByRole("link", { name: "Settings" }));
   fetchMock.mockImplementation(async () => new Response(null, { status: 204 }));
   await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
   await heading("Sign in");
+}
+
+test("signing out deletes what was shared", async () => {
+  vi.spyOn(db.blobs, "bulkPut").mockRejectedValue(new Error("Disk full"));
+  open(await share({}, [PNG]));
+  await heading("Not in a draft yet");
+  await signOut();
   expect(kept.size).toBe(0);
+});
+
+test("signing out does not need the caches", async () => {
+  const refuse = () => Promise.reject(new DOMException("The operation is insecure."));
+  vi.stubGlobal("caches", { open: refuse, match: refuse, delete: refuse });
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  open("/share?text=Rye");
+  expect((await textField()).value).toBe("Rye");
+  await db.outbox.clear();
+  await signOut();
+  expect(screen.queryByText(/did not delete/)).toBeNull();
+});
+
+/** Opens a share, and returns a function that lets the page go on reading it. */
+async function openSlowly(address: string) {
+  const { match } = caches;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const read = vi.spyOn(caches, "match").mockImplementation(async (...request) => {
+    const form = await match(...request);
+    await gate;
+    return form;
+  });
+  open(address);
+  await waitFor(() => expect(read).toHaveBeenCalled());
+  return async () => {
+    release();
+    await pause();
+  };
+}
+
+test("stores nothing after somebody signed out", async () => {
+  const goOn = await openSlowly(await share({ text: "Rye" }, [PNG]));
+  await signOut();
+  await goOn();
+  const tables = [db.rows, db.outbox, db.blobs];
+  expect(await Promise.all(tables.map((table) => table.count()))).toEqual([0, 0, 0]);
+});
+
+test("goes on at the next start if the user leaves the page", async () => {
+  const goOn = await openSlowly(await share({ text: "Rye" }, [PNG]));
+  await userEvent.click(screen.getByRole("link", { name: "Drafts" }));
+  await goOn();
+  expect(await drafts()).toEqual([]);
+  cleanup();
+  open("/");
+  expect((await textField()).value).toBe("Rye");
 });

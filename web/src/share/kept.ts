@@ -47,15 +47,18 @@ export async function markSeen(id: string) {
   }
 }
 
-export async function readShare(id: string): Promise<FormData | undefined> {
+/** Returns an empty form if it is gone. */
+export async function readShare(id: string): Promise<FormData> {
   const kept = await globalThis.caches?.match(addressOf(id), { cacheName: CACHE });
-  return kept && readForm(await kept.blob(), kept.headers.get("Content-Type") ?? "");
+  return kept
+    ? readForm(await kept.blob(), kept.headers.get("Content-Type") ?? "")
+    : new FormData();
 }
 
 export async function forgetShare(id: string) {
-  const cache = await caches.open(CACHE);
-  await cache.delete(addressOf(id));
-  await cache.delete(addressOf(id) + SEEN);
+  const cache = await globalThis.caches?.open(CACHE);
+  await cache?.delete(addressOf(id));
+  await cache?.delete(addressOf(id) + SEEN);
 }
 
 export async function forgetAllShares() {
