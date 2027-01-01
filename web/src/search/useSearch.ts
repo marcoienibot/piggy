@@ -5,6 +5,7 @@ import { useChannels } from "../channels/useChannels";
 import { LISTS, type List, type Lists, listsOf } from "../publish/lists";
 import { usePosts } from "../publish/usePublishing";
 import { db, type Row, rowsOf, view } from "../sync/db";
+import { useIsComplete } from "../sync/useSync";
 import { textOf, wordsOf } from "./search";
 
 /** The search on the page with one of the lists. `all` and `shown` are undefined while loading. */
@@ -36,7 +37,9 @@ export function useSearch(list: List) {
     return Object.fromEntries(found) as Lists;
   }, [lists, texts, words]);
 
-  const isReady = channels !== undefined && altTexts !== undefined;
+  const isComplete = useIsComplete();
+  const isEmpty = lists?.[list].length === 0;
+  const isReady = channels !== undefined && altTexts !== undefined && (isComplete || !isEmpty);
   return {
     list,
     channels,
@@ -45,6 +48,8 @@ export function useSearch(list: List) {
     all: isReady ? lists?.[list] : undefined,
     shown: isReady ? (found ?? lists)?.[list] : undefined,
     found,
+    /** The list is empty, but only because this browser does not have everything yet. */
+    isMissing: isComplete === false && isEmpty,
   };
 }
 

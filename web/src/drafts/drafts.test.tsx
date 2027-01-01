@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { App } from "../App";
+import { channelLike, receive as receiveRow } from "../publish/testing";
 import { formatAgo } from "../publish/time";
 import { SyncStatus } from "../SyncStatus";
 import {
@@ -225,6 +226,52 @@ test("a text starts at the side where its script starts", async () => {
   expect(screen.getByRole("textbox", { name: "Text" }).dir).toBe("auto");
   await userEvent.click(screen.getByRole("link", { name: "Drafts" }));
   expect((await screen.findByText("مرحبا", { selector: ".preview" })).dir).toBe("auto");
+});
+
+test("the empty list says what it takes to publish", async () => {
+  render(<App />);
+  await screen.findByText("No drafts yet");
+  const main = within(screen.getByRole("main"));
+  const hint = main.getByText(/^You can write now\. To publish, add an account in the/);
+  expect(within(hint).getByRole("link").getAttribute("href")).toBe("/settings");
+
+  const channel = await act(() => receiveRow("channel", channelLike({})));
+  await screen.findByText("Posts you are working on will be listed here.");
+  expect(screen.queryByText(/^You can write now/)).toBeNull();
+  await act(() => receiveRow("channel", channelLike({ state: "gone" }), channel));
+  await screen.findByText(/^You can write now/);
+});
+
+test("nothing is called empty before everything has arrived, and writing works", async () => {
+  await db.meta.clear();
+  render(<App />);
+  const main = within(await screen.findByRole("main"));
+  const open = (name: string) => userEvent.click(screen.getByRole("link", { name }));
+  const missing = () => main.findByText("Piggy has not loaded everything from the server yet.");
+  await missing();
+  expect(screen.queryByText("No drafts yet")).toBeNull();
+
+  await userEvent.click(screen.getByRole("button", { name: "New draft" }));
+  await userEvent.type(await screen.findByRole("textbox", { name: "Text" }), "Hello");
+  await missing();
+  expect(screen.queryByText(/add an account/)).toBeNull();
+  await expectStored("Hello");
+  await open("Drafts");
+  await screen.findByRole("link", { name: /^Hello/ });
+
+  for (const [name, empty] of [
+    ["Scheduled", "Nothing scheduled"],
+    ["Published", "Nothing published yet"],
+  ] as const) {
+    await open(name);
+    await screen.findByRole("heading", { level: 1, name });
+    await missing();
+    expect(screen.queryByText(empty)).toBeNull();
+  }
+  await act(() => finishPull(db, { since: 0 }, { rows: [], seq: 0 }));
+  await screen.findByText("Nothing published yet");
+  await open("Scheduled");
+  await screen.findByText("Nothing scheduled");
 });
 
 test("deletes a draft and brings it back", async () => {

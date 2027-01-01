@@ -9,6 +9,7 @@ import { useLastChannels, useProgress } from "../publish/usePublishing";
 import { db, getRow, view } from "../sync/db";
 import { newId } from "../sync/ids";
 import { inOrder, savePost } from "../sync/mutations";
+import { useIsComplete } from "../sync/useSync";
 import { previewOf } from "./preview";
 import { useDeleteDraft } from "./useDeleteDraft";
 import { useDuplicate } from "./useDuplicate";
@@ -43,10 +44,12 @@ function Draft({ id }: { id: string }) {
   const progress = useProgress(id);
   const channels = useChannels();
   const lastChannels = useLastChannels(id);
+  const isComplete = useIsComplete();
   const deleteDraft = useDeleteDraft();
   const navigate = useNavigate();
   const { search } = useLocation();
-  if (row === undefined || !progress || !channels || !lastChannels) {
+  // All at once, so that nothing moves the text when the user is about to write.
+  if (row === undefined || isComplete === undefined || !progress || !channels || !lastChannels) {
     return null;
   }
 
@@ -100,7 +103,10 @@ function Draft({ id }: { id: string }) {
           </div>
         )}
       </div>
-      <PostEditor {...{ id, row, progress, channels, lastChannels }} planned={plannedIn(search)} />
+      <PostEditor
+        {...{ id, row, progress, channels, lastChannels, isComplete }}
+        planned={plannedIn(search)}
+      />
     </>
   );
 }

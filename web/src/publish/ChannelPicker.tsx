@@ -1,8 +1,9 @@
 import { type MouseEvent, useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { PlatformMark } from "../channels/ChannelName";
 import { type Channels, channelOf, listed, type NamedChannel } from "../channels/useChannels";
 import { showFocused } from "../keyboard";
+import { NotLoaded } from "../NotLoaded";
 import type { Rules } from "../rules/useRules";
 import { db, type Post, type Settings } from "../sync/db";
 import { addChannels, inOrder, removeChannel } from "../sync/mutations";
@@ -18,13 +19,16 @@ export function ChannelPicker(props: {
   channels: Channels;
   /** Where the post before this one went. */
   lastChannels: string[];
+  /** Before this browser has everything, there can be channels that it does not know yet. */
+  isComplete: boolean;
   progress: Progress[];
   rules?: Rules;
   /** Gets the settings that the channel starts with, or `null` if the user took it out. */
   onChoose: (channel: NamedChannel, start: Settings | null) => void;
 }) {
-  const { id, post, channels, lastChannels, progress, rules } = props;
+  const { id, post, channels, lastChannels, isComplete, progress, rules } = props;
   const { busy, error, run, clearError } = useAction();
+  const { pathname, search } = useLocation();
   const [news, setNews] = useState("");
   // The user can be about to press the button, so nothing is added to it any more, also not what comes back.
   const [offered, setOffered] = useState(lastChannels);
@@ -36,10 +40,16 @@ export function ChannelPicker(props: {
   const others = post.channels.filter((channel) => !known.some(({ id }) => id === channel));
   const all = [...known, ...others.map((channel) => channelOf(channels, channel))];
   if (all.length === 0) {
-    return (
+    return isComplete ? (
       <p className="muted">
-        To publish this, add an account in the <Link to="/settings">settings</Link>.
+        To publish this, add an account in the{" "}
+        <Link to="/settings" state={{ draft: pathname + search }}>
+          settings
+        </Link>
+        .
       </p>
+    ) : (
+      <NotLoaded />
     );
   }
 

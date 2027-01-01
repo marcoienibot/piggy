@@ -68,6 +68,11 @@ function distinct(channels: NamedChannel[]): NamedChannel[] {
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
+/** Whether there is any to choose. One that is gone was removed. */
+export function hasAccount(channels: Channels) {
+  return [...channels.values()].some(({ state }) => state !== "gone");
+}
+
 /** A post can name a channel that this browser does not know, for example after a backup was restored. */
 export function channelOf(channels: Channels, id: string): NamedChannel {
   return channels.get(id) ?? { ...UNKNOWN, id };

@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import { SERVICE_NAMES, useChannelStates } from "../channels/useChannels";
+import { SERVICE_NAMES, useChannelStates, useChannels } from "../channels/useChannels";
 import { isOpen } from "../publish/progress";
 import { db, type Row, rowsOf, view } from "../sync/db";
 import { useLoaded } from "../useLoaded";
@@ -7,6 +7,7 @@ import { type Connection, connect, disconnect, getConnections, refresh, type Ser
 import { Connected } from "./Connected";
 import { Loading } from "./Loading";
 import { LoginForm, type Values } from "./LoginForm";
+import { NextStep } from "./NextStep";
 import { SERVICES } from "./services";
 
 /** Buffer and Postiz, for the networks that Piggy cannot publish to by itself. */
@@ -49,6 +50,9 @@ function ServicePanel(props: {
 }) {
   const { service, connection, onChange } = props;
   const [isAdding, setIsAdding] = useState(false);
+  /** The user has just connected it. */
+  const [isNew, setIsNew] = useState(false);
+  const channels = [...(useChannels()?.values() ?? [])];
   const heading = useRef<HTMLHeadingElement>(null);
   const name = SERVICE_NAMES[service];
 
@@ -64,6 +68,7 @@ function ServicePanel(props: {
       known={connection}
       onSubmit={async (values: Values, signal) => {
         onChange(await connect(service, values, signal));
+        setIsNew(isNew || !connection);
         close();
       }}
       onCancel={close}
@@ -75,6 +80,15 @@ function ServicePanel(props: {
       <h3 ref={heading} tabIndex={-1}>
         {name}
       </h3>
+      {connection && isNew && (
+        <NextStep
+          what={`the channels of ${name}`}
+          isReady={
+            !connection.error &&
+            channels.some((channel) => channel.service === service && channel.state === "ready")
+          }
+        />
+      )}
       {connection ? (
         <Connected
           name={name}

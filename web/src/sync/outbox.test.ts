@@ -42,6 +42,7 @@ import {
   finishPush,
   finishUpload,
   getPosition,
+  isComplete,
   keepFilesOnServer,
   nextUpload,
   refuseUpload,
@@ -155,6 +156,35 @@ test("a row that is gone disappears, unless it has changes that wait", async () 
   const [change] = await takeBatch(db, 100);
   await finishPush(db, { results: [accept(change?.id ?? "")], rows: [wirePost(2, null)] });
   expect(await db.rows.count()).toBe(0);
+});
+
+test("a browser knows when it has had everything from the server", async () => {
+  expect(await isComplete(db)).toBe(false);
+  await finishPull(db, { since: 0 }, { rows: [wirePost(1, text("a"))], seq: 1 });
+  // There can be more.
+  expect(await isComplete(db)).toBe(false);
+  await finishPull(db, { since: 1 }, { rows: [], seq: 1 });
+  expect(await isComplete(db)).toBe(true);
+  await finishPull(db, { since: 1 }, { rows: [wirePost(2, text("b"))], seq: 2 });
+  expect(await isComplete(db)).toBe(true);
+
+  // The server starts over, and its channels have to come again.
+  await finishPull(db, { since: 2 }, { rows: [], seq: 1 });
+  expect(await isComplete(db)).toBe(false);
+  await finishPull(db, { since: 0 }, { rows: [wirePost(1, text("a"))], seq: 1 });
+  expect(await isComplete(db)).toBe(false);
+  await finishPull(db, { since: 1 }, { rows: [], seq: 1 });
+  expect(await isComplete(db)).toBe(true);
+
+  expect(await wipe(db, await unsavedChanges(db))).toBe(true);
+  expect(await isComplete(db)).toBe(false);
+});
+
+test("a browser that used a version before this one needs one answer to know that it has everything", async () => {
+  await db.meta.put({ key: "cursor", value: 5 });
+  expect(await isComplete(db)).toBe(false);
+  await finishPull(db, { since: 5 }, { rows: [], seq: 5 });
+  expect(await isComplete(db)).toBe(true);
 });
 
 test("sends the drafts again when the server lost changes", async () => {

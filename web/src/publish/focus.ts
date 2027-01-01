@@ -18,14 +18,22 @@ export function focusOnTab() {
   document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
 }
 
-/** Takes the user from the text to the panel that publishes it, and returns whether the page has one. */
+/**
+ * Takes the user from the text to the panel that publishes it. It only comes with the first channel, so without one, to the
+ * channels. Returns whether the page has one of them.
+ */
 export function focusOnPublish() {
   const panel = document.querySelector(".publish");
+  if (!panel) {
+    const channel = document.querySelector<HTMLElement>(".picker:not(:has(:checked)) input");
+    channel?.focus({ focusVisible: true });
+    return channel !== null;
+  }
   // Not the button: a key that is pressed twice, or held down, would publish what nobody has looked at.
   // Browsers do not count Ctrl+Enter as a reason to show where the focus is.
-  panel?.querySelector("h2")?.focus({ focusVisible: true });
-  panel?.scrollIntoView({ block: "nearest" });
-  return panel !== null;
+  panel.querySelector("h2")?.focus({ focusVisible: true });
+  panel.scrollIntoView({ block: "nearest" });
+  return true;
 }
 
 /** For a button that goes away once it is pressed. What it was about has the focus then, and not the whole page. */

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { AiWork } from "../ai/AiWork";
-import { type Channels, channelOf, type NamedChannel } from "../channels/useChannels";
+import { type Channels, channelOf, hasAccount, type NamedChannel } from "../channels/useChannels";
 import { Composer } from "../drafts/Composer";
 import { threadOf } from "../drafts/thread";
 import { PeopleInText } from "../people/PeopleInText";
@@ -35,10 +35,12 @@ export function PostEditor(props: {
   channels: Channels;
   /** Where the post before this one went. */
   lastChannels: string[];
+  /** Whether `channels` has all that the server knows. */
+  isComplete: boolean;
   /** The time for which the user has started this draft. */
   planned?: number;
 }) {
-  const { id, row, progress, channels, lastChannels, planned } = props;
+  const { id, row, progress, channels, lastChannels, isComplete, planned } = props;
   const post = useMemo(() => view(row) ?? NO_POST, [row]);
   const files = useMediaOf(post);
   // The server may not know yet that the post is on its way, and send an alt text of the AI.
@@ -72,7 +74,7 @@ export function PostEditor(props: {
       <DeliveryPanel {...{ id, post, progress, channels, media, rules }} />
       {!isLocked && (
         <ChannelPicker
-          {...{ id, post, channels, lastChannels, progress, rules }}
+          {...{ id, post, channels, lastChannels, isComplete, progress, rules }}
           onChoose={(channel, start) =>
             noteChoice(seen.current, { post, media, rules }, channel, start)
           }
@@ -86,6 +88,7 @@ export function PostEditor(props: {
         <Editor
           {...{ id, row, post, media, rules, channels: free, seen: seen.current, plan }}
           published={live.map(({ channel }) => channelOf(channels, channel))}
+          canChoose={hasAccount(channels)}
         />
       )}
       {error && <RulesError error={error} />}
@@ -101,6 +104,8 @@ interface EditorProps {
   channels: NamedChannel[];
   /** Those that have it already. */
   published: NamedChannel[];
+  /** Whether the user has an account to choose. */
+  canChoose: boolean;
   media: MediaById;
   rules?: PostRules;
   seen: Seen;
@@ -204,7 +209,9 @@ function Editor(props: EditorProps) {
           />
         )}
       </div>
-      {channels.length === 0 && <PlannedTime plan={plan} />}
+      {channels.length === 0 && (
+        <NoChannel plan={plan} canPublish={rules !== undefined && props.canChoose} />
+      )}
       {rules && targets.length > 0 && (
         <PublishPanel
           {...{ id, rules, media, post, targets, published, plan }}
@@ -217,14 +224,20 @@ function Editor(props: EditorProps) {
   );
 }
 
-/** For a draft without channels. The panel that shows the time only comes with the first one. */
-function PlannedTime({ plan }: { plan: ReturnType<typeof useWhen> }) {
+/** In the place of the panel that publishes a draft and shows its time. It only comes with the first channel. */
+function NoChannel(props: {
+  plan: ReturnType<typeof useWhen>;
+  /** Whether a channel is all that is missing. */
+  canPublish: boolean;
+}) {
+  const { plan, canPublish } = props;
   // The time can pass while the page is open, and the time zone can change.
   const now = useNow();
   const time = plan.due ?? new Date(plan.time).getTime() / 1000;
-  return plan.choice === "later" && time > now ? (
-    <p className="muted">Choose a channel to schedule this for {formatTime(time)}.</p>
-  ) : null;
+  if (plan.choice === "later" && time > now) {
+    return <p className="muted">Choose a channel to schedule this for {formatTime(time)}.</p>;
+  }
+  return canPublish ? <p className="muted">Choose a channel to publish this.</p> : null;
 }
 
 function RulesError({ error }: { error: string }) {
