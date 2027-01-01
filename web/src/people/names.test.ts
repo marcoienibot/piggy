@@ -73,6 +73,12 @@ test.each([
   ["—@{Al|", "Al", "@{Al"],
   ["Bob/@Al|", "Al", "@Al"],
   ["https://example.com。感谢@Al|", "Al", "@Al"],
+  ["https://example.com/感谢@Al|", "Al", "@Al"],
+  ["サッカー@Al|", "Al", "@Al"],
+  ["ขอบคุณที่@Al|", "Al", "@Al"],
+  // The last character of these is no letter, but a mark that says how the one before it looks.
+  ["❤\ufe0f@Al|", "Al", "@Al"],
+  ["1\ufe0f\u20e3@Al|", "Al", "@Al"],
   ["https://example.com @Al|", "Al", "@Al"],
   // The user has just deleted some of it.
   ["Hi @{|}!", "", "@{}"],
@@ -96,19 +102,26 @@ test.each([
   "me1@al|",
   "me_@al|",
   "jos\u00e9@al|",
+  "jose\u0301@al|",
+  "jane+@al|",
+  "@сергей@al|",
+  "सेतु@al|",
   "@alice@al|",
   "@{Alice Rossi}|",
   "@al\n|",
   "https://example.com/@al|",
   "看https://example.com/?to=@al|",
   "example.com/@al|",
+  "example.com:8080/@al|",
+  "https://example.com/caf\u00e9/@al|",
+  "https://example.com/привет/@al|",
   "|@al",
 ])("in %o, there is no name before the cursor", (text) => {
   expect(startedName(text.replace("|", ""), text.indexOf("|"))).toBeNull();
 });
 
 test("a long text without spaces takes no time", () => {
-  for (const words of ["@", "a", ".ab/", "://"]) {
+  for (const words of ["@", "a", ".ab/", "://", "a.", "\u00e9.", "\u0301"]) {
     const text = words.repeat(100_000 / words.length);
     const start = performance.now();
     startedName(`${text}@`, text.length + 1);

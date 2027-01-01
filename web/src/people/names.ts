@@ -13,13 +13,22 @@ export function isSameName(name: string, other: string) {
   return name.toLowerCase() === other.toLowerCase();
 }
 
+/** Letters of languages that have no spaces between their words, such as Chinese, Japanese and Thai. */
+const UNSPACED =
+  /[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Laoo}\p{scx=Khmr}\p{scx=Mymr}]/u.source;
 /**
- * The start of a name before the cursor. After one of these letters, it is a part of an email address, for example. Chinese
- * and Japanese have no spaces, so it can come after any other. A name can have an `@` itself, but only the brackets say so.
+ * The start of a name before the cursor. Right after any other word, it is a part of an email address or of a handle, for
+ * example. A name can have an `@` itself, but only the brackets say so.
  */
-const STARTED = /(?<![\p{Script=Latin}\d_])@(?:\{([^{}=\n]*)|([^@{}=\n]*))$/u;
+const STARTED = new RegExp(
+  `@(?<!(?:(?!${UNSPACED})\\p{L}\\p{M}*|[\\p{N}_+])@)(?:\\{([^{}=\\n]*)|([^@{}=\\n]*))$`,
+  "u",
+);
 /** Whether a text ends in a link, such as the one of a profile. It looks for the end first, because that is quick. */
-const ENDS_IN_LINK = /$(?<=(?::\/\/|\.[a-z]{2,}\/)[!-~]*)/i;
+const ENDS_IN_LINK = new RegExp(
+  `$(?<=(?:://|\\.[a-z]{2,}(?::\\d+)?/)(?:(?!${UNSPACED})[!-~\\p{L}\\p{M}])*)`,
+  "iu",
+);
 
 /** The name that the user is writing at the cursor: what they have of it, and the part of the text that it takes. */
 export function startedName(text: string, cursor: number) {
