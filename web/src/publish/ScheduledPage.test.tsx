@@ -248,6 +248,8 @@ test("a draft without channels says its time until it has passed", async () => {
   const hint = () => screen.queryByText(/^Choose a channel to schedule/)?.textContent;
   const text = () => `Choose a channel to schedule this for ${inFull(nine)}.`;
   await vi.waitFor(() => expect(hint()).toBe(text()));
+  // After this, nothing but the clock renders the hint again.
+  await userEvent.type(await screen.findByRole("textbox", { name: "Text" }), "Hello");
   const before = hint();
   vi.stubEnv("TZ", "Asia/Tokyo");
   await act(async () => {
