@@ -105,10 +105,7 @@ function Draft({ id }: { id: string }) {
           </div>
         )}
       </div>
-      <PostEditor
-        {...{ id, row, progress, channels, lastChannels }}
-        planned={plannedIn(search)}
-      />
+      <PostEditor {...{ id, row, progress, channels, lastChannels }} planned={plannedIn(search)} />
     </>
   );
 }

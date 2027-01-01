@@ -19,7 +19,7 @@ import { OwnText } from "./OwnText";
 import { PublishPanel } from "./PublishPanel";
 import { isLive, isOpen, needsAttention, type Progress } from "./progress";
 import { SettingsForm } from "./settings/SettingsForm";
-import { formatTime, now } from "./time";
+import { formatTime, useNow } from "./time";
 import { useMediaOf } from "./usePublishing";
 import { noteChoice, type Seen, useSeen } from "./useSeen";
 import { useWhen } from "./useWhen";
@@ -120,8 +120,6 @@ function Editor(props: EditorProps) {
   const target = targets.find(({ channel }) => channel.id === tab);
   // The shared text has to fit the channels that use it.
   const measured = target ? [target] : targets.filter(({ isOwn }) => !isOwn);
-  const time = plan.due ?? new Date(plan.time).getTime() / 1000;
-  const isPlanned = plan.choice === "later" && time > now();
   const place = { post, version: row?.version ?? 0, postId: id };
   const { findUnseen, leave } = useSeen(seen, {
     id,
@@ -198,10 +196,7 @@ function Editor(props: EditorProps) {
           />
         )}
       </div>
-      {/* The panel that shows the time only comes with the first channel. */}
-      {channels.length === 0 && isPlanned && (
-        <p className="muted">Choose a channel to schedule this for {formatTime(time)}.</p>
-      )}
+      {channels.length === 0 && <PlannedTime plan={plan} />}
       {rules && targets.length > 0 && (
         <PublishPanel
           {...{ id, rules, media, post, targets, published, plan }}
@@ -212,6 +207,16 @@ function Editor(props: EditorProps) {
       )}
     </>
   );
+}
+
+/** For a draft without channels. The panel that shows the time only comes with the first one. */
+function PlannedTime({ plan }: { plan: ReturnType<typeof useWhen> }) {
+  // The time can pass while the page is open, and the time zone can change.
+  const now = useNow();
+  const time = plan.due ?? new Date(plan.time).getTime() / 1000;
+  return plan.choice === "later" && time > now ? (
+    <p className="muted">Choose a channel to schedule this for {formatTime(time)}.</p>
+  ) : null;
 }
 
 function RulesError({ error }: { error: string }) {

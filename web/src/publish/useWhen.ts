@@ -38,8 +38,10 @@ export function useWhen(progress: Progress[], planned?: number) {
   return {
     choice,
     agreed: when.agreed,
-    /** The value of a `datetime-local` field. */
-    time: typed ?? toLocalInput(new Date(due * 1000)),
+    /** The value of a `datetime-local` field. For each render anew, because the time zone can change while it is open. */
+    get time() {
+      return typed ?? toLocalInput(new Date(due * 1000));
+    },
     due: typed === undefined ? due : undefined,
     /** `agreed` is the next free time that the page shows. */
     choose(choice: Choice, agreed?: number) {

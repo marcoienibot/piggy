@@ -30,15 +30,18 @@ test.each([
   expect(formatTime(Date.parse(time) / 1000)).toBe(there.format(Date.parse(time)));
 });
 
+const withCapital = (name: string) => name.charAt(0).toLocaleUpperCase() + name.slice(1);
 /** In the language of this computer, such as "Sunday, January 3". */
 const written = (date: string, year?: "numeric") =>
-  new Date(`${date}T12:00Z`).toLocaleDateString(undefined, {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year,
-    timeZone: "UTC",
-  });
+  withCapital(
+    new Date(`${date}T12:00Z`).toLocaleDateString(undefined, {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year,
+      timeZone: "UTC",
+    }),
+  );
 const near = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 
 test.each([
@@ -52,9 +55,8 @@ test.each([
   vi.stubEnv("TZ", timeZone);
   const day = (time: string) => dayOf(new Date(time).getTime() / 1000);
   const name = (time: string) => formatDay(day(time), day(now));
-  const nameOf = (days: number) => near.format(days, "day").toLowerCase();
-  expect(name(now).toLowerCase()).toBe(nameOf(0));
-  expect(name(tomorrow).toLowerCase()).toBe(nameOf(1));
+  expect(name(now)).toBe(withCapital(near.format(0, "day")));
+  expect(name(tomorrow)).toBe(withCapital(near.format(1, "day")));
   const date = after.slice(0, 10);
   const isOtherYear = date.slice(0, 4) !== now.slice(0, 4);
   expect(name(after)).toBe(written(date, isOtherYear ? "numeric" : undefined));

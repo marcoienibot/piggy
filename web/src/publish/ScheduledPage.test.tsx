@@ -51,16 +51,19 @@ const at = (day: number, hours: number, minutes = 0) =>
 /** In the language of this computer, but not with the code that is tested here. */
 const clock = (hours: number, minutes = 0) =>
   new Date(2027, 0, 1, hours, minutes).toLocaleTimeString(undefined, { timeStyle: "short" });
-const date = (day: number) =>
-  new Date(2027, 0, day).toLocaleDateString(undefined, {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-  });
-const [TODAY, TOMORROW] = [0, 1].map((days) => {
-  const name = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(days, "day");
-  return name.charAt(0).toLocaleUpperCase() + name.slice(1);
-});
+const withCapital = (name: string) => name.charAt(0).toLocaleUpperCase() + name.slice(1);
+const date = (day: number, year?: number) =>
+  withCapital(
+    new Date(year ?? 2027, 0, day).toLocaleDateString(undefined, {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: year ? "numeric" : undefined,
+    }),
+  );
+const [TODAY, TOMORROW] = [0, 1].map((days) =>
+  withCapital(new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(days, "day")),
+);
 
 const content = (text: string) => ({ segments: [{ id: newId(), text, media: [] }], settings: {} });
 
@@ -125,7 +128,7 @@ test("the posts are below the day on which they go out, and say what is not clea
     `${clock(9)} | Kept | X (Acme): Being scheduled`,
     date(3),
     `${clock(9)} | Sunday | X (Acme) and Mastodon (Acme)`,
-    expect.stringContaining("2028"),
+    date(1, 2028),
     `${clock(9)} | Next year | X (Acme)`,
   );
   // Nobody has posting times here, and nothing else has to be between the title and the days.
@@ -225,6 +228,76 @@ test("a draft goes out at exactly the time that it was started for", async () =>
   await screen.findByText(/^Waiting to be sent, for/);
   const changes = (await db.outbox.toArray()).map(({ change }) => change);
   expect(changes.find(({ type }) => type === "publish")).toMatchObject({ at: second });
+});
+
+/** The time of a draft in the time zone that the device has by now, such as "Fri, Jan 1, 9:00 AM". */
+const inFull = (seconds: number) =>
+  new Date(seconds * 1000).toLocaleString(undefined, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
+test("a draft without channels says its time until it has passed", async () => {
+  vi.stubEnv("TZ", "Europe/Berlin");
+  atEight();
+  const nine = at(1, 9);
+  show(`/drafts/${newId()}?at=${nine}`);
+  const hint = () => screen.queryByText(/^Choose a channel to schedule/)?.textContent;
+  const text = () => `Choose a channel to schedule this for ${inFull(nine)}.`;
+  await vi.waitFor(() => expect(hint()).toBe(text()));
+  const before = hint();
+  vi.stubEnv("TZ", "Asia/Tokyo");
+  await act(async () => {
+    vi.advanceTimersByTime(15_000);
+  });
+  expect(hint()).toBe(text());
+  expect(hint()).not.toBe(before);
+  await goOn(new Date(nine * 1000));
+  expect(hint()).toBeUndefined();
+});
+
+test("the field follows the time zone of the device, but not with what the user typed", async () => {
+  vi.stubEnv("TZ", "Europe/Berlin");
+  atEight();
+  await receive("channel", channelLike({}));
+  show(`/drafts/${newId()}`);
+  await userEvent.type(await screen.findByRole("textbox", { name: "Text" }), "Hello");
+  await userEvent.click(await screen.findByRole("checkbox", { name: "X Acme" }));
+  await userEvent.click(await screen.findByRole("radio", { name: "Later" }));
+  const field = () => screen.getByLabelText<HTMLInputElement>("Date and time");
+  expect(field().value).toBe("2027-01-01T09:00");
+  const move = async (timeZone: string) => {
+    vi.stubEnv("TZ", timeZone);
+    await act(async () => {
+      vi.advanceTimersByTime(15_000);
+    });
+    screen.getByText(`In the time zone of this device: ${timeZone.replace("_", " ")}.`);
+  };
+  await move("Asia/Tokyo");
+  expect(field().value).toBe("2027-01-01T17:00");
+  fireEvent.change(field(), { target: { value: "2027-01-02T10:00" } });
+  await move("America/New_York");
+  expect(field().value).toBe("2027-01-02T10:00");
+});
+
+test("a time that the page has shown goes out right after the time zone has changed", async () => {
+  vi.stubEnv("TZ", "Europe/Berlin");
+  atEight();
+  await receive("channel", channelLike({}));
+  show(`/drafts/${newId()}`);
+  await userEvent.type(await screen.findByRole("textbox", { name: "Text" }), "Hello");
+  await userEvent.click(await screen.findByRole("checkbox", { name: "X Acme" }));
+  await userEvent.click(await screen.findByRole("radio", { name: "Later" }));
+  const nine = at(1, 9);
+  // The page does not know it yet.
+  vi.stubEnv("TZ", "Asia/Tokyo");
+  await userEvent.click(screen.getByRole("button", { name: "Schedule for X" }));
+  await screen.findByText(/^Waiting to be sent, for/);
+  const changes = (await db.outbox.toArray()).map(({ change }) => change);
+  expect(changes.find(({ type }) => type === "publish")).toMatchObject({ at: nine });
 });
 
 test("the focus stays on a free time when the first post comes and the last one goes", async () => {
