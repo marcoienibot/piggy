@@ -283,6 +283,29 @@ test("a button writes the @ where the cursor is", async () => {
   expect(suggested()).toEqual([]);
 });
 
+test("a button that is pressed again shows the people again, and writes no other @", async () => {
+  await receive("person", ALICE);
+  await open("Hi");
+  const text = await textbox();
+  const tag = await button("Tag somebody");
+  await userEvent.click(tag);
+  await userEvent.click(tag);
+  await userEvent.click(document.body);
+  expect(suggested()).toEqual([]);
+  await userEvent.click(tag);
+  expect(text.value).toBe("Hi @");
+  expect(document.activeElement).toBe(text);
+  await userEvent.click(screen.getByRole("option", { name: "Alice Rossi" }));
+  expect(text.value).toBe("Hi @{Alice Rossi}");
+  // That one is done.
+  await userEvent.click(tag);
+  expect(text.value).toBe("Hi @{Alice Rossi} @");
+  // A name that the user has started can also be a handle.
+  await userEvent.keyboard("al");
+  await userEvent.click(tag);
+  expect(text.value).toBe("Hi @{Alice Rossi} @al @");
+});
+
 test("a button writes the @ at the end if the user was not in the text yet", async () => {
   await receive("person", ALICE);
   await open("Hi and bye");

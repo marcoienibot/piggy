@@ -139,6 +139,13 @@ export function useTagging(onText: (text: string) => void) {
       const field = fieldIn();
       const { value, selectionEnd } = field;
       const cursor = used.current === field ? selectionEnd : value.length;
+      // The user can have closed the list, or not seen it.
+      if (startedName(value, cursor)?.typed === "") {
+        field.focus();
+        field.setSelectionRange(cursor, cursor);
+        look();
+        return;
+      }
       const isInWord = /\S/.test(value.charAt(cursor - 1));
       replace(cursor, cursor, isInWord ? " @" : "@");
     },
