@@ -97,7 +97,11 @@ export function textOf(shared: FormData | URLSearchParams): string {
     const part = shared.get(name);
     return typeof part === "string" ? part.replace(/\r\n?/g, "\n").trim() : "";
   });
-  const isTitleThere = ["\n", " "].some((end) => `\n${text}\n`.includes(`\n${title}${end}`));
+  // Not if it is only the start of a word there.
+  const isTitleThere = `\n${text}`
+    .split(`\n${title}`)
+    .slice(1)
+    .some((after) => !/^[\p{L}\p{N}]/u.test(after));
   const words = [isTitleThere ? "" : title, text].filter(Boolean).join("\n\n");
   const links = words.match(/https?:\/\/\S+/g) ?? [];
   // With or without a slash, and with the full stop of its sentence, it is the same one.

@@ -114,6 +114,7 @@ beforeEach(async () => {
       delete: async (address: string) => kept.delete(address),
     }),
     match,
+    has: async () => kept.size > 0,
     delete: async () => kept.clear(),
   });
 });
@@ -161,6 +162,7 @@ test.each([
   ["the title twice", { title: "Rye (new)", text: `Rye (new) - ${LINK}` }, `Rye (new) - ${LINK}`],
   ["the title in a line", { title: "Rye", text: `New:\nRye\n${LINK}` }, `New:\nRye\n${LINK}`],
   ["the title for the text", { title: "One\nTwo", text: "One\nTwo" }, "One\nTwo"],
+  ["the title before a colon", { title: "Rye", text: `Rye: ${LINK}` }, `Rye: ${LINK}`],
   [
     "a title that ends the link",
     { title: "Bread", text: "https://en.wikipedia.org/wiki/Category:Bread" },
@@ -221,8 +223,8 @@ test("a form of another website cannot keep the browser busy", async () => {
   const many = new Blob([`--${BOUNDARY}\r\n\r\n\r\n`.repeat(300_000), formOf({ text: "Hi" })]);
   expect([...(await readForm(many as globalThis.Blob, TYPE))]).toEqual([]);
   const long = "(".repeat(1_000_000);
-  expect(textOf(new URLSearchParams({ title: "(", text: `${long}x`, url: `${long}y` }))).toBe(
-    `(\n\n${long}x\n\n${long}y`,
+  expect(textOf(new URLSearchParams({ title: "()", text: `${long}x`, url: `${long}y` }))).toBe(
+    `()\n\n${long}x\n\n${long}y`,
   );
   expect(performance.now() - start).toBeLessThan(4_000);
 });
@@ -517,6 +519,18 @@ test("tries a link again", async () => {
   expect((await textField()).value).toBe("Rye");
 });
 
+test("tries a link again, also if an older share got a draft", async () => {
+  await shareSignedOut({ text: "Old rye" });
+  const add = db.outbox.add.bind(db.outbox);
+  vi.spyOn(db.outbox, "add")
+    .mockImplementationOnce(add)
+    .mockRejectedValueOnce(new Error("Disk full"));
+  open("/share?text=Fresh+rye");
+  await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  expect((await textField()).value).toBe("Fresh rye");
+  expect(await drafts()).toHaveLength(2);
+});
+
 test("only tries those again that can still work", async () => {
   await shareSignedOut({}, [PNG]);
   vi.spyOn(db.blobs, "bulkPut").mockRejectedValueOnce(new Error("Disk full"));
@@ -534,7 +548,7 @@ test("deletes what the browser cannot store", async () => {
   vi.spyOn(db.blobs, "bulkPut").mockRejectedValue(new Error("Disk full"));
   await shareSignedOut({}, [PNG]);
   open(await share({ text: "Rye" }, [PNG]));
-  await userEvent.click(await screen.findByRole("button", { name: "Delete it" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Delete all 2 shares" }));
   await heading("Drafts");
   expect(kept.size).toBe(0);
 
@@ -576,15 +590,25 @@ test("signing out deletes what was shared", async () => {
   expect(kept.size).toBe(0);
 });
 
-test("signing out does not need the caches", async () => {
+test("neither deleting a share nor signing out needs the caches", async () => {
   const refuse = () => Promise.reject(new DOMException("The operation is insecure."));
-  vi.stubGlobal("caches", { open: refuse, match: refuse, delete: refuse });
+  vi.stubGlobal("caches", { open: refuse, match: refuse, has: refuse, delete: refuse });
   vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(db.outbox, "add").mockRejectedValueOnce(new Error("Disk full"));
   open("/share?text=Rye");
-  expect((await textField()).value).toBe("Rye");
-  await db.outbox.clear();
+  await userEvent.click(await screen.findByRole("button", { name: "Delete it" }));
+  await heading("Drafts");
   await signOut();
   expect(screen.queryByText(/did not delete/)).toBeNull();
+});
+
+test("signing out says it if what was shared is still there", async () => {
+  vi.spyOn(db.blobs, "bulkPut").mockRejectedValue(new Error("Disk full"));
+  open(await share({}, [PNG]));
+  await heading("Not in a draft yet");
+  vi.spyOn(caches, "delete").mockRejectedValue(new Error("Disk broken"));
+  await signOut();
+  screen.getByText(/did not delete your drafts.*Disk broken/);
 });
 
 /** Opens a share, and returns a function that lets the page go on reading it. */

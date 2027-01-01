@@ -32,8 +32,10 @@ export function SharePage() {
       }
       const drafts = all.filter(({ result }) => result === "draft");
       const newest = drafts.at(-1);
-      if (!newest) {
-        setFailed(all);
+      // A link is nowhere but in this address, so the page has to stay until it is stored.
+      const isLinkWaiting = !kept && all.some((one) => one.id === id && one.result === "waiting");
+      if (!newest || isLinkWaiting) {
+        setFailed(all.filter(({ result }) => result !== "draft"));
         return;
       }
       // In the place of this page, so that the way back does not lead here.
@@ -68,7 +70,7 @@ export function SharePage() {
     const tryAgain = () =>
       navigate({ search: newest === id ? search : `?id=${newest}` }, { replace: true, state });
     async function forget() {
-      await Promise.all(waiting.map(forgetShare));
+      await Promise.all(waiting.map(forgetShare)).catch(console.error);
       navigate("/drafts", { replace: true });
     }
     return (
@@ -81,7 +83,7 @@ export function SharePage() {
               Try again
             </button>
             <button type="button" className="button secondary" onClick={forget}>
-              Delete it
+              {waiting.length > 1 ? `Delete all ${waiting.length} shares` : "Delete it"}
             </button>
           </>
         }

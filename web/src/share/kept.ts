@@ -62,5 +62,8 @@ export async function forgetShare(id: string) {
 }
 
 export async function forgetAllShares() {
-  await globalThis.caches?.delete(CACHE);
+  // Some browsers refuse caches, and then there is nothing in them.
+  if (await globalThis.caches?.has(CACHE).catch(() => false)) {
+    await caches.delete(CACHE);
+  }
 }

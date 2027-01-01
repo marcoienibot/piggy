@@ -103,8 +103,7 @@ function Session({ stopSync, onSignedOut }: Props) {
     try {
       // It does nothing if this browser got a change to lose that the user was not asked about.
       const isWiped = await wipe(db, isWarning ? unsaved : []);
-      // Some browsers refuse caches, and then there is nothing in them.
-      await forgetAllShares().catch(console.error);
+      await forgetAllShares();
       onSignedOut(
         isWiped
           ? undefined
