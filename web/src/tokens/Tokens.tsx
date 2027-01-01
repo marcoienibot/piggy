@@ -86,7 +86,7 @@ export function Tokens() {
             </div>
             <div className="actions">
               <button type="submit" className="button">
-                Create a token
+                Create token
               </button>
             </div>
           </form>

@@ -181,6 +181,10 @@ a.button,
   color: var(--text);
 }
 
+.button .muted {
+  font-weight: 400;
+}
+
 /* Beside icons, which have no border either. */
 .button.quiet {
   padding-inline: 0.625rem;

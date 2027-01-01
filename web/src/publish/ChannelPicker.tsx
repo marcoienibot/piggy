@@ -111,7 +111,7 @@ export function ChannelPicker(props: {
       {again.length > 1 && (
         <div className="actions">
           <button type="button" className="button secondary" aria-busy={busy} onClick={chooseAgain}>
-            Same as last time: {names}
+            Same as last time: <span className="muted">{names}</span>
           </button>
         </div>
       )}

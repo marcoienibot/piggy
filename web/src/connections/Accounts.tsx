@@ -80,7 +80,7 @@ export function Accounts() {
       {(!accounts || error) && <Loading error={error} heading={heading} onRetry={load} />}
       {accounts && !isAdding && (
         <button type="button" ref={addButton} className="button" onClick={() => setIsAdding(true)}>
-          Add an account
+          Add account
         </button>
       )}
       {accounts && isAdding && <NewAccount onConnected={add} onCancel={cancel} />}
@@ -109,7 +109,7 @@ function NewAccount(props: { onConnected: (account: Account) => void; onCancel: 
   return (
     <>
       <h3 ref={heading} tabIndex={-1}>
-        Add an account
+        Add account
       </h3>
       {/* Another network has another form, and the answer for this one would get lost. */}
       <fieldset disabled={isTrying}>

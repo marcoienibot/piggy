@@ -69,7 +69,7 @@ function TimeForm(props: Props & { next: NonNullable<ReturnType<typeof useNextFr
     // The browser would say in its own words what is wrong with the time.
     <form
       ref={focusOnChoice}
-      aria-label="Change the time"
+      aria-label="Change time"
       noValidate
       onSubmit={submit}
       onKeyDown={onKeyDown}

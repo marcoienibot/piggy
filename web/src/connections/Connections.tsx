@@ -99,7 +99,7 @@ function ServicePanel(props: {
           hint={
             connection.channels === 0 &&
             !connection.error &&
-            `Piggy found no accounts in ${name} that it can publish to. Add one there, then use “Test and refresh”.`
+            `Piggy found no accounts in ${name} that it can publish to. Add one there, then use “Refresh”.`
           }
           heading={heading}
           countPosts={() => countOpenPosts(service)}

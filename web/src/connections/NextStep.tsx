@@ -14,7 +14,7 @@ export function NextStep(props: {
       {props.isReady && (
         <>
           You can choose {props.what} in a draft now.{" "}
-          <Link to={draft ?? "/drafts"}>{draft ? "Back to your draft" : "Go to your drafts"}</Link>
+          <Link to={draft ?? "/drafts"}>{draft ? "Back to draft" : "Go to drafts"}</Link>
         </>
       )}
     </p>

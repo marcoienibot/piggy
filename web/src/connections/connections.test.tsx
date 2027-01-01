@@ -112,7 +112,7 @@ test("only leads to the drafts once Buffer has something to publish to", async (
   // A draft can choose it, but nothing goes out before the user resumes it. So this is no promise to publish.
   await act(() => receive("channel", channelLike({ note: "The queue is paused." }), id));
   await buffer.findByText(/^You can choose the channels of Buffer in a draft now\./);
-  await userEvent.click(buffer.getByRole("link", { name: "Go to your drafts" }));
+  await userEvent.click(buffer.getByRole("link", { name: "Go to drafts" }));
   await screen.findByRole("heading", { level: 1, name: "Drafts" });
 });
 
@@ -120,12 +120,12 @@ test("replaces the key of Postiz and keeps its address", async () => {
   const postiz = { ...connection, url: "https://postiz.example" };
   openSettings({ buffer: null, postiz });
   const shown = await panel("Postiz");
-  await userEvent.click(shown.getByRole("button", { name: "Replace the key" }));
+  await userEvent.click(shown.getByRole("button", { name: "Replace key" }));
   // The button is gone, and the focus has to stay near.
   expect(document.activeElement?.textContent).toBe("Postiz");
   await userEvent.type(shown.getByLabelText("API key"), "new");
   await userEvent.click(shown.getByRole("button", { name: "Connect" }));
-  await shown.findByRole("button", { name: "Replace the key" });
+  await shown.findByRole("button", { name: "Replace key" });
   expect(requests).toEqual([
     ["PUT /api/connections/postiz", { url: "https://postiz.example", api_key: "new" }],
   ]);
@@ -148,7 +148,7 @@ test("shows what is wrong with a connection after a test", async () => {
   openSettings({ buffer: connection, postiz: null });
   const buffer = await panel("Buffer");
   answer = () => Response.json({ ...connection, error: "Buffer cannot be reached." });
-  await userEvent.click(buffer.getByRole("button", { name: "Test and refresh" }));
+  await userEvent.click(buffer.getByRole("button", { name: "Refresh" }));
   const status = buffer.getByRole("status");
   await expect.poll(() => status.textContent).toMatch(/^Buffer cannot be reached\. Last checked/);
   expect(requests[0]?.[0]).toBe("POST /api/connections/buffer/refresh");
@@ -158,13 +158,13 @@ test("says what to do if there is nothing to publish to yet", async () => {
   const empty = { ...connection, channels: 0 };
   openSettings({ buffer: empty, postiz: connection });
   const hint =
-    "Piggy found no accounts in Buffer that it can publish to. Add one there, then use “Test and refresh”.";
+    "Piggy found no accounts in Buffer that it can publish to. Add one there, then use “Refresh”.";
   const buffer = await panel("Buffer");
   buffer.getByText(hint);
   // Its channels are still on their way.
   expect((await panel("Postiz")).queryByText(/^Piggy found no accounts/)).toBeNull();
 
-  const press = () => userEvent.click(buffer.getByRole("button", { name: "Test and refresh" }));
+  const press = () => userEvent.click(buffer.getByRole("button", { name: "Refresh" }));
   // Now nobody knows what is there.
   answer = () => Response.json({ ...empty, error: "Buffer cannot be reached." });
   await press();
@@ -180,7 +180,7 @@ test("says what to do if there is nothing to publish to yet", async () => {
 
   // That was about the old key.
   answer = () => Response.json(empty);
-  await userEvent.click(buffer.getByRole("button", { name: "Replace the key" }));
+  await userEvent.click(buffer.getByRole("button", { name: "Replace key" }));
   await userEvent.type(buffer.getByLabelText("API key"), "new");
   await userEvent.click(buffer.getByRole("button", { name: "Connect" }));
   await buffer.findByText(hint);
@@ -251,13 +251,13 @@ test("nothing else can be done to a connection while the server works on it", as
   const isDisabled = (name: string) =>
     buffer.getByRole<HTMLButtonElement>("button", { name }).disabled;
 
-  await userEvent.click(buffer.getByRole("button", { name: "Test and refresh" }));
-  expect(["Replace the key", "Remove"].map(isDisabled)).toEqual([true, true]);
+  await userEvent.click(buffer.getByRole("button", { name: "Refresh" }));
+  expect(["Replace key", "Remove"].map(isDisabled)).toEqual([true, true]);
   finish();
-  await buffer.findByRole("button", { name: "Test and refresh" });
-  expect(["Replace the key", "Remove"].map(isDisabled)).toEqual([false, false]);
+  await buffer.findByRole("button", { name: "Refresh" });
+  expect(["Replace key", "Remove"].map(isDisabled)).toEqual([false, false]);
 
-  await userEvent.click(buffer.getByRole("button", { name: "Replace the key" }));
+  await userEvent.click(buffer.getByRole("button", { name: "Replace key" }));
   expect(isDisabled("Cancel")).toBe(false);
   await userEvent.type(buffer.getByLabelText("API key"), "new");
   await userEvent.click(buffer.getByRole("button", { name: "Connect" }));

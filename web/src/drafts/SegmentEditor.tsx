@@ -108,7 +108,7 @@ export function SegmentEditor(props: Props) {
       {fit && <FitCounter id={fitId} fit={fit} />}
       {props.onSplit && (
         <button type="button" className="button secondary" onClick={props.onSplit}>
-          Split into several posts
+          Split into posts
         </button>
       )}
       {props.splitProblem && <p className="muted">{props.splitProblem}</p>}

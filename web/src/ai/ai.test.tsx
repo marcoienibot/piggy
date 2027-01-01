@@ -611,7 +611,7 @@ test("shows that the AI writes an alt text, and marks it", async () => {
   await receive({ ...storedImage("A cat", "ai") }, 2);
   await screen.findByDisplayValue("A cat");
   await announced(/^Written by AI/);
-  await press("Write it again with AI");
+  await press("Write again");
   expect(described).toEqual([image]);
   // The button goes away while the AI works.
   await receive({ ...storedImage("A cat", "ai"), alt_source: "pending" }, 3);
@@ -622,7 +622,7 @@ test("shows that the AI writes an alt text, and marks it", async () => {
   // It is the user's as soon as they change it.
   await userEvent.type(screen.getByRole("textbox", { name: "Alt text" }), "!");
   await vi.waitFor(() => expect(screen.queryByText(/^Written by AI/)).toBeNull());
-  expect(screen.queryByRole("button", { name: /with AI/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Write/ })).toBeNull();
   expect(view(await getRow(db, "media", image))).toMatchObject({
     alt_text: "A cat!",
     alt_source: "user",
@@ -633,7 +633,7 @@ test("the AI can write a text again only when the server knows that the user cle
   const { receive } = await openWithImage(storedImage("My cat"));
   await userEvent.clear(screen.getByRole("textbox", { name: "Alt text" }));
   await vi.waitFor(async () => expect(await db.outbox.count()).toBe(2));
-  expect(screen.queryByRole("button", { name: /with AI/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Write/ })).toBeNull();
   await db.outbox.clear();
   await receive(storedImage(), 2);
   await screen.findByRole("button", { name: "Write with AI" });
@@ -665,12 +665,12 @@ test("an error is over when the text arrives anyway", async () => {
   // Also if the error comes later than the text.
   let lose = (_: Error) => {};
   answer = () => new Promise((_, reject) => (lose = reject));
-  await press("Write it again with AI");
+  await press("Write again");
   // It can even be the same text.
   await receive({ ...storedImage("A cat", "ai"), alt_source: "pending" }, 3);
   await receive(storedImage("A cat", "ai"), 4);
   await act(async () => lose(new TypeError("Failed to fetch")));
-  await screen.findByRole("button", { name: "Write it again with AI" });
+  await screen.findByRole("button", { name: "Write again" });
   await announced(/^Written by AI/);
 });
 
@@ -1086,7 +1086,7 @@ test("the suggestions for the first part stay when a text is split, and the othe
   const run = await start();
   run.done(run.request.post.replaceAll("Teh", "The"));
   await screen.findByText(/^Edit 1 of 2/);
-  await press("Split into several posts");
+  await press("Split into posts");
   await screen.findByText(/^Edit 1 of 1/);
   await press("Accept");
   await vi.waitFor(async () =>
@@ -1436,7 +1436,7 @@ test("the AI buttons can be edited, moved, removed, added and reset", async () =
   await screen.findByText("Make it punchier");
   await press("Cancel");
 
-  await press("Add a button");
+  await press("Add button");
   await userEvent.type(screen.getByRole("textbox", { name: "Name" }), "Shout");
   await userEvent.type(screen.getByRole("textbox", { name: /What the AI/ }), "Louder");
   await press("Save");
@@ -1450,8 +1450,8 @@ test("the AI buttons can be edited, moved, removed, added and reset", async () =
 
   const changed = ["Plain words", "Fix grammar", "Shorten to fit", "Make it punchier", "Shout"];
   expect(await buttonNames()).toEqual(changed);
-  await press("Reset to the defaults");
-  expect(document.activeElement).toBe(button("Add a button"));
+  await press("Reset to defaults");
+  expect(document.activeElement).toBe(button("Add button"));
   await vi.waitFor(async () =>
     expect(await buttonNames()).toEqual([
       "Fix grammar",
@@ -1461,6 +1461,6 @@ test("the AI buttons can be edited, moved, removed, added and reset", async () =
     ]),
   );
   await press("Undo");
-  expect(document.activeElement).toBe(button("Add a button"));
+  expect(document.activeElement).toBe(button("Add button"));
   await vi.waitFor(async () => expect(await buttonNames()).toEqual(changed));
 });

@@ -85,7 +85,7 @@ export function AddressBook() {
           className="button secondary"
           onClick={() => setEditing(NEW)}
         >
-          Add somebody
+          Add person
         </button>
       )}
     </section>
