@@ -18,7 +18,7 @@ use axum::{
     routing::{any, delete, get, post, put},
 };
 use rusqlite::{Connection, ErrorCode};
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tracing::error;
 
 use crate::{
@@ -30,6 +30,7 @@ use crate::{
     db::{self, Db},
     mcp,
     media::{self, MediaDir},
+    notify,
     publisher::{self, Publisher},
     services::{self, Services},
     sync, token, web,
@@ -55,6 +56,8 @@ pub struct App {
     pub latest_seq: watch::Sender<Option<i64>>,
     pub services: Services,
     pub publisher: Publisher,
+    /// Something changed that the user may have to know. See [`notify::run`].
+    pub news: Arc<Notify>,
 }
 
 impl App {
@@ -87,6 +90,7 @@ impl App {
             latest_seq: watch::Sender::new(Some(latest_seq)),
             services: Services::new(services, db),
             publisher: Publisher::default(),
+            news: Arc::default(),
         }))
     }
 
@@ -96,20 +100,23 @@ impl App {
         &self,
         work: impl FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,
     ) -> anyhow::Result<T> {
-        let latest_seq = self.latest_seq.clone();
+        let (latest_seq, news) = (self.latest_seq.clone(), self.news.clone());
         // All in one call, because a request whose client leaves is dropped, but not its blocking work.
         let work = move |conn: &mut Connection| {
             let transaction = conn.transaction()?;
             let result = work(&transaction)?;
             let seq = sync::latest_seq(&transaction)?;
             transaction.commit()?;
-            latest_seq.send_if_modified(|latest| match latest {
+            let is_new = latest_seq.send_if_modified(|latest| match latest {
                 Some(latest) if *latest < seq => {
                     *latest = seq;
                     true
                 }
                 _ => false,
             });
+            if is_new {
+                news.notify_one();
+            }
             Ok(result)
         };
         self.db.call(work).await
@@ -150,6 +157,13 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/sync/events", get(sync::events))
         .route("/media/{id}", get(media::download).put(media::upload))
         .route("/deliveries/check", post(publisher::check_now))
+        .route(
+            "/notifications",
+            get(notify::status)
+                .put(notify::turn_on)
+                .delete(notify::turn_off)
+                .layer(DefaultBodyLimit::max(notify::MAX_SUBSCRIPTION)),
+        )
         .route("/ai", get(ai::status))
         .route("/ai/edit", post(ai::edit))
         .route("/ai/alt-text", post(ai::alt_text::request))

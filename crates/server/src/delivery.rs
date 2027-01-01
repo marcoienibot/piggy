@@ -452,6 +452,22 @@ pub fn in_state(conn: &Connection, state: State) -> rusqlite::Result<Vec<(Id, De
         .collect()
 }
 
+/// Those that can need the user. A thread that stopped always says why. Most that wait are for an account that works, and
+/// there can be hundreds of them.
+pub fn troubled(conn: &Connection) -> rusqlite::Result<Vec<(Id, Delivery)>> {
+    // This fails if the words of the first condition are not the same as in the index.
+    let sql = format!(
+        "SELECT id, {COLUMNS} FROM delivery INDEXED BY troubled_delivery
+         WHERE (state IN ('failed', 'unknown', 'pending') OR (state = 'published' AND error IS NOT NULL))
+             AND (state != 'pending'
+                 OR channel_id IN (SELECT id FROM channel WHERE data ->> 'state' = 'reconnect'))
+         ORDER BY id"
+    );
+    conn.prepare(&sql)?
+        .query_map((), |row| Ok((row.get("id")?, from_row(row)?)))?
+        .collect()
+}
+
 /// Also the channels that they are for.
 pub fn of_outlet(
     conn: &Connection,

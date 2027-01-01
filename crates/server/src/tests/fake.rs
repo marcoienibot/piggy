@@ -360,6 +360,10 @@ async fn answer(
         let answer = Response::builder().status(status);
         return answer.body(Body::from(body)).unwrap();
     }
+    if path.starts_with("/push/") {
+        // The push service of a browser takes every message.
+        return StatusCode::CREATED.into_response();
+    }
     if route.is_some() && lock(&service).wordpress.is_plain == uri.path().starts_with("/wp-json") {
         // The web server does not know the page.
         return StatusCode::NOT_FOUND.into_response();

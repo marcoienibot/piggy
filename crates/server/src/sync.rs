@@ -27,7 +27,7 @@ use crate::{
     delivery::{self, Publish, Resolve, Restore, Unschedule},
     http::{ApiError, App},
     id::Id,
-    media,
+    media, notify,
     person::{self, SavePerson},
     post::{self, DeletePost, SaveChannels, SavePost, SaveSettings, SaveVariant},
     posting_times::{self, SavePostingTimes},
@@ -265,7 +265,9 @@ pub async fn apply(
                 let error = apply_once(conn, change, push)?;
                 results.push(Outcome { id, error });
             }
-            rows.extend(changed_since(conn, before, i64::MAX)?);
+            let changed = changed_since(conn, before, i64::MAX)?;
+            notify::note_changed(conn, &changed)?;
+            rows.extend(changed);
             let mut seen = HashSet::new();
             rows.retain(|row| seen.insert(*row));
             let rows = read_rows(conn, rows)?;

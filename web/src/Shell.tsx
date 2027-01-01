@@ -5,6 +5,7 @@ import { DraftList } from "./drafts/DraftList";
 import { DraftPage } from "./drafts/DraftPage";
 import { Icon } from "./Icon";
 import { NoticeProvider } from "./Notice";
+import { useNotifications } from "./notifications/useNotifications";
 import { PublishedPage } from "./publish/PublishedPage";
 import { isLive, isOpen } from "./publish/progress";
 import { ScheduledPage } from "./publish/ScheduledPage";
@@ -34,6 +35,7 @@ export function Shell(props: {
   }
   useShortcuts(showList);
   useOpenShared();
+  useNotifications(props.offline);
   /** The page of the last press that did not continue a double click. */
   const pressedOn = useRef<string>(undefined);
   /** The second click of a double click on a link arrives on the page that the first one has opened, at whatever is there. */

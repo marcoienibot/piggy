@@ -110,7 +110,7 @@ pub async fn session(
 /// The session that a request belongs to.
 #[derive(Clone)]
 pub struct Session {
-    token_hash: [u8; 32],
+    pub token_hash: [u8; 32],
     /// See [`App::password_changes`].
     password_changes: watch::Receiver<Option<[u8; 32]>>,
 }

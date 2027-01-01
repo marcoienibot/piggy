@@ -1,3 +1,4 @@
+import { readMessage } from "./message";
 import { cachedPath } from "./route";
 import { isShare, keepShare } from "./share";
 
@@ -38,6 +39,30 @@ self.addEventListener("message", (event) => {
     self.skipWaiting();
   }
 });
+
+self.addEventListener("push", (event) => {
+  const { title, path, ...options } = readMessage(event.data?.text());
+  // Without `renotify`, another problem of the same post would take the place of the first one without a sound.
+  const more = { icon: "/icons/icon-192.png", data: path, renotify: true };
+  event.waitUntil(self.registration.showNotification(title, { ...options, ...more }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(open(event.notification.data));
+});
+
+async function open(path: string) {
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  // The one that was used last. It goes to the page by itself, because loading it again could lose something.
+  const [window] = windows;
+  if (window) {
+    window.postMessage({ open: path });
+    await window.focus();
+  } else {
+    await self.clients.openWindow(path);
+  }
+}
 
 async function deleteOldCaches() {
   // An even newer version is filling its cache. It cleans up when it takes over.

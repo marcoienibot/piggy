@@ -119,6 +119,7 @@ impl Config {
             lookup_delay: 30,
             retry_delay: 60,
             message_pause: Duration::from_secs(1),
+            notice_delay: Duration::from_secs(3),
         }
     }
 
