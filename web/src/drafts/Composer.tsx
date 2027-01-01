@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { AiNotice } from "../ai/AiNotice";
 import { useFollow, useTextsForAi } from "../ai/AiWork";
+import { Icon } from "../Icon";
+import { ICONS } from "../icons";
 import { showFocused } from "../keyboard";
 import { UNDO_MS, useNotify } from "../Notice";
 import { type Copy, db, type Row, type Segment, view } from "../sync/db";
@@ -364,7 +366,8 @@ export function Composer({ id, row, channel = null, measure, takesThreads }: Pro
       <AiNotice />
       {segments.length < MAX_SEGMENTS && (
         <button type="button" className="button secondary" onClick={addSegment}>
-          Add a post to the thread
+          <Icon path={ICONS.add} />
+          Add to thread
         </button>
       )}
     </div>

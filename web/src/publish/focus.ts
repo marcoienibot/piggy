@@ -55,6 +55,10 @@ function settingAt(path: string): Element | null {
 
 function controlIn(place: Element) {
   const controls = "input:not([hidden]), select, textarea, button:not(:disabled)";
-  // A post starts with the buttons that move it.
-  return place.querySelector<HTMLElement>("textarea") ?? place.querySelector<HTMLElement>(controls);
+  // A post, an image and a video start with the buttons that move them. A video has no text: it can only be removed.
+  return (
+    place.querySelector<HTMLElement>("textarea") ??
+    place.querySelector<HTMLElement>("[data-media] .item-buttons > :last-child") ??
+    place.querySelector<HTMLElement>(controls)
+  );
 }

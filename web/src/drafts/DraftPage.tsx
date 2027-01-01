@@ -2,6 +2,8 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useState } from "react";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { useChannels } from "../channels/useChannels";
+import { IconButton } from "../IconButton";
+import { ICONS } from "../icons";
 import { PageHeading } from "../PageHeading";
 import { PostEditor } from "../publish/PostEditor";
 import { isLive, isOpen, type Progress } from "../publish/progress";
@@ -82,10 +84,11 @@ function Draft({ id }: { id: string }) {
         <PageHeading title={titleFor(progress)} />
         {row && post && (
           <div className="actions">
+            <DuplicateButton id={id} progress={progress} />
             {!progress.some(isOpen) && (
-              <button
-                type="button"
-                className="button secondary"
+              <IconButton
+                icon={ICONS.delete}
+                label="Delete"
                 onClick={() => {
                   navigate("/drafts");
                   deleteDraft(
@@ -95,11 +98,8 @@ function Draft({ id }: { id: string }) {
                       : undefined,
                   );
                 }}
-              >
-                Delete
-              </button>
+              />
             )}
-            <DuplicateButton id={id} progress={progress} />
           </div>
         )}
       </div>

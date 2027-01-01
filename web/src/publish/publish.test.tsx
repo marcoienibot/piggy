@@ -490,7 +490,7 @@ function pause() {
 test("the text of a channel can be brought back before an older change, also at once", async () => {
   const { id, channels } = await open("Hello", X);
   await userEvent.click(await tab(/^X/));
-  await userEvent.click(await button("Add a post to the thread"));
+  await userEvent.click(await button("Add to thread"));
   await userEvent.keyboard("More");
   await userEvent.click(await button("Remove post 1"));
   const own = async () => (await storedPost(id))?.variants[channels[0] ?? ""]?.segments;
@@ -804,6 +804,26 @@ test("a problem leads to its place, and nothing is published before it is solved
   expect(document.activeElement).toBe(board);
   await userEvent.selectOptions(board, "Ideas");
   await vi.waitFor(() => expect(screen.queryByText(/Set the board/)).toBeNull());
+});
+
+test("a problem with a video leads to the button that removes it", async () => {
+  const { id } = await open("Hello", X);
+  const videos = [newId(), newId()];
+  for (const video of videos) {
+    await receive("media", { ...storedImage(), mime: "video/mp4", size: 5_000_000_000 }, video);
+  }
+  const { segments = [] } = (await storedPost(id)) ?? {};
+  await act(() =>
+    savePost(
+      db,
+      id,
+      segments,
+      segments.map((segment) => ({ ...segment, media_ids: videos })),
+    ),
+  );
+  const problems = await screen.findAllByRole("button", { name: /too large/ });
+  await userEvent.click(problems.at(-1) as Element);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Remove video 2" }));
 });
 
 test("publishes exactly what is shown, and locks the post until it is out", async () => {
@@ -2271,7 +2291,7 @@ test("the second click of a double click on a link does nothing on the page that
   render(<App />);
   fireEvent.click(await button("New draft"), { detail: 1 });
   const channel = await screen.findByRole<HTMLInputElement>("checkbox", { name: /^Mastodon/ });
-  const add = await button("Add a post to the thread");
+  const add = await button("Add to thread");
   const fields = () => screen.getAllByRole("textbox", { name: /^Text/ });
   for (const detail of [2, 3]) {
     // A list of the browser opens before the click.
