@@ -173,6 +173,7 @@ test("finds the channels and groups of a bot on Telegram", async () => {
   await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
   await userEvent.click(accounts.getByRole("radio", { name: "Telegram" }));
   accounts.getByRole("link", { name: "@BotFather" });
+  accounts.getByText(/^Enter the @username of the channel or group/);
   const find = () => userEvent.click(accounts.getByRole("button", { name: "Find it" }));
   answer = () => Response.json({ error: "Enter the token of the bot." }, { status: 422 });
   await find();

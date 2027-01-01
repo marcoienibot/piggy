@@ -264,7 +264,7 @@ async fn a_link_to_a_forum_topic_does_not_connect_the_whole_group() {
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(
             error(response).await,
-            "Piggy cannot publish to a specific Telegram topic or thread. To publish to the group, enter its name or ID, or let Piggy find it."
+            "Piggy cannot publish to a specific Telegram topic or thread. To publish to the group, enter its @username or ID, or let Piggy find it."
         );
     }
     assert_eq!(browser.accounts().await, json!([]));
@@ -279,7 +279,7 @@ async fn a_bot_that_cannot_write_is_not_connected() {
     let server = Server::with_services(fake.options());
     let browser = Browser::first(&server).await;
     let no_token = "Enter the token that BotFather gave you. It looks like 123456:ABC-DEF.";
-    let not_shown = "Telegram does not show this chat to the bot. Check the name, and add the bot to the chat first. Telegram refused this: Bad Request: chat not found.";
+    let not_shown = "Telegram does not show this chat to the bot. Check the @username, and add the bot to the chat first. Telegram refused this: Bad Request: chat not found.";
     let no_post = |name| {
         format!(
             "The bot @acme_bot may not publish in {name}. Make it an administrator of the channel who can post messages."
@@ -299,7 +299,7 @@ async fn a_bot_that_cannot_write_is_not_connected() {
         (
             TOKEN,
             "",
-            "Enter the name of the channel or group, such as @acmenews, or the link to one of its posts. If it is private and has no posts yet, let Piggy find it.",
+            "Enter the @username of the channel or group, such as @acmenews, or the link to one of its posts. If it is private and has no posts yet, let Piggy find it.",
         ),
         (
             TOKEN,
@@ -468,7 +468,7 @@ async fn piggy_finds_the_chats_of_a_bot() {
     fake.next("POST getUpdates", refusal(409, reason));
     assert_eq!(
         error(browser.find_chats(TOKEN).await).await,
-        "Another program gets the messages of this bot, so Piggy cannot look for its chats. Enter the name of the chat or the link to one of its posts, or make a bot that only Piggy uses."
+        "Another program gets the messages of this bot, so Piggy cannot look for its chats. Enter the @username of the chat or the link to one of its posts, or make a bot that only Piggy uses."
     );
 }
 

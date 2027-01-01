@@ -35,13 +35,13 @@ const MAX_UPDATES: usize = 100;
 /// <https://core.telegram.org/api/bots/ids>
 const FIRST_CHANNEL: i64 = -1_000_000_000_000;
 
-const NO_CHAT: &str = "Enter the name of the channel or group, such as @acmenews, or the link to one of its posts. If it is private and has no posts yet, let Piggy find it.";
+const NO_CHAT: &str = "Enter the @username of the channel or group, such as @acmenews, or the link to one of its posts. If it is private and has no posts yet, let Piggy find it.";
 const NO_ID_YET: &str =
     "Telegram still works on the video of the post before, so nothing can answer that one yet.";
 const INVITATION: &str = "A link with an invitation does not say which chat it is for. Let Piggy find the chat, or enter the link to one of its posts.";
-const TOPIC: &str = "Piggy cannot publish to a specific Telegram topic or thread. To publish to the group, enter its name or ID, or let Piggy find it.";
-const COMMENT: &str = "Piggy cannot comment on a Telegram post. To publish to a channel or group, enter its name or ID.";
-const DIRECT: &str = "Piggy cannot send a direct message to a Telegram channel. To publish to the channel, enter its name or ID.";
+const TOPIC: &str = "Piggy cannot publish to a specific Telegram topic or thread. To publish to the group, enter its @username or ID, or let Piggy find it.";
+const COMMENT: &str = "Piggy cannot comment on a Telegram post. To publish to a channel or group, enter its @username or ID.";
+const DIRECT: &str = "Piggy cannot send a direct message to a Telegram channel. To publish to the channel, enter its @username or ID.";
 
 #[derive(Deserialize)]
 pub struct Form {
@@ -207,7 +207,7 @@ pub async fn find_chats(services: &Services, search: &Search) -> Result<Chats, F
     let answer = telegram.send(request).await?;
     if answer.status == StatusCode::CONFLICT {
         return Err(Failure::refused(
-            "Another program gets the messages of this bot, so Piggy cannot look for its chats. Enter the name of the chat or the link to one of its posts, or make a bot that only Piggy uses.",
+            "Another program gets the messages of this bot, so Piggy cannot look for its chats. Enter the @username of the chat or the link to one of its posts, or make a bot that only Piggy uses.",
         ));
     }
     let Reply::Result(updates) = check(&answer, false).map_err(new_login)? else {
@@ -448,7 +448,7 @@ impl Telegram<'_> {
         let chat = self.get("getChat", fields(json!({ "chat_id": id }))).await;
         let chat: Chat = chat.map_err(|failure| match failure.cause {
             Cause::Refused => Failure::refused(format!(
-                "Telegram does not show this chat to the bot. Check the name, and add the bot to the chat first. {}",
+                "Telegram does not show this chat to the bot. Check the @username, and add the bot to the chat first. {}",
                 failure.message
             )),
             _ => failure,
