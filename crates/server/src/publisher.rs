@@ -303,7 +303,7 @@ async fn look(
         return Ok((look, None));
     }
     let gone = attempt.draft.take().map(|draft| draft.id);
-    if delivery.state == State::Pending && delivery.doubt.is_none() {
+    if delivery.state == State::Pending && !delivery.is_in_doubt() {
         return Ok((look, gone));
     }
     *attempt = Attempt {

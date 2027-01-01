@@ -399,7 +399,8 @@ async fn answer(
         } else if is_postiz {
             service.postiz(&method, path, &query, &json)
         } else if is_mastodon {
-            service.mastodon.answer(key, &method, path, &headers, &body)
+            let mastodon = &mut service.mastodon;
+            mastodon.answer(key, &method, path, &query, &headers, &body)
         } else if is_bluesky {
             let bluesky = &mut service.bluesky;
             bluesky.answer(key, &method, path, &query, &headers, &body)

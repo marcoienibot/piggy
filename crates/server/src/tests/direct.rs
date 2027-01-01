@@ -1,6 +1,6 @@
 //! Posts that Piggy publishes by itself: when they go out, and what became of them. Mastodon is a fake one here.
 
-use std::slice::from_ref;
+use std::{collections::HashMap, slice::from_ref};
 
 use tokio::{sync::oneshot, task::JoinHandle};
 
@@ -810,14 +810,14 @@ async fn only_a_post_from_about_the_same_time_can_be_the_one() {
     }
 }
 
-/// Mastodon does not list more than 40.
+/// Mastodon does not list more than 40 at once, and Piggy does not ask for more than 400.
 #[tokio::test]
 async fn a_post_can_be_behind_many_others() {
     for (oldest, state) in [(0, "unknown"), (-3600, "failed")] {
         let setup = Setup::new().await;
-        let answers = (0..40).map(|index| Toot {
+        let answers = (0..400).map(|index| Toot {
             reply_to: Some("somebody".into()),
-            created_at: unix_now() + if index == 0 { oldest } else { 0 },
+            created_at: unix_now() + if index == 0 { oldest } else { 3600 },
             ..Toot::new(&format!("answer-{index}"), "Thank you")
         });
         setup.fake.service().mastodon.toots.extend(answers);
@@ -1011,7 +1011,7 @@ async fn a_retry_of_a_post_that_was_deleted_says_so() {
     );
 }
 
-/// While the user is there, and not when the post is due.
+/// While the user is there, and once more when the post is due.
 #[tokio::test]
 async fn piggy_looks_at_once_for_a_post_that_goes_out_later() {
     let down = "Mastodon has a problem at the moment (503 Service Unavailable). Piggy tries again.";
@@ -1040,13 +1040,60 @@ async fn piggy_looks_at_once_for_a_post_that_goes_out_later() {
 
         let delivery = setup.wait(&post, "published").await;
         assert!(delivery["published_at"].as_i64().unwrap() >= at);
-        let look = if is_down { &[APP, LIST][..] } else { &[] };
-        let send = ["POST /api/v2/media", POST, &toot("toot-1")];
-        assert_eq!(setup.fake.take(), [look, &send].concat());
+        let toot = toot("toot-1");
+        let requests = [APP, LIST, "POST /api/v2/media", POST, &toot];
+        assert_eq!(setup.fake.take(), requests);
     }
 }
 
-/// Mastodon only lists the last 40, so Piggy could not tell any more whether the first attempt is there.
+#[tokio::test]
+async fn a_first_attempt_that_arrives_while_the_retry_waits_is_not_repeated() {
+    let setup = Setup::new().await;
+    let browser = setup.browser();
+    setup.fake.next(POST, problem());
+    let post = setup.publish("Fresh bread", None).await;
+    setup.wait(&post, "failed").await;
+    let (old, new) = (segment(&post, "Fresh bread"), segment(&post, "Fresh cake"));
+    browser.push(save(&post, &[old], &[new])).await;
+    let request = publish(&post, "Fresh cake", later(), &[&setup.channel]);
+    browser.push(request).await;
+    let waits = |delivery: &Value| delivery["check_at"] == delivery["due_at"];
+    browser.wait_until(&post, &setup.channel, waits).await;
+    let late = Toot::new("late", "Fresh bread");
+    setup.fake.service().mastodon.toots.push(late);
+    setup.make_due().await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["remote_id"], "late");
+    assert_eq!(delivery["content"]["segments"][0]["text"], "Fresh bread");
+    assert_eq!(
+        delivery["error"],
+        "The post had arrived at Mastodon the first time, so it was not sent again."
+    );
+    assert_eq!(setup.texts(), ["Fresh bread"]);
+}
+
+/// Piggy has looked for the first one already, but not for the one that only the browser knows about.
+#[tokio::test]
+async fn piggy_looks_for_an_attempt_that_a_browser_brings_back_while_a_retry_waits() {
+    let setup = Setup::new().await;
+    let browser = setup.browser();
+    setup.fake.next(POST, problem());
+    let post = setup.publish("Fresh bread", None).await;
+    setup.wait(&post, "failed").await;
+    let request = publish(&post, "Fresh bread", later(), &[&setup.channel]);
+    browser.push(request).await;
+    let waits = |delivery: &Value| delivery["check_at"] == delivery["due_at"];
+    browser.wait_until(&post, &setup.channel, waits).await;
+    let out = Toot::new("out", "Fresh cake");
+    setup.fake.service().mastodon.toots.push(out);
+    let lost = publish(&post, "Fresh cake", None, &[&setup.channel]);
+    browser.restore(&id(), sent(&lost, 60), 0).await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["remote_id"], "out");
+    assert_eq!(setup.texts(), ["Fresh cake"]);
+}
+
+/// Mastodon only lists 40 at once, and the first attempt could be behind them.
 #[tokio::test]
 async fn a_retry_for_later_goes_out_although_the_user_wrote_a_lot_since() {
     let setup = Setup::new().await;
@@ -1058,7 +1105,10 @@ async fn a_retry_for_later_goes_out_although_the_user_wrote_a_lot_since() {
     browser.push(request).await;
     let waits = |delivery: &Value| delivery["check_at"] == delivery["due_at"];
     browser.wait_until(&post, &setup.channel, waits).await;
-    let answers = (0..45).map(|index| Toot::new(&format!("answer-{index}"), "Thank you"));
+    let answers = (0..45).map(|index| Toot {
+        created_at: unix_now() + 1800,
+        ..Toot::new(&format!("answer-{index}"), "Thank you")
+    });
     setup.fake.service().mastodon.toots.extend(answers);
     setup.make_due().await;
     let delivery = browser.outcome(&post, &setup.channel).await;
@@ -1564,7 +1614,9 @@ async fn a_request_without_an_answer_does_not_replace_a_post_that_waits() {
     browser.restore(&id(), sent(&lost, 60), 0).await;
     setup.fake.until(LIST).await;
     let waits = |delivery: &Value| delivery["check_at"] == delivery["due_at"];
-    let delivery = browser.wait_until(&post, &setup.channel, waits).await;
+    let mut delivery = browser.wait_until(&post, &setup.channel, waits).await;
+    // Piggy looks once more when the post is due.
+    assert_eq!(delivery["doubt"].take()["was_looked_for"], true);
     assert_eq!(delivery, known);
 }
 
@@ -2014,6 +2066,7 @@ async fn a_first_attempt_that_arrives_late_is_not_repeated() {
             Some(KEY),
             &Method::POST,
             "/api/v1/statuses",
+            &HashMap::new(),
             &headers,
             &body,
         );

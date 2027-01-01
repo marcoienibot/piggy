@@ -178,6 +178,7 @@ mod tests {
             submitted_at: 0,
             key: None,
             draft: None,
+            was_looked_for: false,
         };
         let posts = posts.to_vec();
         let claimed = HashSet::from(["claimed".to_owned()]);

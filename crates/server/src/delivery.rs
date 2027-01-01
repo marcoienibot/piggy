@@ -171,6 +171,9 @@ pub struct Attempt {
     /// Its content is the one of the attempt.
     #[serde(default)]
     pub draft: Option<Draft>,
+    /// Piggy did not find it. But it can still arrive before the next attempt is due, so Piggy looks once more then.
+    #[serde(default)]
+    pub was_looked_for: bool,
 }
 
 impl Attempt {
@@ -290,10 +293,11 @@ pub fn read(conn: &Connection, id: Id) -> rusqlite::Result<Option<Delivery>> {
     conn.query_row(&sql, [id], from_row).optional()
 }
 
-/// Notes that an attempt may be at the service, unless there is an earlier one. If the delivery is waiting to be
+/// Notes that an attempt may be at the service, as [`Delivery::may_turn_up`] does. If the delivery is waiting to be
 /// sent, Piggy looks at once. The row gets no new seq, which could hide from browsers that a backup was restored.
 pub fn doubt(conn: &Connection, id: Id, attempt: &Attempt) -> rusqlite::Result<()> {
-    let sql = "UPDATE delivery SET doubt = coalesce(doubt, ?2),
+    let sql = "UPDATE delivery SET
+        doubt = iif(doubt ->> 'was_looked_for', ?2, coalesce(doubt, ?2)),
         check_at = iif(state = 'pending', NULL, check_at) WHERE id = ?1";
     conn.execute(sql, (id, Json(attempt))).map(drop)
 }
@@ -770,7 +774,7 @@ pub fn publish(
                 content,
                 ..delivery.attempt()
             };
-            delivery.doubt.get_or_insert(attempt);
+            delivery.may_turn_up(attempt);
         }
         if state.is_live() {
             sent.get_or_insert_with(HashMap::new)
@@ -887,6 +891,19 @@ impl Delivery {
         self.key.unwrap_or(self.request)
     }
 
+    /// Piggy has to look for an earlier attempt, and did not do that yet.
+    pub fn is_in_doubt(&self) -> bool {
+        let doubt = self.doubt.as_ref();
+        doubt.is_some_and(|attempt| !attempt.was_looked_for)
+    }
+
+    /// Notes that an attempt may be at the service, unless there is an earlier one that Piggy did not look for yet.
+    pub fn may_turn_up(&mut self, attempt: Attempt) {
+        if !self.is_in_doubt() {
+            self.doubt = Some(attempt);
+        }
+    }
+
     /// An earlier attempt is in doubt, and the network takes only one of the two. So this one can go out without another
     /// look, and Piggy looks for both if the network has one of them.
     pub fn has_rival(&self, outlet: Outlet) -> bool {
@@ -942,6 +959,7 @@ impl Delivery {
             submitted_at: self.sent_at(),
             key: Some(self.key()),
             draft,
+            was_looked_for: false,
         }
     }
 
@@ -951,7 +969,7 @@ impl Delivery {
         let content = self.draft.as_mut().and_then(|draft| draft.content.take());
         if let Some(content) = content {
             let own = self.attempt();
-            self.doubt.get_or_insert(Attempt { content, ..own });
+            self.may_turn_up(Attempt { content, ..own });
         }
     }
 
@@ -1181,7 +1199,9 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
     }
     let took_slot = known.as_ref().is_some_and(Delivery::takes_slot);
     if let Some(mut known) = known {
-        lost.doubt = lost.doubt.or(known.doubt.take());
+        if let Some(attempt) = known.doubt.take() {
+            lost.may_turn_up(attempt);
+        }
         lost.draft = lost.draft.or_else(|| known.leave_draft());
     }
     if is_early && is_direct && outlet.is_none() {

@@ -107,6 +107,7 @@ impl Mastodon {
         token: Option<&str>,
         method: &Method,
         path: &str,
+        query: &HashMap<String, String>,
         headers: &HeaderMap,
         body: &[u8],
     ) -> Response<Body> {
@@ -159,6 +160,10 @@ impl Mastodon {
                 let mut toots: Vec<&Toot> = self.toots.iter().collect();
                 toots.retain(|toot| toot.account == *account);
                 toots.sort_by_key(|toot| toot.created_at);
+                let end = query
+                    .get("max_id")
+                    .and_then(|id| toots.iter().position(|toot| toot.id == *id));
+                toots.truncate(end.unwrap_or(toots.len()));
                 let toots = toots.into_iter().rev().take(40);
                 toots.map(Toot::json).collect()
             }

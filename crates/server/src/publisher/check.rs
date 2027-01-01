@@ -125,7 +125,7 @@ async fn give_up(
                 // Nobody looked for it.
                 if service.can_look() {
                     let attempt = delivery.attempt();
-                    delivery.doubt.get_or_insert(attempt);
+                    delivery.may_turn_up(attempt);
                 }
                 delivery.is_unclear(GONE, service);
             })?;
@@ -254,7 +254,7 @@ async fn find(
                                 delivery.doubt = None;
                             }
                             // An older attempt was not looked for.
-                            delivery.doubt.get_or_insert_with(|| attempt.clone());
+                            delivery.may_turn_up(attempt.clone());
                         }
                         Verdict::Unsure(reason) => {
                             // Another look would find the same again.
