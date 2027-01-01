@@ -51,12 +51,14 @@ const daysWithYear = new Intl.DateTimeFormat(undefined, { ...dayFields, year: "n
 /** A heading such as "Today" or "Sunday, January 3". Both are numbers that `dayOf` gives. */
 export function formatDay(day: number, today: number) {
   const ahead = day - today;
-  if (ahead === 0 || ahead === 1) {
-    return nearDays.format(ahead, "day").replace(/^./u, (first) => first.toLocaleUpperCase());
-  }
   const date = new Date(day * DAY_MS);
   const isThisYear = date.getUTCFullYear() === new Date(today * DAY_MS).getUTCFullYear();
-  return (isThisYear ? days : daysWithYear).format(date);
+  const name =
+    ahead === 0 || ahead === 1
+      ? nearDays.format(ahead, "day")
+      : (isThisYear ? days : daysWithYear).format(date);
+  // Many languages write the days of the week with a small letter.
+  return name.replace(/^./u, (first) => first.toLocaleUpperCase());
 }
 
 const weekdayFormats = {

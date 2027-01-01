@@ -1,8 +1,10 @@
 import { act, renderHook } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import type { Progress } from "./progress";
 import { deliveryLike } from "./testing";
 import { useWhen } from "./useWhen";
+
+afterEach(() => vi.unstubAllEnvs());
 
 const inSeconds = (time: string) => new Date(time).getTime() / 1000;
 
@@ -81,4 +83,24 @@ test("a planned time is a choice of the user, until the post has a request", () 
   const progress = [{ ...deliveryLike(TAKEN_BACK), resolving: false }];
   const { result } = renderHook(() => useWhen(progress, planned));
   expect(result.current).toMatchObject({ choice: "later", time: "2099-05-01T08:00" });
+});
+
+test("a planned time is exact until the user types another one", () => {
+  vi.stubEnv("TZ", "America/New_York");
+  // The clocks show 1:30 twice on that day. This is the second time.
+  const planned = Date.parse("2027-11-07T06:30Z") / 1000;
+  const { now, arrive } = open(planned);
+  const shown = { choice: "later", due: planned, time: "2027-11-07T01:30" };
+  expect(now()).toMatchObject(shown);
+  act(() => now().choose("now"));
+  act(() => now().choose("next", 1));
+  // Another device schedules the post for another time, and takes it back.
+  arrive(TAKEN_BACK);
+  act(() => now().choose("later"));
+  expect(now()).toMatchObject(shown);
+
+  act(() => now().setTime("2027-11-07T02:30"));
+  act(() => now().choose("now"));
+  act(() => now().choose("later"));
+  expect(now()).toMatchObject({ choice: "later", due: undefined, time: "2027-11-07T02:30" });
 });

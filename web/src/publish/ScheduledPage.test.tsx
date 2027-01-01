@@ -8,6 +8,7 @@ import {
   NO_CHANNELS,
   POSTING_TIMES,
   type Publish,
+  type Row,
   rowsOf,
   type Times,
 } from "../sync/db";
@@ -162,25 +163,30 @@ test("the free posting times are between the posts, and a search leaves them out
   await expectPlan(...all);
 });
 
+const evening = () => screen.findAllByText(free(17, 30));
+
+test("who comes back from a free time without a word is where they were", async () => {
+  atEight();
+  await setTimes({ "09:00": [5], "17:30": [5] });
+  show();
+  await screen.findByText(/^Nothing is scheduled/);
+  await expectPlan(TODAY, free(9), free(17, 30), date(8), free(9), free(17, 30));
+  await userEvent.click((await evening())[0] as HTMLElement);
+  await screen.findByRole("heading", { level: 1, name: "Draft" });
+  await screen.findByText(/^Choose a channel to schedule this for/);
+  // No empty draft is stored.
+  expect(await rowsOf(db, "post").count()).toBe(0);
+  history.back();
+  const [link] = await evening();
+  await vi.waitFor(() => expect(document.activeElement).toBe(link));
+});
+
 test("a free time starts a draft for it, which keeps it until it is scheduled", async () => {
   atEight();
   const channel = await receive("channel", channelLike({}));
   await setTimes({ "09:00": [5], "17:30": [5] });
   show();
-  await screen.findByText(/^Nothing is scheduled/);
-  await expectPlan(TODAY, free(9), free(17, 30), date(8), free(9), free(17, 30));
-  const evening = () => screen.findAllByText(free(17, 30));
-
-  // Who comes back without a word is where they were, and there is no empty draft.
   await userEvent.click((await evening())[0] as HTMLElement);
-  await screen.findByRole("heading", { level: 1, name: "Draft" });
-  await screen.findByText(/^Choose a channel to schedule this for/);
-  expect(await rowsOf(db, "post").count()).toBe(0);
-  history.back();
-  const [link] = await evening();
-  await vi.waitFor(() => expect(document.activeElement).toBe(link));
-
-  await userEvent.click(link as HTMLElement);
   await userEvent.type(await screen.findByRole("textbox", { name: "Text" }), "Hello");
   await userEvent.click(await screen.findByRole("checkbox", { name: "X Acme" }));
   const time = () => screen.findByLabelText<HTMLInputElement>("Date and time");
@@ -202,6 +208,64 @@ test("a free time starts a draft for it, which keeps it until it is scheduled", 
   await userEvent.click(screen.getByRole("link", { name: "Scheduled" }));
   await screen.findByRole("region", { name: "Waiting to be sent" });
   await expectPlan(TODAY, free(9), date(8), free(9), free(17, 30));
+});
+
+test("a draft goes out at exactly the time that it was started for", async () => {
+  vi.stubEnv("TZ", "America/New_York");
+  atEight();
+  await receive("channel", channelLike({}));
+  // The clocks show 1:30 twice on that day. This is the second time.
+  const second = Date.parse("2027-11-07T06:30Z") / 1000;
+  show(`/drafts/new?at=${second}`);
+  await userEvent.type(await screen.findByRole("textbox", { name: "Text" }), "Hello");
+  await userEvent.click(await screen.findByRole("checkbox", { name: "X Acme" }));
+  await userEvent.click(await screen.findByRole("radio", { name: "Now" }));
+  await userEvent.click(screen.getByRole("radio", { name: "Later" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Schedule for X" }));
+  await screen.findByText(/^Waiting to be sent, for/);
+  const changes = (await db.outbox.toArray()).map(({ change }) => change);
+  expect(changes.find(({ type }) => type === "publish")).toMatchObject({ at: second });
+});
+
+test("the focus stays on a free time when the first post comes and the last one goes", async () => {
+  atEight();
+  const channel = await receive("channel", channelLike({}));
+  await setTimes({ "09:00": [5], "17:30": [5] });
+  show();
+  await screen.findByText(/^Nothing is scheduled/);
+  // There is nothing to search.
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  const [link] = await evening();
+  link?.focus();
+
+  const [bread] = (await act(() => schedule("Bread", at(1, 9), { channel }))) as [Delivery];
+  await screen.findByText("Bread");
+  await screen.findByRole("searchbox");
+  expect(screen.queryByText(/^Nothing is scheduled/)).toBeNull();
+  expect(document.activeElement).toBe(link);
+  await goOn(new Date(2027, 0, 1, 8, 1));
+  const [row] = (await rowsOf(db, "delivery").toArray()) as Row<"delivery">[];
+  await act(() => receive("delivery", { ...bread, state: "canceled" }, row?.id));
+  await screen.findByText(/^Nothing is scheduled/);
+  expect(document.activeElement).toBe(link);
+});
+
+test("a search that is open shows no free time, also when the last post goes", async () => {
+  atEight();
+  const channel = await receive("channel", channelLike({}));
+  await setTimes({ "09:00": [5] });
+  const [rhubarb] = (await schedule("Rhubarb", at(1, 9), { channel })) as [Delivery];
+  show("/scheduled?q=Rhubarb");
+  await expectPlan(TODAY, `${clock(9)} | Rhubarb | X (Acme)`);
+  const [row] = (await rowsOf(db, "delivery").toArray()) as Row<"delivery">[];
+  await act(() => receive("delivery", { ...rhubarb, state: "canceled" }, row?.id));
+  await screen.findByRole("heading", { name: "No scheduled posts found" });
+  expect(plan()).toEqual([]);
+  expect(screen.queryByText(/^Nothing is scheduled/)).toBeNull();
+
+  await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  await expectPlan(TODAY, free(9), date(8), free(9), date(15), free(9));
+  expect(document.activeElement).toBe(screen.getByRole("searchbox"));
 });
 
 test("a time that has passed since the user chose it is refused, also after a reload", async () => {

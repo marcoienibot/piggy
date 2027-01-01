@@ -52,8 +52,8 @@ export function ScheduledPage() {
   );
 
   const isReady = channels !== undefined && shown !== undefined && times !== undefined;
-  const isEmpty = isReady && all?.length === 0;
-  if (isEmpty && free.length === 0) {
+  const isEmpty = all?.length === 0;
+  if (isReady && isEmpty && free.length === 0) {
     return (
       <EmptyPage title="Scheduled" heading="Nothing scheduled">
         Posts waiting for their time will be listed here.
@@ -63,14 +63,13 @@ export function ScheduledPage() {
   return (
     <>
       <PageHeading title="Scheduled" isReady={isReady} />
-      {isEmpty && (
-        <>
-          <p className="muted">Nothing is scheduled. Choose a free time to write a post for it.</p>
-          <Days entries={[]} {...{ free, channels, now }} />
-        </>
-      )}
-      {isReady && !isEmpty && (
+      {isReady && (
         <Search {...search}>
+          {isEmpty && (
+            <p className="muted">
+              Nothing is scheduled. Choose a free time to write a post for it.
+            </p>
+          )}
           {SECTIONS.map((section, index) => (
             <SectionList
               key={section.title}
@@ -79,6 +78,7 @@ export function ScheduledPage() {
               {...{ channels, now }}
             />
           ))}
+          {/* Also without any post, so that the focus stays on a free time when the first one comes. */}
           <Days
             entries={shown.filter(({ progress }) => sectionOf(progress, channels, now) === -1)}
             free={found ? [] : free}

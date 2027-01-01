@@ -11,6 +11,8 @@ interface When {
   due: number;
   /** What the user typed into the field instead. */
   typed?: string;
+  /** The time for which they started the draft. It is `due` whenever they come back to "Later". */
+  planned?: number;
   /** The next free time that the user agreed to. Another one must not take its place without a question. */
   agreed?: number;
   /** By the user, for the next request. */
@@ -41,7 +43,7 @@ export function useWhen(progress: Progress[], planned?: number) {
     due: typed === undefined ? due : undefined,
     /** `agreed` is the next free time that the page shows. */
     choose(choice: Choice, agreed?: number) {
-      const due = isAhead(last) ? last.due_at : nextHour();
+      const due = when.planned ?? (isAhead(last) ? last.due_at : nextHour());
       setWhen({ ...when, choice, agreed, due, isChosen: true });
     },
     /** The page has told the user about this one, and waits for another press. */
@@ -61,14 +63,11 @@ export function useWhen(progress: Progress[], planned?: number) {
   };
 }
 
-/** A planned time is like one that the user has typed, so it is also refused when it has passed. */
+/** A planned time is a choice of the user. So it stays when it has passed, and is refused like one that they typed. */
 function startOf(last?: Progress, planned?: number): When {
-  const when = after(last);
-  if (last || planned === undefined) {
-    return when;
-  }
-  const typed = toLocalInput(new Date(planned * 1000));
-  return { ...when, choice: "later", typed, isChosen: true };
+  return last || planned === undefined
+    ? after(last)
+    : { choice: "later", due: planned, planned, isChosen: true };
 }
 
 function after(last?: Progress, before: Pick<When, "choice" | "due"> = START): When {

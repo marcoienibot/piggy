@@ -2,7 +2,10 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { dayOf, formatDay, formatTime, formatTimeOfDay } from "./time";
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
 
 test.each([
   ["Europe/Berlin", "2020-01-06T08:00Z"],
@@ -62,4 +65,25 @@ test("the time of a day is that of the clocks here", () => {
   const time = Date.parse("2026-01-05T03:30Z") / 1000;
   const nine = new Intl.DateTimeFormat(undefined, { timeStyle: "short", timeZone: "UTC" });
   expect(formatTimeOfDay(time)).toBe(nine.format(Date.parse("2026-01-05T09:00Z")));
+});
+
+test("every heading starts with a capital, also where the days of the week do not", async () => {
+  // A browser in Italian.
+  class DateTimeFormat extends Intl.DateTimeFormat {
+    constructor(_: undefined, options: Intl.DateTimeFormatOptions) {
+      super("it", options);
+    }
+  }
+  class RelativeTimeFormat extends Intl.RelativeTimeFormat {
+    constructor(_: undefined, options: Intl.RelativeTimeFormatOptions) {
+      super("it", options);
+    }
+  }
+  const { Locale } = Intl;
+  vi.stubGlobal("Intl", { Locale, DateTimeFormat, RelativeTimeFormat });
+  vi.resetModules();
+  const italian = await import("./time");
+  const friday = Date.UTC(2027, 0, 1) / 86_400_000;
+  const names = [0, 1, 3, 365].map((days) => italian.formatDay(friday + days, friday));
+  expect(names).toEqual(["Oggi", "Domani", "Lunedì 4 gennaio", "Sabato 1 gennaio 2028"]);
 });

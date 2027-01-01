@@ -120,7 +120,7 @@ function Editor(props: EditorProps) {
   const target = targets.find(({ channel }) => channel.id === tab);
   // The shared text has to fit the channels that use it.
   const measured = target ? [target] : targets.filter(({ isOwn }) => !isOwn);
-  const time = new Date(plan.time).getTime() / 1000;
+  const time = plan.due ?? new Date(plan.time).getTime() / 1000;
   const isPlanned = plan.choice === "later" && time > now();
   const place = { post, version: row?.version ?? 0, postId: id };
   const { findUnseen, leave } = useSeen(seen, {
