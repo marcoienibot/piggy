@@ -555,7 +555,7 @@ test("the page of a deleted draft offers to restore it", async () => {
 
 test("writes a thread: adds, moves and removes posts", async () => {
   await openDraft(segment("One"));
-  await userEvent.click(screen.getByRole("button", { name: "Add a post to the thread" }));
+  await userEvent.click(screen.getByRole("button", { name: "Add to thread" }));
   expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Text of post 2" }));
   await userEvent.keyboard("Two");
   await expectStored("One", "Two");
@@ -923,6 +923,7 @@ test("images can be put into another order", async () => {
   // Every image has its own names.
   await screen.findByRole("textbox", { name: "Alt text of image 3" });
   screen.getByRole("button", { name: "Remove image 3" });
+  screen.getByText("Image 3");
 
   await userEvent.click(screen.getByRole("button", { name: "Move image 3 up" }));
   await order(one, three, two);
@@ -1345,7 +1346,7 @@ test("a thread and a post with more than this app would add can still be edited"
     expect(post?.segments[0]).toMatchObject({ text: "First!", media_ids });
     expect(post?.segments).toHaveLength(102);
   });
-  expect(screen.queryByRole("button", { name: "Add a post to the thread" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add to thread" })).toBeNull();
 });
 
 test("shows a change that the server refused until the user dismisses it", async () => {

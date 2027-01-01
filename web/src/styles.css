@@ -158,10 +158,16 @@ button {
   overflow-wrap: break-word;
 }
 
-a.button {
+a.button,
+.button:has(svg) {
   display: inline-flex;
   align-items: center;
   text-decoration: none;
+}
+
+.button:has(svg) {
+  justify-content: center;
+  gap: 0.5rem;
 }
 
 .button:disabled {
@@ -173,6 +179,13 @@ a.button {
   border-color: var(--control-border);
   background: transparent;
   color: var(--text);
+}
+
+/* Beside icons, which have no border either. */
+.button.quiet {
+  padding-inline: 0.625rem;
+  border-color: transparent;
+  color: var(--muted);
 }
 
 /* On a phone, what was tapped last would stay like that. */
@@ -553,6 +566,12 @@ blockquote {
   cursor: default;
 }
 
+/* In a title line, the icon ends where the field below it does, and not the room around the icon. */
+.item-buttons,
+.page-header .icon-button:last-child {
+  margin-inline-end: -0.625rem;
+}
+
 @media (hover: hover) {
   .icon-button:hover:enabled {
     background: var(--accent-soft);
@@ -594,6 +613,7 @@ blockquote {
 }
 
 svg {
+  flex: none;
   width: 1.5rem;
   fill: none;
   stroke: currentColor;
@@ -705,10 +725,16 @@ svg {
   width: 100%;
 }
 
-.segment header h2 {
+.segment header > :first-child {
   flex: 1;
   /* Beside the buttons, large text would only have room for one letter in a line. */
   overflow-wrap: break-word;
+}
+
+/* They go below a title of large text together, and stay at the right. */
+.item-buttons {
+  display: flex;
+  margin-inline-start: auto;
 }
 
 /* Both have the same text in the same place, so the field is always as high as its text. */
@@ -779,6 +805,15 @@ svg {
 .tagging {
   position: relative;
   width: 100%;
+}
+
+/* What can be added to a post. The first icon starts where the text field does, and not the room around the icon. */
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin: -0.25rem 0 -0.25rem -0.625rem;
 }
 
 /* Who the channels get */
@@ -1318,12 +1353,6 @@ button.finding::after {
   gap: 0.75rem;
 }
 
-/* On a phone, they stay next to each other. */
-.move-media {
-  display: flex;
-  gap: 0.75rem;
-}
-
 /* Files that are dragged go here. */
 .segment.drop-target {
   border-color: var(--accent);
@@ -1545,8 +1574,18 @@ body:has(.update-banner) .card-page {
     padding: 0.25rem 0;
   }
 
+  /* Beside each other, if large text leaves enough room for the buttons. */
   .media-item {
-    grid-template-columns: 14rem minmax(0, 1fr);
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .media-frame {
+    flex-basis: 14rem;
+  }
+
+  .media-details {
+    flex: 1;
   }
 
   .floating {

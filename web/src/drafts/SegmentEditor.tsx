@@ -2,6 +2,7 @@ import { type ClipboardEvent, type RefCallback, useId, useRef } from "react";
 import { Link } from "react-router";
 import { AiEditor } from "../ai/AiEditor";
 import { useFollow } from "../ai/AiWork";
+import { Icon } from "../Icon";
 import { IconButton } from "../IconButton";
 import { ICONS } from "../icons";
 import { Suggestions } from "../people/Suggestions";
@@ -11,6 +12,7 @@ import { CopyNotice } from "./CopyNotice";
 import { FitCounter } from "./FitCounter";
 import type { Fit } from "./fit";
 import { GrowingTextarea } from "./GrowingTextarea";
+import { ItemButtons } from "./ItemButtons";
 import { ACCEPTED_TYPES, MAX_TEXT } from "./limits";
 import { MediaItem } from "./MediaItem";
 
@@ -77,22 +79,11 @@ export function SegmentEditor(props: Props) {
       {count > 1 && (
         <header>
           <h2>{name}</h2>
-          <IconButton
-            icon={ICONS.up}
-            label={`Move post ${index + 1} up`}
-            disabled={index === 0}
-            onClick={() => props.onMove(-1)}
-          />
-          <IconButton
-            icon={ICONS.down}
-            label={`Move post ${index + 1} down`}
-            disabled={index === count - 1}
-            onClick={() => props.onMove(1)}
-          />
-          <IconButton
-            icon={ICONS.remove}
-            label={`Remove post ${index + 1}`}
-            onClick={props.onRemove}
+          <ItemButtons
+            {...{ index, count }}
+            name={`post ${index + 1}`}
+            onMove={props.onMove}
+            onRemove={props.onRemove}
           />
         </header>
       )}
@@ -121,12 +112,43 @@ export function SegmentEditor(props: Props) {
         </button>
       )}
       {props.splitProblem && <p className="muted">{props.splitProblem}</p>}
+      <div className="tools">
+        <IconButton
+          icon={ICONS.image}
+          label="Add images or videos"
+          onClick={() => picker.current?.click()}
+        />
+        {tagging.isEmpty ? (
+          // With words, because it leaves the page.
+          <Link className="button secondary quiet" to="/settings#address-book">
+            <Icon path={ICONS.at} />
+            Tag somebody
+          </Link>
+        ) : (
+          <IconButton icon={ICONS.at} label="Tag somebody" onClick={tagging.start} />
+        )}
+      </div>
+      <input
+        ref={picker}
+        type="file"
+        hidden
+        multiple
+        accept={ACCEPTED_TYPES.join()}
+        onChange={({ currentTarget }) => {
+          props.onFiles([...(currentTarget.files ?? [])]);
+          // Otherwise choosing the same file again does nothing.
+          currentTarget.value = "";
+        }}
+      />
       <AiEditor
         id={segment.id}
         text={segment.text}
         measure={props.measure}
         onText={props.onReplaceText}
       />
+      <p role="alert" className="error">
+        {props.problem}
+      </p>
       {copies
         .filter((copy) => copy.of === segment.id)
         .map((copy) => (
@@ -154,35 +176,6 @@ export function SegmentEditor(props: Props) {
           ))}
         </ul>
       )}
-      <input
-        ref={picker}
-        type="file"
-        hidden
-        multiple
-        accept={ACCEPTED_TYPES.join()}
-        onChange={({ currentTarget }) => {
-          props.onFiles([...(currentTarget.files ?? [])]);
-          // Otherwise choosing the same file again does nothing.
-          currentTarget.value = "";
-        }}
-      />
-      <p role="alert" className="error">
-        {props.problem}
-      </p>
-      <div className="actions">
-        <button type="button" className="button secondary" onClick={() => picker.current?.click()}>
-          Add images or videos
-        </button>
-        {tagging.isEmpty ? (
-          <Link className="button secondary" to="/settings#address-book">
-            Tag somebody
-          </Link>
-        ) : (
-          <button type="button" className="button secondary" onClick={tagging.start}>
-            Tag somebody
-          </button>
-        )}
-      </div>
     </section>
   );
 }

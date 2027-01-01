@@ -1,7 +1,5 @@
 import { useId, useMemo, useRef, useState } from "react";
 import { AltTextAi } from "../ai/AltTextAi";
-import { IconButton } from "../IconButton";
-import { ICONS } from "../icons";
 import { useNotify } from "../Notice";
 import { useOffline } from "../offline";
 import { type Copy, db } from "../sync/db";
@@ -10,6 +8,7 @@ import { CopyNotice } from "./CopyNotice";
 import { changeField } from "./changeField";
 import { focusOnPart } from "./focus";
 import { GrowingTextarea } from "./GrowingTextarea";
+import { ItemButtons } from "./ItemButtons";
 import { MAX_TEXT } from "./limits";
 import { useEdited } from "./useEdited";
 import { useMedia } from "./useMedia";
@@ -30,8 +29,9 @@ export function MediaItem(props: {
     return null;
   }
   const { index, count } = props;
-  const kind = isVideo ? "video" : "image";
-  const name = count > 1 ? `${kind} ${index + 1}` : kind;
+  const kind = isVideo ? "Video" : "Image";
+  const title = count > 1 ? `${kind} ${index + 1}` : kind;
+  const name = title.toLowerCase();
   return (
     <li className="media-item" data-media={props.id} tabIndex={-1}>
       <div className="media-frame">
@@ -44,12 +44,21 @@ export function MediaItem(props: {
         {url && !isVideo && <img src={url} alt={media.alt_text} />}
       </div>
       <div className="media-details">
+        <header>
+          <strong>{title}</strong>
+          <ItemButtons
+            {...{ name, index, count }}
+            onMove={props.onMove}
+            onRemove={() => props.onRemove(kind)}
+          />
+        </header>
         {!isVideo && (
           <>
             <AltText
               {...props}
               key={props.id}
-              label={count > 1 ? `Alt text of ${name}` : "Alt text"}
+              // The title above it says which one.
+              of={count > 1 ? `of ${name}` : ""}
               text={media.alt_text}
               version={row.version}
             />
@@ -61,32 +70,8 @@ export function MediaItem(props: {
             />
           </>
         )}
-        <div className="actions">
-          <button
-            type="button"
-            className="button secondary"
-            onClick={() => props.onRemove(isVideo ? "Video" : "Image")}
-          >
-            Remove {name}
-          </button>
-          {count > 1 && (
-            <div className="move-media">
-              <IconButton
-                icon={ICONS.up}
-                label={`Move ${name} up`}
-                disabled={index === 0}
-                onClick={() => props.onMove(-1)}
-              />
-              <IconButton
-                icon={ICONS.down}
-                label={`Move ${name} down`}
-                disabled={index === count - 1}
-                onClick={() => props.onMove(1)}
-              />
-            </div>
-          )}
-          {!isUploaded && <span className="muted">Waiting to be uploaded</span>}
-        </div>
+        {/* Last, so that the text above it stays in its place when this goes away. */}
+        {!isUploaded && <p className="muted">Waiting to be uploaded</p>}
       </div>
     </li>
   );
@@ -115,7 +100,8 @@ function Video({ src }: { src: string }) {
 function AltText(props: {
   id: string;
   post: string;
-  label: string;
+  /** Which image it is about, for screen readers. */
+  of: string;
   text: string;
   version: number;
   copies: Copy[];
@@ -146,7 +132,9 @@ function AltText(props: {
   return (
     <>
       <div className="field">
-        <label htmlFor={fieldId}>{props.label}</label>
+        <label htmlFor={fieldId}>
+          Alt text <span className="visually-hidden">{props.of}</span>
+        </label>
         <GrowingTextarea
           ref={field}
           id={fieldId}
