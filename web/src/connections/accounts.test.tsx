@@ -71,7 +71,11 @@ afterEach(closeBrowser);
 test("adds an account, and explains why a token does not work", async () => {
   openSettings([]);
   const accounts = await panel("Accounts");
-  await userEvent.click(await accounts.findByRole("button", { name: "Add an account" }));
+  const add = await accounts.findByRole("button", { name: "Add an account" });
+  const others = /^X, LinkedIn, Instagram and some others are further down/;
+  expect(accounts.queryByText(others)).toBeNull();
+  await userEvent.click(add);
+  accounts.getByText(others);
   // The form can be far below the button that was there.
   expect(document.activeElement).toBe(accounts.getByRole("heading", { name: "Add an account" }));
   expect(accounts.getByRole<HTMLInputElement>("radio", { name: "Mastodon" }).checked).toBe(true);
