@@ -33,6 +33,7 @@ import { newId } from "./ids";
 import { publishes, settle } from "./outbox";
 import {
   asTyped,
+  firstSegment,
   isEqual,
   isSame,
   isText,
@@ -210,7 +211,7 @@ export function addChannel(db: Db, id: string, channel: string, settings: Settin
     const post = view(await getRow(db, "post", id));
     if (!post) {
       // The server refuses channels for a post that it does not have.
-      await savePost(db, id, [], [{ id: newId(), text: "", media_ids: [] }]);
+      await savePost(db, id, [], [firstSegment(id)]);
     }
     const isNew = !post?.variants[channel];
     await saveChannels(db, id, [channel], []);

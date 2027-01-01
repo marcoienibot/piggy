@@ -47,8 +47,8 @@ const editors = new Map<string, Edit>();
 /** Edits a draft. There is nothing to save by hand: every change is stored when it happens. */
 export function Composer({ id, row, channel = null, measure, takesThreads }: Props) {
   const stored = useMemo(
-    () => ({ value: threadOf(view(row), channel), version: row?.version ?? 0 }),
-    [row, channel],
+    () => ({ value: threadOf(id, view(row), channel), version: row?.version ?? 0 }),
+    [id, row, channel],
   );
   const { value: segments, edit } = useEdited(
     stored,
