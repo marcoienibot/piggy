@@ -1,5 +1,5 @@
 import { type MouseEvent, useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { PlatformMark } from "../channels/ChannelName";
 import { type Channels, channelOf, listed, type NamedChannel } from "../channels/useChannels";
 import { showFocused } from "../keyboard";
@@ -27,6 +27,7 @@ export function ChannelPicker(props: {
 }) {
   const { id, post, channels, lastChannels, progress, rules } = props;
   const { busy, error, run, clearError } = useAction();
+  const { pathname, search } = useLocation();
   const isComplete = useIsComplete();
   const [news, setNews] = useState("");
   // The user can be about to press the button, so nothing is added to it any more, also not what comes back.
@@ -41,7 +42,11 @@ export function ChannelPicker(props: {
   if (all.length === 0) {
     return isComplete ? (
       <p className="muted">
-        To publish this, add an account in the <Link to="/settings">settings</Link>.
+        To publish this, add an account in the{" "}
+        <Link to="/settings" state={{ draft: pathname + search }}>
+          settings
+        </Link>
+        .
       </p>
     ) : (
       isComplete === false && <NotLoaded />
