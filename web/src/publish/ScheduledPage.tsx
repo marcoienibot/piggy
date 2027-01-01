@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { type Channels, channelOf, type NamedChannel } from "../channels/useChannels";
 import { EmptyPage } from "../EmptyPage";
 import { Icon } from "../Icon";
+import { NotLoaded } from "../NotLoaded";
 import { PageHeading } from "../PageHeading";
 import { Search } from "../search/Search";
 import { useSearch } from "../search/useSearch";
@@ -63,6 +64,7 @@ export function ScheduledPage() {
   return (
     <>
       <PageHeading title="Scheduled" isReady={isReady} />
+      {search.isMissing && <NotLoaded />}
       {isReady && (
         <Search {...search}>
           {isEmpty && (

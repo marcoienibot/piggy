@@ -1,4 +1,5 @@
 import { EmptyPage } from "../EmptyPage";
+import { NotLoaded } from "../NotLoaded";
 import { PageHeading } from "../PageHeading";
 import { Search } from "../search/Search";
 import { useSearch } from "../search/useSearch";
@@ -21,6 +22,7 @@ export function PublishedPage() {
   return (
     <>
       <PageHeading title="Published" isReady={isReady} />
+      {search.isMissing && <NotLoaded />}
       {isReady && (
         <Search {...search}>
           <ul className="drafts">

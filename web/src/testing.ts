@@ -2,6 +2,7 @@ import { File } from "node:buffer";
 import { cleanup } from "@testing-library/react";
 import { vi } from "vitest";
 import { db, type Media } from "./sync/db";
+import { finishPull } from "./sync/outbox";
 import { forgetLost } from "./sync/unsaved";
 
 /** Answers what the app asks the server. Sync has tests of its own and waits for an answer until it stops. */
@@ -12,6 +13,8 @@ export function openBrowser() {
   localStorage.clear();
   sessionStorage.clear();
   history.replaceState(null, "", "/");
+  // Sync is done, and the server has nothing yet.
+  finishPull(db, { since: 0 }, { rows: [], seq: 0 }).catch(console.error);
   fetchMock.mockReset();
   vi.stubGlobal("fetch", (path: string, init: RequestInit) =>
     path.startsWith("/api/sync/")

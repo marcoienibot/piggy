@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { Link, useNavigate } from "react-router";
 import { Icon } from "../Icon";
+import { NotLoaded } from "../NotLoaded";
 import { PageHeading } from "../PageHeading";
 import { needsAttention } from "../publish/progress";
 import { formatAgo, useNow } from "../publish/time";
@@ -27,6 +28,7 @@ export function DraftList() {
           New draft
         </button>
       </div>
+      {search.isMissing && <NotLoaded />}
       {all?.length === 0 && (
         <div className="empty">
           <h2>No drafts yet</h2>

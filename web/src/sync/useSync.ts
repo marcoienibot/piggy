@@ -2,6 +2,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useCallback, useEffect, useRef } from "react";
 import { db } from "./db";
 import { Engine } from "./engine";
+import { isComplete } from "./outbox";
 import { runInOneTab } from "./tabs";
 
 /** Keeps this browser in sync while the component is mounted. Returns a function that stops it at once. */
@@ -51,6 +52,11 @@ export function useSyncState() {
       failures: await db.failures.toArray(),
     };
   });
+}
+
+/** See `isComplete`. Undefined while loading. */
+export function useIsComplete() {
+  return useLiveQuery(() => isComplete(db));
 }
 
 /**
