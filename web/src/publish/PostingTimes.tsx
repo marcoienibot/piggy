@@ -1,5 +1,6 @@
 import { type FormEvent, useId, useRef, useState } from "react";
-import { Icon } from "../Icon";
+import { IconButton } from "../IconButton";
+import { ICONS } from "../icons";
 import { useNotify } from "../Notice";
 import { db } from "../sync/db";
 import { inOrder, removePostingTime, savePostingTimes, togglePostingDay } from "../sync/mutations";
@@ -89,14 +90,11 @@ export function PostingTimes() {
           {shown.map((time) => (
             <li key={time}>
               <Days time={time} days={times[time] ?? []} onToggle={(day) => toggle(time, day)} />
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={`Remove ${formatClock(time)}`}
+              <IconButton
+                icon={ICONS.remove}
+                label={`Remove ${formatClock(time)}`}
                 onClick={({ currentTarget }) => remove(currentTarget, time)}
-              >
-                <Icon path="M6 6l12 12M18 6 6 18" />
-              </button>
+              />
             </li>
           ))}
         </ul>

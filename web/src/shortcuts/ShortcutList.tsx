@@ -1,5 +1,6 @@
 import { Fragment, useId, useLayoutEffect, useRef, useState } from "react";
-import { Icon } from "../Icon";
+import { IconButton } from "../IconButton";
+import { ICONS } from "../icons";
 import { areOn, SHORTCUTS, turnOn } from "./shortcuts";
 
 const CTRL = navigator.platform.startsWith("Mac") ? "Cmd" : "Ctrl";
@@ -31,14 +32,7 @@ export function ShortcutList({ onClose }: { onClose: () => void }) {
         <h2 ref={heading} id={titleId} tabIndex={-1}>
           Keyboard shortcuts
         </h2>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="Close"
-          onClick={() => dialog.current?.close()}
-        >
-          <Icon path="M6 6l12 12M18 6 6 18" />
-        </button>
+        <IconButton icon={ICONS.remove} label="Close" onClick={() => dialog.current?.close()} />
       </header>
       <ul className="shortcuts">
         {SHORTCUTS.map(({ keys, label }) => (

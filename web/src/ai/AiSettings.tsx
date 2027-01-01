@@ -1,7 +1,8 @@
 import { type FormEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { GrowingTextarea } from "../drafts/GrowingTextarea";
-import { Icon } from "../Icon";
+import { IconButton } from "../IconButton";
+import { ICONS } from "../icons";
 import { showFocused } from "../keyboard";
 import { useNotify } from "../Notice";
 import { type AiSettings as Changes, db } from "../sync/db";
@@ -173,43 +174,31 @@ function Buttons() {
             ) : (
               <>
                 <strong>{action.label}</strong>
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label={`Move ${action.label} up`}
+                <IconButton
+                  icon={ICONS.up}
+                  label={`Move ${action.label} up`}
                   data-arrow
                   disabled={index === 0}
                   onClick={(event) => move(event.currentTarget, index, -1)}
-                >
-                  <Icon path="M12 19V5M6 11l6-6 6 6" />
-                </button>
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label={`Move ${action.label} down`}
+                />
+                <IconButton
+                  icon={ICONS.down}
+                  label={`Move ${action.label} down`}
                   data-arrow
                   disabled={index === actions.length - 1}
                   onClick={(event) => move(event.currentTarget, index, 1)}
-                >
-                  <Icon path="M12 5v14M6 13l6 6 6-6" />
-                </button>
-                <button
-                  type="button"
-                  className="icon-button"
+                />
+                <IconButton
+                  icon={ICONS.edit}
                   id={`edit-${action.id}`}
-                  aria-label={`Edit ${action.label}`}
+                  label={`Edit ${action.label}`}
                   onClick={() => setEditing(action)}
-                >
-                  <Icon path="M4 20h4L19 9l-4-4L4 16zM13 7l4 4" />
-                </button>
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label={`Remove ${action.label}`}
+                />
+                <IconButton
+                  icon={ICONS.remove}
+                  label={`Remove ${action.label}`}
                   onClick={() => remove(action, index)}
-                >
-                  <Icon path="M6 6l12 12M18 6 6 18" />
-                </button>
+                />
               </>
             )}
           </li>

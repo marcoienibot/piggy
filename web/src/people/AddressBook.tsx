@@ -2,7 +2,8 @@ import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useLocation } from "react-router";
 import { useChannels } from "../channels/useChannels";
-import { Icon } from "../Icon";
+import { IconButton } from "../IconButton";
+import { ICONS } from "../icons";
 import { useNotify } from "../Notice";
 import { type Rules, useRules } from "../rules/useRules";
 import { db, type PersonChanges } from "../sync/db";
@@ -59,23 +60,17 @@ export function AddressBook() {
                   <strong dir="auto">{person.name}</strong>
                   <p className="muted">{summaryOf(person, rules)}</p>
                 </div>
-                <button
-                  type="button"
-                  className="icon-button"
+                <IconButton
+                  icon={ICONS.edit}
                   id={`person-${person.id}`}
-                  aria-label={`Edit ${person.name}`}
+                  label={`Edit ${person.name}`}
                   onClick={() => setEditing(person)}
-                >
-                  <Icon path="M4 20h4L19 9l-4-4L4 16zM13 7l4 4" />
-                </button>
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label={`Remove ${person.name}`}
+                />
+                <IconButton
+                  icon={ICONS.remove}
+                  label={`Remove ${person.name}`}
                   onClick={() => remove(person, index)}
-                >
-                  <Icon path="M6 6l12 12M18 6 6 18" />
-                </button>
+                />
               </>
             )}
           </li>

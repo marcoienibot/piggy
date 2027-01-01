@@ -560,6 +560,39 @@ blockquote {
   }
 }
 
+/* What an icon button does. The border is a gap that the mouse can cross without hiding it. */
+.tooltip {
+  position-area: top;
+  position-try-fallbacks: flip-block;
+  inset: auto;
+  max-width: min(18rem, 100vw);
+  margin: 0;
+  padding: 0.25rem 0.625rem;
+  border: 0.25rem solid transparent;
+  border-radius: 0.75rem;
+  overflow: hidden;
+  background: var(--text) padding-box;
+  color: var(--background);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+/* The name of a draft can be long. */
+.tooltip:popover-open {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* Without the button to go by: at the bottom of the screen. */
+@supports not (position-area: top) {
+  .tooltip {
+    inset: auto 0 calc(var(--tab-bar) + env(safe-area-inset-bottom) + 0.5rem);
+    margin-inline: auto;
+  }
+}
+
 svg {
   width: 1.5rem;
   fill: none;
