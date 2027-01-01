@@ -204,8 +204,9 @@ fn query_length(text: &str) -> usize {
     .len()
 }
 
-/// The start of the text up to where an address ends, without the end of the sentence around it.
-pub fn address(text: &str) -> &str {
+/// The start of the text up to where an address ends, without the end of the sentence around it. `before` is the last
+/// character before the text.
+pub fn address(before: Option<char>, text: &str) -> &str {
     let is_over = |c: char| {
         let is_quote = matches!(c, '<' | '>' | '"' | '“' | '”' | '«' | '»');
         // Punctuation of Chinese and Japanese, where no space follows.
@@ -225,6 +226,12 @@ pub fn address(text: &str) -> &str {
             _ => break,
         }
         address = &address[..address.len() - last.len_utf8()];
+    }
+    // `https://example.com/a_` can end with a `_`. But a domain cannot, and `_https://example.com/a_` is slanted.
+    let has_path = address[scheme_length(address)..].contains(['/', '?', '#']);
+    if has_path && before != Some('_') {
+        let signs = prefix(&text[address.len()..], |c| c == '_');
+        return &text[..address.len() + signs.len()];
     }
     address
 }

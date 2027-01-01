@@ -87,7 +87,7 @@ fn with_links<'a>(text: &str) -> Vec<Event<'a>> {
         .min()
     {
         let (before, link) = rest.split_at(start);
-        let link = piggy_rules::address(link);
+        let link = piggy_rules::address(before.chars().next_back(), link);
         events.push(text_event(before));
         rest = &rest[before.len() + link.len()..];
         if link.ends_with("://") {
@@ -230,6 +230,11 @@ mod tests {
                 format!("<p>[{a}] “{a}”…</p>\n"),
             ),
             ("https://a.example/x_y_z", format!("<p>{a}</p>\n")),
+            // An underscore can be its last character, or a sign for slanted text.
+            (
+                "https://a.example/x_ _https://a.example/x_y_z_",
+                format!("<p>{} <em>{a}</em></p>\n", link("https://a.example/x_")),
+            ),
             (
                 "http://a.example/?b=1&c=2",
                 "<p><a href=\"http://a.example/?b=1&amp;c=2\">http://a.example/?b=1&amp;c=2</a></p>\n".into(),
