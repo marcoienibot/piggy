@@ -111,6 +111,21 @@ test("an error that comes late does not move the page while the user writes some
   expect(scroll).not.toHaveBeenCalled();
 });
 
+test("an error comes into view after a click in Safari, where nothing has the focus then", async () => {
+  submitted.mockImplementation(async () => {
+    (document.activeElement as HTMLElement).blur();
+    throw new Error("It does not work.");
+  });
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  open({ handle: "acme" });
+  await userEvent.type(field("Key ID"), "1");
+  await userEvent.type(field("Key"), "wrong");
+  await userEvent.click(screen.getByRole("button", { name: "Connect" }));
+  const error = await screen.findByText("It does not work.");
+  expect(document.activeElement).toBe(document.body);
+  expect(scroll.mock.contexts).toEqual([error]);
+});
+
 test("an error goes away as soon as something else is in the form", async () => {
   const chat: Field = {
     name: "chat",

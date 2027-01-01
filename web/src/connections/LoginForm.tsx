@@ -54,8 +54,11 @@ export function LoginForm(props: {
   useEffect(() => {
     if (error && alert.current) {
       const observer = new ResizeObserver(() => {
-        // The user can be writing somewhere else by now.
-        if (form.current?.contains(document.activeElement)) {
+        // Only once: when the size of the window changes, the user can be looking at something else.
+        observer.disconnect();
+        // The user can be writing somewhere else by now. In Safari, nothing has the focus after a click on a button.
+        const focused = document.activeElement;
+        if (focused === document.body || form.current?.contains(focused)) {
           alert.current?.scrollIntoView({ block: "nearest" });
         }
       });
