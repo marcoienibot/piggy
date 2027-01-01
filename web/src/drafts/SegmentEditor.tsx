@@ -2,7 +2,8 @@ import { type ClipboardEvent, type RefCallback, useId, useRef } from "react";
 import { Link } from "react-router";
 import { AiEditor } from "../ai/AiEditor";
 import { useFollow } from "../ai/AiWork";
-import { Icon } from "../Icon";
+import { IconButton } from "../IconButton";
+import { ICONS } from "../icons";
 import { Suggestions } from "../people/Suggestions";
 import { useTagging } from "../people/useTagging";
 import type { Copy, Segment } from "../sync/db";
@@ -76,32 +77,23 @@ export function SegmentEditor(props: Props) {
       {count > 1 && (
         <header>
           <h2>{name}</h2>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={`Move post ${index + 1} up`}
+          <IconButton
+            icon={ICONS.up}
+            label={`Move post ${index + 1} up`}
             disabled={index === 0}
             onClick={() => props.onMove(-1)}
-          >
-            <Icon path="M12 19V5M6 11l6-6 6 6" />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={`Move post ${index + 1} down`}
+          />
+          <IconButton
+            icon={ICONS.down}
+            label={`Move post ${index + 1} down`}
             disabled={index === count - 1}
             onClick={() => props.onMove(1)}
-          >
-            <Icon path="M12 5v14M6 13l6 6 6-6" />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={`Remove post ${index + 1}`}
+          />
+          <IconButton
+            icon={ICONS.remove}
+            label={`Remove post ${index + 1}`}
             onClick={props.onRemove}
-          >
-            <Icon path="M6 6l12 12M18 6 6 18" />
-          </button>
+          />
         </header>
       )}
       <div className="tagging" {...tagging.box}>

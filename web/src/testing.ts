@@ -28,6 +28,13 @@ export function openBrowser() {
   URL.createObjectURL = () => "blob:file";
   URL.revokeObjectURL = () => {};
   Element.prototype.scrollIntoView = () => {};
+  // Without them, a popover is always hidden.
+  HTMLElement.prototype.showPopover = function () {
+    this.style.display = "block";
+  };
+  HTMLElement.prototype.hidePopover = function () {
+    this.style.display = "";
+  };
   let before: Element | null;
   HTMLDialogElement.prototype.showModal = function () {
     before = document.activeElement;

@@ -1,6 +1,7 @@
 import { useId, useMemo, useRef, useState } from "react";
 import { AltTextAi } from "../ai/AltTextAi";
-import { Icon } from "../Icon";
+import { IconButton } from "../IconButton";
+import { ICONS } from "../icons";
 import { useNotify } from "../Notice";
 import { useOffline } from "../offline";
 import { type Copy, db } from "../sync/db";
@@ -70,24 +71,18 @@ export function MediaItem(props: {
           </button>
           {count > 1 && (
             <div className="move-media">
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={`Move ${name} up`}
+              <IconButton
+                icon={ICONS.up}
+                label={`Move ${name} up`}
                 disabled={index === 0}
                 onClick={() => props.onMove(-1)}
-              >
-                <Icon path="M12 19V5M6 11l6-6 6 6" />
-              </button>
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={`Move ${name} down`}
+              />
+              <IconButton
+                icon={ICONS.down}
+                label={`Move ${name} down`}
                 disabled={index === count - 1}
                 onClick={() => props.onMove(1)}
-              >
-                <Icon path="M12 5v14M6 13l6 6 6-6" />
-              </button>
+              />
             </div>
           )}
           {!isUploaded && <span className="muted">Waiting to be uploaded</span>}

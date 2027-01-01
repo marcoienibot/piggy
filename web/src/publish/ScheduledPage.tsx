@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { type Channels, channelOf, type NamedChannel } from "../channels/useChannels";
 import { EmptyPage } from "../EmptyPage";
 import { Icon } from "../Icon";
+import { ICONS } from "../icons";
 import { NotLoaded } from "../NotLoaded";
 import { PageHeading } from "../PageHeading";
 import { Search } from "../search/Search";
@@ -160,7 +161,7 @@ function FreeTime({ day, time, seconds }: { day: string; time: string; seconds: 
         aria-label={`${day}, ${time} · Free, new draft`}
       >
         {time} · Free
-        <Icon path="M12 5v14M5 12h14" />
+        <Icon path={ICONS.add} />
       </Link>
     </li>
   );

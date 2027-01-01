@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef } from "react";
 import type { Fit } from "../drafts/fit";
-import { Icon } from "../Icon";
+import { IconButton } from "../IconButton";
 import { apply, type Edit, follow, inverse, shift, touchesSpecial } from "./edits";
 import { tooLong } from "./limit";
 
@@ -138,28 +138,22 @@ export function Review({ text, open, measure, onText, onChange, onEnd }: Props) 
         </p>
         {edits.length > 1 && (
           <div className="choices">
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Previous edit"
+            <IconButton
+              icon="M15 5l-7 7 7 7"
+              label="Previous edit"
               onClick={() => select((index + edits.length - 1) % edits.length)}
-            >
-              <Icon path="M15 5l-7 7 7 7" />
-            </button>
+            />
             <button type="button" className="button secondary" onClick={() => decide(edits, false)}>
               Reject all
             </button>
             <button type="button" className="button secondary" onClick={() => decide(edits, true)}>
               Accept all
             </button>
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Next edit"
+            <IconButton
+              icon="M9 5l7 7-7 7"
+              label="Next edit"
               onClick={() => select((index + 1) % edits.length)}
-            >
-              <Icon path="M9 5l7 7-7 7" />
-            </button>
+            />
           </div>
         )}
         {/* Last, so that they stay under the thumb when the others go. */}

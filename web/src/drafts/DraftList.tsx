@@ -1,7 +1,8 @@
 import { memo } from "react";
 import { Link, useNavigate } from "react-router";
 import { hasAccount } from "../channels/useChannels";
-import { Icon } from "../Icon";
+import { IconButton } from "../IconButton";
+import { ICONS } from "../icons";
 import { NotLoaded } from "../NotLoaded";
 import { PageHeading } from "../PageHeading";
 import { needsAttention } from "../publish/progress";
@@ -90,17 +91,14 @@ const DraftItem = memo(function DraftItem({ row, post, progress, edited }: Props
         </span>
       </Link>
       {mediaId && <Thumbnail id={mediaId} />}
-      <button
-        type="button"
-        className="icon-button"
-        aria-label={`Delete draft: ${nameOf(post)}`}
+      <IconButton
+        icon={ICONS.delete}
+        label={`Delete draft: ${nameOf(post)}`}
         onClick={({ currentTarget }) => {
           focusBeside(currentTarget.closest("li"));
           deleteDraft(row);
         }}
-      >
-        <Icon path="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v5M14 11v5" />
-      </button>
+      />
     </li>
   );
 });

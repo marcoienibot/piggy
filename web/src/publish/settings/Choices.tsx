@@ -1,5 +1,6 @@
 import { type ReactNode, useRef } from "react";
-import { Icon } from "../../Icon";
+import { IconButton } from "../../IconButton";
+import { ICONS } from "../../icons";
 import type { Settings } from "../../sync/db";
 import { type Option, optionsOf } from "./lookups";
 import { Select } from "./Select";
@@ -62,14 +63,11 @@ export function ChoicesFromTool(props: ControlProps) {
           {items.map((item) => (
             <li key={String(idOf(item))} className="chip">
               {nameOf(item)}
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={`Remove ${nameOf(item)}`}
+              <IconButton
+                icon={ICONS.remove}
+                label={`Remove ${nameOf(item)}`}
                 onClick={() => remove(item)}
-              >
-                <Icon path="M6 6l12 12M18 6 6 18" />
-              </button>
+              />
             </li>
           ))}
         </ul>

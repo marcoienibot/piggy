@@ -4,6 +4,7 @@ import { AiProvider } from "./ai/AiProvider";
 import { DraftList } from "./drafts/DraftList";
 import { DraftPage } from "./drafts/DraftPage";
 import { Icon } from "./Icon";
+import { ICONS } from "./icons";
 import { NoticeProvider } from "./Notice";
 import { useNotifications } from "./notifications/useNotifications";
 import { PublishedPage } from "./publish/PublishedPage";
@@ -16,6 +17,7 @@ import { SharePage, useOpenShared } from "./share/SharePage";
 import { ShortcutList } from "./shortcuts/ShortcutList";
 import { useShortcuts } from "./shortcuts/useShortcuts";
 import { useEngine } from "./sync/useSync";
+import { Tooltip } from "./Tooltip";
 
 export function Shell(props: {
   offline: boolean;
@@ -85,6 +87,8 @@ export function Shell(props: {
         </AiProvider>
       </main>
       {listAt && <ShortcutList onClose={() => setListAt(undefined)} />}
+      {/* An old browser would show it all the time. */}
+      {"showPopover" in HTMLElement.prototype && <Tooltip />}
     </div>
   );
 }
@@ -99,7 +103,7 @@ function Tabs({ post = "", attention }: { post?: string; attention: number }) {
     open = progress && (progress.some(isLive) ? list : "/drafts");
   }
   const tabs = [
-    { to: "/drafts", label: "Drafts", icon: "M4 20h4L19 9l-4-4L4 16zM13 7l4 4" },
+    { to: "/drafts", label: "Drafts", icon: ICONS.edit },
     {
       to: "/scheduled",
       label: "Scheduled",
