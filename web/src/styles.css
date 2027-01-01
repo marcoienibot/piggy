@@ -550,10 +550,12 @@ svg {
 }
 
 .draft {
+  position: relative;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem;
-  padding-right: 0.5rem;
+  gap: 0 0.75rem;
+  padding: 0 0.5rem 0 1.25rem;
   border: 1px solid var(--border);
   border-radius: 1.25rem;
   background: var(--surface);
@@ -561,13 +563,35 @@ svg {
 
 .draft-link {
   display: grid;
-  flex: 1;
+  /* With large text, the image and the button go below it. */
+  flex: 1 1 4.5rem;
   gap: 0.25rem;
   min-width: 0;
-  padding: 1rem 0 1rem 1.25rem;
-  border-radius: 1.25rem;
+  padding-block: 1rem;
   color: inherit;
   text-decoration: none;
+}
+
+/* It covers its whole card, so that a tap anywhere opens the post. */
+.draft-link::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: 1.25rem;
+}
+
+.draft-link:focus-visible {
+  outline: none;
+}
+
+.draft-link:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Above that link. */
+.draft > button {
+  position: relative;
 }
 
 .preview {
@@ -595,6 +619,10 @@ svg {
   height: 3.5rem;
   border-radius: 0.5rem;
   object-fit: cover;
+}
+
+.draft > .thumbnail {
+  margin-block: 0.75rem;
 }
 
 /* Composer */
@@ -1158,6 +1186,7 @@ button.finding::after {
 }
 
 .post-card {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
@@ -1170,7 +1199,11 @@ button.finding::after {
 
 .post-card .draft-link {
   padding: 0;
-  border-radius: 0.25rem;
+}
+
+/* Above the link that covers the card. */
+.post-card .post-link {
+  position: relative;
 }
 
 .post-card .deliveries {
