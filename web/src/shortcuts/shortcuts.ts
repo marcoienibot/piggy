@@ -30,8 +30,24 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "?", label: "Show this list", run: ({ showList }) => showList() },
 ];
 
+/**
+ * What a key writes, which is where the user finds the letter on a keyboard such as AZERTY. But with a Russian or an Arabic
+ * one, for example, it writes none of ours. Then it is what the same key writes on a keyboard of the US.
+ */
+function keyOf({ key, code, shiftKey }: KeyboardEvent) {
+  if (!/^(?!\p{Script=Latin})\P{ASCII}$/u.test(key)) {
+    return key;
+  }
+  if (code === "Slash") {
+    return shiftKey ? "?" : "/";
+  }
+  return /^Key([A-Z])$/.exec(code)?.[1] ?? key;
+}
+
 /** Leaves out Shift for single keys, because many keyboards need it for "/". Ctrl also stands for the Cmd of a Mac. */
-export function nameOf({ key, ctrlKey, metaKey, shiftKey }: KeyboardEvent) {
+export function nameOf(event: KeyboardEvent) {
+  const { ctrlKey, metaKey, shiftKey } = event;
+  const key = keyOf(event);
   if (!ctrlKey && !metaKey) {
     return key.toLowerCase();
   }
