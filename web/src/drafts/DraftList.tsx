@@ -1,5 +1,6 @@
 import { memo } from "react";
 import { Link, useNavigate } from "react-router";
+import { hasAccount } from "../channels/useChannels";
 import { Icon } from "../Icon";
 import { NotLoaded } from "../NotLoaded";
 import { PageHeading } from "../PageHeading";
@@ -16,7 +17,7 @@ import { useDeleteDraft } from "./useDeleteDraft";
 
 export function DraftList() {
   const search = useSearch("drafts");
-  const { all, shown } = search;
+  const { all, shown, channels } = search;
   const navigate = useNavigate();
   const now = useNow();
 
@@ -32,7 +33,14 @@ export function DraftList() {
       {all?.length === 0 && (
         <div className="empty">
           <h2>No drafts yet</h2>
-          <p>Posts you are working on will be listed here.</p>
+          {channels && hasAccount(channels) ? (
+            <p>Posts you are working on will be listed here.</p>
+          ) : (
+            <p>
+              You can write now. To publish, add an account in the{" "}
+              <Link to="/settings">settings</Link>.
+            </p>
+          )}
         </div>
       )}
       {all && all.length > 0 && (

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { App } from "../App";
+import { channelLike, receive as receiveRow } from "../publish/testing";
 import { formatAgo } from "../publish/time";
 import { SyncStatus } from "../SyncStatus";
 import {
@@ -225,6 +226,20 @@ test("a text starts at the side where its script starts", async () => {
   expect(screen.getByRole("textbox", { name: "Text" }).dir).toBe("auto");
   await userEvent.click(screen.getByRole("link", { name: "Drafts" }));
   expect((await screen.findByText("مرحبا", { selector: ".preview" })).dir).toBe("auto");
+});
+
+test("the empty list says what it takes to publish", async () => {
+  render(<App />);
+  await screen.findByText("No drafts yet");
+  const main = within(screen.getByRole("main"));
+  const hint = main.getByText(/^You can write now\. To publish, add an account in the/);
+  expect(within(hint).getByRole("link").getAttribute("href")).toBe("/settings");
+
+  const channel = await act(() => receiveRow("channel", channelLike({})));
+  await screen.findByText("Posts you are working on will be listed here.");
+  expect(screen.queryByText(/^You can write now/)).toBeNull();
+  await act(() => receiveRow("channel", channelLike({ state: "gone" }), channel));
+  await screen.findByText(/^You can write now/);
 });
 
 test("nothing is called empty before everything has arrived, and writing works", async () => {
