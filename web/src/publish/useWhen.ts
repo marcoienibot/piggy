@@ -73,7 +73,7 @@ function after(last?: Progress, before: Pick<When, "choice" | "due"> = START): W
 const START = { choice: "now", due: 0 } as const;
 
 /** In the same second, the ids tell which one is later, as on the server. */
-function latestOf(progress: Progress[]): Progress | undefined {
+export function latestOf(progress: Progress[]): Progress | undefined {
   const [last] = progress.toSorted(
     (a, b) => b.requested_at - a.requested_at || b.request.localeCompare(a.request),
   );

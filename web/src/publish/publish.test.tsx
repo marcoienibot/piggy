@@ -247,12 +247,13 @@ test("the last post is the one that the user asked for last, whatever became of 
   const rows = (await rowsOf(db, "delivery").toArray()) as Row<"delivery">[];
   const deliveries = rows.flatMap(({ server }) => (server?.post === taken ? [server] : []));
   await unschedule(db, taken, deliveries);
+  await asked([linkedin, pinterest], { requested_at: 600, state: "failed" });
   await openNew();
   await button("Same as last time: LinkedIn and X");
 
   // Another device does not change the button under the finger of the user.
   await act(async () => {
-    await asked([x, pinterest], { requested_at: 600 });
+    await asked([x, pinterest], { requested_at: 700 });
     await receive("channel", channelLike({ platform: "threads" }));
   });
   // By now, the page has what came before this.
@@ -271,6 +272,63 @@ test("the last post is the one that the user asked for last, whatever became of 
   await button("Same as last time: LinkedIn, Pinterest and X");
 });
 
+test("of two posts from the same second, the last one is the one with the later request", async () => {
+  const x = await receive("channel", X);
+  await asked([x, await receive("channel", LINKEDIN)], { request: newId(1) });
+  await asked([x, await receive("channel", PINTEREST)], { request: newId(2) });
+  await openNew();
+  await button("Same as last time: Pinterest and X");
+});
+
+test("the button gets no channel that it did not name at first", async () => {
+  const pinterest = await receive("channel", PINTEREST);
+  const threads = await receive("channel", channelLike({ platform: "threads", state: "gone" }));
+  const others = [await receive("channel", X), await receive("channel", LINKEDIN)];
+  await asked([...others, pinterest, threads]);
+  await openNew();
+  await button("Same as last time: LinkedIn, Pinterest and X");
+  // On another device, while the user is pressing it.
+  await act(() => receive("channel", channelLike({ platform: "threads" }), threads));
+  await screen.findByRole("checkbox", { name: "Threads Acme" });
+  await button("Same as last time: LinkedIn, Pinterest and X");
+
+  await act(() => receive("channel", { ...PINTEREST, state: "gone" }, pinterest));
+  await button("Same as last time: LinkedIn and X");
+  await act(() => receive("channel", PINTEREST, pinterest));
+  await screen.findByRole("checkbox", { name: "Pinterest Acme" });
+  await userEvent.click(await button("Same as last time: LinkedIn and X"));
+  await vi.waitFor(() => expect(chosen()).toEqual(["LinkedIn Acme Inc", "X Acme"]));
+});
+
+test("a post offers the channels of another one, and only while it is nowhere", async () => {
+  const linkedin = await receive("channel", LINKEDIN);
+  const pinterest = await receive("channel", PINTEREST);
+  await asked([linkedin, await receive("channel", X)]);
+  // Its channels were taken out on another device.
+  const id = newId();
+  await savePost(db, id, [], [segment("Hello")]);
+  const own = { post: id, requested_at: 200 };
+  const out = await receive("delivery", deliveryLike({ ...own, channel: linkedin }));
+  const row = await receive("delivery", deliveryLike({ ...own, channel: pinterest }));
+  show(`/drafts/${id}`);
+  await screen.findByRole("heading", { level: 1, name: "Post" });
+  await act(async () => {
+    await receive("delivery", deliveryLike({ ...own, channel: pinterest, state: "canceled" }), row);
+    const published = { ...own, channel: linkedin, state: "published" } as const;
+    await receive("delivery", deliveryLike(published), out);
+  });
+  expect(await screen.findByRole("checkbox", { name: /^LinkedIn/ })).toHaveProperty(
+    "checked",
+    true,
+  );
+  expect(again()).toBeNull();
+
+  await act(() =>
+    receive("delivery", deliveryLike({ ...own, channel: linkedin, state: "canceled" }), out),
+  );
+  await button("Same as last time: LinkedIn and X");
+});
+
 test("says which account it was if there are two on the same network", async () => {
   const bakery = await receive("channel", MASTODON);
   const bluesky = await receive("channel", BLUESKY);
@@ -280,12 +338,16 @@ test("says which account it was if there are two on the same network", async () 
   await button("Same as last time: Bluesky and Mastodon (Bakery)");
 });
 
-test("pressing it twice on a slow device chooses the channels once, and opens no tab", async () => {
+test("a double click that opens the draft chooses nothing, and one on the button opens no tab", async () => {
   await asked([await receive("channel", X), await receive("channel", LINKEDIN)]);
   await openNew();
   const press = again() as HTMLElement;
   const release = pause();
   const before = countChanges();
+  // The first click was on the draft in the list.
+  fireEvent.click(press, { detail: 2 });
+  expect(countChanges()).toBe(before);
+  // On a slow device, the button is still there for the second click.
   fireEvent.click(press);
   fireEvent.click(press);
   expect(countChanges()).toBe(before + 1);

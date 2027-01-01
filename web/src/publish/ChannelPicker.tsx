@@ -26,6 +26,12 @@ export function ChannelPicker(props: {
   const { id, post, channels, lastChannels, progress, rules } = props;
   const { busy, error, run, clearError } = useAction();
   const [news, setNews] = useState("");
+  // The user can be about to press the button, so nothing is added to it any more, also not what comes back.
+  const [offered, setOffered] = useState(lastChannels);
+  const left = offered.filter((channel) => channels.get(channel)?.state === "ready");
+  if (left.length < offered.length) {
+    setOffered(left);
+  }
   const known = [...channels.values()].filter(({ state }) => state !== "gone");
   const others = post.channels.filter((channel) => !known.some(({ id }) => id === channel));
   const all = [...known, ...others.map((channel) => channelOf(channels, channel))];
@@ -38,9 +44,7 @@ export function ChannelPicker(props: {
   }
 
   const isUntouched = post.channels.length === 0 && !progress.some(isLive);
-  const again = isUntouched
-    ? known.filter(({ id, state }) => state === "ready" && lastChannels.includes(id))
-    : [];
+  const again = isUntouched ? known.filter(({ id }) => left.includes(id)) : [];
   const names = listed(again.map((channel) => nameAmong(known, channel)));
 
   function choose(chosen: NamedChannel[]) {
@@ -63,7 +67,11 @@ export function ChannelPicker(props: {
     (isSelected ? choose([channel]) : takeOut(channel)).catch(console.error);
   }
 
-  function chooseAgain({ currentTarget }: MouseEvent) {
+  function chooseAgain({ currentTarget, detail }: MouseEvent) {
+    // The second click of a double click on a draft in the list arrives here.
+    if (detail > 1) {
+      return;
+    }
     focusAround(currentTarget);
     run(async () => {
       await choose(again);
