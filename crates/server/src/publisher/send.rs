@@ -169,7 +169,7 @@ async fn fail(
                 return;
             }
             let is_known = has_looked && delivery.has_rival(service);
-            if !is_known && delivery.is_earlier_attempt() {
+            if !is_known && delivery.is_in_doubt() && delivery.is_earlier_attempt() {
                 delivery.could_not_look(service, &failure);
             } else {
                 delivery.is_gone(&failure.message, failure.retry_at());

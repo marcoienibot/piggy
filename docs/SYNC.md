@@ -169,8 +169,9 @@ Otherwise it is `pending`, and `crates/server/src/publisher.rs` takes over:
     A retry looks again if Piggy had not finished looking.
   - While another post with the same text is being sent to the channel, the two can be mixed up, so Piggy looks again a
     minute later.
-- While an earlier attempt may be at the service, the delivery is about that one. If Piggy cannot look for it, or the user
-  takes the post back, the delivery is `unknown` until it is clear what became of the attempt.
+- While an earlier attempt may be at the service, and Piggy has not looked for it yet, the delivery is about that one. If
+  Piggy cannot look for it, or the user takes the post back, the delivery is `unknown` until it is clear what became of the
+  attempt.
 - To take back a post that the service has, it stores `canceling`, asks whether the post is still waiting, and
   deletes it there. If a deletion gets no clear answer, it asks again. If that does not work either, the delivery is
   `unknown` and stays `canceling`: Piggy asks again after a minute, and goes on from there.
@@ -191,10 +192,11 @@ Otherwise it is `pending`, and `crates/server/src/publisher.rs` takes over:
 Piggy holds these posts itself, so some things are simpler, and some are up to Piggy:
 
 - A post for later stays `pending`, and `check_at` is its time. `unschedule` cancels it at once, until the moment in
-  which it becomes `submitting`. If an earlier attempt is in `doubt`, Piggy looks for that first.
+  which it becomes `submitting`. Only if Piggy has not looked yet for an earlier attempt in `doubt`, it does that first.
 - If an earlier attempt may have arrived, Piggy looks for it at once, while the user is there. If it is not there, the
   post waits for its time. The attempt stays in `doubt` with `was_looked_for`, and Piggy looks once more right before it
-  sends the post, because a slow server can have published the attempt since. A newer doubt takes its place.
+  sends the post, because a slow server can have published the attempt since. If the user takes the post back
+  before that, the attempt stays in `doubt` for the next `publish`. A newer doubt takes its place.
 - While one is waiting, Piggy sleeps for at most a minute, because its timers stand still while the computer sleeps.
 - If it is late, it still goes out up to 15 minutes after its time, or after `requested_at` if it is for now. Later than
   that it is `failed`. Only the start has to be in time: after a long upload, it still goes out up to an hour late. The

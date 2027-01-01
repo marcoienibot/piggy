@@ -1008,7 +1008,8 @@ pub fn unschedule(conn: &Connection, request: Unschedule) -> rusqlite::Result<Op
                 change(conn, id, seen.request, state, |delivery| {
                     delivery.error = None;
                     delivery.check_at = None;
-                    if delivery.is_earlier_attempt() {
+                    // Otherwise it stays what the user took back, and a retry looks once more.
+                    if delivery.is_in_doubt() && delivery.is_earlier_attempt() {
                         delivery.canceling = true;
                     } else {
                         delivery.state = State::Canceled;
@@ -1143,7 +1144,7 @@ fn choose_direct(known: &Delivery, lost: &Delivery, now: i64, is_applied: bool) 
     let leaves_doubt = lost.progress() < known.progress()
         && lost.state != State::Published
         && lost.parts.is_empty()
-        && known.doubt.is_none();
+        && !known.is_in_doubt();
     if is_further && known.state != State::Submitting {
         // Also if the server took the beginning of the thread from another browser, and called that published.
         Choice::Replace

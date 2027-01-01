@@ -1072,6 +1072,65 @@ async fn a_first_attempt_that_arrives_while_the_retry_waits_is_not_repeated() {
     assert_eq!(setup.texts(), ["Fresh bread"]);
 }
 
+impl Setup {
+    /// Schedules a retry with another text, for which Piggy has looked for the first attempt already.
+    async fn let_a_retry_wait(&self) -> String {
+        let browser = self.browser();
+        self.fake.next(POST, problem());
+        let post = self.publish("Fresh bread", None).await;
+        self.wait(&post, "failed").await;
+        let (old, new) = (segment(&post, "Fresh bread"), segment(&post, "Fresh cake"));
+        browser.push(save(&post, &[old], &[new])).await;
+        let request = publish(&post, "Fresh cake", later(), &[&self.channel]);
+        browser.push(request).await;
+        let waits = |delivery: &Value| delivery["check_at"] == delivery["due_at"];
+        browser.wait_until(&post, &self.channel, waits).await;
+        self.fake.take();
+        post
+    }
+}
+
+#[tokio::test]
+async fn a_retry_that_waits_can_be_taken_back_without_another_look() {
+    for is_down in [false, true] {
+        let setup = Setup::new().await;
+        let post = setup.let_a_retry_wait().await;
+        let browser = setup.browser();
+        let waiting = browser.delivery(&post, &setup.channel).await.unwrap();
+        if is_down {
+            setup.server.move_account(NOWHERE).await;
+        }
+        browser.unschedule(&post, &setup.channel).await;
+        let canceled = browser.delivery(&post, &setup.channel).await.unwrap();
+        assert_eq!(canceled["state"], "canceled");
+        for field in ["content", "due_at", "doubt", "error"] {
+            assert_eq!(canceled[field], waiting[field], "{field}");
+        }
+        assert_eq!(setup.fake.take(), [""; 0]);
+
+        // Another attempt, which only a browser knows about, does not change that.
+        let lost = publish(&post, "Fresh tea", None, &[&setup.channel]);
+        browser.restore(&id(), sent(&lost, -60), 0).await;
+        let delivery = browser.delivery(&post, &setup.channel).await.unwrap();
+        assert_eq!(delivery["state"], "canceled");
+        assert_eq!(
+            delivery["doubt"]["content"]["segments"][0]["text"],
+            "Fresh tea"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_retry_that_waits_fails_if_its_account_is_gone() {
+    let setup = Setup::new().await;
+    let post = setup.let_a_retry_wait().await;
+    setup.browser().remove_account(&setup.channel).await;
+    setup.make_due().await;
+    let delivery = setup.wait(&post, "failed").await;
+    assert_eq!(delivery["error"], "This channel is not connected any more.");
+    assert_eq!(delivery["content"]["segments"][0]["text"], "Fresh cake");
+}
+
 /// Piggy has looked for the first one already, but not for the one that only the browser knows about.
 #[tokio::test]
 async fn piggy_looks_for_an_attempt_that_a_browser_brings_back_while_a_retry_waits() {
