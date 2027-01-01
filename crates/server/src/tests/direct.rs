@@ -1720,6 +1720,87 @@ async fn an_attempt_of_a_restored_server_is_not_forgotten() {
     assert_eq!(setup.texts(), ["Fresh bread"]);
 }
 
+/// The restored server has sent the first one, and one browser the third one. Nobody knows whether they are out.
+/// Another browser brings back the second one, which has a place for only one of them.
+#[tokio::test]
+async fn a_post_does_not_replace_an_attempt_if_there_is_another_one() {
+    let setup = Setup::new().await;
+    let browser = setup.browser();
+    let post = setup.publish("One", later()).await;
+    let backup = setup.server.back_up().await;
+    browser.unschedule(&post, &setup.channel).await;
+    let (one, two) = (segment(&post, "One"), segment(&post, "Two"));
+    browser
+        .push(save(&post, from_ref(&one), from_ref(&two)))
+        .await;
+    let request = publish(&post, "Two", later(), &[&setup.channel]);
+    browser.push(request).await;
+    let (id, second) = browser.rows("delivery").await.remove(0);
+    drop(browser);
+
+    let setup = setup.crash().await.restore(backup);
+    let browser = setup.browser();
+    browser.push(save(&post, &[one], &[two])).await;
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next(POST, problem());
+    setup.fake.next(APP, Reaction::Wait(ready));
+    setup.make_due().await;
+    setup.fake.until(APP).await;
+    let third = publish(&post, "Three", None, &[&setup.channel]);
+    browser.restore(&self::id(), sent(&third, 60), 0).await;
+    browser.restore(&id, second, 0).await;
+    go_on.send(None).unwrap();
+    let delivery = setup.wait(&post, "failed").await;
+    assert_eq!(delivery["error"], NOT_THERE);
+
+    let third = Toot::new("three", "Three");
+    setup.fake.service().mastodon.toots.push(third);
+    browser.retry(&post, "Two", &setup.channel).await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["remote_id"], "three");
+    assert_eq!(setup.texts(), ["Three"]);
+}
+
+/// The later one does not go out any more, so it says nothing about what the restored server has sent.
+#[tokio::test]
+async fn a_later_post_that_is_over_does_not_replace_an_attempt() {
+    for state in ["canceled", "failed"] {
+        let setup = Setup::new().await;
+        let browser = setup.browser();
+        let post = setup.publish("Fresh bread", later()).await;
+        let backup = setup.server.back_up().await;
+        browser.unschedule(&post, &setup.channel).await;
+        let (old, new) = (segment(&post, "Fresh bread"), segment(&post, "Fresh cake"));
+        browser.push(save(&post, &[old], &[new])).await;
+        if state == "failed" {
+            setup.fake.next(POST, problem());
+            browser.retry(&post, "Fresh cake", &setup.channel).await;
+        } else {
+            let request = publish(&post, "Fresh cake", later(), &[&setup.channel]);
+            browser.push(request).await;
+            browser.unschedule(&post, &setup.channel).await;
+        }
+        setup.wait(&post, state).await;
+        let (id, newer) = browser.rows("delivery").await.remove(0);
+        drop(browser);
+
+        let setup = setup.crash().await.restore(backup);
+        setup.fake.take();
+        let (go_on, ready) = oneshot::channel();
+        setup.fake.next(POST, Reaction::Lost);
+        setup.fake.next(APP, Reaction::Wait(ready));
+        setup.make_due().await;
+        setup.fake.until(APP).await;
+        setup.browser().restore(&id, newer.clone(), 0).await;
+        go_on.send(None).unwrap();
+        let delivery = setup.wait(&post, "published").await;
+        assert_eq!(delivery["remote_id"], "toot-1");
+        // What the later one has in doubt is not forgotten either.
+        assert_eq!(delivery["doubt"], newer["doubt"]);
+        assert_eq!(delivery["doubt"].is_null(), state == "canceled");
+    }
+}
+
 /// It may never have arrived.
 #[tokio::test]
 async fn a_request_without_an_answer_does_not_replace_a_post_that_waits() {
@@ -1749,8 +1830,12 @@ async fn a_post_that_goes_out_is_not_replaced() {
     let (id, mut newer) = browser.rows("delivery").await.remove(0);
     newer["request"] = self::id().into();
     newer["state"] = "canceled".into();
+    newer["doubt"] = json!({
+        "content": newer["content"], "reminder": false, "due_at": null, "submitted_at": 1,
+    });
     browser.restore(&id, newer.clone(), 0).await;
-    setup.wait(&post, "submitting").await;
+    let delivery = setup.wait(&post, "submitting").await;
+    assert_eq!(delivery["doubt"]["submitted_at"], 1);
     go_on.send(None).unwrap();
     setup.wait(&post, "published").await;
     browser.restore(&id, newer, 0).await;
@@ -2150,6 +2235,40 @@ async fn a_thread_that_has_begun_is_published_although_it_was_canceled_later() {
     browser.restore(&id, begun, 0).await;
     let delivery = setup.wait(&post, "published").await;
     assert_eq!(delivery["parts"], json!(["toot-1"]));
+}
+
+/// The look fails, which says nothing about a thread that is complete by now.
+#[tokio::test]
+async fn a_browser_can_complete_a_thread_during_a_look() {
+    let setup = Setup::new().await;
+    let backup = setup.server.back_up().await;
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next(POST, works());
+    setup.fake.next(POST, Reaction::Wait(ready));
+    let post = setup.publish_thread(&["One", "Two"]).await;
+    let browser = setup.browser();
+    let has_begun = |delivery: &Value| delivery["parts"] == json!(["toot-1"]);
+    browser.wait_until(&post, &setup.channel, has_begun).await;
+    let (id, begun) = browser.rows("delivery").await.remove(0);
+    go_on.send(None).unwrap();
+    let complete = setup.wait(&post, "published").await;
+    drop(browser);
+
+    let setup = setup.crash().await.restore(backup);
+    let browser = setup.browser();
+    setup.fake.take();
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next(APP, Reaction::Wait(ready));
+    browser.restore(&id, begun, 0).await;
+    setup.fake.until(APP).await;
+    browser.restore(&id, complete.clone(), 0).await;
+    go_on.send(Some(problem())).unwrap();
+    // This one waits for the look that is running.
+    browser.check().await;
+    let delivery = browser.delivery(&post, &setup.channel).await.unwrap();
+    for field in ["state", "parts", "error", "check_at"] {
+        assert_eq!(delivery[field], complete[field], "{field}");
+    }
 }
 
 #[tokio::test]

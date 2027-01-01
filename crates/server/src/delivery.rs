@@ -1105,7 +1105,7 @@ pub fn resolve(conn: &Connection, answer: &Resolve) -> rusqlite::Result<Option<S
 enum Choice {
     /// The server knows more.
     Keep,
-    /// The server keeps its own, and Piggy looks for the other one before it sends anything there.
+    /// The server keeps its own, and Piggy looks for what the other one leaves in doubt before it sends anything there.
     Look,
     /// The browser knows more.
     Replace,
@@ -1127,14 +1127,21 @@ fn choose(known: &Delivery, lost: &Delivery) -> Choice {
 }
 
 /// Nobody but Piggy has the posts of direct accounts. So only a browser can say what became of one after the backup
-/// was made, and the latest that anybody knows counts. `is_applied` if the server remembers the lost request.
-fn choose_direct(known: &Delivery, lost: &Delivery, now: i64, is_applied: bool) -> Choice {
-    // It is out, or cannot be stopped any more.
-    let is_out = matches!(known.state, State::Submitting | State::Published);
+/// was made, and the latest that anybody knows counts. `may_be_out` if the lost one can be at the network, and
+/// `is_applied` if the server remembers its request.
+fn choose_direct(known: &Delivery, lost: &Delivery, may_be_out: bool, is_applied: bool) -> Choice {
+    let stays = match known.state {
+        // It is out, or cannot be stopped any more.
+        State::Submitting | State::Published => true,
+        // Nobody knows whether it is out. It can only be the doubt of a later one that still goes out, and that has a
+        // place for just one.
+        State::Unknown if lost.state != State::Published => {
+            !lost.state.is_live() || known.is_in_doubt() || lost.is_in_doubt()
+        }
+        _ => false,
+    };
     // Otherwise only this browser knows that it sent the request.
     let has_answer = lost.key.is_some();
-    let may_be_out =
-        lost.state.is_live() && !(lost.state == State::Pending && lost.due_at > Some(now));
     // Both know the same request, but this browser saw more posts of the thread go out.
     let is_further = known.request == lost.request
         && lost.parts.len() > known.parts.len()
@@ -1148,11 +1155,11 @@ fn choose_direct(known: &Delivery, lost: &Delivery, now: i64, is_applied: bool) 
     if is_further && known.state != State::Submitting {
         // Also if the server took the beginning of the thread from another browser, and called that published.
         Choice::Replace
-    } else if !is_out && has_answer && lost.progress() > known.progress() {
+    } else if !stays && has_answer && lost.progress() > known.progress() {
         Choice::Replace
-    } else if is_applied || !may_be_out || known.request == lost.request {
+    } else if is_applied || known.request == lost.request {
         Choice::Keep
-    } else if known.state.is_live() || leaves_doubt {
+    } else if !may_be_out || known.state.is_live() || leaves_doubt {
         Choice::Look
     } else {
         Choice::Replace
@@ -1171,10 +1178,12 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
         // Only Piggy has a time to send a post, and browsers bring back what is over only if Piggy had it.
         None => !lost.state.is_live() || (is_early && lost.check_at.is_some()),
     };
+    // Piggy keeps a post for a direct account until it is due.
+    let may_be_out = lost.state.is_live() && !(is_early && is_direct);
     let is_applied = sync::is_applied(conn, lost.request)?;
     let known = find(conn, lost.post, lost.channel)?;
     let choice = match &known {
-        Some((_, known)) if is_direct => choose_direct(known, &lost, now, is_applied),
+        Some((_, known)) if is_direct => choose_direct(known, &lost, may_be_out, is_applied),
         // The server knows what became of a request that it remembers.
         _ if is_applied || !(is_direct || lost.state.is_live()) => Choice::Keep,
         Some((_, known)) => choose(known, &lost),
@@ -1195,7 +1204,11 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
     let (id, known) = known.map_or((id, None), |(id, known)| (id, Some(known)));
     match choice {
         Choice::Keep => return Ok(()),
-        Choice::Look => return doubt(conn, id, &lost.attempt()),
+        Choice::Look => {
+            let own = may_be_out.then(|| lost.attempt());
+            let attempt = own.or(lost.doubt);
+            return attempt.map_or(Ok(()), |attempt| doubt(conn, id, &attempt));
+        }
         Choice::Replace => {}
     }
     let took_slot = known.as_ref().is_some_and(Delivery::takes_slot);
@@ -1203,7 +1216,7 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
         // After the backup was restored, the server can have sent this one, for example because it was due.
         let may_be_out = matches!(known.state, State::Submitting | State::Unknown);
         let own = (may_be_out && known.request != lost.request).then(|| known.attempt());
-        for attempt in own.into_iter().chain(known.doubt.take()) {
+        for attempt in known.doubt.take().into_iter().chain(own) {
             lost.may_turn_up(attempt);
         }
         lost.draft = lost.draft.or_else(|| known.leave_draft());
