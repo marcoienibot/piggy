@@ -21,6 +21,7 @@ mod notifications;
 mod people;
 mod posting_times;
 mod publishing;
+mod rescheduling;
 mod sync;
 mod telegram;
 mod unclear;

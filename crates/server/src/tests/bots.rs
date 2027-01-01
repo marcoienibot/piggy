@@ -30,7 +30,7 @@ const ALBUM: &str = "POST sendMediaGroup";
 /// What Piggy asks before it connects a chat or sends an album.
 const CHECK: [&str; 3] = ["POST getMe", "POST getChat", "POST getChatMember"];
 const LOOK: &str = "Look on Telegram, and then say here what you found.";
-const MAY_BE_THERE: &str = "Telegram does not let Piggy look for posts, and this one may be there already. Look on Telegram, and then say here what you found.";
+pub const MAY_BE_THERE: &str = "Telegram does not let Piggy look for posts, and this one may be there already. Look on Telegram, and then say here what you found.";
 
 impl Browser<'_> {
     async fn add_chat(&self, token: &str, chat: &str) -> Response<Body> {
@@ -71,7 +71,7 @@ impl Setup {
         self.fake.service().telegram.messages.clone()
     }
 
-    fn sent_texts(&self) -> Vec<String> {
+    pub fn sent_texts(&self) -> Vec<String> {
         self.sent()
             .into_iter()
             .map(|message| message.text)

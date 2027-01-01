@@ -36,6 +36,18 @@ function waitingFor(db: Db, post: string): Promise<Waiting[]> {
   return db.outbox.where("[entity+row]").equals(["post", post]).toArray();
 }
 
+/** What became of one post. Nothing can change between the two reads. */
+export function loadProgress(post: string): Promise<Progress[]> {
+  return db.transaction("r", db.rows, db.outbox, async () => {
+    const waiting = await waitingFor(db, post);
+    const deliveries = await allDeliveries(db);
+    return progressOf(
+      deliveries.filter((delivery) => delivery.post === post),
+      waiting,
+    );
+  });
+}
+
 /** What became of one post, by channel. */
 export function useProgress(post: string): Progress[] | undefined {
   // Two queries, because the outbox changes with every keystroke, and there can be many deliveries.

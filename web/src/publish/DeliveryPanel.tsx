@@ -1,9 +1,19 @@
-import type { MouseEvent, ReactNode } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import {
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
+import { flushSync } from "react-dom";
 import { useNavigate } from "react-router";
 import { ChannelName } from "../channels/ChannelName";
 import {
   type Channels,
   channelOf,
+  listed,
   type NamedChannel,
   SERVICE_NAMES,
 } from "../channels/useChannels";
@@ -21,22 +31,26 @@ import {
   unschedule,
 } from "../sync/mutations";
 import { useAction } from "../useAction";
+import { ChangeTime } from "./ChangeTime";
 import { isChanged, type MediaById } from "./content";
 import { describe, obstacleTo, toneOf } from "./describe";
 import { focusAround, focusOnHeading } from "./focus";
 import { useCanLook, useLinkTo } from "./lookup";
 import {
+  canMove,
   canTakeBack,
   hasStopped,
   isBeingLookedFor,
   isLive,
   isOpen,
   isOverdue,
+  isUnchanged,
   leavesDraft,
   needsAttention,
   type Progress,
 } from "./progress";
 import { formatTime, useNow } from "./time";
+import { loadProgress } from "./usePublishing";
 
 interface Props {
   id: string;
@@ -50,6 +64,8 @@ interface Props {
 /** What became of the post on every channel, and what the user can do about it. */
 export function DeliveryPanel({ id, post, progress, channels, media, rules }: Props) {
   const now = useNow();
+  const movable = movableOf(progress, channels);
+  const form = useTimeForm(id, movable, channels);
   const shown = progress.filter(
     (one) => isLive(one) || needsAttention(one, post) || leavesDraft(one, post),
   );
@@ -59,7 +75,7 @@ export function DeliveryPanel({ id, post, progress, channels, media, rules }: Pr
   const stoppable = shown.filter((one) => canTakeBack(one, now));
   const isLocked = shown.some(isOpen);
   return (
-    <section className="panel" aria-label="Where it is" tabIndex={-1}>
+    <section ref={form.panel} className="panel" aria-label="Where it is" tabIndex={-1}>
       <ul className="deliveries">
         {shown.map((one) => (
           <DeliveryItem
@@ -73,9 +89,84 @@ export function DeliveryPanel({ id, post, progress, channels, media, rules }: Pr
         ))}
       </ul>
       {shown.some((one) => isOverdue(one, now)) && <Overdue />}
-      {stoppable.length > 0 && <TakeBack id={id} progress={stoppable} />}
+      {form.chosen ? (
+        <ChangeTime id={id} progress={form.chosen} action={form.action} onClose={form.close} />
+      ) : (
+        stoppable.length > 0 && (
+          <TakeBack id={id} progress={stoppable} channels={channels}>
+            {movable.length > 0 && (
+              <button
+                ref={form.opener}
+                type="button"
+                className="button secondary"
+                onClick={form.open}
+              >
+                Change the time
+              </button>
+            )}
+          </TakeBack>
+        )
+      )}
     </section>
   );
+}
+
+/** Two times for one post would be a surprise, so it only moves as a whole. */
+function movableOf(progress: Progress[], channels: Channels) {
+  const open = progress.filter(isOpen);
+  return open.every((one) => canMove(one, channelOf(channels, one.channel))) ? open : [];
+}
+
+/**
+ * The user is choosing another time for what they saw when they began. That ends if it goes out, or if another device
+ * changes it, because nobody has seen here what would get the new time then.
+ */
+function useTimeForm(id: string, movable: Progress[], channels: Channels) {
+  const [seen, setSeen] = useState<Progress[]>();
+  // An answer of the server changes two tables. `movable` can have only one of these changes for a moment.
+  const current = useLiveQuery(
+    async () => seen && { seen, progress: await loadProgress(id) },
+    [id, seen],
+  );
+  const action = useAction();
+  const panel = useRef<HTMLElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const notify = useNotify();
+  const giveUp = useEffectEvent(() => {
+    setSeen(undefined);
+    notify({
+      text: "The time was not changed. The post is going out, or it was changed on another device.",
+    });
+    // The form had the focus, and is gone.
+    if (document.activeElement === document.body) {
+      panel.current ? panel.current.focus() : focusOnHeading();
+    }
+  });
+  // To save it is a change too.
+  const isOver =
+    current !== undefined &&
+    current.seen === seen &&
+    !action.busy &&
+    !isUnchanged(current.seen, movableOf(current.progress, channels));
+  useEffect(() => {
+    if (isOver) {
+      giveUp();
+    }
+  }, [isOver]);
+  return {
+    chosen: isOver ? undefined : seen,
+    action,
+    panel,
+    opener,
+    open() {
+      action.clearError();
+      setSeen(movable);
+    },
+    close() {
+      flushSync(() => setSeen(undefined));
+      opener.current?.focus();
+    },
+  };
 }
 
 interface ItemProps extends Omit<Props, "progress" | "channels"> {
@@ -321,9 +412,16 @@ function AskAgain(
   );
 }
 
-function TakeBack({ id, progress }: { id: string; progress: Progress[] }) {
+function TakeBack(props: {
+  id: string;
+  progress: Progress[];
+  channels: Channels;
+  /** What the user can do instead. */
+  children: ReactNode;
+}) {
+  const { id, progress, channels, children } = props;
   const notify = useNotify();
-  const isOffline = useOffline();
+  const hint = hintFor(progress, channels, useOffline());
   const isHere = progress.every(({ state }) => state === "waiting");
 
   async function takeBack({ currentTarget }: MouseEvent) {
@@ -346,9 +444,37 @@ function TakeBack({ id, progress }: { id: string; progress: Progress[] }) {
       <button type="button" className="button secondary" onClick={takeBack}>
         {isHere ? "Cancel" : "Unschedule to edit"}
       </button>
-      {isHere && isOffline && (
-        <span className="muted">It is sent as soon as Piggy can be reached.</span>
-      )}
+      {children}
+      {hint && <span className="muted">{hint}</span>}
     </div>
   );
+}
+
+/** What the buttons do not say. */
+function hintFor(progress: Progress[], channels: Channels, isOffline: boolean) {
+  const holders = progress
+    .filter(({ state }) => state === "scheduled")
+    .map(({ channel }) => SERVICE_NAMES[channelOf(channels, channel).service]);
+  if (holders.length > 0) {
+    const names = [...new Set(holders)];
+    const have = names.length > 1 ? "have" : "has";
+    return `${listed(names)} ${have} this post, so you have to unschedule it to change its time.`;
+  }
+  if (!isOffline) {
+    return null;
+  }
+  const [moved, ...others] = progress.filter(({ old_due_at }) => old_due_at !== undefined);
+  if (moved) {
+    const { due_at } = moved;
+    // The accounts can have had different ones.
+    const isSame = others.every(({ old_due_at }) => old_due_at === moved.old_due_at);
+    const old_due_at = isSame && moved.old_due_at;
+    const old = old_due_at ? `the old one, ${formatTime(old_due_at)}` : "the old one";
+    const hint = `Piggy does not have the new time yet. Until it does, the post goes out at ${old}.`;
+    return old_due_at && (due_at ?? 0) > old_due_at
+      ? hint
+      : `${hint} If it gets the new time more than 15 minutes late, it does not publish the post, and asks you again.`;
+  }
+  const isHere = progress.every(({ state }) => state === "waiting");
+  return isHere && "It is sent as soon as Piggy can be reached.";
 }

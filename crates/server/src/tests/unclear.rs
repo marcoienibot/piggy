@@ -11,7 +11,7 @@ use super::{
 };
 use crate::time::unix_now;
 
-const REPLACED: &str = "This post was published again on another device in the meantime. Look at it again before you change it.";
+const REPLACED: &str = "This post was published again or got another time on another device in the meantime. Look at it again before you change it.";
 
 impl Browser<'_> {
     /// Waits until Piggy has looked for a post that got no clear answer.

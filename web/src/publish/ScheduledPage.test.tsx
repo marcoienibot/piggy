@@ -13,7 +13,7 @@ import {
   type Times,
 } from "../sync/db";
 import { newId } from "../sync/ids";
-import { unschedule } from "../sync/mutations";
+import { reschedule, unschedule } from "../sync/mutations";
 import { closeBrowser, fetchMock, openBrowser, rememberSignedIn, session } from "../testing";
 import { channelLike, deliveryLike, receive } from "./testing";
 
@@ -136,6 +136,32 @@ test("the posts are below the day on which they go out, and say what is not clea
     "H1",
     ...Array(4).fill("H2"),
   ]);
+});
+
+test("a post that is being moved is below its new day, and its old time is free", async () => {
+  atEight();
+  await setTimes({ "09:00": [5], "10:00": [6] });
+  const mastodon = await receive(
+    "channel",
+    channelLike({ platform: "mastodon", service: "direct" }),
+  );
+  const kept = { channel: mastodon, state: "pending" } as const;
+  await schedule("Other", at(2, 9), kept);
+  const moved = await schedule("Moved", at(1, 9), kept);
+  show();
+  const other = `${clock(9)} | Other | Mastodon (Acme)`;
+  const week = [date(8), free(9), date(9), free(10)];
+  await expectPlan(
+    ...[TODAY, `${clock(9)} | Moved | Mastodon (Acme)`],
+    ...[TOMORROW, other, free(10)],
+    ...week,
+  );
+  await act(() => reschedule(db, moved[0]?.post ?? "", moved, at(2, 10)));
+  await expectPlan(
+    ...[TODAY, free(9)],
+    ...[TOMORROW, other, `${clock(10)} | Moved | Mastodon (Acme): Being moved to this time`],
+    ...week,
+  );
 });
 
 test("the free posting times are between the posts, and a search leaves them out", async () => {

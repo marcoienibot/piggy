@@ -8,6 +8,8 @@ export interface Progress extends Asked {
   requested_at: number;
   /** `null`: at once. */
   due_at: number | null;
+  /** The time before that, as long as the server does not know the new one. `null`: it can have one of several. */
+  old_due_at?: number | null;
   published_at: number | null;
   reminder: boolean;
   /** It is being taken back. */
@@ -37,7 +39,8 @@ export function progressOf(deliveries: Delivery[], waiting: Waiting[]): Progress
   });
   const isKnown = ({ channel }: Progress) => known.some((delivery) => delivery.channel === channel);
   const all = [...known.map(withoutPost), ...requests.filter((request) => !isKnown(request))];
-  return all.map((progress) => ({
+  const moved = all.map((progress) => changes.reduce(withNewTime, progress));
+  return moved.map((progress) => ({
     ...progress,
     canceling:
       progress.canceling ||
@@ -77,8 +80,33 @@ function progressOfRequest(request: { id: string } & Publish): Progress[] {
   }));
 }
 
+/** Unless the server has something else there by now. Then it refuses the new time. */
+function withNewTime(progress: Progress, change: Waiting["change"]): Progress {
+  if (
+    change.type !== "reschedule" ||
+    !isHere(progress) ||
+    !change.deliveries.some((asked) => isAbout(asked, progress))
+  ) {
+    return progress;
+  }
+  return {
+    ...progress,
+    request: change.id,
+    requested_at: Math.floor(change.requested_at / 1000),
+    due_at: change.at,
+    // An earlier new time that still waits can have been sent, and then nobody knows whether it arrived.
+    old_due_at: progress.old_due_at === undefined ? progress.due_at : null,
+  };
+}
+
 function isAbout(asked: Asked, { channel, request }: Asked) {
   return asked.channel === channel && asked.request === request;
+}
+
+/** Whether nothing was published, moved or taken back since the user saw `asked`. */
+export function isUnchanged(asked: Asked[], progress: Asked[]) {
+  const isThere = (one: Asked) => progress.some((other) => isAbout(one, other));
+  return asked.length === progress.length && asked.every(isThere);
 }
 
 /** It may be on the platform, or get there. So it cannot be published again. */
@@ -96,12 +124,25 @@ export function isOpen({ state }: Pick<Progress, "state">) {
   return isLive({ state }) && state !== "published";
 }
 
+/** Nobody but Piggy has it. */
+function isHere({ state }: Pick<Progress, "state">) {
+  return state === "waiting" || state === "pending";
+}
+
+/**
+ * Piggy waits for the time itself, so it can also wait for another one. Buffer and Postiz would have to delete the post and
+ * get it again.
+ */
+export function canMove(progress: Progress, { service }: Pick<Channel, "service">) {
+  const { due_at, canceling } = progress;
+  return service === "direct" && isHere(progress) && due_at !== null && !canceling;
+}
+
 /** There is still time to stop it. The service publishes it on its own once it is due. */
 export function canTakeBack(progress: Progress, now: number) {
   const { state, due_at, canceling } = progress;
   const isEarly = state === "scheduled" && due_at !== null && due_at > now + 60;
-  const isHere = state === "waiting" || state === "pending";
-  return !canceling && (isHere || isEarly || isOverdue(progress, now));
+  return !canceling && (isHere(progress) || isEarly || isOverdue(progress, now));
 }
 
 /** A thread of which Piggy could only publish the beginning. */
@@ -129,8 +170,8 @@ export function isOverdue({ state, due_at, requested_at }: Progress, now: number
  */
 export function isMissed(progress: Progress, { service }: Pick<Channel, "service">, now: number) {
   const { state, due_at, requested_at } = progress;
-  const isHere = state === "pending" || state === "submitting";
-  return service === "direct" && isHere && now > (due_at ?? requested_at) + 15 * 60;
+  const isInPiggy = state === "pending" || state === "submitting";
+  return service === "direct" && isInPiggy && now > (due_at ?? requested_at) + 15 * 60;
 }
 
 /** Piggy publishes this itself, but the account was removed or does not accept the login. */

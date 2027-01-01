@@ -4,12 +4,14 @@ import { saveAltText } from "../src/sync/mutations";
 import { expectSoon } from "./harness";
 import {
   attach,
+  changeTime,
   channel,
   draft,
   expectStates,
   inAnHour,
   PNG,
   publishAll,
+  shownOf,
   takeBack,
   World,
 } from "./world";
@@ -241,6 +243,145 @@ test("a scheduled post can be taken back, edited and scheduled again", async () 
   await publishAll(phone, id, null, [mastodon]);
   await expectStates(phone, id, "published");
   expect(texts()).toEqual(["Better"]);
+});
+
+test("a post that gets another time goes out once, and only then", async () => {
+  const [phone, laptop] = [await world.device(), await world.device()];
+  const mastodon = await world.account(phone);
+  const id = await draft(phone, "Later", [[mastodon]]);
+  const old = now() + 2;
+  await publishAll(phone, id, old, [mastodon]);
+  await expectStates(laptop, id, "pending");
+  await changeTime(laptop, id, old + 2);
+  await expectSoon(async () =>
+    expect(await phone.deliveries(id)).toMatchObject([{ due_at: old + 2 }]),
+  );
+  await expectSoon(() => expect(now()).toBeGreaterThan(old));
+  await expectStates(phone, id, "pending");
+  expect(texts()).toEqual([]);
+  await expectStates(phone, id, "published");
+  await expectStates(laptop, id, "published");
+  expect(texts()).toEqual(["Later"]);
+  expect(world.mastodon.toots[0]?.createdAt.getTime()).toBeGreaterThanOrEqual((old + 2) * 1000);
+  expect([await phone.db.failures.count(), await laptop.db.failures.count()]).toEqual([0, 0]);
+});
+
+test("everything that is planned offline gets to the server in the end", async () => {
+  const phone = await world.device();
+  const mastodon = await world.account(phone);
+  phone.goOffline();
+  const [moved, stopped] = [
+    await draft(phone, "Moved", [[mastodon]]),
+    await draft(phone, "Stopped", [[mastodon]]),
+  ];
+  const at = now() + 7200;
+  for (const id of [moved, stopped]) {
+    await publishAll(phone, id, inAnHour(), [mastodon]);
+    await changeTime(phone, id, at);
+    expect(await shownOf(phone, id)).toMatchObject([{ state: "waiting", due_at: at }]);
+  }
+  phone.goOnline();
+  await expectStates(phone, moved, "pending");
+  await expectStates(phone, stopped, "pending");
+
+  phone.goOffline();
+  await changeTime(phone, stopped, at + 60);
+  await takeBack(phone, stopped, [mastodon]);
+  await changeTime(phone, moved, at + 60);
+  await changeTime(phone, moved, at + 120);
+  expect(await shownOf(phone, moved)).toMatchObject([{ state: "pending", due_at: at + 120 }]);
+  phone.goOnline();
+  await phone.sent();
+  await expectStates(phone, stopped, "canceled");
+  expect(await phone.deliveries(moved)).toMatchObject([{ state: "pending", due_at: at + 120 }]);
+  expect(await phone.db.failures.count()).toBe(0);
+});
+
+test("a post that the server only has for one account moves as a whole", async () => {
+  const phone = await world.device();
+  const acme = await world.account(phone);
+  const bakery = await world.account(phone, "bakery-token");
+  const id = await draft(phone, "Both", [[acme], [bakery]]);
+  await publishAll(phone, id, inAnHour(), [acme]);
+  await expectStates(phone, id, "pending");
+  phone.goOffline();
+  await publishAll(phone, id, inAnHour(), [bakery]);
+  const at = now() + 7200;
+  await changeTime(phone, id, at);
+  phone.goOnline();
+  await expectStates(phone, id, "pending", "pending");
+  await phone.sent();
+  const moved = { state: "pending", due_at: at };
+  expect(await phone.deliveries(id)).toMatchObject([moved, moved]);
+  expect(await phone.db.failures.count()).toBe(0);
+});
+
+test("only the last time counts that the user chose offline", async () => {
+  const phone = await world.device();
+  const acme = await world.account(phone);
+  const bakery = await world.account(phone, "bakery-token");
+  const id = await draft(phone, "Both", [[acme], [bakery]]);
+  await publishAll(phone, id, inAnHour(), [acme]);
+  await expectStates(phone, id, "pending");
+  phone.goOffline();
+  // By the time the phone is online again, the first one has passed.
+  await changeTime(phone, id, now() - 3600);
+  await publishAll(phone, id, inAnHour(), [bakery]);
+  const at = now() + 7200;
+  await changeTime(phone, id, at);
+  phone.goOnline();
+  await expectStates(phone, id, "pending", "pending");
+  await phone.sent();
+  const moved = { state: "pending", due_at: at };
+  expect(await phone.deliveries(id)).toMatchObject([moved, moved]);
+  expect(await phone.db.failures.count()).toBe(0);
+});
+
+test("a new time that arrives after the old one changes nothing, and the user is told", async () => {
+  const phone = await world.device();
+  const mastodon = await world.account(phone);
+  const id = await draft(phone, "On time", [[mastodon]]);
+  await publishAll(phone, id, now() + 2, [mastodon]);
+  await expectStates(phone, id, "pending");
+  phone.goOffline();
+  await changeTime(phone, id, inAnHour());
+  await expectSoon(() => expect(texts()).toEqual(["On time"]));
+  phone.goOnline();
+  await expectStates(phone, id, "published");
+  await phone.sent();
+  const error = "The post is already published on Mastodon, so its time was not changed.";
+  expect(await phone.db.failures.toArray()).toMatchObject([
+    { error, change: { type: "reschedule" } },
+  ]);
+  expect(texts()).toEqual(["On time"]);
+});
+
+test("a restored backup does not bring back the old time of a post", async () => {
+  const phone = await world.device();
+  const mastodon = await world.account(phone);
+  const id = await draft(phone, "Once", [[mastodon]]);
+  await publishAll(phone, id, inAnHour(), [mastodon]);
+  await expectStates(phone, id, "pending");
+  world.server.backUp();
+  const at = now() + 7200;
+  await changeTime(phone, id, at);
+  await phone.sent();
+  phone.goOffline();
+  await world.server.restoreBackup();
+  phone.cookie = await world.server.signIn();
+  phone.goOnline();
+  await expectSoon(async () => {
+    const laptop = await phone.call("GET", "/api/sync/pull?since=0");
+    const deliveries = laptop.rows.filter(
+      ({ entity }: { entity: string }) => entity === "delivery",
+    );
+    expect(deliveries).toMatchObject([{ data: { state: "pending", due_at: at } }]);
+  });
+  await phone.sent();
+  await changeTime(phone, id, now() + 1);
+  await expectStates(phone, id, "published");
+  expect(texts()).toEqual(["Once"]);
+  expect(await phone.db.failures.count()).toBe(0);
 });
 
 test("a post waits for an account that is removed and added again", async () => {

@@ -11,7 +11,8 @@ export function describe(
   now: number,
   shown?: number,
 ): string {
-  const { state, due_at, requested_at, published_at, check_at, reminder, canceling } = progress;
+  const { state, due_at, old_due_at, requested_at, published_at, check_at, reminder, canceling } =
+    progress;
   const isLater = due_at !== null && due_at > now;
   const isShown = isLater && shown !== undefined && minuteOf(due_at) === minuteOf(shown);
   const forTime = isLater && !isShown ? ` for ${formatTime(due_at)}` : "";
@@ -25,6 +26,9 @@ export function describe(
         : `Waiting to be sent, for ${formatTime(due_at)}`;
     case "pending":
     case "submitting":
+      if (due_at !== null && old_due_at !== undefined) {
+        return `Being moved to ${isShown ? "this time" : formatTime(due_at)}`;
+      }
       if (isLater) {
         // Piggy keeps what it publishes itself until its time.
         const isKept = channel.service === "direct";

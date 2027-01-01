@@ -17,9 +17,10 @@ What it does so far:
 - **Choose channels**, or the same as last time, and see for each one how much room is left, what does not fit and what
   is missing. A channel can have a text and settings of its own.
 - **Tag people** with one name for all networks. An [address book](#tag-people) knows their handle on each of them.
-- **Publish** now, later or at your next free posting time, to your own accounts without any other service. Piggy shows
-  what goes out on each day, which posting times are free, and what became of a post on every channel. It does not send
-  a post again when an answer gets lost, and asks you before it starts to publish something more than 15 minutes late.
+- **Publish** now, later or at your next free posting time, to your own accounts without any other service. There, a
+  scheduled post moves to another time in one step. Piggy shows what goes out on each day, which posting times are free,
+  and what became of a post on every channel. It does not send a post again when an answer gets lost, and asks you before
+  it starts to publish something more than 15 minutes late.
 - **Get a notification** when a post needs you, also while Piggy is closed. Each browser can turn that on in the settings,
   under “This browser”.
 - **Use the keyboard**: `n` starts a new draft, `/` searches, and Ctrl+Enter (Cmd+Enter on a Mac) goes from the text

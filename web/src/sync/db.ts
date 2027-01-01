@@ -123,7 +123,7 @@ export interface Person {
 export interface Delivery {
   post: string;
   channel: string;
-  /** The id of the `publish` that it is about. */
+  /** The id of the `publish` or `reschedule` that it is about. */
   request: string;
   state: "pending" | "submitting" | "scheduled" | "published" | "failed" | "unknown" | "canceled";
   /** All times are Unix seconds. */
@@ -333,10 +333,25 @@ export interface Asked {
   request: string;
 }
 
+interface Named extends Asked {
+  /** If `request` is a new time that has no answer yet, the requests from before it. The server may have refused it. */
+  earlier?: string[];
+}
+
 export interface Unschedule {
   type: "unschedule";
   post: string;
-  deliveries: Asked[];
+  deliveries: Named[];
+}
+
+/** Gives a post that Piggy keeps another time. What goes out stays the same. */
+export interface Reschedule {
+  type: "reschedule";
+  post: string;
+  at: number;
+  /** As in `Publish`. */
+  requested_at: number;
+  deliveries: Named[];
 }
 
 /** The user looked at the platform, because the service could not tell. */
@@ -368,6 +383,7 @@ export type PostChange =
   | SaveSettings
   | Publish
   | Unschedule
+  | Reschedule
   | ResolveDelivery;
 
 export type AiChange = SaveAiAction | ResetAiAction | SaveAiSettings;

@@ -24,7 +24,7 @@ use crate::{
     auth::Session,
     channel, cleanup,
     db::Name,
-    delivery::{self, Publish, Resolve, Restore, Unschedule},
+    delivery::{self, Publish, Reschedule, Resolve, Restore, Unschedule},
     http::{ApiError, App},
     id::Id,
     media, notify,
@@ -119,6 +119,7 @@ pub enum Change {
     SaveSettings(SaveSettings),
     Publish(Publish),
     Unschedule(Unschedule),
+    Reschedule(Reschedule),
     ResolveDelivery(Resolve),
     RestoreDelivery(Box<Restore>),
     SaveAiAction {
@@ -144,6 +145,8 @@ pub struct Push {
     pub resent: bool,
     /// The clock of the device, in milliseconds.
     pub now: Option<i64>,
+    /// The last seq before everything that came together with it. Nobody has seen what changed since.
+    pub after: i64,
     /// How long this server had been running then. What it does not remember from that time never arrived, because a
     /// backup is only restored between two starts.
     pub uptime: Duration,
@@ -168,6 +171,7 @@ impl Change {
             Self::SaveSettings(edit) => post::save_settings(conn, edit),
             Self::Publish(request) => delivery::publish(conn, request, push),
             Self::Unschedule(request) => delivery::unschedule(conn, request),
+            Self::Reschedule(request) => delivery::reschedule(conn, request, push),
             Self::ResolveDelivery(answer) => delivery::resolve(conn, &answer),
             Self::RestoreDelivery(lost) => delivery::restore(conn, *lost, push).map(|()| None),
             Self::SaveAiAction { action, changes } => {
@@ -196,6 +200,7 @@ impl Change {
             }
             Self::Publish(Publish { post, .. })
             | Self::Unschedule(Unschedule { post, .. })
+            | Self::Reschedule(Reschedule { post, .. })
             | Self::ResolveDelivery(Resolve { post, .. }) => {
                 let deliveries = delivery::ids_of_post(conn, *post)?.into_iter();
                 let deliveries = deliveries.map(|id| (Entity::Delivery, id));
@@ -260,6 +265,7 @@ pub async fn apply(
                     mutation: id,
                     resent,
                     now,
+                    after: before,
                     uptime,
                 };
                 let error = apply_once(conn, change, push)?;
@@ -279,6 +285,12 @@ pub async fn apply(
         app.publisher.wake();
     }
     Ok(applied)
+}
+
+/// Whether a row changed after `seq`.
+pub fn has_changed(conn: &Connection, entity: Entity, id: Id, seq: i64) -> rusqlite::Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM change WHERE entity = ?1 AND row_id = ?2 AND seq > ?3)";
+    conn.query_row(sql, (Name(entity), id, seq), |row| row.get(0))
 }
 
 /// The oldest changes after `seq`.

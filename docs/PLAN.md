@@ -75,7 +75,7 @@ All ids are UUIDv7 made by whoever creates the row, so the browser can create ro
 - Scalars: last write wins, per field. Text: a three-way merge against the version the client started from. If both sides changed the same words, the server's text stays and the other text is saved on the post as a conflict copy that the user can restore.
 - "Next free time" is the first posting time in the next year for whose minute this browser knows no other post, on any channel. The browser finds it, also offline, in the time zone of the device. It is only a suggestion: two devices that are offline can choose the same time. If it is not the one any more that the page showed when the user chose it, the button publishes nothing. Piggy names the new one and waits for another press.
 - The page "Scheduled" lists the posts by day, and between them the free posting times by the same rule: those of today and the six days after it, because posting times come back each week, and at least three, but never only a part of a day. The link of a free time has the time in the address of the new draft. So it survives a reload, and nothing is stored for a draft that stays empty. In the draft, it is like a time that the user has typed: nobody keeps it free, and it is refused once it has passed.
-- Scheduling and publishing need the server. Offline they wait in the outbox, and the UI says so and lets the user cancel. If a scheduled time has passed by the time the request arrives, or a "publish now" is more than 15 minutes old, nothing is published: the post is marked as needing attention. Only on a direct account does a scheduled post have the 15 minutes too.
+- Scheduling and publishing need the server. Offline they wait in the outbox, and the UI says so and lets the user cancel. If a scheduled time has passed by the time the request arrives, or a "publish now" is more than 15 minutes old, nothing is published: the post is marked as needing attention. Only on a direct account does a scheduled post have the 15 minutes too. Another time for a scheduled post also waits in the outbox, and the same goes for it. Until it arrives, the old time counts, and the UI says so.
 
 ## Publishing
 
@@ -84,6 +84,7 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - **Never publish twice.** Buffer and Postiz have no idempotency key for posts. If a request may have reached the service but no answer arrived (timeout, crash), the delivery becomes `unknown`. Piggy looks the post up remotely before it offers a retry, looks once more before it sends the retry, and never retries by itself what could have arrived. If it cannot tell whether a post is the one, it asks the user.
 - **Publish exactly what the user saw.** The request to publish has the whole content. If the server has something else by then, it publishes nothing and asks.
 - One failed channel does not affect the others, and can be retried alone.
+- Another time for a post that Piggy holds itself is one step: the post stays scheduled, and its content stays as it is. If Buffer or Postiz has it for one of the channels, the user has to take it back first.
 - To edit a scheduled post, Piggy first takes it back, which turns it into a draft again. If Buffer or Postiz has it, Piggy deletes it there.
 - If the same account is connected in more than one way, warn before posting to both.
 
@@ -99,7 +100,7 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 
 **Direct accounts** (`services/direct.rs`, and one file for each network in `services/direct/`)
 - An account is a channel, and there can be several of one network. Piggy tries the login before it stores it. If the network does not take it any more, the channel says so, and connecting it again keeps the channel.
-- A post for later stays in Piggy until it is due. So taking it back is certain, and possible until the last second.
+- A post for later stays in Piggy until it is due. So taking it back is certain, and possible until the last second. The same goes for another time.
 - While a post is waiting, Piggy looks at the clock once a minute, because its timers stand still while the computer sleeps. Otherwise it has no timer.
 - If Piggy was down, or the network cannot be reached, says that it is too much, or has a problem before the request that publishes, Piggy tries again until 15 minutes after the chosen time. Nobody watches a scheduled post, and nothing was published. After that, it asks the user. An upload that has started in time can take until an hour after it.
 - What names a post at the network comes from the id of the `publish` and the place in the thread, never from chance or from the text. A retry with the same content keeps the id of the first `publish`: if that attempt was only slow, the network answers with it instead of publishing the same twice. Browsers know the id too, so a restored backup uses the same names. On Bluesky, the name comes from the id of the post instead, so all of its versions have the same.

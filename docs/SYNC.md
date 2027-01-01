@@ -26,7 +26,7 @@ A browser shows its own copy, works offline, and catches up later.
 | `post` | `segments`: list of `{ id, text, media_ids }`<br>`copies`: list of `{ id, of, text }`, where `of` is the segment or image that the text belongs to<br>`channels`: ids of the selected channels<br>`variants`: `{ segments, settings, reminder }` by channel id, only for channels that differ. `segments` is `null` for the shared text, and otherwise has segments with ids of their own. `reminder` is `null` for the default of the channel.<br>`origin`: the name of the first agent that worked on the post, or `null`<br>`edited_at`: when the user or an agent last changed the text, the files, the channels, the settings or an alt text, or `null` if that was before Piggy kept it. Browsers show when the post was created then, which is in its `id`. An edit counts from the moment it arrives, also if it was made offline, or is sent again after a backup was restored. To publish, to delete or to bring back a post is no edit, and what the AI writes is none.<br>`deleted_at`: Unix seconds or `null` |
 | `media` | `mime`, `size`, `width`, `height` (`null` when unknown), `alt_text`<br>`alt_source`: who wrote the alt text, `none`, `ai` or `user`, or `pending` while the AI is writing it. What an agent wrote counts as `user`.<br>`alt_problem`: why the AI wrote none, or `null` |
 | `channel` | Where to publish, and what Buffer, Postiz or the network say about it. The fields are in `crates/server/src/channel.rs`. `service` is `buffer`, `postiz`, or `direct` if Piggy publishes there by itself. `platform` is the network. `state` is `ready`, `reconnect` or `gone`: a channel that the service does not have any more, or a direct account that the user removed, stays as a row. `defaults` are the settings of the last post that was handed over. |
-| `delivery` | What became of a post on a channel. There is one for each pair, and a retry uses it again.<br>`post`, `channel`, `state`, `requested_at`, `due_at` (`null` to publish now), `published_at`, `url`, `reminder`, `canceling`<br>`request`: the id of the `publish` that it is about<br>`error`: a sentence for the user, in any state<br>`retry_at`: when the limit of the service ends<br>`check_at`: when Piggy asks the service about it again, or `null` if it only does that when the user wants to know. For a `pending` one: when Piggy sends it, or `null` if it goes on at once. For a `scheduled` or `published` post this can be old, because a change of it alone gets no new seq.<br>`remote_id`: the post at the service, which browsers only keep for `restore_delivery`<br>`parts`: the id of each post that is out, on a direct account. If a `published` thread has fewer than `content`, the rest is missing, or Piggy still looks for it.<br>`key`: what a network recognizes the post by. Browsers have none for a `publish` that no server has answered.<br>`draft`: the draft at the network that becomes the post, on Dev.to and WordPress, or `null`. `{ id, url, content }`, where `url` can be `null`, and `content` is what is in the draft if that is not the `content` of the delivery<br>`doubt`: an earlier attempt that may have arrived, or `null`. Browsers only keep it for `restore_delivery` too.<br>`content`: `segments` as `{ id, text, media: [{ id, alt_text }] }` and `settings`, exactly as they were handed over<br>`texts_with_names`: the text of each of these segments as the user wrote it, if there are names from the address book in them. Otherwise `null`, or missing in a browser |
+| `delivery` | What became of a post on a channel. There is one for each pair, and a retry uses it again.<br>`post`, `channel`, `state`, `requested_at`, `due_at` (`null` to publish now), `published_at`, `url`, `reminder`, `canceling`<br>`request`: the id of the `publish` or `reschedule` that it is about<br>`error`: a sentence for the user, in any state<br>`retry_at`: when the limit of the service ends<br>`check_at`: when Piggy asks the service about it again, or `null` if it only does that when the user wants to know. For a `pending` one: when Piggy sends it, or `null` if it goes on at once. For a `scheduled` or `published` post this can be old, because a change of it alone gets no new seq.<br>`remote_id`: the post at the service, which browsers only keep for `restore_delivery`<br>`parts`: the id of each post that is out, on a direct account. If a `published` thread has fewer than `content`, the rest is missing, or Piggy still looks for it.<br>`key`: what a network recognizes the post by. Browsers have none for a `publish` that no server has answered.<br>`draft`: the draft at the network that becomes the post, on Dev.to and WordPress, or `null`. `{ id, url, content }`, where `url` can be `null`, and `content` is what is in the draft if that is not the `content` of the delivery<br>`doubt`: an earlier attempt that may have arrived, or `null`. Browsers only keep it for `restore_delivery` too.<br>`content`: `segments` as `{ id, text, media: [{ id, alt_text }] }` and `settings`, exactly as they were handed over<br>`texts_with_names`: the text of each of these segments as the user wrote it, if there are names from the address book in them. Otherwise `null`, or missing in a browser |
 | `ai_action` | What the user changed about an AI button, all optional: `label`, `prompt`, `model`, `position`, `removed`. The web app has the default buttons. |
 | `ai_settings` | What the user chose, all optional: `model`, `describe_images`. There is one row, with an id of zeros. |
 | `posting_times` | `times`: when the user usually posts. By the time on the clock, like `09:00`, the days of the week from 1 for Monday to 7 for Sunday. They count in the time zone of the device that looks at them. There is one row, with an id of zeros and a 1 at the end: browsers often name a row by its id alone, so no two rows can have the same. |
@@ -46,6 +46,7 @@ Browsers never change channels and deliveries themselves. All times are Unix sec
 | `save_settings` | `post`, `channel`, `settings`, `reminder` | The settings of one channel. Only what changed: the last write wins for each key, and `null` removes one. Without the field `reminder`, that stays as it is. |
 | `publish` | `post`, `at`, `requested_at`, `deliveries` | Publishes the post, now or `at` a time. `requested_at` is the clock of the device in milliseconds. `deliveries` is what the user saw for each channel: `{ channel, segments, settings, reminder }`, and `texts_with_names` as in a `delivery`. See [Publishing](#publishing). |
 | `unschedule` | `post`, `deliveries` | Takes the post back, unless a service publishes it within a minute. `deliveries` is what the user saw: a list of `{ channel, request }`. |
+| `reschedule` | `post`, `at`, `requested_at`, `deliveries` | Gives a post that waits on direct accounts another time, without taking it back. `at` and `requested_at` are as in `publish`, and `deliveries` as in `unschedule`. See [Direct accounts](#direct-accounts). |
 | `resolve_delivery` | `post`, `channel`, `request`, `published` | The user looked at the service themselves, because Piggy does not know what became of the post. Refused if it knows, or if the post is there but not due yet. |
 | `restore_delivery` | `delivery` | What a browser knows about a delivery that the server may have lost: its `data` with its `id`. |
 | `save_ai_action` | `action`, and any field of the row | Changes those fields. The last change of a field wins. |
@@ -55,8 +56,10 @@ Browsers never change channels and deliveries themselves. All times are Unix sec
 | `save_person` | `person`, `name`, `texts`, `is_new` | Changes somebody in the address book. Only what changed: the last write wins for the name and for each text, and `null` removes one. With `is_new`, which is optional, it has everything, and also adds them. Without it, it is refused if the person was removed. Also refused if somebody else has the name. |
 | `delete_person` | `person` | Removes the row. From then on, their name goes out as it is in the texts, such as `@{Alice Rossi}`. |
 
-If the post was published again since the user saw it, `request` is another one, and `unschedule` and
-`resolve_delivery` are refused.
+If the post was published again or got another time since the user saw it, `request` is another one, and `unschedule`,
+`reschedule` and `resolve_delivery` are refused. So of two devices that change the time at once, the first one counts, and
+the user of the other one is told. If the user saw a new time that has no answer yet, the server may have refused it. So
+`unschedule` and `reschedule` then also name the requests from before it, as `earlier`, and are about any of them.
 
 `save_post`, `save_variant` and `save_settings` also work while the post is scheduled. What goes out is the
 `content` of the delivery. `delete_post` is refused until everything is published or taken back.
@@ -193,6 +196,20 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
 
 - A post for later stays `pending`, and `check_at` is its time. `unschedule` cancels it at once, until the moment in
   which it becomes `submitting`. Only if Piggy has not looked yet for an earlier attempt in `doubt`, it does that first.
+- `reschedule` changes the time of a post that is `pending`. Its `content`, `key`, `draft` and `doubt` stay, whatever has
+  changed in the post or the address book since. The `request` is a new one. So whatever Piggy prepares for the old time
+  at that moment stops, and a browser that knows the new time counts as the later one after a backup was restored. If one
+  of its `deliveries` is not `pending` any more, or has another `request`, or if the post is also on its way on a channel
+  that is not among them, none of them gets the new time. If the new time has passed by more than 15 minutes, the post is
+  `failed`, as with a `publish`, and does not go out at the old time.
+- Until the server has a `reschedule`, the old time counts. If the post goes out before, the `reschedule` is refused. The
+  browser shows the new time at once, and that the server does not know it yet. If a `publish` in the outbox has all of
+  these deliveries, and was not sent, it only gets the new time there, and a new id. There is never more than one
+  `reschedule` of a post that was not sent: the next one takes its place, and names the requests from before it.
+- If the time of a post had passed before the server got it, and a later `reschedule` arrives together with it, the post
+  gets that time and is not `failed`, because the user chose the later one before they could see that.
+- Buffer and Postiz hold their posts themselves, and would have to delete them and get them again. So the web app only
+  offers another time if Piggy itself has the post for all channels on which it is not out yet.
 - If an earlier attempt may have arrived, Piggy looks for it at once, while the user is there. If it is not there, the
   post waits for its time. The attempt stays in `doubt` with `was_looked_for`, and Piggy looks once more right before it
   sends the post, because a slow server can have published the attempt since. If the user takes the post back
@@ -277,9 +294,9 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   `post`, which tells every device that nobody has to look at the thread any more. The app cannot always know whether the
   next one is there after all, so it asks the user to look before they publish the copy.
 - Mastodon and Discord know a post by the `key` and its place in the thread, Mastodon for an hour and Discord for a few
-  minutes. The key is the id of the `publish`. A retry with the same content keeps it, so if the first attempt was only
-  slow, the network answers with that one. If the user has deleted that one there, the retry is `failed`, and `error` says
-  so.
+  minutes. The key is the id of the `publish`. A new time keeps it, and so does a retry with the same content, so if the
+  first attempt was only slow, the network answers with that one. If the user has deleted that one there, the retry is
+  `failed`, and `error` says so.
 - A removed account loses its login. Its posts stay `pending`, and are `failed` when they are due, unless the account is
   connected again.
 
@@ -296,14 +313,20 @@ After a backup was restored, two things keep Piggy from publishing something twi
   Then no earlier server can have had it. To know that, the server compares how long it has been running with how long the
   device had the request (`now` − `requested_at`), and leaves a margin of ten minutes. It does not use its own clock. This
   relies on one thing: the time that the request is on its way, and what somebody sets back the clock of the device by in
-  between, must stay below ten minutes together.
+  between, must stay below ten minutes together. The same goes for a `reschedule` whose time has passed. The browser sends
+  that one again with the same id, because later changes can name it.
+- If such a `reschedule` is refused now, the post can be out all the same. So the time becomes the one of the attempt that
+  Piggy looks for, unless the post is `published`. Piggy knows what went out if the `request` is still the same, or is the
+  `key` of the delivery or of its `doubt`. Otherwise another device has published something else since, and the delivery
+  becomes `unknown`, so that the user looks.
 
 Nobody but Piggy has a post that a direct account is to get later, so no service can say that the user has taken it back
 since. So for direct accounts, a browser also sends deliveries that are `failed` or `canceled`, and the latest that anybody
 knows counts:
 
-- The delivery with the later `requested_at` replaces the other one. In the same second, the ids of the requests tell which
-  one is later. If both are about the same request, `published` comes last, and `pending` first.
+- The delivery with the later `requested_at` replaces the other one. So the server gives each request a later one than the
+  request before it on that channel. If two are from the same second all the same, the ids of the requests decide. If both
+  are about the same request, `published` comes last, and `pending` first.
 - What is `submitting` or `published` on the server stays. Only the beginning of a thread that is `published` gives way
   to the same one with more `parts`.
 - One with an earlier `requested_at` that may be out does not replace a `failed` or `canceled` one. It becomes the `doubt`,
