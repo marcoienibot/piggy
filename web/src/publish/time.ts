@@ -12,13 +12,16 @@ const fields = {
 const formats = new Intl.DateTimeFormat(undefined, fields);
 const formatsWithYear = new Intl.DateTimeFormat(undefined, { ...fields, year: "numeric" });
 
+/** The time in UTC at which the clocks there show what they show here at `seconds`. */
+function sameInUtc(seconds: number) {
+  const date = new Date(seconds * 1000);
+  return date.getTime() - date.getTimezoneOffset() * 60_000;
+}
+
 /** In the time zone that the device has now. `seconds` are Unix seconds, as everywhere on the wire. */
 export function formatTime(seconds: number) {
-  const date = new Date(seconds * 1000);
-  const isThisYear = date.getFullYear() === new Date().getFullYear();
-  // The time in UTC at which the clocks there show what they show here.
-  const same = date.getTime() - date.getTimezoneOffset() * 60_000;
-  return (isThisYear ? formats : formatsWithYear).format(same);
+  const isThisYear = new Date(seconds * 1000).getFullYear() === new Date().getFullYear();
+  return (isThisYear ? formats : formatsWithYear).format(sameInUtc(seconds));
 }
 
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short", timeZone: "UTC" });
@@ -26,6 +29,36 @@ const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short", timeZone:
 /** Writes a time on the clock, such as `09:00`, like the user does. */
 export function formatClock(time: string) {
   return clock.format(new Date(`2024-01-01T${time}Z`));
+}
+
+/** A time without its day, such as "9:00 AM". */
+export function formatTimeOfDay(seconds: number) {
+  return clock.format(sameInUtc(seconds));
+}
+
+const DAY_MS = 86_400_000;
+
+/** A number for the day that a time is on here. Each day has the next one, however many hours it has. */
+export function dayOf(seconds: number) {
+  return Math.floor(sameInUtc(seconds) / DAY_MS);
+}
+
+const nearDays = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+const dayFields = { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" } as const;
+const days = new Intl.DateTimeFormat(undefined, dayFields);
+const daysWithYear = new Intl.DateTimeFormat(undefined, { ...dayFields, year: "numeric" });
+
+/** A heading such as "Today" or "Sunday, January 3". Both are numbers that `dayOf` gives. */
+export function formatDay(day: number, today: number) {
+  const ahead = day - today;
+  const date = new Date(day * DAY_MS);
+  const isThisYear = date.getUTCFullYear() === new Date(today * DAY_MS).getUTCFullYear();
+  const name =
+    ahead === 0 || ahead === 1
+      ? nearDays.format(ahead, "day")
+      : (isThisYear ? days : daysWithYear).format(date);
+  // Many languages write the days of the week with a small letter.
+  return name.replace(/^./u, (first) => first.toLocaleUpperCase());
 }
 
 const weekdayFormats = {

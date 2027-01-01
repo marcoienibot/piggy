@@ -219,7 +219,8 @@ function secondsOf(time: string, due?: number) {
   if (!(seconds > now())) {
     throw new Error("Choose a time in the future.");
   }
-  if (toLocalInput(date) !== time) {
+  // Only what somebody types can be a time that does not exist.
+  if (!due && toLocalInput(date) !== time) {
     throw new Error("The clocks change on that day, and this time is skipped. Choose another one.");
   }
   return seconds;

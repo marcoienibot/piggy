@@ -40,7 +40,7 @@ function only(entry: PostWithProgress, isShown: (progress: Progress) => boolean)
 }
 
 /** What goes out at once comes before everything that has a time. */
-function dueAt({ progress }: PostWithProgress) {
+export function dueAt({ progress }: PostWithProgress) {
   return Math.min(...progress.map(({ due_at }) => due_at ?? 0));
 }
 

@@ -2660,7 +2660,7 @@ test("every post is on the page where it belongs", async () => {
   const posts = [
     ["Failed", { state: "failed", error: "No." }],
     ["Out now", { state: "scheduled" }],
-    ["Tomorrow", { state: "scheduled", due_at: now() + 86_400 }],
+    ["Not yet", { state: "scheduled", due_at: now() + 86_400 }],
     ["Done", { state: "published", published_at: now() - 60, url: "https://x.example/1" }],
   ] as const;
   for (const [text, delivery] of posts) {
@@ -2677,7 +2677,7 @@ test("every post is on the page where it belongs", async () => {
   const attention = await screen.findByRole("region", { name: "Needs attention" });
   expect(attention.textContent).toMatch(/Failed.*X \(Acme\): Not published.*No\./);
   within(screen.getByRole("region", { name: "Going out" })).getByText("Out now");
-  within(screen.getByRole("region", { name: "Scheduled" })).getByText("Tomorrow");
+  within(screen.getByRole("region", { name: "Scheduled" })).getByText("Not yet");
   expect(screen.queryByText("Done")).toBeNull();
 
   const nav = within(screen.getByRole("navigation"));
@@ -2687,12 +2687,12 @@ test("every post is on the page where it belongs", async () => {
   expect(screen.getByRole("link", { name: "Open it on X" }).getAttribute("href")).toBe(
     "https://x.example/1",
   );
-  expect(screen.queryByText("Tomorrow")).toBeNull();
+  expect(screen.queryByText("Not yet")).toBeNull();
 
   await userEvent.click(nav.getByRole("link", { name: "Drafts" }));
   await screen.findByText("Just a draft");
   screen.getByText("Failed");
-  expect(screen.queryByText("Tomorrow")).toBeNull();
+  expect(screen.queryByText("Not yet")).toBeNull();
   expect(screen.queryByText("Done")).toBeNull();
 });
 

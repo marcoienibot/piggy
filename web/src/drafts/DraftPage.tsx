@@ -1,11 +1,13 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { Navigate, useNavigate, useParams } from "react-router";
+import { useState } from "react";
+import { Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { useChannels } from "../channels/useChannels";
 import { PageHeading } from "../PageHeading";
 import { PostEditor } from "../publish/PostEditor";
 import { isLive, isOpen, type Progress } from "../publish/progress";
 import { useLastChannels, useProgress } from "../publish/usePublishing";
 import { db, getRow, view } from "../sync/db";
+import { newId } from "../sync/ids";
 import { inOrder, savePost } from "../sync/mutations";
 import { previewOf } from "./preview";
 import { useDeleteDraft } from "./useDeleteDraft";
@@ -15,8 +17,24 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 export function DraftPage() {
   const { id = "" } = useParams();
+  if (id === "new") {
+    return <NewDraft />;
+  }
   // The key makes sure that nothing of one draft is ever shown or saved in another.
   return UUID.test(id) ? <Draft key={id} id={id} /> : <Navigate to="/drafts" replace />;
+}
+
+/** For links, which cannot make up a new id for each press. What else is in the address stays there. */
+function NewDraft() {
+  const [id] = useState(() => newId());
+  const { search } = useLocation();
+  return <Navigate to={`/drafts/${id}${search}`} replace />;
+}
+
+/** The time in an address such as `/drafts/new?at=1767373200`. There, it survives a reload, and no empty draft is stored. */
+function plannedIn(search: string) {
+  const at = new URLSearchParams(search).get("at") ?? "";
+  return /^\d{10}$/.test(at) ? Number(at) : undefined;
 }
 
 /** A draft that does not exist yet is an empty page. The first change creates it. */
@@ -27,6 +45,7 @@ function Draft({ id }: { id: string }) {
   const lastChannels = useLastChannels(id);
   const deleteDraft = useDeleteDraft();
   const navigate = useNavigate();
+  const { search } = useLocation();
   if (row === undefined || !progress || !channels || !lastChannels) {
     return null;
   }
@@ -86,7 +105,7 @@ function Draft({ id }: { id: string }) {
           </div>
         )}
       </div>
-      <PostEditor {...{ id, row, progress, channels, lastChannels }} />
+      <PostEditor {...{ id, row, progress, channels, lastChannels }} planned={plannedIn(search)} />
     </>
   );
 }
