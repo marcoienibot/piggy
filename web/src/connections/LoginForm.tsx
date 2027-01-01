@@ -3,6 +3,7 @@ import {
   Fragment,
   type ReactNode,
   type SubmitEvent,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -43,10 +44,28 @@ export function LoginForm(props: {
   const [values, setValues] = useState(() => knownValues(fields, props.known ?? {}));
   // What the server found is for one login, so it goes away with that.
   const [login, setLogin] = useState(0);
-  const { busy, error, run } = useAction();
+  const { busy, error, run, clearError } = useAction();
   const firstSecret = fields.find(({ kind }) => kind === "secret");
   const form = useRef<HTMLFormElement>(null);
   const attempt = useRef<AbortController>(null);
+  const alert = useRef<HTMLParagraphElement>(null);
+  // After Enter, the focus is still in a field, and that can be the last thing on the screen. The settings scroll to that
+  // field when the page gets higher. Observers run in the order in which they were made, so this one has the last word.
+  useEffect(() => {
+    if (error && alert.current) {
+      const observer = new ResizeObserver(() => {
+        // Only once: when the size of the window changes, the user can be looking at something else.
+        observer.disconnect();
+        // The user can be writing somewhere else by now. In Safari, nothing has the focus after a click on a button.
+        const focused = document.activeElement;
+        if (focused === document.body || form.current?.contains(focused)) {
+          alert.current?.scrollIntoView({ block: "nearest" });
+        }
+      });
+      observer.observe(alert.current);
+      return () => observer.disconnect();
+    }
+  }, [error]);
 
   function read(): Values {
     const entered = new FormData(form.current ?? undefined);
@@ -57,6 +76,7 @@ export function LoginForm(props: {
   }
 
   function change({ name, kind, search }: Field, value: string) {
+    clearError();
     if (kind !== "secret") {
       setValues({ ...values, [name]: value });
     }
@@ -101,7 +121,7 @@ export function LoginForm(props: {
           )}
         </Fragment>
       ))}
-      <p role="alert" className="error">
+      <p ref={alert} role="alert" className="error">
         {error}
       </p>
       <div className="actions">
@@ -152,7 +172,7 @@ function LoginField(props: {
         <>
           {/* React would write a value that it controls into the HTML. */}
           <input {...common} type="password" />
-          <p className="muted">It stays on your server, and nobody can read it there again.</p>
+          <p className="muted">It stays on your server, and no browser gets it back.</p>
         </>
       ) : (
         <input

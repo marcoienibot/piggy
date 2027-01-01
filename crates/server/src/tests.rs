@@ -597,7 +597,11 @@ async fn writes_need_the_right_origin() {
             let body = json!({ "password": PASSWORD }).to_string();
             let response = server.send(request.body(Body::from(body)).unwrap()).await;
             assert_eq!(response.status(), StatusCode::FORBIDDEN, "{origin:?}");
-            assert!(error(response).await.contains(ORIGIN));
+            let error = error(response).await;
+            assert!(
+                error.contains(ORIGIN) && error.contains("http on localhost) with --public-url"),
+                "{error}"
+            );
         }
     }
     assert_eq!(server.state(&cookie).await, "signed_in");

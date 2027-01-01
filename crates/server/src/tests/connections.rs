@@ -145,6 +145,30 @@ async fn buffer_is_connected_with_two_requests() {
 }
 
 #[tokio::test]
+async fn a_connection_knows_how_many_channels_it_has() {
+    let fake = Fake::start().await;
+    let server = Server::with_services(fake.options());
+    let browser = Browser::first(&server).await;
+    fake.service().channels = Vec::new();
+    let mut response = browser.connect("buffer", json!({ "api_key": KEY })).await;
+    assert_eq!(json_body(&mut response).await["channels"], 0);
+    // These are not in Buffer.
+    fake.service().channels = vec![postiz_channel("b1", "bluesky")];
+    let body = json!({ "url": fake.url.as_str(), "api_key": KEY });
+    browser.connect("postiz", body).await;
+    let connections = browser.connections().await;
+    assert_eq!(connections["buffer"]["channels"], 0);
+    assert_eq!(connections["postiz"]["channels"], 1);
+
+    let refresh = "/api/connections/postiz/refresh";
+    fake.service().channels = Vec::new();
+    let mut response = browser.send(Method::POST, refresh, Body::empty()).await;
+    assert_eq!(json_body(&mut response).await["channels"], 0);
+    // Piggy still knows the one that is gone.
+    assert_eq!(browser.rows("channel").await.len(), 1);
+}
+
+#[tokio::test]
 async fn postiz_is_found_at_every_address_that_people_use() {
     let fake = Fake::start().await;
     let server = Server::with_services(fake.options());

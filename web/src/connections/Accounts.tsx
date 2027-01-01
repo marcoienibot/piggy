@@ -128,6 +128,9 @@ function NewAccount(props: { onConnected: (account: Account) => void; onCancel: 
             </label>
           ))}
         </div>
+        <p className="muted">
+          X, LinkedIn, Instagram and some others are further down, under “Other networks”.
+        </p>
       </fieldset>
       <LoginForm key={network.id} login={network} onSubmit={connect} onCancel={props.onCancel} />
     </>

@@ -192,8 +192,8 @@ function TelegramSteps() {
       </li>
       <li>For a group: add the bot like a person. It does not have to be an administrator.</li>
       <li>
-        Enter the name of the channel or group, or the link to one of its posts. If it is private,
-        let Piggy find it. That works for a day after you added the bot.
+        Enter the @username of the channel or group, or the link to one of its posts. Or use “Find
+        it”, also for a private one. That works for a day after you added the bot.
       </li>
     </ol>
   );

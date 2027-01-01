@@ -34,6 +34,8 @@ pub struct Connection {
     checked_at: i64,
     /// Why the last check failed.
     error: Option<String>,
+    /// How many there are to publish to.
+    channels: u32,
 }
 
 #[derive(Serialize)]
@@ -116,7 +118,9 @@ pub fn set_error(conn: &Database, service: Service, error: &str) -> rusqlite::Re
 }
 
 async fn read(app: &App, service: Service) -> anyhow::Result<Option<Connection>> {
-    let sql = "SELECT account, url, checked_at, error FROM connection WHERE service = ?1";
+    let sql = "SELECT account, url, checked_at, error,
+                   (SELECT count(*) FROM channel WHERE service = ?1 AND data ->> 'state' != 'gone')
+               FROM connection WHERE service = ?1";
     let read = move |conn: &mut Database| {
         let connection = conn.query_row(sql, [Name(service)], |row| {
             Ok(Connection {
@@ -124,6 +128,7 @@ async fn read(app: &App, service: Service) -> anyhow::Result<Option<Connection>>
                 url: row.get(1)?,
                 checked_at: row.get(2)?,
                 error: row.get(3)?,
+                channels: row.get(4)?,
             })
         });
         connection.optional()

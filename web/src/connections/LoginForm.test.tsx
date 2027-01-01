@@ -1,7 +1,8 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { type Login, LoginForm, type Values } from "./LoginForm";
+import { closeBrowser, openBrowser } from "../testing";
+import { type Field, type Login, LoginForm, type Values } from "./LoginForm";
 
 /** What `Steps` got last. */
 let shown: Values;
@@ -27,9 +28,10 @@ function open(known?: object) {
 }
 
 beforeEach(() => {
+  openBrowser();
   submitted.mockReset();
 });
-afterEach(cleanup);
+afterEach(closeBrowser);
 
 test("sends what was entered, without the optional fields that are empty", async () => {
   open();
@@ -60,6 +62,9 @@ test("explains the secrets once, and keeps them out of the page", async () => {
     expect(secret.type).toBe("password");
     expect(secret.getAttribute("value")).toBeNull();
   }
+  expect(screen.getAllByText("It stays on your server, and no browser gets it back.")).toHaveLength(
+    2,
+  );
 });
 
 test("only the secrets have to be entered again", async () => {
@@ -73,6 +78,7 @@ test("only the secrets have to be entered again", async () => {
 test("nothing can be changed while the server tries it, and the focus stays", async () => {
   let refuse = (_: Error) => {};
   submitted.mockImplementation(() => new Promise((_, reject) => (refuse = reject)));
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
   open({ handle: "acme" });
   await userEvent.type(field("Key ID"), "1");
   await userEvent.type(field("Key"), "wrong{Enter}");
@@ -81,9 +87,74 @@ test("nothing can be changed while the server tries it, and the focus stays", as
   await userEvent.type(field("Handle"), "more");
   expect([field("Handle").value, field("Key").value]).toEqual(["acme", "wrong"]);
   field("Key").focus();
+  expect(scroll).not.toHaveBeenCalled();
   refuse(new Error("It does not work."));
-  await screen.findByText("It does not work.");
+  const error = await screen.findByText("It does not work.");
   expect(document.activeElement).toBe(field("Key"));
+  // It can be below the screen.
+  expect(scroll.mock.contexts).toEqual([error]);
   await userEvent.type(field("Key"), "!");
   expect(field("Key").value).toBe("wrong!");
+});
+
+test("an error that comes late does not move the page while the user writes somewhere else", async () => {
+  let refuse = (_: Error) => {};
+  submitted.mockImplementation(() => new Promise((_, reject) => (refuse = reject)));
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  open({ handle: "acme" });
+  render(<input aria-label="Elsewhere" />);
+  await userEvent.type(field("Key ID"), "1");
+  await userEvent.type(field("Key"), "wrong{Enter}");
+  await userEvent.type(field("Elsewhere"), "Hello");
+  refuse(new Error("It does not work."));
+  await screen.findByText("It does not work.");
+  expect(scroll).not.toHaveBeenCalled();
+});
+
+test("an error comes into view after a click in Safari, where nothing has the focus then", async () => {
+  submitted.mockImplementation(async () => {
+    (document.activeElement as HTMLElement).blur();
+    throw new Error("It does not work.");
+  });
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  open({ handle: "acme" });
+  await userEvent.type(field("Key ID"), "1");
+  await userEvent.type(field("Key"), "wrong");
+  await userEvent.click(screen.getByRole("button", { name: "Connect" }));
+  const error = await screen.findByText("It does not work.");
+  expect(document.activeElement).toBe(document.body);
+  expect(scroll.mock.contexts).toEqual([error]);
+});
+
+test("an error goes away as soon as something else is in the form", async () => {
+  const chat: Field = {
+    name: "chat",
+    label: "Chat",
+    kind: "text",
+    search: {
+      label: "Find it",
+      nothing: "",
+      more: "",
+      find: async () => ({ choices: [{ value: "7", name: "News", detail: "" }], isAll: true }),
+    },
+  };
+  submitted.mockRejectedValue(new Error("It does not work."));
+  const fields = [...login.fields, chat];
+  render(<LoginForm login={{ ...login, fields }} onSubmit={submitted} onCancel={() => {}} />);
+  for (const name of ["Handle", "Key ID", "Key", "Chat"]) {
+    await userEvent.type(field(name), "1");
+  }
+  const fail = async () => {
+    await userEvent.click(screen.getByRole("button", { name: "Connect" }));
+    return screen.findByText("It does not work.");
+  };
+  for (const name of ["Handle", "Key"]) {
+    const error = await fail();
+    await userEvent.type(field(name), "2");
+    expect(error.textContent).toBe("");
+  }
+  const error = await fail();
+  await userEvent.click(screen.getByRole("button", { name: "Find it" }));
+  await userEvent.click(await screen.findByRole("radio", { name: "News" }));
+  expect(error.textContent).toBe("");
 });

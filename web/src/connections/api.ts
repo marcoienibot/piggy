@@ -12,6 +12,8 @@ export interface Connection {
   checked_at: number;
   /** Why the last check failed. */
   error: string | null;
+  /** How many there are to publish to. Sync brings them, and can be later. */
+  channels: number;
 }
 
 export type Connections = Record<Service, Connection | null>;

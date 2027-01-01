@@ -96,6 +96,11 @@ function ServicePanel(props: {
           where={[connection.account, connection.url].filter(Boolean).join(", ")}
           checkedAt={connection.checked_at}
           problem={connection.error}
+          hint={
+            connection.channels === 0 &&
+            !connection.error &&
+            `Piggy found no accounts in ${name} that it can publish to. Add one there, then use “Test and refresh”.`
+          }
           heading={heading}
           countPosts={() => countOpenPosts(service)}
           removal={(open) => <Removal {...{ service, open }} />}
