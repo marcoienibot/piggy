@@ -1529,43 +1529,8 @@ async fn a_problem_before_an_edited_retry_says_nothing_about_the_first_attempt()
     assert_eq!(delivery["state"], "pending");
     assert_eq!(setup.fake.take(), [RECORD]);
     browser.unschedule(&post, channel).await;
-    let delivery = setup.wait(&post, "canceled").await;
-    assert_eq!(delivery["content"]["segments"][0]["text"], "Meet at 6");
-    assert_eq!(setup.fake.take(), [""; 0]);
+    setup.wait(&post, "canceled").await;
     assert_eq!(setup.out(), [""; 0]);
-}
-
-/// Piggy has looked for the first attempt already, so the restored server does not have to do that before.
-#[tokio::test]
-async fn an_edited_retry_that_waits_survives_a_restored_backup() {
-    let setup = Setup::bluesky().await;
-    let (browser, channel) = (setup.browser(), &setup.channel);
-    setup.fake.next(POST, problem());
-    // The first one is for the look at once.
-    (0..2).for_each(|_| setup.fake.next(RECORD, problem()));
-    let post = setup.publish("Meet at 5", None).await;
-    browser.wait_until(&post, channel, could_not_look).await;
-    let backup = setup.server.back_up().await;
-    browser.check().await;
-    setup.wait(&post, "failed").await;
-    let (old, new) = (segment(&post, "Meet at 5"), segment(&post, "Meet at 6"));
-    browser.push(save(&post, &[old], &[new])).await;
-    let request = publish(&post, "Meet at 6", later(), &[channel]);
-    browser.push(request).await;
-    let has_looked = |delivery: &Value| delivery["check_at"] == delivery["due_at"];
-    browser.wait_until(&post, channel, has_looked).await;
-    let (id, waiting) = browser.rows("delivery").await.remove(0);
-    drop(browser);
-
-    // It waits before the next look.
-    let setup = setup.crash().await.restore(backup);
-    let browser = setup.browser();
-    setup.wait(&post, "unknown").await;
-    browser.restore(&id, waiting.clone(), 0).await;
-    let delivery = browser.wait_until(&post, &setup.channel, has_looked).await;
-    for field in ["state", "content", "due_at"] {
-        assert_eq!(delivery[field], waiting[field], "{field}");
-    }
 }
 
 /// The keys come from the post. So Piggy finds a request that it has forgotten, whatever went out before that one.

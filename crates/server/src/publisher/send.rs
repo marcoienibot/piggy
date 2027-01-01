@@ -339,10 +339,11 @@ async fn is_done(
             match &verdict {
                 Verdict::NotThere => {
                     let waits = newer.is_none() && delivery.waits(service, unix_now());
-                    if let Some(doubt) = delivery.doubt.as_mut().filter(|_| waits) {
-                        doubt.was_looked_for = true;
-                    } else if !delivery.has_rival(service) {
-                        delivery.doubt = None;
+                    if !delivery.has_rival(service) {
+                        delivery.doubt.take_if(|_| !waits);
+                        if let Some(doubt) = &mut delivery.doubt {
+                            doubt.was_looked_for = true;
+                        }
                     }
                     // Then Piggy looks for that one, too.
                     let draft = delivery.draft.as_ref().map(|draft| &draft.id);

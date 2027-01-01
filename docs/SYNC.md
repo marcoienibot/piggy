@@ -306,12 +306,6 @@ knows counts:
   one is later. If both are about the same request, `published` comes last, and `pending` first.
 - What is `submitting` or `published` on the server stays. Only the beginning of a thread that is `published` gives way
   to the same one with more `parts`.
-- What is `unknown` on the server can have gone out at the old time, after the backup was restored. The later one replaces
-  it, and it becomes the `doubt`. So if the later one is over, Piggy only looks for it when the post is published again.
-  But if one of the two has a `doubt` already for which Piggy has not looked, there is no place for another one. Then the
-  `unknown` one stays, and the user is asked as always. Nothing goes out in the meantime, and a later post has to be
-  scheduled again. Only a later one that is `canceled` replaces it all the same: otherwise an older browser could bring back
-  what the user took back, and it would go out.
 - One with an earlier `requested_at` that may be out does not replace a `failed` or `canceled` one. It becomes the `doubt`,
   so Piggy looks for it before it sends anything there again. But if some of its posts are certainly out, or there is
   another `doubt` already, it replaces the other one, and Piggy looks at once.
@@ -322,8 +316,9 @@ knows counts:
   the backup does not have its account, it is `failed`, and `error` says to add the account again. What was `failed` or
   `canceled` comes back without the account too.
 - A thread of which some posts are out is `published`, and Piggy looks for the next one.
-- A `doubt` stays, whether the server or the browser has it, and whichever of the two deliveries counts. But a delivery has
-  a place for only one. If there are more, the one of the delivery that counts stays.
+- A `doubt` stays, whether the server or the browser has it. If Piggy has looked for it already, or there is none, and a
+  later delivery replaces one that is `unknown` or `submitting`, that one becomes the `doubt`: the restored server can have
+  sent it at the old time. If the later one is `failed` or `canceled`, Piggy only looks when the post is published again.
 
 Everything that a stop interrupted could have arrived, and the database could be a backup. So at a start,
 `submitting` becomes `unknown`, and a `pending` post that is due is only sent after a look whether it is there already.
@@ -332,7 +327,7 @@ moment in which Piggy sent a post, deliveries that are `pending`, `unknown` or `
 goes on at once, `scheduled` ones that are not at the service any more, posts for direct accounts that are due before the
 browser that knows better is there, and two requests for a direct account from two devices, if one was offline: the clocks
 say which one is later, and not the order in which they arrived. Also, Piggy forgets an attempt if more of them may be out
-than a delivery has a place for: the one in `doubt`, and its own if it is `unknown`.
+than the one that a delivery has a place for.
 
 Agents write drafts through [MCP](MCP.md), with the same merge as `save_post` and the others. Their changes count too, so
 after a backup was restored, all browsers should be opened before an agent writes anything.
