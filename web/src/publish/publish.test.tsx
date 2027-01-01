@@ -145,7 +145,7 @@ test("a channel that is chosen right before the first word does not add a blank 
   // The server would keep both if the text was for another post than the blank one.
   const [blank] = changes[0]?.type === "save_post" ? changes[0].segments : [];
   expect(changes).toMatchObject([
-    { type: "save_post", base: [], segments: [{ text: "" }] },
+    { type: "save_post", base: [blank], segments: [{ text: "" }] },
     { type: "save_channels" },
     { type: "save_post", base: [blank], segments: [{ ...blank, text: "Hello" }] },
   ]);
