@@ -16,7 +16,7 @@ use super::{
     telegram::NEWS,
     *,
 };
-use crate::time::unix_now;
+use crate::{delivery::MAY_BE_OUT, time::unix_now};
 
 const POST: &str = "POST /api/v1/statuses";
 /// A look for a post begins with this.
@@ -30,7 +30,7 @@ const NOT_SCHEDULED: &str = "This post is not scheduled any more, so its time wa
 
 impl Setup {
     /// Asks for another time, and returns the error.
-    async fn reschedule(&self, post: &str, at: i64) -> Value {
+    pub async fn reschedule(&self, post: &str, at: i64) -> Value {
         let browser = self.browser();
         let request = browser.new_time(post, &[&self.channel], at).await;
         browser.push(request).await.0
@@ -489,8 +489,15 @@ async fn a_time_from_another_device_does_not_hide_that_the_post_went_out() {
 #[tokio::test]
 async fn the_earliest_of_two_lost_times_counts() {
     // Another device can have moved the restored post before. The one that went out can also be from another device than
-    // the later time, so the user can have asked for it before that.
-    for (is_moved, asked_ago) in [(false, 6), (true, 6), (false, 2), (true, 2)] {
+    // the later time, so the user can have asked for it before that, and it can come first.
+    for (is_moved, asked_ago, is_first) in [
+        (false, 6, false),
+        (true, 6, false),
+        (false, 2, false),
+        (true, 2, false),
+        (false, 6, true),
+        (true, 6, true),
+    ] {
         let setup = Setup::new().await;
         let (browser, channel) = (setup.browser(), &*setup.channel);
         let post = setup.publish("Fresh bread", later()).await;
@@ -525,6 +532,10 @@ async fn the_earliest_of_two_lost_times_counts() {
         if is_moved {
             let error = setup.reschedule(&post, unix_now() + 7200).await;
             assert_eq!(error, Value::Null);
+        }
+        if is_first {
+            browser.push_all(&[second.clone(), first]).await;
+        } else if is_moved {
             assert_eq!(browser.push(first).await.0, REPLACED);
             // Piggy finds nothing at that time.
             let was_looked_for = |delivery: &Value| delivery["doubt"]["was_looked_for"] == true;
@@ -534,15 +545,39 @@ async fn the_earliest_of_two_lost_times_counts() {
         } else {
             browser.push_all(&[first, second.clone()]).await;
         }
-        for request in [second, last] {
-            assert_ne!(browser.push(request).await.0, Value::Null);
-        }
+        let is_refused = browser.push(second).await.0 != Value::Null;
+        assert_eq!(is_refused, is_moved || !is_first);
+        assert_ne!(browser.push(last).await.0, Value::Null);
         let delivery = browser.outcome(&post, &setup.channel).await;
         assert_eq!(
             (&delivery["state"], &delivery["remote_id"]),
             (&json!("published"), &json!("toot-1"))
         );
         assert_eq!(setup.fake.count(POST), 0);
+    }
+}
+
+/// The new time got lost on its way, and then the user took the post back on another device. An agent can only change the
+/// draft if there is no doubt.
+#[tokio::test]
+async fn a_refused_time_leaves_no_doubt_if_the_server_would_know_of_it() {
+    // A server that was started since can have a backup.
+    for (uptime, doubts) in [(900, 0), (0, 1)] {
+        let mut stopped = Setup::new().await.crash().await;
+        stopped.uptime = Duration::from_secs(uptime);
+        let setup = stopped.start();
+        let (browser, channel) = (setup.browser(), &*setup.channel);
+        let post = setup.publish("Fresh bread", later()).await;
+        let mut request = browser.new_time(&post, &[channel], unix_now()).await;
+        browser.unschedule(&post, channel).await;
+        request["resent"] = true.into();
+        let now = request["requested_at"].as_i64().unwrap() + 60_000;
+        let body = json!({ "mutations": [request], "now": now }).to_string();
+        let mut response = browser.send(Method::POST, "/api/sync/push", body).await;
+        let answer = json_body(&mut response).await;
+        assert_eq!(answer["results"][0]["error"], NOT_SCHEDULED);
+        let sql = format!("SELECT count(*) FROM post WHERE {MAY_BE_OUT}");
+        assert_eq!(setup.server.sql(&sql).await, doubts);
     }
 }
 

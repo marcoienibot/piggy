@@ -297,7 +297,13 @@ export function reschedule(db: Db, post: string, asked: Asked[], at: number) {
       change.type === "reschedule" && !sent && asked.some(({ request }) => request === change.id);
     await changes.filter(isReplaced).delete();
     const entry = waiting.find(({ change }) => known.every(({ request }) => request === change.id));
-    if (entry?.change.type === "publish" && !entry.sent) {
+    // Then the id of the request has to stay.
+    const isNamed = waiting.some(
+      ({ change }) =>
+        change.type === "reschedule" &&
+        change.deliveries.some(({ request }) => request === entry?.change.id),
+    );
+    if (entry?.change.type === "publish" && !entry.sent && !isNamed) {
       await db.outbox.put({ ...entry, change: { ...entry.change, ...time } });
     } else {
       const deliveries = known.map((one) => nameOf(waiting, one));

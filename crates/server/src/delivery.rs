@@ -816,11 +816,15 @@ fn age(push: Push, requested_at: i64) -> i64 {
 /// Whether the server may have lost with a backup that it sent a post as it was asked to. `at` is when it goes out.
 fn may_be_sent(push: Push, requested_at: i64, at: Option<i64>, outlet: Outlet, now: i64) -> bool {
     let is_early = outlet.is_direct() && at > Some(now);
-    // If only the user can look for it, they are not asked about a device that was offline. The clock of the server says
-    // nothing here, because it can be corrected.
-    let is_new = push.now >= Some(requested_at)
-        && Duration::from_secs((age(push, requested_at) + AGE_MARGIN) as u64) < push.uptime;
-    push.resent && !is_early && (outlet.can_look() || !is_new)
+    // If only the user can look for it, they are not asked about a device that was offline.
+    push.resent && !is_early && (outlet.can_look() || !is_new(push, requested_at))
+}
+
+/// Whether the server would know of a request, because the user made it after the start. The clock of the server says
+/// nothing here, because it can be corrected.
+fn is_new(push: Push, requested_at: i64) -> bool {
+    push.now >= Some(requested_at)
+        && Duration::from_secs((age(push, requested_at) + AGE_MARGIN) as u64) < push.uptime
 }
 
 /// The AI can write an alt text after the user pressed the button. That is not a change that they have to look
@@ -1209,7 +1213,9 @@ pub fn reschedule(
     for (id, mut delivery, seen, outlet) in found {
         let may_be_sent = may_be_sent(push, request.requested_at, at, outlet, now);
         if is_refused {
-            if may_be_sent && delivery.state != State::Published {
+            // Nobody looks for it if the post is over, and no agent can change the post as long as it may be out.
+            let matters = delivery.state.is_live() || !is_new(push, request.requested_at);
+            if may_be_sent && matters && delivery.state != State::Published {
                 delivery.may_have_moved(&seen, request.at, requested_at);
                 // There is no new seq, as in [`doubt`].
                 write(conn, id, &delivery)?;

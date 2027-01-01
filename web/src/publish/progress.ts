@@ -8,7 +8,7 @@ export interface Progress extends Asked {
   requested_at: number;
   /** `null`: at once. */
   due_at: number | null;
-  /** The time before that, as long as the server does not know the new one. `null`: it can have one of several. */
+  /** The time before that, as long as the server has not confirmed the new one. `null`: it can have one of several. */
   old_due_at?: number | null;
   published_at: number | null;
   reminder: boolean;
@@ -138,6 +138,15 @@ function isHere({ state }: Pick<Progress, "state">) {
 export function canMove(progress: Progress, { service }: Pick<Channel, "service">) {
   const { due_at, canceling } = progress;
   return service === "direct" && isHere(progress) && due_at !== null && !canceling;
+}
+
+/** When the post goes out where it still waits. `null` if that is not one time. */
+export function plannedTime(progress: Progress[]) {
+  const waiting = progress.filter(
+    (one) => (isHere(one) || one.state === "scheduled") && !one.canceling,
+  );
+  const [first = null, ...others] = waiting.map(({ due_at }) => due_at);
+  return others.every((at) => at === first) ? first : null;
 }
 
 /** There is still time to stop it. The service publishes it on its own once it is due. */

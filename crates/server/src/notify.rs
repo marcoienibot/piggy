@@ -195,8 +195,13 @@ fn next(conn: &Connection, is_watched: bool) -> rusqlite::Result<Option<News>> {
 }
 
 /// Notes that the user knows what is wrong with the posts that they have just changed. They see it on the page, or have
-/// said it themselves.
-pub fn note_changed(conn: &Connection, changed: &[(Entity, Id)]) -> rusqlite::Result<()> {
+/// said it themselves. But if one of the `moves` to another time came too late, that is news: the post was going to go out
+/// before.
+pub fn note_changed(
+    conn: &Connection,
+    changed: &[(Entity, Id)],
+    moves: &[Id],
+) -> rusqlite::Result<()> {
     if !subscription::exist(conn)? {
         return Ok(());
     }
@@ -211,6 +216,9 @@ pub fn note_changed(conn: &Connection, changed: &[(Entity, Id)]) -> rusqlite::Re
             let Some(delivery) = delivery::read(conn, id)? else {
                 continue;
             };
+            if delivery.state == State::Failed && moves.contains(&delivery.request) {
+                continue;
+            }
             if let Some(problem) = Problem::find(conn, id, delivery)? {
                 note(conn, &problem)?;
             }

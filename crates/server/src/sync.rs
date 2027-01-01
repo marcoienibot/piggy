@@ -255,7 +255,11 @@ pub async fn apply(
             let before = latest_seq(conn)?;
             let mut results = Vec::new();
             let mut rows = Vec::new();
+            let mut moves = Vec::new();
             for Mutation { id, resent, change } in mutations {
+                if let Some(Change::Reschedule(_)) = &change {
+                    moves.push(id);
+                }
                 if let Some(change) = &change {
                     rows.extend(change.rows(conn)?);
                 }
@@ -269,7 +273,7 @@ pub async fn apply(
                 results.push(Outcome { id, error });
             }
             let changed = changed_since(conn, before, i64::MAX)?;
-            notify::note_changed(conn, &changed)?;
+            notify::note_changed(conn, &changed, &moves)?;
             rows.extend(changed);
             let mut seen = HashSet::new();
             rows.retain(|row| seen.insert(*row));

@@ -204,9 +204,10 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   `failed`, as with a `publish`, and does not go out at the old time. A later `reschedule` is then refused, also if both
   arrive together, and the user has to schedule the post again.
 - Until the server has a `reschedule`, the old time counts. If the post goes out before, the `reschedule` is refused. The
-  browser shows the new time at once, and that the server does not know it yet. If a `publish` in the outbox has all of
-  these deliveries, and was not sent, it only gets the new time there, and a new id. A `reschedule` takes the place of an
-  earlier one that the user saw and that was not sent, and names the requests from before it.
+  browser shows the new time at once, and that the server has not confirmed it yet, because only the answer can be
+  missing. If a `publish` in the outbox has all of these deliveries, and was not sent, it only gets the new time there, and
+  a new id, unless another `reschedule` names it. A `reschedule` takes the place of an earlier one that the user saw and
+  that was not sent, and names the requests from before it.
 - Buffer and Postiz hold their posts themselves, and would have to delete them and get them again. So the web app only
   offers another time if Piggy itself has the post for all channels on which it is not out yet.
 - If an earlier attempt may have arrived, Piggy looks for it at once, while the user is there. If it is not there, the
@@ -316,7 +317,8 @@ After a backup was restored, two things keep Piggy from publishing something twi
   that one again with the same id, because later changes can name it.
 - If such a `reschedule` is refused now, the post can be out all the same. If it still has the same `request` or `key`, its
   time becomes the one of the attempt that Piggy looks for. If there are several, the earliest one counts, because Piggy
-  looks for posts from then on.
+  looks for posts from then on. If the delivery is `failed` or `canceled`, nobody looks before the next `publish`, and no
+  agent can change the post until then. So that is only so if the user asked before the server had started, as above.
 
 Nobody but Piggy has a post that a direct account is to get later, so no service can say that the user has taken it back
 since. So for direct accounts, a browser also sends deliveries that are `failed` or `canceled`, and the latest that anybody

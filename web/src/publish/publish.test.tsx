@@ -1894,9 +1894,9 @@ test("the first answer of the server does not end the choice of another time eit
 });
 
 const oldTimeHint = (time: string) =>
-  `Piggy does not have the new time yet. Until it does, the post goes out at the old one${time}.`;
+  `The new time is not confirmed yet. If Piggy does not have it, the post goes out at the old one${time}.`;
 const IF_LATE =
-  "If it gets the new time more than 15 minutes late, it does not publish the post, and asks you again.";
+  "If Piggy gets the new one more than 15 minutes late, it does not publish the post, and asks you again.";
 
 test("says offline what becomes of a post whose new time the server does not know", async () => {
   fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
@@ -1966,6 +1966,38 @@ test("a channel that failed can be tried again while others are scheduled", asyn
   await userEvent.click(await button("Schedule it again"));
   await vi.waitFor(() => expect(screen.queryByText("LinkedIn said no.")).toBeNull());
   expect(await published()).toMatchObject([{ at: due_at, deliveries: [{ channel: linkedin }] }]);
+});
+
+test.each([
+  { what: "moved since", failed: OLD_TIME, others: [OLD_TIME, OLD_TIME], at: NEW_TIME },
+  { what: "moved after that time", failed: 1_000, others: [OLD_TIME, OLD_TIME], at: NEW_TIME },
+  { what: "other times", failed: OLD_TIME, others: [NEW_TIME, NEW_TIME + 60], at: OLD_TIME },
+])("a channel is tried again at the time that the page shows: $what", async (times) => {
+  const { id, channels } = await open("Hello", MASTODON, BLUESKY, TELEGRAM);
+  const [shared = segment("")] = (await storedPost(id))?.segments ?? [];
+  const segments = [{ id: shared.id, text: "Hello", media: [] }];
+  const due = [times.failed, ...times.others];
+  const common = { post: id, content: { segments, settings: {} } };
+  const deliveries = channels.map((channel, index) =>
+    deliveryLike({
+      ...{ ...common, channel, due_at: due[index] ?? null },
+      state: index === 0 ? "failed" : "pending",
+    }),
+  );
+  await act(async () => {
+    for (const delivery of deliveries) {
+      await receive("delivery", delivery);
+    }
+    if (times.at === NEW_TIME) {
+      await reschedule(db, id, deliveries.slice(1), NEW_TIME);
+    }
+  });
+  await userEvent.click(await button("Schedule it again"));
+  await vi.waitFor(async () =>
+    expect(await published()).toMatchObject([
+      { at: times.at, deliveries: [{ channel: channels[0] }] },
+    ]),
+  );
 });
 
 test("an old text is not offered again, because the server would refuse it", async () => {

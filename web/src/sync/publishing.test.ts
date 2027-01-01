@@ -713,6 +713,21 @@ test("a tab that does not show the last time yet does not replace it", async () 
   expect(last).toMatchObject({ at: 2_000, deliveries: [known] });
 });
 
+test("a new time of another tab does not lose what it names", async () => {
+  await savePost(db, POST, [], text("a"));
+  await publishNow([LINKEDIN], text("a"), 1_000);
+  const known = { channel: X, request: newId() };
+  const unsent = { channel: LINKEDIN, request: await lastRequest() };
+  await reschedule(db, POST, [known, unsent], 2_000);
+  const before = await changes();
+  // This one does not show that yet, and the post is out on X.
+  await reschedule(db, POST, [unsent], 3_000);
+  expect(await changes()).toEqual([
+    ...before,
+    expect.objectContaining({ type: "reschedule", at: 3_000, deliveries: [unsent] }),
+  ]);
+});
+
 test("an answer of the user is about the request that they saw, not about a newer one", async () => {
   const old = { channel: X, request: newId() };
   await savePost(db, POST, [], text("a"));

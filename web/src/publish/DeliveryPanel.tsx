@@ -48,6 +48,7 @@ import {
   leavesDraft,
   needsAttention,
   type Progress,
+  plannedTime,
 } from "./progress";
 import { formatTime, useNow } from "./time";
 import { loadProgress } from "./usePublishing";
@@ -85,6 +86,7 @@ export function DeliveryPanel({ id, post, progress, channels, media, rules }: Pr
             progress={one}
             channel={channelOf(channels, one.channel)}
             now={now}
+            planned={plannedTime(shown)}
             {...{ post, media, rules, isLocked }}
           />
         ))}
@@ -174,6 +176,8 @@ interface ItemProps extends Omit<Props, "progress" | "channels"> {
   progress: Progress;
   channel: NamedChannel;
   now: number;
+  /** The time of the other channels, if they have one. */
+  planned: number | null;
   /** The post cannot be changed now, because of other channels. */
   isLocked: boolean;
 }
@@ -222,7 +226,7 @@ function LeftDraft({ progress: { draft }, channel }: ItemProps) {
 }
 
 function Failed(props: ItemProps) {
-  const { id, post, progress, channel, media, rules, now, isLocked } = props;
+  const { id, post, progress, channel, media, rules, now, planned, isLocked } = props;
   const { retry_at } = progress;
   const canRetry = retry_at === null || retry_at <= now;
   // The server refuses a text that is not the one of the post any more.
@@ -238,7 +242,7 @@ function Failed(props: ItemProps) {
       )}
       <div className="actions">
         {!isLocked && <span className="muted">Change it below and publish it again, or</span>}
-        {isLocked && canRetry && isOld === false && <Retry id={id} progress={progress} now={now} />}
+        {isLocked && canRetry && isOld === false && <Retry {...{ id, progress, now, planned }} />}
         <button
           type="button"
           className="button secondary"
@@ -296,11 +300,16 @@ function Stopped({ id, post, progress, channel }: ItemProps) {
   );
 }
 
-/** Hands over the same again. To change something, the user has to unschedule the other channels. */
-function Retry({ id, progress, now }: { id: string; progress: Progress; now: number }) {
+/**
+ * Hands over the same again. To change something, the user has to unschedule the other channels. Only the time is that of
+ * the others, because the post can have moved since.
+ */
+function Retry(props: Pick<ItemProps, "id" | "progress" | "now" | "planned">) {
+  const { id, progress, now, planned } = props;
   const { channel, content, texts_with_names, reminder, due_at } = progress;
   const delivery = { channel, reminder, ...content, texts_with_names };
-  const at = due_at !== null && due_at > now ? due_at : null;
+  const time = planned ?? due_at;
+  const at = time !== null && time > now ? time : null;
   return (
     <button
       type="button"
@@ -471,10 +480,11 @@ function hintFor(progress: Progress[], channels: Channels, isOffline: boolean) {
     const isSame = others.every(({ old_due_at }) => old_due_at === moved.old_due_at);
     const old_due_at = isSame && moved.old_due_at;
     const old = old_due_at ? `the old one, ${formatTime(old_due_at)}` : "the old one";
-    const hint = `Piggy does not have the new time yet. Until it does, the post goes out at ${old}.`;
+    // It can also be that only the answer got lost.
+    const hint = `The new time is not confirmed yet. If Piggy does not have it, the post goes out at ${old}.`;
     return old_due_at && (due_at ?? 0) > old_due_at
       ? hint
-      : `${hint} If it gets the new time more than 15 minutes late, it does not publish the post, and asks you again.`;
+      : `${hint} If Piggy gets the new one more than 15 minutes late, it does not publish the post, and asks you again.`;
   }
   const isHere = progress.every(({ state }) => state === "waiting");
   return isHere && "It is sent as soon as Piggy can be reached.";
