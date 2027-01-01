@@ -49,10 +49,18 @@ export function LoginForm(props: {
   const form = useRef<HTMLFormElement>(null);
   const attempt = useRef<AbortController>(null);
   const alert = useRef<HTMLParagraphElement>(null);
-  // After Enter, the focus is still in a field, and that can be the last thing on the screen.
+  // After Enter, the focus is still in a field, and that can be the last thing on the screen. The settings scroll to that
+  // field when the page gets higher. Observers run in the order in which they were made, so this one has the last word.
   useEffect(() => {
-    if (error) {
-      alert.current?.scrollIntoView({ block: "nearest" });
+    if (error && alert.current) {
+      const observer = new ResizeObserver(() => {
+        // The user can be writing somewhere else by now.
+        if (form.current?.contains(document.activeElement)) {
+          alert.current?.scrollIntoView({ block: "nearest" });
+        }
+      });
+      observer.observe(alert.current);
+      return () => observer.disconnect();
     }
   }, [error]);
 

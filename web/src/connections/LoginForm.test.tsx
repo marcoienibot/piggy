@@ -1,6 +1,7 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { closeBrowser, openBrowser } from "../testing";
 import { type Field, type Login, LoginForm, type Values } from "./LoginForm";
 
 /** What `Steps` got last. */
@@ -20,7 +21,6 @@ const login: Login = {
 };
 
 const submitted = vi.fn(async (_: Values, _signal: AbortSignal) => {});
-const scroll = vi.fn<(this: Element, options: ScrollIntoViewOptions) => void>();
 const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
 
 function open(known?: object) {
@@ -28,11 +28,10 @@ function open(known?: object) {
 }
 
 beforeEach(() => {
+  openBrowser();
   submitted.mockReset();
-  scroll.mockReset();
-  Element.prototype.scrollIntoView = scroll;
 });
-afterEach(cleanup);
+afterEach(closeBrowser);
 
 test("sends what was entered, without the optional fields that are empty", async () => {
   open();
@@ -79,6 +78,7 @@ test("only the secrets have to be entered again", async () => {
 test("nothing can be changed while the server tries it, and the focus stays", async () => {
   let refuse = (_: Error) => {};
   submitted.mockImplementation(() => new Promise((_, reject) => (refuse = reject)));
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
   open({ handle: "acme" });
   await userEvent.type(field("Key ID"), "1");
   await userEvent.type(field("Key"), "wrong{Enter}");
@@ -95,6 +95,20 @@ test("nothing can be changed while the server tries it, and the focus stays", as
   expect(scroll.mock.contexts).toEqual([error]);
   await userEvent.type(field("Key"), "!");
   expect(field("Key").value).toBe("wrong!");
+});
+
+test("an error that comes late does not move the page while the user writes somewhere else", async () => {
+  let refuse = (_: Error) => {};
+  submitted.mockImplementation(() => new Promise((_, reject) => (refuse = reject)));
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  open({ handle: "acme" });
+  render(<input aria-label="Elsewhere" />);
+  await userEvent.type(field("Key ID"), "1");
+  await userEvent.type(field("Key"), "wrong{Enter}");
+  await userEvent.type(field("Elsewhere"), "Hello");
+  refuse(new Error("It does not work."));
+  await screen.findByText("It does not work.");
+  expect(scroll).not.toHaveBeenCalled();
 });
 
 test("an error goes away as soon as something else is in the form", async () => {
