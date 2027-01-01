@@ -1280,6 +1280,12 @@ button.finding::after {
   gap: 0.75rem;
 }
 
+/* On a phone, they stay next to each other. */
+.move-media {
+  display: flex;
+  gap: 0.75rem;
+}
+
 /* Files that are dragged go here. */
 .segment.drop-target {
   border-color: var(--accent);

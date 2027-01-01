@@ -69,7 +69,7 @@ export function MediaItem(props: {
             Remove {name}
           </button>
           {count > 1 && (
-            <>
+            <div className="move-media">
               <button
                 type="button"
                 className="icon-button"
@@ -88,7 +88,7 @@ export function MediaItem(props: {
               >
                 <Icon path="M12 5v14M6 13l6 6 6-6" />
               </button>
-            </>
+            </div>
           )}
           {!isUploaded && <span className="muted">Waiting to be uploaded</span>}
         </div>
