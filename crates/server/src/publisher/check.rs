@@ -224,7 +224,8 @@ async fn find(
             delivery.state,
             |delivery| match &look {
                 // During the look, a browser brought back that all of the thread is out.
-                _ if delivery.parts.len() >= delivery.content.segments.len() => {}
+                _ if !delivery.parts.is_empty()
+                    && delivery.parts.len() >= delivery.content.segments.len() => {}
                 Ok((look, gone)) => {
                     if let Some(draft) = gone {
                         delivery.lost_draft(draft);

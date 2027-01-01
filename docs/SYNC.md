@@ -308,7 +308,7 @@ knows counts:
   to the same one with more `parts`.
 - One with an earlier `requested_at` that may be out does not replace a `failed` or `canceled` one. It becomes the `doubt`,
   so Piggy looks for it before it sends anything there again. But if some of its posts are certainly out, or there is
-  another `doubt` already, it replaces the other one, and Piggy looks at once.
+  another `doubt` for which Piggy has not looked yet, it replaces the other one, and Piggy looks at once.
 - If both are about the same request, the one with more `parts` counts.
 - A `publish` that no server has answered may never have arrived. So it does not replace what can still go out, and Piggy
   only looks for it, also if it is for later: the server may have refused it, or another device may have taken it back.
