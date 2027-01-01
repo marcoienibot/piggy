@@ -11,6 +11,7 @@ import { ScheduledPage } from "./publish/ScheduledPage";
 import { useAttentionCount, useProgress } from "./publish/usePublishing";
 import { Settings } from "./Settings";
 import { SyncStatus } from "./SyncStatus";
+import { SharePage, useOpenShared } from "./share/SharePage";
 import { ShortcutList } from "./shortcuts/ShortcutList";
 import { useShortcuts } from "./shortcuts/useShortcuts";
 import { useEngine } from "./sync/useSync";
@@ -32,6 +33,7 @@ export function Shell(props: {
     setListAt(undefined);
   }
   useShortcuts(showList);
+  useOpenShared();
   return (
     <div className="shell">
       <nav aria-label="Main">
@@ -49,6 +51,7 @@ export function Shell(props: {
               {/* With a key, a link from a search to the whole list opens it like any other page. */}
               <Route path="/drafts" element={<DraftList key={key} />} />
               <Route path="/drafts/:id" element={<DraftPage />} />
+              <Route path="/share" element={<SharePage key={key} />} />
               <Route path="/scheduled" element={<ScheduledPage key={key} />} />
               <Route path="/published" element={<PublishedPage key={key} />} />
               <Route

@@ -1,4 +1,5 @@
 import { cachedPath } from "./route";
+import { isShare, keepShare } from "./share";
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -21,6 +22,10 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
+  if (isShare(event.request, self.location.origin)) {
+    event.respondWith(keepShare(event.request));
+    return;
+  }
   const path = cachedPath(event.request, self.location.origin, precached);
   if (path) {
     event.respondWith(respond(event.request, path));

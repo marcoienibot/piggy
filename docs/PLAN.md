@@ -220,7 +220,29 @@ Counting differs per network (UTF-16 units, code points, graphemes, X's weighted
 - Images: paste, drop, or pick, with an alt text field.
 - `@{Alice Rossi}` stands for somebody in the address book. `crates/rules` puts their handle, or other words, in its place for each channel, so the counters, the checks and the server agree on what goes out. The brackets keep it apart from a handle that the user writes. Most of what code has there is no name, as in `@{ a = 1 }`. Some of it looks like one, as in `HEAD@{1}`. So a name that nobody has goes out as it is, with a warning.
 - A post keeps the name, also when it is split or copied, and a delivery has the text that goes out. So a new handle counts for every draft, and for no post that is scheduled or published.
+- Other apps can share to Piggy, see [below](#sharing-to-piggy).
 - It has to be comfortable on a phone.
+
+## Sharing to Piggy
+
+An installed Piggy is in the share menu of the system (`share_target` in the manifest, which Chrome knows). A link to
+`/share` with `title`, `text` and `url` does the same without files.
+
+- The share menu sends a form with `POST /share`. The service worker stores it as it is in a cache (`piggy-shares`), and opens
+  `/share?id=…`. So it works offline, and while nobody is signed in. The page makes the draft and forgets the form. If the
+  app was closed before that, its next start does it. What nobody signs in for is deleted after a week.
+- The page reads the form itself. `formData()` needs as much memory as the files have bytes, which a phone may not have for
+  a video.
+- The draft is stored at once, like everything that the user writes. If it only was there after a tap, a phone that closes
+  the app would lose what was shared. The price is that another website can start a draft too, because nothing tells its
+  link or form from a share. But it gets no further than that: it is a new draft with plain text and files and without
+  channels, it opens in front of the user, and one tap deletes it. Its images can get alt texts of the AI, like all others.
+  The page makes no draft before somebody sees it. And a website cannot use the window again in which it opened Piggy
+  (`Cross-Origin-Opener-Policy`), so it takes a click for each draft.
+- The id of the draft is the one of the share, so two windows make the same one. The same text and files within a minute are
+  a second tap, and open the draft that is there.
+- If there is no service worker yet, or an old one, the form goes to the server. That does not store it, because nobody may
+  be signed in. It answers with a page that says so, and what to do.
 
 ## AI
 

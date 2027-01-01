@@ -10,7 +10,8 @@ person, runs as a single small binary, and installs on your phone and your compu
 What it does so far:
 
 - **Write** drafts with threads, images and videos on all your devices, also offline, and search all your posts. One
-  button splits a long text into a thread, and another one copies a post to a new draft.
+  button splits a long text into a thread, and another one copies a post to a new draft. Other apps can
+  [share to Piggy](#share-to-piggy).
 - **Let an AI help**: buttons such as “Fix grammar” and “Shorten to fit” suggest edits that you accept or
   reject one by one, and images get alt texts. This uses your own Claude or ChatGPT plan.
 - **Choose channels** and see for each one how much room is left, what does not fit and what is missing.
@@ -90,6 +91,17 @@ both:
 
 The tokens, app passwords and keys stay on your server, and no browser gets them back. When you add an account to Buffer or
 Postiz, use “Test and refresh” in the settings to see it in Piggy.
+
+## Share to Piggy
+
+Install Piggy on an Android phone, and it is in the share menu for texts, links, images and videos: what you share becomes a
+new draft, also offline. Anywhere else, for example in a shortcut on an iPhone, a link such as
+`https://piggy.example/share?text=Hello&url=https://example.com` does that for text. With the address of your Piggy in it,
+this bookmark does it for the page that you are on, with the words that you selected there:
+
+```js
+javascript:void open("https://piggy.example/share?"+new URLSearchParams({title:document.title,text:getSelection(),url:location}))
+```
 
 ## Tag people
 

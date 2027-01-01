@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { useLocation } from "react-router";
 import { AiNotice } from "../ai/AiNotice";
 import { showFocused } from "../keyboard";
 import { UNDO_MS, useNotify } from "../Notice";
@@ -21,7 +22,7 @@ import { CopyNotice } from "./CopyNotice";
 import { changeField } from "./changeField";
 import type { Fit } from "./fit";
 import { focusOnPart, neighborOf } from "./focus";
-import { MAX_MEDIA, MAX_SEGMENTS, problemWith } from "./limits";
+import { cannotStore, MAX_SEGMENTS, sortOut } from "./limits";
 import { SegmentEditor } from "./SegmentEditor";
 import { canSplit, split } from "./split";
 import { blankSegment, saveThread, threadOf } from "./thread";
@@ -63,8 +64,12 @@ export function Composer({ id, row, channel = null, measure, takesThreads }: Pro
       editors.delete(key);
     };
   });
-  /** What is wrong with the files that the user chose last, and the post that they were for. */
-  const [problem, setProblem] = useState({ part: "", text: "" });
+  const shared: { problem?: string } | null = useLocation().state;
+  /** What is wrong with the files that the user chose or shared last, and the post that they were for. */
+  const [problem, setProblem] = useState({
+    part: segments[0]?.id ?? "",
+    text: (!channel && shared?.problem) || "",
+  });
   const fields = useRef(new Map<string, HTMLTextAreaElement>());
   const notify = useNotify();
 
@@ -93,17 +98,13 @@ export function Composer({ id, row, channel = null, measure, takesThreads }: Pro
   }
 
   async function addFiles({ id: segmentId, media_ids }: Segment, chosen: File[]) {
-    const problems = chosen.map(problemWith).filter((problem) => problem !== null);
-    const files = chosen
-      .filter((file) => problemWith(file) === null)
-      .map((file) => ({ id: newId(), file }));
-    if (media_ids.length + files.length > MAX_MEDIA) {
-      problems.push(`A post can have at most ${MAX_MEDIA} images and videos.`);
-    } else if (files.length > 0) {
+    const { files, problems } = sortOut(chosen, media_ids.length);
+    if (files.length > 0) {
+      const stored = files.map((file) => ({ id: newId(), blob: file, name: file.name }));
       try {
         // Before the post refers to them: a browser can be unable to store files, but not texts.
-        await db.blobs.bulkPut(files.map(({ id, file }) => ({ id, blob: file, name: file.name })));
-        const added = files.map(({ id }) => id);
+        await db.blobs.bulkPut(stored);
+        const added = stored.map(({ id }) => id);
         edit((segments) =>
           segments.map((segment) =>
             segment.id === segmentId
@@ -112,9 +113,7 @@ export function Composer({ id, row, channel = null, measure, takesThreads }: Pro
           ),
         );
       } catch (error) {
-        problems.push(
-          `This browser cannot store files. It may be out of space, or this is a private window. (${error})`,
-        );
+        problems.push(cannotStore(error));
       }
     }
     setProblem({ part: segmentId, text: problems.join(" ") });
