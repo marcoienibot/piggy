@@ -1368,6 +1368,32 @@ async fn a_backup_publishes_nothing_twice() {
     assert_eq!(setup.sent_texts(), ["Fresh bread"]);
 }
 
+/// The user had chosen another time, which only the browser still knows.
+#[tokio::test]
+async fn piggy_asks_about_a_post_that_a_restored_server_sent() {
+    let setup = Setup::telegram(NEWS).await;
+    let browser = setup.browser();
+    let post = setup.publish("Fresh bread", later()).await;
+    let backup = setup.server.back_up().await;
+    browser.unschedule(&post, &setup.channel).await;
+    let request = publish(&post, "Fresh bread", later(), &[&setup.channel]);
+    browser.push(request.clone()).await;
+    let (id, newer) = browser.rows("delivery").await.remove(0);
+    drop(browser);
+
+    let setup = setup.crash().await.restore(backup);
+    setup.fake.next(TEXT, Reaction::Lost);
+    setup.make_due().await;
+    setup.wait(&post, "unknown").await;
+    let browser = setup.browser();
+    browser.restore(&id, newer, 0).await;
+    let is_asked =
+        |delivery: &Value| delivery["request"] == request["id"] && delivery["state"] == "unknown";
+    let delivery = browser.wait_until(&post, &setup.channel, is_asked).await;
+    assert_eq!(delivery["error"], MAY_BE_THERE);
+    assert_eq!(setup.sent_texts(), ["Fresh bread"]);
+}
+
 #[tokio::test]
 async fn a_post_from_a_device_that_was_offline_goes_out() {
     let setup = Setup::telegram(NEWS).await;

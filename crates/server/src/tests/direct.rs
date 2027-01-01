@@ -1603,6 +1603,33 @@ async fn a_newer_request_replaces_a_post_that_a_backup_still_has() {
     assert_eq!(delivery["error"], NOT_THERE);
 }
 
+/// The user had chosen another time, which only the browser still knows. So the restored server sends the post at the
+/// old one, and gets no answer.
+#[tokio::test]
+async fn an_attempt_of_a_restored_server_is_not_forgotten() {
+    let setup = Setup::new().await;
+    let browser = setup.browser();
+    let post = setup.publish("Fresh bread", later()).await;
+    let backup = setup.server.back_up().await;
+    browser.unschedule(&post, &setup.channel).await;
+    let request = publish(&post, "Fresh bread", later(), &[&setup.channel]);
+    browser.push(request).await;
+    let (id, newer) = browser.rows("delivery").await.remove(0);
+    assert_eq!(newer["state"], "pending");
+    drop(browser);
+
+    let setup = setup.crash().await.restore(backup);
+    setup.fake.next(POST, Reaction::Lost);
+    setup.fake.next(APP, Reaction::Silent);
+    setup.make_due().await;
+    setup.wait(&post, "unknown").await;
+    setup.fake.until(APP).await;
+    setup.browser().restore(&id, newer, 0).await;
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["remote_id"], "toot-1");
+    assert_eq!(setup.texts(), ["Fresh bread"]);
+}
+
 /// It may never have arrived.
 #[tokio::test]
 async fn a_request_without_an_answer_does_not_replace_a_post_that_waits() {

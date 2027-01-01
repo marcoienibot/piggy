@@ -314,7 +314,8 @@ knows counts:
   the backup does not have its account, it is `failed`, and `error` says to add the account again. What was `failed` or
   `canceled` comes back without the account too.
 - A thread of which some posts are out is `published`, and Piggy looks for the next one.
-- A `doubt` stays, whether the server or the browser has it.
+- A `doubt` stays, whether the server or the browser has it. If a later delivery replaces one that is `unknown` or
+  `submitting`, that one becomes the `doubt`: the restored server can have sent it at the old time.
 
 Everything that a stop interrupted could have arrived, and the database could be a backup. So at a start,
 `submitting` becomes `unknown`, and a `pending` post that is due is only sent after a look whether it is there already.

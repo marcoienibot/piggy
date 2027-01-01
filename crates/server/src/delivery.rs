@@ -1199,7 +1199,10 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
     }
     let took_slot = known.as_ref().is_some_and(Delivery::takes_slot);
     if let Some(mut known) = known {
-        if let Some(attempt) = known.doubt.take() {
+        // After the backup was restored, the server can have sent this one, for example because it was due.
+        let may_be_out = matches!(known.state, State::Submitting | State::Unknown);
+        let own = (may_be_out && known.request != lost.request).then(|| known.attempt());
+        for attempt in own.into_iter().chain(known.doubt.take()) {
             lost.may_turn_up(attempt);
         }
         lost.draft = lost.draft.or_else(|| known.leave_draft());
