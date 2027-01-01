@@ -850,11 +850,14 @@ svg {
 }
 
 .days .chip {
-  flex: 1 0 2.25rem;
+  flex: 1 0 1.8rem;
   justify-content: center;
+  /* The name of a day stays whole. */
+  min-width: auto;
   max-width: 4rem;
   padding: 0.25rem 0;
   font-size: 0.8125rem;
+  overflow-wrap: normal;
 }
 
 .chip:has(.icon-button) {
