@@ -158,6 +158,20 @@ test("a draft without channels leads to the settings", async () => {
   await screen.findByRole("heading", { name: "Accounts" });
 });
 
+test("the hint about accounts does not push the text down after it is there", async () => {
+  const hints: boolean[] = [];
+  const observer = new MutationObserver(() => {
+    if (document.querySelector("textarea")) {
+      hints.push(screen.queryByText(/^To publish this, add an account/) !== null);
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  onTestFinished(() => observer.disconnect());
+  await open("Hello");
+  await screen.findByText(/^To publish this, add an account/);
+  expect(hints[0]).toBe(true);
+});
+
 test("a draft without channels says how to publish it, if there is an account", async () => {
   await open("Hello");
   await screen.findByText(/^To publish this, add an account in the/);

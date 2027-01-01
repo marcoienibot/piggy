@@ -35,10 +35,12 @@ export function PostEditor(props: {
   channels: Channels;
   /** Where the post before this one went. */
   lastChannels: string[];
+  /** Whether `channels` has all that the server knows. */
+  isComplete: boolean;
   /** The time for which the user has started this draft. */
   planned?: number;
 }) {
-  const { id, row, progress, channels, lastChannels, planned } = props;
+  const { id, row, progress, channels, lastChannels, isComplete, planned } = props;
   const post = useMemo(() => view(row) ?? NO_POST, [row]);
   const files = useMediaOf(post);
   // The server may not know yet that the post is on its way, and send an alt text of the AI.
@@ -72,7 +74,7 @@ export function PostEditor(props: {
       <DeliveryPanel {...{ id, post, progress, channels, media, rules }} />
       {!isLocked && (
         <ChannelPicker
-          {...{ id, post, channels, lastChannels, progress, rules }}
+          {...{ id, post, channels, lastChannels, isComplete, progress, rules }}
           onChoose={(channel, start) =>
             noteChoice(seen.current, { post, media, rules }, channel, start)
           }
