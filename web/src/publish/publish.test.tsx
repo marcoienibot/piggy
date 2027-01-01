@@ -1914,6 +1914,8 @@ test("the second click of a double click on a link does nothing on the page that
   const add = await button("Add a post to the thread");
   const fields = () => screen.getAllByRole("textbox", { name: /^Text/ });
   for (const detail of [2, 3]) {
+    // A list of the browser opens before the click.
+    expect(fireEvent.mouseDown(channel, { detail })).toBe(false);
     expect(fireEvent.click(channel, { detail })).toBe(false);
     fireEvent.click(add, { detail });
   }
@@ -1921,6 +1923,7 @@ test("the second click of a double click on a link does nothing on the page that
   expect(fields()).toHaveLength(1);
   // From the keyboard, and then a double click that stays on the page.
   for (const detail of [0, 1, 2]) {
+    expect(fireEvent.mouseDown(add, { detail })).toBe(true);
     fireEvent.click(add, { detail });
   }
   expect(fields()).toHaveLength(4);
