@@ -753,6 +753,13 @@ test("an answer of the user says when it was given, and where the post is if the
   expect(first).toHaveProperty("requested_at", expect.any(Number));
   expect((first as ResolveDelivery).requested_at).toBeGreaterThanOrEqual(before);
   expect(second).not.toHaveProperty("url");
+  expect(second).not.toHaveProperty("earlier");
+
+  // The server may refuse a new time, and then it knows the post by the request before that.
+  await reschedule(db, POST, [asked], 1_000);
+  const request = (await changes()).at(-1)?.id ?? "";
+  await resolveDelivery(db, POST, { channel: X, request }, true);
+  expect((await changes()).at(-1)).toMatchObject({ request, earlier: [asked.request] });
 });
 
 test("the server learns which changes it may have already", async () => {

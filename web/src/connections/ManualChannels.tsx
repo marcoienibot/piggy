@@ -143,8 +143,8 @@ function warningFor(waiting: number) {
       {waiting > 0 && (
         <strong>
           {waiting === 1
-            ? "1 post waits in Piggy for this channel. You do not hear of it when it is time unless you add the channel again before."
-            : `${waiting} posts wait in Piggy for this channel. You do not hear of them when it is time unless you add the channel again before.`}
+            ? "1 post waits in Piggy for this channel. It fails at its time unless you add the channel again before."
+            : `${waiting} posts wait in Piggy for this channel. They fail at their time unless you add the channel again before.`}
         </strong>
       )}
     </>

@@ -283,11 +283,20 @@ async fn the_user_hears_once_that_it_is_time_to_post() {
     browser.push(request).await;
     assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
 
+    // It is due right after the user has scheduled it. A page is still open, but they can be gone.
+    let page = browser.events().await;
     setup.make_due().await;
     setup.wait(&post, "unknown").await;
     browser.wait(&post, &x, "unknown").await;
     let news = about(&post, "Time to post on LinkedIn and X", "Fresh bread");
     assert_eq!(setup.told(&phone).await, [news]);
+    // Who wants to post it now sees it there.
+    let now = browser.draft("Fresh cake", &[&x]).await;
+    let request = publish_by_hand(&now, "Fresh cake", None, &[&x]);
+    browser.push(request).await;
+    browser.wait(&now, &x, "unknown").await;
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+    drop(page);
     let setup = setup.crash().await.start();
     assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
     // What the user says is no news for them.

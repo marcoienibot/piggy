@@ -2,8 +2,9 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
-import { type Delivery, db, NO_CHANNELS, type Row, rowsOf, view } from "../sync/db";
+import { type Delivery, db, getRow, NO_CHANNELS, type Row, rowsOf, view } from "../sync/db";
 import { newId } from "../sync/ids";
+import { reschedule } from "../sync/mutations";
 import {
   closeBrowser,
   fetchMock,
@@ -56,10 +57,27 @@ async function waiting(channel = LINKEDIN, delivery: Partial<Delivery> = {}) {
   return { post, channel: to, row };
 }
 
-async function image(alt_text = "", mime = "image/png") {
+async function image(alt_text = "", mime = "image/png", content = "bread") {
   const id = await receive("media", { ...storedImage(alt_text), mime });
-  await db.blobs.put({ id, blob: new File(["bread"], "IMG_1", { type: mime }) });
+  await db.blobs.put({ id, blob: new File([content], "IMG_1", { type: mime }) });
   return { id, alt_text };
+}
+
+/** A draft for some channels. */
+const draft = (...channels: string[]) =>
+  receive("post", {
+    segments: [{ id: newId(), text: "Fresh bread", media_ids: [] }],
+    copies: [],
+    deleted_at: null,
+    ...NO_CHANNELS,
+    channels,
+  });
+
+/** Puts a share sheet into the browser. */
+function shareSheet(canShare: (data: ShareData) => boolean = () => true) {
+  const share = vi.fn<(data: ShareData) => Promise<void>>(async () => {});
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { share, canShare }));
+  return share;
 }
 
 function show(path: string) {
@@ -194,9 +212,7 @@ test("a browser knows without the server that it is time", async () => {
 });
 
 test("the files go to the share sheet of the system", async () => {
-  const share = vi.fn<(data: ShareData) => Promise<void>>(async () => {});
-  const canShare = ({ files = [] }: ShareData) => files.every(({ name }) => name.endsWith(".png"));
-  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { share, canShare }));
+  const share = shareSheet(({ files = [] }) => files.every(({ name }) => name.endsWith(".png")));
   const segments = [text("One", await image(), await image()), text("Two", await image("", "a/b"))];
   const { post } = await waiting(X, { content: { segments, settings: {} } });
   open(post);
@@ -229,11 +245,7 @@ test("the files go to the share sheet of the system", async () => {
 });
 
 test("a video comes from the server", async () => {
-  const share = vi.fn<(data: ShareData) => Promise<void>>(async () => {});
-  vi.stubGlobal(
-    "navigator",
-    Object.assign(Object.create(navigator), { share, canShare: () => true }),
-  );
+  const share = shareSheet();
   const media = { ...storedImage(), mime: "video/quicktime" };
   const id = await receive("media", media);
   const segments = [text("Look", { id, alt_text: "" })];
@@ -260,6 +272,79 @@ test("a video comes from the server", async () => {
   expect(await share.mock.calls[0]?.[0].files?.[0]?.text()).toBe("film");
 });
 
+test("another version of a post starts from the beginning", async () => {
+  const share = shareSheet();
+  const segment = text("Fresh bread", await image());
+  const { post, row } = await waiting(LINKEDIN, { content: { segments: [segment], settings: {} } });
+  open(post);
+  const link = () => screen.findByLabelText<HTMLInputElement>("Link to the post (optional)");
+  await userEvent.type(await link(), PAGE);
+  await userEvent.click(await button("Share file"));
+  await vi.waitFor(() => expect(share).toHaveBeenCalledOnce());
+
+  // Another device has taken it back, changed it and published it again.
+  const media = [await image("", "image/png", "cake")];
+  const content = { segments: [{ ...segment, text: "Fresh cake", media }], settings: {} };
+  await change(row, { request: newId(), content });
+  await screen.findByText("Fresh cake");
+  expect((await link()).value).toBe("");
+  await userEvent.click(await button("Share file"));
+  await vi.waitFor(() => expect(share).toHaveBeenCalledTimes(2));
+  const files = share.mock.calls.map(([data]) => data.files?.[0]?.text());
+  expect(await Promise.all(files)).toEqual(["bread", "cake"]);
+});
+
+test("what the user has posted stays so if they stop the rest", async () => {
+  fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+  const linkedin = await receive("channel", LINKEDIN);
+  const mastodon = await receive("channel", MASTODON);
+  open(await draft(linkedin, mastodon));
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await userEvent.click(await button("Mark as posted"));
+  await screen.findByText("Marked as posted");
+  await userEvent.click(await button("Cancel"));
+  await vi.waitFor(async () =>
+    expect(await said()).toMatchObject([
+      { type: "publish", deliveries: [{ channel: linkedin }] },
+      { type: "resolve_delivery", channel: linkedin },
+    ]),
+  );
+  // Nothing is left to stop or to move.
+  await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull());
+  expect(screen.queryByRole("button", { name: "Change time" })).toBeNull();
+});
+
+test("an image that is not here yet is loaded once", async () => {
+  const id = await receive("media", storedImage("A loaf"));
+  const segments = [text("Fresh bread", { id, alt_text: "A loaf" })];
+  const { post } = await waiting(LINKEDIN, { content: { segments, settings: {} } });
+  const path = `/api/media/${id}`;
+  fetchMock.mockImplementation(async (asked) =>
+    asked === path ? new Promise(() => {}) : session("signed_in"),
+  );
+  open(post);
+  await screen.findByText(/^This file is not on this device yet\./);
+  const isLoaded = () => fetchMock.mock.calls.filter(([asked]) => asked === path);
+  await vi.waitFor(() => expect(isLoaded()).not.toEqual([]));
+  expect(isLoaded()).toHaveLength(1);
+});
+
+test("a new time that is not confirmed is only about the reminder", async () => {
+  fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+  const { post, channel, row } = await waiting(LINKEDIN, {
+    state: "pending",
+    due_at: now() + 7200,
+  });
+  const { request } = view(await getRow(db, "delivery", row)) as Delivery;
+  await reschedule(db, post, [{ channel, request }], now() + 3600);
+  open(post);
+  const hint = await screen.findByText(/^The new time is not confirmed yet\./);
+  expect(hint.textContent).toMatch(
+    /If Piggy does not have it, it reminds you at the old one, .+\.$/,
+  );
+  expect(hint.textContent).not.toContain("15 minutes");
+});
+
 test("the list says what is waiting for the user, and that is no problem", async () => {
   await waiting(LINKEDIN);
   await waiting(X, { state: "pending", due_at: now() - 60 });
@@ -277,10 +362,7 @@ test("the list says what is waiting for the user, and that is no problem", async
 
 test("says nothing offline about a time that is too late", async () => {
   fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
-  const channels = [await receive("channel", LINKEDIN), await receive("channel", MASTODON)];
-  const segments = [{ id: newId(), text: "Fresh bread", media_ids: [] }];
-  const post = { segments, copies: [], deleted_at: null, ...NO_CHANNELS, channels };
-  open(await receive("post", post));
+  open(await draft(await receive("channel", LINKEDIN), await receive("channel", MASTODON)));
   await screen.findByText(/^You are offline, so Piggy publishes this when/);
   await userEvent.click(screen.getByRole("radio", { name: "Later" }));
   // For Mastodon.
@@ -297,15 +379,7 @@ test("the page says before that the user publishes the post", async () => {
     await receive("channel", LINKEDIN),
     await receive("channel", MASTODON),
   ];
-  const draft = (channels: string[]) =>
-    receive("post", {
-      segments: [{ id: newId(), text: "Fresh bread", media_ids: [] }],
-      copies: [],
-      deleted_at: null,
-      ...NO_CHANNELS,
-      channels,
-    });
-  open(await draft([linkedin]));
+  open(await draft(linkedin));
   await button("Post it by hand now");
   const explanation = () =>
     screen.getByText(/^You publish to/, { selector: "p" }).textContent?.trim();
@@ -321,7 +395,7 @@ test("the page says before that the user publishes the post", async () => {
   await userEvent.click(screen.getByRole("tab", { name: /^LinkedIn/ }));
   await screen.findByText(/^You publish it there by hand\./);
 
-  const both = await draft([linkedin, mastodon]);
+  const both = await draft(linkedin, mastodon);
   act(() => {
     history.pushState(null, "", `/drafts/${both}`);
     dispatchEvent(new PopStateEvent("popstate"));

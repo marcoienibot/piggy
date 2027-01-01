@@ -740,7 +740,7 @@ pub fn publish(
         if let Some((_, before)) = &before
             && before.state.is_live()
         {
-            errors.push(is_live(before.state, channel.platform_name()));
+            errors.push(is_live(before.state, channel.platform_name(), outlet));
             continue;
         }
         // Nobody would see that it failed.
@@ -863,12 +863,12 @@ const NO_ACCOUNT: &str = "A backup was restored that does not have this account.
 const MISSED: &str =
     "The time that you chose has passed, and Piggy could not publish the post in time.";
 
-fn is_live(state: State, platform: &str) -> String {
+fn is_live(state: State, platform: &str, outlet: Outlet) -> String {
     match state {
         State::Published => format!(
             "The post is already published on {platform}, so it was not published there again."
         ),
-        State::Unknown => {
+        State::Unknown if !outlet.is_manual() => {
             format!("The post may be on {platform} already, so it was not sent there again.")
         }
         _ => format!(
@@ -1068,6 +1068,8 @@ impl Delivery {
         }
         match self.state {
             State::Pending if outlet.is_direct() => None,
+            // It only waits for the user, who wants to publish it later.
+            State::Unknown if outlet.is_manual() => None,
             State::Pending | State::Scheduled => Some(format!(
                 "{outlet} has this post, so you have to unschedule it to change its time."
             )),
@@ -1257,7 +1259,7 @@ pub fn reschedule(
             continue;
         }
         // What is being prepared for the old time stops, because it is about the old request.
-        change(conn, id, delivery.request, State::Pending, |delivery| {
+        change(conn, id, delivery.request, delivery.state, |delivery| {
             delivery.key = Some(delivery.key());
             delivery.request = push.mutation;
             delivery.requested_at = delivery.next_requested_at(requested_at);
@@ -1279,19 +1281,24 @@ pub fn resolve(
     answer: &Resolve,
     push: Push,
 ) -> rusqlite::Result<Option<String>> {
-    let Seen {
-        channel, request, ..
-    } = answer.seen;
-    let stored = channel::read(conn, channel)?;
+    let seen = &answer.seen;
+    let stored = channel::read(conn, seen.channel)?;
     let outlet = stored.map(|stored| stored.outlet());
     let can_look = outlet.is_none_or(Outlet::can_look);
     let takes_ids = outlet.is_some_and(Outlet::takes_ids);
     let is_manual = outlet.is_some_and(Outlet::is_manual);
-    let (id, delivery) = match find(conn, answer.post, channel)? {
-        Some((_, delivery)) if delivery.request != request => return Ok(Some(REPLACED.into())),
-        Some((id, delivery)) if delivery.state == State::Unknown => (id, delivery),
-        // A device knows that it is time, also while the server is off.
-        Some((id, delivery)) if is_manual && delivery.state == State::Pending => (id, delivery),
+    // The user has published it by hand, so it is there, whatever the server or another device wanted in the meantime.
+    let is_certain = is_manual && answer.published;
+    let (id, delivery) = match find(conn, answer.post, seen.channel)? {
+        Some((_, delivery)) if !seen.is_about(delivery.request) => {
+            return Ok(Some(REPLACED.into()));
+        }
+        Some((id, delivery))
+            if delivery.state == State::Unknown
+                || (is_certain && delivery.state != State::Published) =>
+        {
+            (id, delivery)
+        }
         _ => return Ok(Some("Piggy knows by now what became of this post.".into())),
     };
     // Every page that shows the post has a link to it.
@@ -1312,7 +1319,7 @@ pub fn resolve(
                 .into(),
         ));
     }
-    change(conn, id, request, delivery.state, |delivery| {
+    change(conn, id, delivery.request, delivery.state, |delivery| {
         if answer.published {
             let said_at = now - answer.requested_at.map_or(0, |at| age(push, at));
             delivery.published_at = Some(if is_manual {
@@ -1426,6 +1433,7 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
     let now = unix_now();
     let channel = channel::read(conn, lost.channel)?;
     let outlet = channel.map(|stored| stored.outlet());
+    let is_manual = outlet.is_some_and(Outlet::is_manual);
     let is_early = lost.state == State::Pending && lost.due_at > Some(now);
     let is_direct = match outlet {
         Some(outlet) => outlet.is_direct(),
@@ -1435,6 +1443,15 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
     let is_applied = sync::is_applied(conn, lost.request)?;
     let known = find(conn, lost.post, lost.channel)?;
     let choice = match &known {
+        // The backup still asks the user to publish it by hand, but they have decided against it.
+        Some((_, known))
+            if is_manual
+                && known.request == lost.request
+                && known.state == State::Unknown
+                && !lost.state.is_live() =>
+        {
+            Choice::Replace
+        }
         Some((_, known)) if is_direct => choose_direct(known, &lost, now, is_applied),
         // The server knows what became of a request that it remembers.
         _ if is_applied || !(is_direct || lost.state.is_live()) => Choice::Keep,
@@ -1457,14 +1474,14 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
     match choice {
         Choice::Keep => return Ok(()),
         // Piggy never looks there. The user says what became of the one that the server has.
-        Choice::Look if outlet.is_some_and(Outlet::is_manual) => return Ok(()),
+        Choice::Look if is_manual => return Ok(()),
         Choice::Look => return doubt(conn, id, &lost.attempt()),
         Choice::Replace => {}
     }
     let took_slot = known.as_ref().is_some_and(Delivery::takes_slot);
     if let Some(mut known) = known {
         // After the backup was restored, the server can have sent this one, for example because it was due.
-        let may_be_out = matches!(known.state, State::Submitting | State::Unknown);
+        let may_be_out = !is_manual && matches!(known.state, State::Submitting | State::Unknown);
         let own = (may_be_out && known.request != lost.request).then(|| known.attempt());
         for attempt in known.doubt.take().into_iter().chain(own) {
             lost.may_turn_up(attempt);

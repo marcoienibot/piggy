@@ -59,7 +59,7 @@ Browsers never change channels and deliveries themselves. All times are Unix sec
 If the post was published again or got another time since the user saw it, `request` is another one, and `unschedule`,
 `reschedule` and `resolve_delivery` are refused. So of two devices that change the time at once, the first one counts, and
 the user of the other one is told. If the user saw a new time that has no answer yet, the server may have refused it. So
-`unschedule` and `reschedule` then also name the requests from before it, as `earlier`, and are about any of them.
+all three then also name the requests from before it, as `earlier`, and are about any of them.
 
 `save_post`, `save_variant` and `save_settings` also work while the post is scheduled. What goes out is the
 `content` of the delivery. `delete_post` is refused until everything is published or taken back.
@@ -309,8 +309,11 @@ rest they are direct accounts without a login:
 - A post for later stays `pending` until it is due. Then it is `unknown`, without an `error` and without a `check_at`, and
   Piggy does nothing more with it. That is never too late.
 - `resolve_delivery` makes it `published`, with the `url` if there is one, and `published_at` is the time at which the user
-  said so. It is also taken while the post is `pending`, because a browser knows that it is time before the server does
-  if that was off. `unschedule` makes it `canceled` at once.
+  said so. That counts in every other state, too, because the post is there then. A browser knows that it is time before
+  the server does if that was off, and the server can have refused the `publish`, or another device can have taken the
+  post back. `unschedule` makes it `canceled` at once.
+- It can still get another time while it waits for the user, because a browser without a connection can have asked for that
+  before the post was due.
 - Piggy never looks for such a post, so it has no `doubt`. After a backup was restored, one that is due waits for the user
   again, unless a browser says that it is `published` or `canceled`.
 - An older browser shows one that is due as a post of which Piggy does not know whether it was published. Its question has

@@ -3,7 +3,7 @@ import { request } from "../api";
 import { Copyable } from "../Copyable";
 import { MANUAL_NETWORKS } from "../channels/manual";
 import type { NamedChannel } from "../channels/useChannels";
-import { Thumbnail } from "../drafts/Thumbnail";
+import { Picture } from "../drafts/Thumbnail";
 import { useMedia } from "../drafts/useMedia";
 import { type Content, db } from "../sync/db";
 import { inOrder, resolveDelivery, unschedule } from "../sync/mutations";
@@ -98,11 +98,13 @@ function FileToSave(props: NamedFile & { number: number; alt_text: string }) {
   return (
     <>
       <div className="actions">
-        <Thumbnail id={id} alt="" />
         {url ? (
-          <a className="button secondary" href={url} download={name}>
-            Download {title}
-          </a>
+          <>
+            <Picture url={url} isVideo={isVideo} alt="" />
+            <a className="button secondary" href={url} download={name}>
+              Download {title}
+            </a>
+          </>
         ) : (
           <span className="muted">
             This file is not on this device yet. It appears when Piggy can be reached.

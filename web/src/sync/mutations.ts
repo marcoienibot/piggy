@@ -445,22 +445,22 @@ export function copyRest(
 export function resolveDelivery(
   db: Db,
   post: string,
-  { channel, request }: Asked,
+  asked: Asked,
   published: boolean,
   url?: string,
 ) {
-  return db.transaction("rw", db.outbox, () =>
-    queue(db, "post", post, {
+  return db.transaction("rw", db.outbox, async () => {
+    const waiting = await db.outbox.where("[entity+row]").equals(["post", post]).toArray();
+    return queue(db, "post", post, {
       id: newId(),
       type: "resolve_delivery",
       post,
-      channel,
-      request,
+      ...nameOf(waiting, asked),
       published,
       ...(url && { url }),
       requested_at: Date.now(),
-    }),
-  );
+    });
+  });
 }
 
 /** `post` is what the user saw. `restorePost` brings it back. */

@@ -251,7 +251,7 @@ const fn buffer(platform: Platform, text_limit: Option<u32>, counting: Counting)
         alt_text_limit: None,
         settings: &[],
         reminders: false,
-        manual: &[(
+        manual_notes: &[(
             Not(&Automatic),
             "Buffer will only remind you. Nobody sees this until you publish it yourself.",
         )],
@@ -266,7 +266,7 @@ const fn postiz(platform: Platform, text_limit: Option<u32>) -> Rules {
     Rules {
         service: Postiz,
         files: POSTIZ_FILES,
-        manual: &[],
+        manual_notes: &[],
         ..buffer(platform, text_limit, Utf16)
     }
 }
@@ -384,7 +384,7 @@ const fn direct(
     Rules {
         service: Direct,
         files,
-        manual: &[],
+        manual_notes: &[],
         ..buffer(platform, text_limit, counting)
     }
 }
@@ -1029,7 +1029,7 @@ pub static CATALOG: &[Rules] = &[
             Setting::optional("video_made_with_ai", "AI label", Check::Boolean)
                 .ignored_if(Not(&HasVideo)),
         ],
-        manual: &[(
+        manual_notes: &[(
             Is("content_posting_method", &["UPLOAD"]),
             "This will wait in your TikTok inbox. Publish it there within 24 hours, or TikTok deletes it. TikTok ignores every setting except the title.",
         )],
@@ -1518,6 +1518,8 @@ pub static CATALOG: &[Rules] = &[
             Always,
             MediaRule {
                 max_images: Some(20),
+                // https://www.linkedin.com/help/linkedin/answer/a564109
+                max_pixels: Some(36_000_000),
                 ..IMAGES_OR_ONE_VIDEO
             },
         )],

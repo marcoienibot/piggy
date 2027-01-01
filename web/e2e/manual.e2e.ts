@@ -4,6 +4,7 @@ import { resolveDelivery } from "../src/sync/mutations";
 import { type Device, expectSoon } from "./harness";
 import {
   attach,
+  changeTime,
   draft,
   expectStates,
   inAnHour,
@@ -75,13 +76,41 @@ test("a post can be published by hand before the server has heard of it", async 
   const [phone, laptop] = [await world.device(), await world.device()];
   const linkedin = await world.byHand(phone);
   const id = await draft(phone, "Fresh bread", [[linkedin]]);
+  const changed = await draft(phone, "Fresh cake", [[linkedin]]);
   await phone.sent();
+  await expectSoon(async () => expect(await laptop.texts(changed)).toEqual(["Fresh cake"]));
   phone.goOffline();
-  await publishAll(phone, id, null, [linkedin]);
-  await sayPosted(phone, id);
+  for (const post of [id, changed]) {
+    await publishAll(phone, post, null, [linkedin]);
+    await sayPosted(phone, post);
+  }
+  await laptop.write(changed, "Fresh rolls");
+  await laptop.sent();
+  phone.goOnline();
+  await phone.sent();
+  for (const device of [phone, laptop]) {
+    await expectStates(device, id, "published");
+    await expectStates(device, changed, "published");
+  }
+  // That is what the user has published, and not what the other device has made of it.
+  const [delivery] = await laptop.deliveries(changed);
+  expect(delivery?.content.segments).toMatchObject([{ text: "Fresh cake" }]);
+});
+
+test("a post can be moved and published by hand while the server asks for it at the old time", async () => {
+  const [phone, laptop] = [await world.device(), await world.device()];
+  const linkedin = await world.byHand(phone);
+  const id = await draft(phone, "Fresh bread", [[linkedin]]);
+  await publishAll(phone, id, now() + 3, [linkedin]);
+  await expectStates(phone, id, "pending");
+  phone.goOffline();
+  await changeTime(phone, id, now() + 4);
+  await expectAsked(laptop, id);
+  await sayPosted(phone, id, PAGE);
   phone.goOnline();
   for (const device of [phone, laptop]) {
     await expectStates(device, id, "published");
+    expect(await device.deliveries(id)).toMatchObject([{ url: PAGE }]);
   }
   expect(await phone.db.failures.toArray()).toEqual([]);
 });
@@ -119,20 +148,27 @@ test("the user decides against a post, and publishes it later after all", async 
   expect(delivery?.content.segments).toMatchObject([{ text: "Fresh cake" }]);
 });
 
-test("a restored backup does not ask for a post that the user has published", async () => {
+test("a restored backup does not ask for a post that the user has published, or does not want any more", async () => {
   const phone = await world.device();
   const linkedin = await world.byHand(phone);
   const id = await draft(phone, "Fresh bread", [[linkedin]]);
-  await publishAll(phone, id, null, [linkedin]);
-  await expectAsked(phone, id);
+  const unwanted = await draft(phone, "Fresh cake", [[linkedin]]);
+  for (const post of [id, unwanted]) {
+    await publishAll(phone, post, null, [linkedin]);
+    await expectAsked(phone, post);
+  }
   world.server.backUp();
   await sayPosted(phone, id, PAGE);
   await expectStates(phone, id, "published");
+  await takeBack(phone, unwanted, [linkedin]);
+  await expectStates(phone, unwanted, "canceled");
 
   await world.server.restoreBackup();
   phone.goOnline();
   const laptop = await world.device();
-  await expectStates(laptop, id, "published");
-  await expectStates(phone, id, "published");
+  for (const device of [laptop, phone]) {
+    await expectStates(device, id, "published");
+    await expectStates(device, unwanted, "canceled");
+  }
   expect(await laptop.deliveries(id)).toMatchObject([{ url: PAGE }]);
 });

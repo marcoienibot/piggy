@@ -137,8 +137,8 @@ function isHere({ state }: Pick<Progress, "state">) {
  * get it again.
  */
 export function canMove(progress: Progress, { service }: Pick<Channel, "service">) {
-  const { due_at, canceling } = progress;
-  return service === "direct" && isHere(progress) && due_at !== null && !canceling;
+  const { due_at, canceling, resolving } = progress;
+  return service === "direct" && isHere(progress) && due_at !== null && !canceling && !resolving;
 }
 
 /** When the post goes out where it still waits. `null` if that is not one time. */
@@ -152,9 +152,10 @@ export function plannedTime(progress: Progress[]) {
 
 /** There is still time to stop it. The service publishes it on its own once it is due. */
 export function canTakeBack(progress: Progress, now: number) {
-  const { state, due_at, canceling } = progress;
+  const { state, due_at, canceling, resolving } = progress;
   const isEarly = state === "scheduled" && due_at !== null && due_at > now + 60;
-  return !canceling && (isHere(progress) || isEarly || isOverdue(progress, now));
+  const isOver = canceling || resolving;
+  return !isOver && (isHere(progress) || isEarly || isOverdue(progress, now));
 }
 
 /** A thread of which Piggy could only publish the beginning. */

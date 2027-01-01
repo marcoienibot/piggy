@@ -355,7 +355,7 @@ export interface Reschedule {
 }
 
 /** The user looked at the platform, because the service could not tell, or published the post there by hand. */
-export interface ResolveDelivery extends Asked {
+export interface ResolveDelivery extends Named {
   type: "resolve_delivery";
   post: string;
   published: boolean;

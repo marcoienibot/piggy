@@ -170,7 +170,16 @@ fn next(conn: &Connection, is_watched: bool) -> rusqlite::Result<Option<News>> {
     let known = known(conn)?;
     forget_solved(conn, &known, &problems)?;
     let just_now = unix_now() - ON_THE_PAGE;
-    let is_on_the_page = |problem: &Problem| is_watched && problem.delivery.requested_at > just_now;
+    let is_on_the_page = |problem: &Problem| {
+        let Delivery {
+            requested_at,
+            due_at,
+            ..
+        } = problem.delivery;
+        // Whoever wants a reminder for later can leave at once.
+        let is_reminder = problem.kind == Kind::Due && due_at.is_some();
+        is_watched && requested_at > just_now && !is_reminder
+    };
     let news = problems
         .iter()
         .filter(|problem| !known.contains(&problem.key()));

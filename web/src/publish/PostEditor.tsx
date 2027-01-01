@@ -74,7 +74,7 @@ export function PostEditor(props: {
           <strong>{post.origin}</strong> worked on this draft. Read it before you publish it.
         </p>
       )}
-      <DeliveryPanel {...{ id, post, progress, channels, media, rules }} />
+      <DeliveryPanel {...{ id, post, progress, channels, media, rules, now }} />
       {!isLocked && (
         <ChannelPicker
           {...{ id, post, channels, lastChannels, isComplete, progress, rules }}

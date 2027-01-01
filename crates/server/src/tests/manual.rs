@@ -21,6 +21,15 @@ pub fn publish_by_hand(post: &str, text: &str, at: Option<i64>, channels: &[&str
     request
 }
 
+/// What a device says that knows the post by the first of these requests, and had the others before.
+fn posted(post: &str, channel: &str, requests: &[&Value]) -> Value {
+    with_id(json!({
+        "type": "resolve_delivery", "post": post, "channel": channel, "request": requests[0],
+        "earlier": requests[1..], "published": true, "url": PAGE,
+        "requested_at": unix_now() * 1000,
+    }))
+}
+
 impl Browser<'_> {
     /// Returns the id of the channel.
     pub async fn add_manual(&self, network: &str, name: &str) -> String {
@@ -44,11 +53,9 @@ impl Browser<'_> {
     /// What the user says about a post, as a device sends it that heard it so many seconds ago.
     async fn say_posted(&self, post: &str, channel: &str, url: Value, seconds: i64) -> Value {
         let delivery = self.delivery(post, channel).await.unwrap();
-        let answer = with_id(json!({
-            "type": "resolve_delivery", "post": post, "channel": channel,
-            "request": delivery["request"], "published": true, "url": url,
-            "requested_at": (unix_now() - seconds) * 1000,
-        }));
+        let mut answer = posted(post, channel, &[&delivery["request"]]);
+        answer["url"] = url;
+        answer["requested_at"] = ((unix_now() - seconds) * 1000).into();
         self.push(answer).await.0
     }
 
@@ -70,6 +77,13 @@ impl Setup {
         let post = self.browser().draft(text, &[&self.channel]).await;
         self.publish_again(&post, text, at).await;
         post
+    }
+
+    /// The id of a delivery, and what a browser knows of it.
+    async fn known(&self, post: &str) -> (String, Value) {
+        let known = self.browser().delivery(post, &self.channel).await.unwrap();
+        let mut rows = self.browser().rows("delivery").await.into_iter();
+        rows.find(|(_, data)| *data == known).unwrap()
     }
 
     async fn publish_again(&self, post: &str, text: &str, at: Option<i64>) {
@@ -215,8 +229,6 @@ async fn the_user_can_decide_against_a_post() {
         // At once, because nobody else has it.
         let delivery = browser.delivery(&post, channel).await.unwrap();
         assert_eq!(delivery["state"], "canceled");
-        let error = browser.say_posted(&post, channel, Value::Null, 0).await;
-        assert_eq!(error, "Piggy knows by now what became of this post.");
         // They can still change their mind.
         setup.publish_again(&post, "Fresh bread", None).await;
         setup.asked(&post).await;
@@ -236,6 +248,72 @@ async fn a_post_gets_another_time() {
     assert_eq!(delivery["state"], "pending");
     setup.make_due().await;
     setup.asked(&post).await;
+}
+
+/// A phone without a connection moves the post, and the user publishes it at the new time. Meanwhile it was due at the old
+/// one.
+#[tokio::test]
+async fn a_post_that_was_moved_and_published_without_a_connection() {
+    let setup = Setup::manual().await;
+    let (browser, channel) = (setup.browser(), &setup.channel);
+    // It only waited for the user, so it can wait longer.
+    let post = setup.publish_by_hand("Fresh bread", later()).await;
+    let first = setup.wait(&post, "pending").await["request"].take();
+    let new_time = browser.new_time(&post, &[channel], unix_now() + 3600).await;
+    setup.make_due().await;
+    setup.asked(&post).await;
+    let answer = posted(&post, channel, &[&new_time["id"], &first]);
+    assert_eq!(browser.push(new_time).await.0, Value::Null);
+    setup.wait(&post, "pending").await;
+    assert_eq!(browser.push(answer).await.0, Value::Null);
+    assert_eq!(setup.wait(&post, "published").await["url"], PAGE);
+
+    // Elsewhere, it is out at the old time, so the new one is refused for both.
+    let mastodon = browser.connect_mastodon(&setup.fake, KEY).await;
+    let channels = [channel.as_str(), &mastodon];
+    let post = browser.draft("Fresh cake", &channels).await;
+    let mut request = publish_by_hand(&post, "Fresh cake", later(), &channels);
+    request["deliveries"][1]["reminder"] = false.into();
+    browser.push(request.clone()).await;
+    let new_time = browser.new_time(&post, &channels, unix_now() + 3600).await;
+    setup.make_due().await;
+    setup.asked(&post).await;
+    browser.wait(&post, &mastodon, "published").await;
+    let answer = posted(&post, channel, &[&new_time["id"], &request["id"]]);
+    let refusal = "The post is already published on Mastodon, so its time was not changed.";
+    assert_eq!(browser.push(new_time).await.0, refusal);
+    assert_eq!(browser.push(answer).await.0, Value::Null);
+    assert_eq!(setup.wait(&post, "published").await["url"], PAGE);
+}
+
+/// The user has published it, so nothing that happened elsewhere changes that.
+#[tokio::test]
+async fn what_the_user_has_posted_counts() {
+    let setup = Setup::manual().await;
+    let (browser, channel) = (setup.browser(), &setup.channel);
+    // Another device changes the text before the request arrives.
+    let post = browser.draft("Fresh cake", &[channel]).await;
+    let request = publish_by_hand(&post, "Fresh bread", None, &[channel]);
+    browser.push(request.clone()).await;
+    setup.error(&post, "failed").await;
+    // Or takes the post back.
+    let canceled = setup.publish_by_hand("Fresh rolls", None).await;
+    browser.unschedule(&canceled, channel).await;
+    setup.wait(&canceled, "canceled").await;
+    for post in [&post, &canceled] {
+        let error = browser.say_posted(post, channel, PAGE.into(), 0).await;
+        assert_eq!(error, Value::Null);
+        let delivery = setup.wait(post, "published").await;
+        assert_eq!(delivery["url"], PAGE);
+        assert_eq!(delivery["error"], Value::Null);
+    }
+    let delivery = setup.wait(&post, "published").await;
+    assert_eq!(delivery["content"]["segments"][0]["text"], "Fresh bread");
+    // It cannot be published twice.
+    let again = publish_by_hand(&post, "Fresh cake", None, &[channel]);
+    let error = browser.push(again).await.0;
+    let refusal = "The post is already published on LinkedIn, so it was not published there again.";
+    assert_eq!(error, refusal);
 }
 
 #[tokio::test]
@@ -323,13 +401,11 @@ async fn a_restored_backup_does_not_ask_again() {
             .say_posted(post, &channel, PAGE.into(), 0)
             .await;
     }
-    let known = setup.browser().delivery(&waiting, &channel).await.unwrap();
-    let rows = setup.browser().rows("delivery").await;
-    let (id_of_known, _) = rows.iter().find(|(_, data)| *data == known).unwrap();
+    let (row, known) = setup.known(&waiting).await;
 
     let setup = setup.crash().await.restore(backup);
     let browser = setup.browser();
-    browser.restore(id_of_known, known.clone(), 0).await;
+    browser.restore(&row, known, 0).await;
     let delivery = setup.wait(&waiting, "published").await;
     assert_eq!(delivery["url"], PAGE);
     // A request without an answer: nobody can have published it but the user.
@@ -348,4 +424,39 @@ async fn a_restored_backup_does_not_ask_again() {
     setup.make_due().await;
     setup.asked(&forgotten).await;
     assert_eq!(setup.fake.take(), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_restored_backup_does_not_ask_for_what_the_user_has_decided_against() {
+    let setup = Setup::manual().await;
+    let channel = setup.channel.clone();
+    let due = setup.publish_by_hand("Fresh bread", None).await;
+    let other = setup.publish_by_hand("Fresh cake", None).await;
+    let early = setup.publish_by_hand("Fresh rolls", later()).await;
+    setup.asked(&due).await;
+    setup.asked(&other).await;
+    let backup = setup.server.back_up().await;
+    let mut known = Vec::new();
+    for post in [&due, &other, &early] {
+        setup.browser().unschedule(post, &channel).await;
+        if *post == other {
+            // They tried once more after that.
+            setup.publish_again(post, "Fresh cake", None).await;
+            setup.asked(post).await;
+            setup.browser().unschedule(post, &channel).await;
+        }
+        known.push(setup.known(post).await);
+    }
+
+    let setup = setup.crash().await.restore(backup);
+    setup.make_due().await;
+    setup.asked(&early).await;
+    for (row, known) in known {
+        setup.browser().restore(&row, known, 0).await;
+    }
+    for post in [&due, &other, &early] {
+        let delivery = setup.wait(post, "canceled").await;
+        // Otherwise no agent could change the draft.
+        assert_eq!(delivery["doubt"], Value::Null);
+    }
 }
