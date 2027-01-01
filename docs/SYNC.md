@@ -298,7 +298,8 @@ knows counts:
 
 - The delivery with the later `requested_at` replaces the other one. In the same second, the ids of the requests tell which
   one is later. If both are about the same request, `published` comes last, and `pending` first.
-- What is `submitting` or `published` on the server stays.
+- What is `submitting` or `published` on the server stays. Only the beginning of a thread that is `published` gives way
+  to the same one with more `parts`.
 - One with an earlier `requested_at` that may be out does not replace a `failed` or `canceled` one. It becomes the `doubt`,
   so Piggy looks for it before it sends anything there again. But if some of its posts are certainly out, or there is
   another `doubt` already, it replaces the other one, and Piggy looks at once.
