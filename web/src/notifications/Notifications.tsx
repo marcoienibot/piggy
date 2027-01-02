@@ -29,7 +29,7 @@ export function Notifications() {
 
 function whyNot() {
   return needsHomeScreen()
-    ? 'On an iPhone or iPad, this only works in the app: tap Share, then "Add to Home Screen", and open Piggy from there.'
+    ? "On an iPhone or iPad, this only works in the app: tap Share, then “Add to Home Screen”, and open Piggy from there."
     : "This browser cannot do that.";
 }
 
