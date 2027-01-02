@@ -251,3 +251,14 @@ test("what comes from elsewhere is news, also if the page was behind when the ru
   await page.catchUp();
   expect(page.unseen()).toBe(LINKEDIN.id);
 });
+
+test("a channel that the user takes out while the page is behind is news if it comes back", async () => {
+  const page = await openStored({ tab: X.id });
+  await saveVariant(db, page.id, X.id, null, segments("For X"));
+  await page.goTo(LINKEDIN.id);
+  page.choose(X, null);
+  // For another reason, the page renders again before it has what the user did.
+  page.show({});
+  await page.catchUp();
+  expect(page.unseen()).toBe(X.id);
+});

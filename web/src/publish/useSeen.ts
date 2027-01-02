@@ -33,14 +33,14 @@ interface Page {
  * come from another device or from an agent, and the shared text can change.
  */
 export function useSeen(seen: Seen, page: Page) {
-  /** What `leave` noted and the page does not have from the database yet. */
-  const left = useRef<Page[]>([]);
+  /** The version in which `leave` found something new under a key. */
+  const changed = useRef(new Map<string, number>());
   useLayoutEffect(() => {
+    // For a moment, the page can still show what was there before the last words of the user.
+    const newer = [...seen].filter(([key]) => (changed.current.get(key) ?? 0) > page.version);
     note(seen, page);
-    // The page can still show an older text in place of the last words of the user.
-    left.current = left.current.filter(({ version }) => version > page.version);
-    for (const last of left.current) {
-      note(seen, last);
+    for (const [key, value] of newer) {
+      seen.set(key, value);
     }
   });
   return {
@@ -56,9 +56,13 @@ export function useSeen(seen: Seen, page: Page) {
         const post = view(row);
         // What came from elsewhere since then was never on the page, and neither was what the user has just uncovered.
         if (row && post && (row.news ?? 0) <= page.version && !uncovers(page, post)) {
-          const last = { ...page, post, version: row.version };
-          note(seen, last);
-          left.current.push(last);
+          const before = new Map(seen);
+          note(seen, { ...page, post });
+          for (const [key, value] of seen) {
+            if (!isEqual(before.get(key), value)) {
+              changed.current.set(key, row.version);
+            }
+          }
         }
       }).catch(console.error);
     },
