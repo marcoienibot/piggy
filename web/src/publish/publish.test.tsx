@@ -477,6 +477,59 @@ test("writing in the tab of a channel changes only its text", async () => {
   await vi.waitFor(() => expect(textbox().value).toBe("Hello network"));
 });
 
+test("the shared text says when every channel has a text of its own", async () => {
+  const { id } = await open("Hello", X, LINKEDIN);
+  const note = () => screen.queryByText(/^No channel gets this text/)?.textContent;
+  for (const name of [/^X/, /^LinkedIn/]) {
+    await userEvent.click(await tab(/^All/));
+    expect(note()).toBeUndefined();
+    await userEvent.click(await tab(name));
+    await userEvent.type(textbox(), " you");
+    await screen.findByText(/^This text is only for/);
+    expect(note()).toBeUndefined();
+  }
+  await userEvent.click(await tab(/^All/));
+  expect(note()).toBe(
+    "No channel gets this text: X (Acme) and LinkedIn (Acme Inc) have their own.",
+  );
+  await userEvent.click(screen.getByRole("checkbox", { name: "LinkedIn Acme Inc" }));
+  await vi.waitFor(() => expect(note()).toBe("No channel gets this text: X (Acme) has its own."));
+
+  // It is no reason not to publish.
+  await userEvent.click(await button("Publish now on X"));
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+  const [request] = await published();
+  expect(request).toMatchObject({ post: id, deliveries: [{ segments: [{ text: "Hello you" }] }] });
+});
+
+test("a channel that has the post already can have got the shared text", async () => {
+  const { id, channels } = await open("Hello", X, LINKEDIN);
+  const [x = "", linkedin = ""] = channels;
+  await act(async () => {
+    await saveVariant(db, id, x, null, [segment("Hello X")]);
+    const sent = { post: id, channel: linkedin, state: "published" } as const;
+    await receive("delivery", deliveryLike({ ...sent, content: content("Hello") }));
+  });
+  const note = await screen.findByText(/^No other channel gets this text/);
+  expect(note.textContent).toBe("No other channel gets this text: X (Acme) has its own.");
+});
+
+test("the shared text says nothing about a channel if there is none, or one that gets it", async () => {
+  const { id, channels } = await open("Hello", X);
+  const own = segment("Hello X");
+  await act(() => saveVariant(db, id, channels[0] ?? "", null, [own]));
+  const note = /^No channel gets this text/;
+  await screen.findByText(note);
+  await act(() => receive("channel", LINKEDIN));
+  await userEvent.click(await screen.findByRole("checkbox", { name: "LinkedIn Acme Inc" }));
+  await vi.waitFor(() => expect(screen.queryByText(note)).toBeNull());
+  for (const name of ["LinkedIn Acme Inc", "X Acme"]) {
+    await userEvent.click(screen.getByRole("checkbox", { name }));
+  }
+  await vi.waitFor(() => expect(screen.queryByRole("tab")).toBeNull());
+  expect(screen.queryByText(note)).toBeNull();
+});
+
 /** Like a device that is slow: nothing is stored before the call of the function that this returns. */
 function pause() {
   let release = () => {};
