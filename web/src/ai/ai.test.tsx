@@ -326,6 +326,20 @@ test("a moved space can be seen", async () => {
   );
 });
 
+test("a space that is added or removed can be seen, but not the one after the edit", async () => {
+  await open(segment("Open everyday from 7"));
+  (await start()).done("Open every day from 7");
+  await announced("Edit 1 of 1: Replace “everyday” with “every[space]day”");
+  screen.getByText("everyday");
+  screen.getByText("every␣day");
+  await press("Reject");
+  await userEvent.clear(field());
+  await userEvent.type(field(), "Open  at 7");
+  (await start()).done("Open at 7");
+  await announced("Edit 1 of 1: Remove a space");
+  screen.getByText("␣");
+});
+
 test("a different kind of space can be seen", async () => {
   await open(segment("Only 5 left"));
   (await start()).done("Only 5\u202fleft");

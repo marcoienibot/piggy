@@ -97,11 +97,31 @@ export function corrections(from: string, to: string): Edit[] {
       }
     }
     if (merged.length === groups.length) {
-      return merged.map(({ edit }) => edit);
+      return merged.map(({ edit }) => withoutSharedSpace(edit));
     }
     // An edit that grew can now be one with another neighbour.
     groups = merged;
   }
+}
+
+/** Without the space that both sides have at the start or at the end, as in "everyday " and "every day ". */
+function withoutSharedSpace({ at, removed, added }: Edit): Edit {
+  const isShared = (place: number) =>
+    removed.at(place) === added.at(place) && !removed.at(place)?.trim();
+  const shortest = Math.min(removed.length, added.length);
+  let start = 0;
+  while (start < shortest && isShared(start)) {
+    start++;
+  }
+  let rest = 0;
+  while (rest < shortest - start && isShared(-1 - rest)) {
+    rest++;
+  }
+  return {
+    at: at + start,
+    removed: removed.slice(start, removed.length - rest),
+    added: added.slice(start, added.length - rest),
+  };
 }
 
 export function apply(text: string, edits: Edit[]): string {
