@@ -147,7 +147,7 @@ function Share(props: {
         throw new Error(
           ready
             ? // Chrome takes up to 10 files and 50 MB, and no .mov, and only says so now.
-              "Your browser does not share this, maybe because of the number, the size or the type of the files. Use the other buttons here."
+              "Your browser does not share this, maybe because it is too much, too big or of the wrong type. Use the other buttons here."
             : // It wants a press right before this, and a big file takes longer to load.
               "Everything is ready now. Press the button once more.",
         );
