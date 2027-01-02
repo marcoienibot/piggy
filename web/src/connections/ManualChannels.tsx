@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ChannelName } from "../channels/ChannelName";
-import { isManual, MANUAL_NETWORKS } from "../channels/manual";
+import { isManual, MANUAL_NETWORKS, type ManualNetwork } from "../channels/manual";
 import { type NamedChannel, useChannels } from "../channels/useChannels";
 import { useAction } from "../useAction";
 import { countWaitingPosts } from "./Accounts";
@@ -75,7 +75,7 @@ export function ManualChannels() {
 }
 
 function NewChannel(props: { onAdded: (channel: string) => void; onCancel: () => void }) {
-  const [network, setNetwork] = useState<(typeof MANUAL_NETWORKS)[number]>(MANUAL_NETWORKS[0]);
+  const [network, setNetwork] = useState<ManualNetwork>(MANUAL_NETWORKS[0]);
   return (
     <>
       <NetworkChoice

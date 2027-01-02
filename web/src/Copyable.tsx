@@ -1,5 +1,15 @@
 import { useState } from "react";
 
+/** Returns whether it worked. Without HTTPS, a browser has no clipboard. The text can still be selected then. */
+export async function copy(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** A text with a button that copies it. */
 export function Copyable(props: {
   /** What it is, for screen readers. */
@@ -10,15 +20,6 @@ export function Copyable(props: {
 }) {
   const { label, text, isCode = false } = props;
   const [state, setState] = useState("Copy");
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-      setState("Copied");
-    } catch {
-      // The text can still be selected.
-      setState("Not copied");
-    }
-  }
   return (
     <div className="copyable">
       {isCode ? (
@@ -32,7 +33,7 @@ export function Copyable(props: {
         type="button"
         className="button secondary"
         aria-label={`Copy: ${label}`}
-        onClick={copy}
+        onClick={async () => setState((await copy(text)) ? "Copied" : "Not copied")}
       >
         <span role="status">{state}</span>
       </button>

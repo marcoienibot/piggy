@@ -22,8 +22,8 @@ What it does so far:
   scheduled post moves to another time in one step. Piggy shows what goes out on each day, which posting times are free,
   and what became of a post on every channel. It does not send a post again when an answer gets lost, and asks you before
   it starts to publish something more than 15 minutes late.
-- **Publish by hand** on LinkedIn, X and Instagram, [without any service](#publish-by-hand). When it is time, the post has
-  buttons that copy its texts and get its files out, and you say when it is there.
+- **Publish by hand** on LinkedIn, X and Instagram, [without any service](#publish-by-hand). When it is time, one
+  button opens the network, with the text or the files in the new post where that is possible.
 - **Get a notification** when a post needs you or when it is time to publish it by hand, also while Piggy is closed. Each
   browser can turn that on in the settings, under “This browser”.
 - **Use the keyboard**: `n` starts a new draft, `/` searches, and Ctrl+Enter (Cmd+Enter on a Mac) goes from the text
@@ -106,9 +106,19 @@ choose the network, and enter a name that tells the channel from your others. Yo
 for every other channel, also together with them.
 
 Piggy never sends anything to such a channel. When the post is due, it is under “Time to post” on the page “Scheduled”, and
-a notification says so if you have turned them on. Open it there, copy the text,
-download the files or share them with an app on your phone, and publish it. Then press “Mark as posted”, and add the link
-if you want to find the post again. It waits as long as you need, also if Piggy was off when it was due.
+a notification says so if you have turned them on. Open it there, and its main button brings you as close to the finished
+post as the network allows:
+
+| | On a computer | On a phone |
+| --- | --- | --- |
+| X | A new post with the text | The same in the app. With files, the share sheet, where you choose X and paste the text. |
+| LinkedIn | A new post with the text | The share sheet, where you choose LinkedIn. It gets the files, or the text if there are none. |
+| Instagram | The website, where you paste the text | The share sheet, where you choose Instagram and paste the text |
+
+The button also copies the text, because the networks can drop it. The page says what you still have to add there, such as
+the other posts of a thread, and has everything to copy and to download. That is also the way if your browser has no share
+sheet or does not let Piggy copy, for example without HTTPS. Then press “Mark as posted”, and add the link if you want to
+find the post again. It waits as long as you need, also if Piggy was off when it was due.
 
 ## Share to Piggy
 

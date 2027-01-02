@@ -1,5 +1,4 @@
-import { type SubmitEvent, useId, useRef } from "react";
-import { request } from "../api";
+import { type SubmitEvent, useId } from "react";
 import { Copyable } from "../Copyable";
 import { MANUAL_NETWORKS } from "../channels/manual";
 import type { NamedChannel } from "../channels/useChannels";
@@ -10,6 +9,7 @@ import { inOrder, resolveDelivery, unschedule } from "../sync/mutations";
 import { useAction } from "../useAction";
 import type { MediaById } from "./content";
 import { focusAround } from "./focus";
+import { type FileToPost, HandOver, ShareFiles } from "./HandOver";
 import type { Progress } from "./progress";
 import { useFiles } from "./usePublishing";
 
@@ -17,53 +17,62 @@ import { useFiles } from "./usePublishing";
 export function ByHand(props: { id: string; progress: Progress; channel: NamedChannel }) {
   const { id, progress, channel } = props;
   const { segments, settings } = progress.content;
-  const { platform, platformName } = channel;
   const { type: kind, firstComment } = settings;
-  const address = MANUAL_NETWORKS.find((network) => network.id === platform)?.address;
-  const files = segments.flatMap((segment) => segment.media);
+  const network = MANUAL_NETWORKS.find(({ id }) => id === channel.platform);
   // Another device can have taken one out of the draft since.
-  const media = useFiles(files.map(({ id }) => id));
+  const media = useFiles(segments.flatMap(({ media }) => media).map(({ id }) => id));
+  const hasComment = typeof firstComment === "string";
+  const parts = segments.map(({ id, text, media: files }, index) => {
+    // The names of the files count through the whole thread.
+    const before = segments.slice(0, index).flatMap(({ media }) => media).length;
+    const named = files.map((file, index) => fileToPost(file, before + index + 1, media));
+    return { id, text, files: named };
+  });
+  const [first] = parts;
   return (
     <div className="by-hand">
       <p>
-        Publish this on {platformName}
+        Publish this on {channel.platformName}
         {typeof kind === "string" && ` as a ${kind}`}, and then say here that it is there.
       </p>
-      {segments.map((segment, index) => (
+      {network && first && (
+        <HandOver {...{ network, hasComment }} {...first} replies={parts.length - 1} />
+      )}
+      {parts.map((part, index) => (
         <Part
-          key={segment.id}
-          segment={segment}
-          title={segments.length > 1 ? `Post ${index + 1} of ${segments.length}` : ""}
-          // The names of the files count through the whole thread.
-          first={segments.slice(0, index).flatMap(({ media }) => media).length + 1}
-          media={media}
+          key={part.id}
+          {...part}
+          title={parts.length > 1 ? `Post ${index + 1} of ${parts.length}` : ""}
+          isFirst={index === 0}
         />
       ))}
-      {typeof firstComment === "string" && (
+      {hasComment && (
         <div className="outgoing">
           <strong>First comment</strong>
           <Copyable label="First comment" text={firstComment} />
         </div>
-      )}
-      {address && (
-        <a className="button secondary" href={address} target="_blank" rel="noreferrer">
-          Open {platformName}
-        </a>
       )}
       <Answer {...{ id, progress }} />
     </div>
   );
 }
 
-type Segment = Content["segments"][number];
+type NumberedFile = FileToPost & { number: number };
 
-function Part(props: { segment: Segment; title: string; first: number; media: MediaById }) {
-  const { segment, title, first, media } = props;
-  const { text } = segment;
-  const files = segment.media.map(({ id, alt_text }, index) => {
-    const mime = media.get(id)?.mime ?? "";
-    return { id, alt_text, mime, number: first + index, name: nameFor(first + index, mime) };
-  });
+function fileToPost(
+  { id, alt_text }: Content["segments"][number]["media"][number],
+  number: number,
+  media: MediaById,
+): NumberedFile {
+  const mime = media.get(id)?.mime ?? "";
+  const [, type = ""] = mime.split("/");
+  const ending = { jpeg: "jpg", quicktime: "mov" }[type] ?? type;
+  const name = ending ? `piggy-${number}.${ending}` : `piggy-${number}`;
+  return { id, alt_text, mime, number, name };
+}
+
+function Part(props: { text: string; files: NumberedFile[]; title: string; isFirst: boolean }) {
+  const { text, files, title, isFirst } = props;
   return (
     <div className="outgoing">
       {title && <strong>{title}</strong>}
@@ -71,26 +80,12 @@ function Part(props: { segment: Segment; title: string; first: number; media: Me
       {files.map((file) => (
         <FileToSave key={file.id} {...file} />
       ))}
-      {files.length > 0 && <Share files={files} />}
+      {!isFirst && files.length > 0 && <ShareFiles files={files} />}
     </div>
   );
 }
 
-interface NamedFile {
-  id: string;
-  name: string;
-  mime: string;
-}
-
-/** Such as "piggy-1.jpg". */
-function nameFor(number: number, mime: string) {
-  const [, type = ""] = mime.split("/");
-  const ending = { jpeg: "jpg", quicktime: "mov" }[type] ?? type;
-  return ending ? `piggy-${number}.${ending}` : `piggy-${number}`;
-}
-
-function FileToSave(props: NamedFile & { number: number; alt_text: string }) {
-  const { id, name, number, alt_text } = props;
+function FileToSave({ id, name, number, alt_text }: NumberedFile) {
   const { url, isVideo } = useMedia(id);
   const title = `${isVideo ? "video" : "image"} ${number}`;
   return (
@@ -117,63 +112,6 @@ function FileToSave(props: NamedFile & { number: number; alt_text: string }) {
       )}
     </>
   );
-}
-
-/**
- * With the share sheet of the system, for example to the app of the network. Without the text, because some apps would drop
- * it. Not every browser can do this, or takes every file.
- */
-function Share({ files }: { files: NamedFile[] }) {
-  const { busy, error, run } = useAction();
-  const loaded = useRef<File[]>(undefined);
-  const empty = files.map(({ name, mime }) => new File([], name, { type: mime }));
-  if (!navigator.canShare?.({ files: empty })) {
-    return null;
-  }
-
-  async function share() {
-    loaded.current ??= await Promise.all(files.map(load));
-    try {
-      await navigator.share({ files: loaded.current });
-    } catch (error) {
-      const name = error instanceof DOMException && error.name;
-      if (name === "NotAllowedError") {
-        // The browser wants a click right before this, and a big file takes longer to load.
-        throw new Error("The files are ready now. Press the button once more.");
-      }
-      // The user has changed their mind.
-      if (name !== "AbortError") {
-        throw error;
-      }
-    }
-  }
-
-  return (
-    <>
-      <p role="alert" className="error">
-        {error}
-      </p>
-      <div className="actions">
-        <button type="button" className="button secondary" onClick={() => run(share)}>
-          {busy ? "One moment…" : `Share ${files.length > 1 ? "files" : "file"}`}
-        </button>
-      </div>
-    </>
-  );
-}
-
-async function load({ id, name, mime }: NamedFile) {
-  const stored = (await db.blobs.get(id))?.blob;
-  return new File([stored ?? (await download(id))], name, { type: mime });
-}
-
-/** Videos are only on the server. */
-async function download(id: string) {
-  const response = await request("GET", `/api/media/${id}`, { timeout: 600_000 });
-  if (!response.ok) {
-    throw new Error("Piggy could not load the file.");
-  }
-  return response.blob();
 }
 
 function Answer({ id, progress }: { id: string; progress: Progress }) {
@@ -207,7 +145,7 @@ function Answer({ id, progress }: { id: string; progress: Progress }) {
         {error}
       </p>
       <div className="actions">
-        <button type="submit" className="button">
+        <button type="submit" className="button secondary">
           Mark as posted
         </button>
         <button
