@@ -4,6 +4,7 @@ import { AiProvider } from "./ai/AiProvider";
 import { DraftList } from "./drafts/DraftList";
 import { DraftPage } from "./drafts/DraftPage";
 import { Icon } from "./Icon";
+import { IconButton } from "./IconButton";
 import { ICONS } from "./icons";
 import { NoticeProvider } from "./Notice";
 import { useNotifications } from "./notifications/useNotifications";
@@ -80,6 +81,15 @@ export function Shell(props: {
           Piggy
         </div>
         <Tabs key={post} post={post} attention={attention} />
+        <IconButton
+          icon={ICONS.help}
+          label="Keyboard shortcuts"
+          onClick={({ currentTarget }) => {
+            // The list gives the focus back to what has it now. Safari does not give it to a button that is clicked.
+            currentTarget.focus();
+            showList();
+          }}
+        />
       </nav>
       <main>
         <SyncStatus offline={props.offline} />

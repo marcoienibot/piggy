@@ -62,7 +62,8 @@ export function ShortcutList({ onClose }: { onClose: () => void }) {
       </label>
       <p className="muted">
         Turn this off if they get in the way, for example when you speak instead of typing. Those
-        with {CTRL} still work. This browser remembers it. You find this list in the settings too.
+        with {CTRL} still work. This browser remembers it. The question mark in the menu and the
+        settings also open this list.
       </p>
     </dialog>
   );
