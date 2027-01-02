@@ -4,8 +4,8 @@ import { expect, test } from "vitest";
 import { named } from "../channels/useChannels";
 import { withPeople } from "../people/people";
 import { db, getRow, type Media, type Post, type Segment, type Settings, view } from "../sync/db";
-import { inOrder, saveVariant } from "../sync/mutations";
-import { channelLike, receive } from "./testing";
+import { inOrder, savePost, saveVariant } from "../sync/mutations";
+import { channelLike, receive, sendAll } from "./testing";
 import { noteChoice, type Seen, useSeen } from "./useSeen";
 
 const withAlice = (texts: Record<string, string>) =>
@@ -44,6 +44,7 @@ const POST: Post = {
 };
 
 type Page = Omit<Parameters<typeof useSeen>[1], "id" | "version" | "channels"> & {
+  id?: string;
   version?: number;
 };
 
@@ -208,18 +209,45 @@ test("who somebody is on a channel is no news when the user chooses it", () => {
   expect(page.unseen()).toBe(LINKEDIN.id);
 });
 
-test("the last words in a tab stay seen while the page still shows what was there before them", async () => {
-  await receive("post", POST, "1");
+/** Opens a post that is in the database. What the page shows of it only changes with `catchUp`. */
+async function openStored(more: Partial<Page> = {}) {
+  const id = await receive("post", POST);
   const stored = async () => {
-    const row = await getRow(db, "post", "1");
+    const row = await getRow(db, "post", id);
     return { post: view(row) ?? POST, version: row?.version };
   };
-  const page = open({}, await stored());
-  page.show({ tab: X.id });
-  await saveVariant(db, "1", X.id, null, segments("For X"));
-  page.leave();
-  await inOrder(async () => {});
-  page.show({ tab: null });
-  page.show(await stored());
+  const page = open({}, { id, ...(await stored()), ...more });
+  return {
+    ...page,
+    id,
+    async goTo(tab: string | null) {
+      page.leave();
+      await inOrder(async () => {});
+      page.show({ tab });
+    },
+    catchUp: async () => page.show(await stored()),
+  };
+}
+
+test("the last words in a tab stay seen while the page still shows what was there before them", async () => {
+  const page = await openStored({ tab: X.id });
+  await saveVariant(db, page.id, X.id, null, segments("For X"));
+  await page.goTo(LINKEDIN.id);
+  await saveVariant(db, page.id, LINKEDIN.id, null, segments("For LinkedIn"));
+  await page.goTo(null);
+  await page.catchUp();
   expect(page.unseen()).toBeUndefined();
+});
+
+test("what comes from elsewhere is news, also if the page was behind when the rules arrived", async () => {
+  const page = await openStored({ rules: undefined });
+  const everybody = segments("For everybody");
+  await savePost(db, page.id, POST.segments, everybody);
+  await page.goTo(X.id);
+  page.show({ rules });
+  await sendAll();
+  const variants = { [LINKEDIN.id]: variant(null, { firstComment: "Hidden" }) };
+  await receive("post", { ...POST, segments: everybody, variants }, page.id);
+  await page.catchUp();
+  expect(page.unseen()).toBe(LINKEDIN.id);
 });
