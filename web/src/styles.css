@@ -1288,6 +1288,11 @@ button.finding::after {
   background: var(--error);
 }
 
+/* Only as wide as its words, also in the form that changes the time of a post. */
+.time-field {
+  justify-self: start;
+}
+
 .outgoing {
   display: grid;
   gap: 0.75rem;
