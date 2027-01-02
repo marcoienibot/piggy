@@ -94,7 +94,7 @@ export function useLastChannels(post: string): string[] | undefined {
 }
 
 /** The files of a post by id, as far as this browser knows them. */
-export function useMediaOf(post: Post): MediaById {
+export function useMediaOf(post: Post | null): MediaById {
   return useFiles(mediaOf(segmentsOf(post)));
 }
 
@@ -108,14 +108,14 @@ export function loadMediaOf(post: Post, from?: Db): Promise<MediaById> {
 }
 
 async function loadFiles(ids: string[], from: Db = db): Promise<MediaById> {
-  const media: MediaById = new Map();
-  for (const id of new Set(ids)) {
-    const file = view(await getRow(from, "media", id));
-    if (file) {
-      media.set(id, file);
-    }
-  }
-  return media;
+  // One query for all of them, because a list can ask for many.
+  const rows = await from.rows.bulkGet([...new Set(ids)].map((id) => ["media", id]));
+  return new Map(
+    rows.flatMap((row) => {
+      const file = view(row as Row<"media"> | undefined);
+      return row && file ? [[row.id, file]] : [];
+    }),
+  );
 }
 
 const NO_MEDIA: MediaById = new Map();
@@ -124,6 +124,8 @@ export interface PostWithProgress {
   row: Row<"post">;
   post: Post;
   progress: Progress[];
+  /** The files of all posts without text, because a list calls these after them. */
+  media: MediaById;
 }
 
 /** How many posts need the user before anything happens. */
@@ -169,13 +171,22 @@ export function byPost<T>(list: T[], postOf: (item: T) => string) {
   return posts;
 }
 
+/** Those that are next to no text, in the post and in what goes out. */
+function filesWithoutText({ post, progress }: Omit<PostWithProgress, "media">) {
+  const sent = progress.flatMap(({ content }) => content.segments);
+  return [
+    ...mediaOf(segmentsOf(post).filter(({ text }) => !text.trim())),
+    ...sent.flatMap(({ text, media }) => (text.trim() ? [] : media.map(({ id }) => id))),
+  ];
+}
+
 /** Every post that is not deleted, the newest first. */
 export function usePosts(): PostWithProgress[] | undefined {
   return useLiveQuery(async () => {
     const rows = (await rowsOf(db, "post").reverse().toArray()) as Row<"post">[];
     const deliveries = byPost(await allDeliveries(db), ({ post }) => post);
     const waiting = await db.outbox.where("entity").equals("post").toArray();
-    return rows.flatMap((row) => {
+    const posts = rows.flatMap((row) => {
       const post = view(row);
       if (!post || post.deleted_at) {
         return [];
@@ -183,5 +194,7 @@ export function usePosts(): PostWithProgress[] | undefined {
       const changes = waiting.filter((entry) => entry.row === row.id);
       return [{ row, post, progress: progressOf(deliveries.get(row.id) ?? [], changes) }];
     });
+    const media = await loadFiles(posts.flatMap(filesWithoutText));
+    return posts.map((entry) => ({ ...entry, media }));
   });
 }

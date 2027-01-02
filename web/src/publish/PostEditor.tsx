@@ -21,7 +21,6 @@ import { PublishPanel } from "./PublishPanel";
 import { isDueByHand, isLive, isOpen, needsAttention, type Progress } from "./progress";
 import { SettingsForm } from "./settings/SettingsForm";
 import { formatTime, useNow } from "./time";
-import { useMediaOf } from "./usePublishing";
 import { noteChoice, type Seen, useSeen } from "./useSeen";
 import { useWhen } from "./useWhen";
 
@@ -31,6 +30,8 @@ const NO_POST: Post = { segments: [], copies: [], deleted_at: null, ...NO_CHANNE
 export function PostEditor(props: {
   id: string;
   row: Row<"post"> | null;
+  /** Those of the post. */
+  files: MediaById;
   progress: Progress[];
   channels: Channels;
   /** Where the post before this one went. */
@@ -40,9 +41,8 @@ export function PostEditor(props: {
   /** The time for which the user has started this draft. */
   planned?: number;
 }) {
-  const { id, row, progress, channels, lastChannels, isComplete, planned } = props;
+  const { id, row, files, progress, channels, lastChannels, isComplete, planned } = props;
   const post = useMemo(() => view(row) ?? NO_POST, [row]);
-  const files = useMediaOf(post);
   // The server may not know yet that the post is on its way, and send an alt text of the AI.
   const media = useMemo(
     () =>

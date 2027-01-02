@@ -3228,7 +3228,7 @@ test("the list shows what goes out, and not what only the draft has", async () =
   await userEvent.click(screen.getByRole("link", { name: /^Scheduled/ }));
   await screen.findByRole("img", { name: "A pig" });
   const cards = [...document.querySelectorAll(".post-card .preview")];
-  expect(cards.map(({ textContent }) => textContent)).toEqual(["Hello", "No text"]);
+  expect(cards.map(({ textContent }) => textContent)).toEqual(["Hello", "Image: A pig"]);
   expect(screen.getAllByRole("img")).toHaveLength(1);
 });
 

@@ -91,7 +91,8 @@ test.each([
     server: null,
     local: null,
   };
-  const entry = { row, post: postLike(text, { channels: ["1"] }), progress: [] };
+  const post = postLike(text, { channels: ["1"] });
+  const entry = { row, post, progress: [], media: new Map() };
   const all = textOf(entry, named, new Map());
   expect(wordsOf(search).every((word) => all.includes(word))).toBe(isFound);
 });

@@ -553,6 +553,39 @@ test("the page of a deleted draft offers to restore it", async () => {
   await screen.findByDisplayValue("Hello");
 });
 
+test("a draft without text is called after what is attached to it", async () => {
+  const image = await receiveRow("media", storedImage());
+  const other = await receiveRow("media", storedImage("A cow"));
+  const own = { segments: [segment("For LinkedIn")], settings: {}, reminder: null };
+  const linkedin = await receiveRow("channel", channelLike({ platform: "linkedin" }));
+  const base = { copies: [], deleted_at: null, ...NO_CHANNELS };
+  const withImages = (...ids: string[]) => [{ ...segment(""), media_ids: ids }];
+  for (const post of [
+    { segments: withImages(image) },
+    { segments: withImages(other, image) },
+    { segments: [segment("")], channels: [linkedin], variants: { [linkedin]: own } },
+  ]) {
+    await receiveRow("post", { ...base, ...post });
+  }
+  const asked = vi.spyOn(db.rows, "bulkGet");
+  render(<App />);
+  await screen.findByRole("link", { name: /^For LinkedIn/ });
+  screen.getByRole("link", { name: /^2 images: A cow/ });
+  // However many drafts there are.
+  expect(asked).toHaveBeenCalledTimes(1);
+  // The AI writes an alt text while the page is open.
+  await act(() => receiveRow("media", storedImage("The red barn", "ai"), image));
+  await userEvent.click(await screen.findByRole("link", { name: /^Image: The red barn/ }));
+  await userEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  await screen.findByText("Draft deleted: Image: The red barn");
+  await vi.waitFor(() =>
+    expect(screen.getAllByRole("button", { name: /^Delete/ })).toHaveLength(2),
+  );
+  history.back();
+  await screen.findByText("This draft was deleted");
+  await screen.findByText("Image: The red barn");
+});
+
 test("writes a thread: adds, moves and removes posts", async () => {
   await openDraft(segment("One"));
   await userEvent.click(screen.getByRole("button", { name: "Add to thread" }));

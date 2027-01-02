@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { Link } from "react-router";
 import { type Channels, channelOf, listed } from "../channels/useChannels";
-import { shortened } from "../drafts/preview";
+import { startOf } from "../drafts/preview";
 import { Thumbnail } from "../drafts/Thumbnail";
 import { describe, obstacleTo, toneOf } from "./describe";
 import type { Progress } from "./progress";
@@ -18,17 +18,16 @@ interface Props {
 
 /** A post in a list, with what became of it on some channels. A search keeps the cards that it finds. */
 export const PostCard = memo(function PostCard({ entry, channels, now, time }: Props) {
-  const { row, progress } = entry;
+  const { row, progress, media } = entry;
   // What went out can be different from the draft by now.
   const segments = progress.flatMap(({ content }) => content.segments);
-  const text = segments.find(({ text }) => text.trim())?.text ?? "No text";
   const image = segments.flatMap(({ media }) => media)[0];
   return (
     <li className="post-card">
       <Link className="draft-link" to={`/drafts/${row.id}`}>
         {time !== undefined && <strong>{formatTimeOfDay(time)} </strong>}
         <span className="preview" dir="auto">
-          {shortened(text)}
+          {startOf(segments, media) ?? "No text"}
         </span>
       </Link>
       {image && <Thumbnail id={image.id} alt={image.alt_text} />}

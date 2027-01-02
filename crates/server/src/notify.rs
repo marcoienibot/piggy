@@ -432,7 +432,11 @@ fn about_post(id: Id, problems: &[&Problem]) -> Message {
     let segments = problems
         .iter()
         .flat_map(|problem| &problem.delivery.content.segments);
-    let mut texts = segments.map(|segment| shorten(&segment.text));
+    let files = segments.clone().flat_map(|segment| &segment.media);
+    let texts = segments.map(|segment| &segment.text);
+    let mut texts = texts
+        .chain(files.map(|file| &file.alt_text))
+        .map(|text| shorten(text));
     Message {
         title: shorten(&title),
         body: texts

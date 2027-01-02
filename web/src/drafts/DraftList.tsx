@@ -67,7 +67,7 @@ interface Props extends PostWithProgress {
 }
 
 /** A search keeps those that it finds. */
-const DraftItem = memo(function DraftItem({ row, post, progress, edited }: Props) {
+const DraftItem = memo(function DraftItem({ row, post, progress, media, edited }: Props) {
   const deleteDraft = useDeleteDraft();
   const mediaId = post.segments.flatMap(({ media_ids }) => media_ids)[0];
   const facts = [`Edited ${edited}`];
@@ -78,7 +78,7 @@ const DraftItem = memo(function DraftItem({ row, post, progress, edited }: Props
     <li className="draft">
       <Link className="draft-link" to={`/drafts/${row.id}`}>
         <span className="preview" dir="auto">
-          {previewOf(post)}
+          {previewOf(post, media)}
         </span>
         <span className="muted">
           {facts.join(" · ")}
@@ -93,10 +93,10 @@ const DraftItem = memo(function DraftItem({ row, post, progress, edited }: Props
       {mediaId && <Thumbnail id={mediaId} />}
       <IconButton
         icon={ICONS.delete}
-        label={`Delete draft: ${nameOf(post)}`}
+        label={`Delete draft: ${nameOf(post, media)}`}
         onClick={({ currentTarget }) => {
           focusBeside(currentTarget.closest("li"));
-          deleteDraft(row);
+          deleteDraft(row, media);
         }}
       />
     </li>
