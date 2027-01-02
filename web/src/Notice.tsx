@@ -42,11 +42,14 @@ export function useNotify() {
   return use(NoticeContext);
 }
 
-const DropContext = createContext<(draft: string) => void>(() => {});
+const OldContext = createContext<(draft: string) => () => void>(() => () => {});
 
-/** Returns a function that takes away the notices about a draft. Once it goes out, an undo would come too late. */
-export function useDropNotices() {
-  return use(DropContext);
+/**
+ * Returns a function for when a draft is about to go out. What it returns takes away the notices that the draft had
+ * by then, because an undo would come too late.
+ */
+export function useOldNotices() {
+  return use(OldContext);
 }
 
 export function NoticeProvider({ children }: { children: ReactNode }) {
@@ -69,9 +72,10 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
     [show],
   );
 
-  const drop = useCallback((draft: string) => {
-    setNotices((notices) => notices.filter((notice) => notice.draft !== draft));
-  }, []);
+  function oldOf(draft: string) {
+    const old = new Set(notices.filter((notice) => notice.draft === draft).map(({ id }) => id));
+    return () => setNotices((notices) => notices.filter(({ id }) => !old.has(id)));
+  }
 
   function close({ id }: Shown) {
     setNotices((notices) => notices.filter((notice) => notice.id !== id));
@@ -100,7 +104,7 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
 
   return (
     <NoticeContext value={notify}>
-      <DropContext value={drop}>{children}</DropContext>
+      <OldContext value={oldOf}>{children}</OldContext>
       {/* Not atomic: only the new one is read out. */}
       <div role="status" aria-atomic={false}>
         {notices.length > 0 && <Notices notices={notices} onClose={close} onUndo={undo} />}

@@ -876,6 +876,22 @@ test("a change can be undone until the post goes out, and other things also afte
   await vi.waitFor(async () => expect((await storedPost(other))?.deleted_at).toBeNull());
 });
 
+test("what happens to a draft right after the press on publish can still be undone", async () => {
+  await open(LONG, BLUESKY);
+  await userEvent.click(await button(SPLIT));
+  await screen.findByRole("heading", { name: "Publish" });
+  const publish = await button("Publish now on Bluesky");
+  const remove = await button("Delete");
+  act(() => {
+    publish.click();
+    remove.click();
+  });
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+  await vi.waitFor(() => expect(screen.queryByText("Split into 3 posts")).toBeNull());
+  screen.getByText(/^Draft deleted/);
+  await button("Undo");
+});
+
 const later = () => screen.findByRole<HTMLInputElement>("radio", { name: "Later" });
 const time = () => screen.getByLabelText<HTMLInputElement>("Date and time");
 const inSeconds = (time: string) => new Date(time).getTime() / 1000;
