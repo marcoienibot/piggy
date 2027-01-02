@@ -10,6 +10,7 @@ import {
 import { flushSync } from "react-dom";
 import { useNavigate } from "react-router";
 import { ChannelName } from "../channels/ChannelName";
+import { isManual } from "../channels/manual";
 import {
   type Channels,
   channelOf,
@@ -31,6 +32,7 @@ import {
   unschedule,
 } from "../sync/mutations";
 import { useAction } from "../useAction";
+import { ByHand } from "./ByHand";
 import { ChangeTime } from "./ChangeTime";
 import { isChanged, type MediaById } from "./content";
 import { describe, obstacleTo, toneOf } from "./describe";
@@ -41,6 +43,7 @@ import {
   canTakeBack,
   hasStopped,
   isBeingLookedFor,
+  isDueByHand,
   isLive,
   isOpen,
   isOverdue,
@@ -50,7 +53,7 @@ import {
   type Progress,
   plannedTime,
 } from "./progress";
-import { formatTime, useNow } from "./time";
+import { formatTime } from "./time";
 import { loadProgress } from "./usePublishing";
 
 interface Props {
@@ -60,11 +63,11 @@ interface Props {
   channels: Channels;
   media: MediaById;
   rules?: PostRules;
+  now: number;
 }
 
 /** What became of the post on every channel, and what the user can do about it. */
-export function DeliveryPanel({ id, post, progress, channels, media, rules }: Props) {
-  const now = useNow();
+export function DeliveryPanel({ id, post, progress, channels, media, rules, now }: Props) {
   const movable = movableOf(progress, channels);
   const form = useTimeForm(id, movable, channels);
   const shown = progress.filter(
@@ -74,7 +77,9 @@ export function DeliveryPanel({ id, post, progress, channels, media, rules }: Pr
   if (shown.length === 0 && !form.chosen) {
     return null;
   }
-  const stoppable = shown.filter((one) => canTakeBack(one, now));
+  const isDue = (one: Progress) => isDueByHand(one, channelOf(channels, one.channel), now);
+  // Those that are due have their own buttons.
+  const stoppable = shown.filter((one) => canTakeBack(one, now) && !isDue(one));
   const isLocked = shown.some(isOpen);
   return (
     <section ref={form.panel} className="panel" aria-label="Where it is" tabIndex={-1}>
@@ -85,9 +90,8 @@ export function DeliveryPanel({ id, post, progress, channels, media, rules }: Pr
             id={id}
             progress={one}
             channel={channelOf(channels, one.channel)}
-            now={now}
             planned={plannedTime(shown)}
-            {...{ post, media, rules, isLocked }}
+            {...{ post, media, rules, now, isLocked }}
           />
         ))}
       </ul>
@@ -175,7 +179,6 @@ function useTimeForm(id: string, movable: Progress[], channels: Channels) {
 interface ItemProps extends Omit<Props, "progress" | "channels"> {
   progress: Progress;
   channel: NamedChannel;
-  now: number;
   /** The time of the other channels, if they have one. */
   planned: number | null;
   /** The post cannot be changed now, because of other channels. */
@@ -201,7 +204,9 @@ function DeliveryItem(props: ItemProps) {
           Open on {channel.platformName}
         </a>
       )}
-      {state === "unknown" && <Uncertain {...props} />}
+      {/* Another request can have other files, and is not at the same link. */}
+      {isDueByHand(progress, channel, now) && <ByHand key={progress.request} {...props} />}
+      {state === "unknown" && !isManual(channel) && <Uncertain {...props} />}
       {(state === "failed" || leavesDraft(progress, post)) && <LeftDraft {...props} />}
       {state === "failed" && <Failed {...props} />}
       {hasStopped(progress) && <Stopped {...props} />}
@@ -480,9 +485,11 @@ function hintFor(progress: Progress[], channels: Channels, isOffline: boolean) {
     const isSame = others.every(({ old_due_at }) => old_due_at === moved.old_due_at);
     const old_due_at = isSame && moved.old_due_at;
     const old = old_due_at ? `the old one, ${formatTime(old_due_at)}` : "the old one";
+    const isByHand = progress.every(({ channel }) => isManual(channelOf(channels, channel)));
+    const result = isByHand ? "it reminds you" : "the post goes out";
     // It can also be that only the answer got lost.
-    const hint = `The new time is not confirmed yet. If Piggy does not have it, the post goes out at ${old}.`;
-    return old_due_at && (due_at ?? 0) > old_due_at
+    const hint = `The new time is not confirmed yet. If Piggy does not have it, ${result} at ${old}.`;
+    return isByHand || (old_due_at && (due_at ?? 0) > old_due_at)
       ? hint
       : `${hint} If Piggy gets the new one more than 15 minutes late, it does not publish the post, and asks you again.`;
   }

@@ -99,7 +99,7 @@ Add them in the settings of Piggy, see [the README](../README.md#connect-your-ac
 restart, or if the server was down, Piggy still publishes what is up to 15 minutes late. What is later than that does not
 go out, and Piggy asks you for a new time. On Telegram, Piggy cannot look whether a post is there already. So it asks you
 about each one that was due while it was down, and does not publish it by itself. Buffer and Postiz get a post as soon as
-you schedule it, so they do not need Piggy at that time.
+you schedule it, so they do not need Piggy at that time. A post that you publish by hand waits for you, however late it is.
 
 **Postiz on the same server** is an option for more networks. It has
 [a guide of its own](https://docs.postiz.com/self-host/installation/docker-compose), and is
@@ -151,9 +151,9 @@ Open the address in the browser and sign in.
 The app keeps your drafts on the phone, so that you can write without a connection. On an iPhone, the installed app and
 Safari do not share them, so sign in once more in the app.
 
-**Notifications** tell you when a post needs you, for example because it was not published, or because an account does not
-accept its login any more. Turn them on in the settings, under "This browser", on each device that should get them. An
-iPhone or iPad only has them in the installed app.
+**Notifications** tell you when a post needs you, for example because it was not published, because it is time to publish it
+by hand, or because an account does not accept its login any more. Turn them on in the settings, under "This browser", on
+each device that should get them. An iPhone or iPad only has them in the installed app.
 
 They go through the push service of the company that makes the browser, such as Google, Mozilla, Apple or Microsoft. It
 only passes them on: each one is encrypted, and only your browser can read it. The service sees the address of your Piggy,

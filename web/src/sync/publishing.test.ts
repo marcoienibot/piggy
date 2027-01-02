@@ -10,6 +10,7 @@ import {
   NO_CHANNELS,
   type Post,
   type Publish,
+  type ResolveDelivery,
   type Segment,
   view,
   type WireRow,
@@ -643,10 +644,13 @@ test("taking a post back is about the request that the server knows", async () =
   await reschedule(db, POST, [known, other], 1_000);
   const [change] = await changes();
   const moved = { ...known, request: change?.id ?? "" };
+  await resolveDelivery(db, POST, { ...other, request: moved.request }, true);
   expect(await unschedule(db, POST, [moved])).toEqual([known]);
+  // First, because the server moves only the whole post, and the new time can have passed.
   expect(await changes()).toMatchObject([
-    { type: "reschedule", deliveries: [other] },
     { type: "unschedule", deliveries: [{ channel: X, request: known.request }] },
+    { type: "reschedule", deliveries: [other] },
+    { type: "resolve_delivery", channel: LINKEDIN, earlier: [known.request] },
   ]);
   await db.outbox.clear();
 
@@ -662,6 +666,21 @@ test("taking a post back is about the request that the server knows", async () =
       deliveries: [{ channel: X, request: sent?.id, earlier: [known.request] }],
     },
   ]);
+});
+
+test("an alt text still comes after the post with its file if another change goes first", async () => {
+  const [known, other] = [X, LINKEDIN].map((channel) => ({ channel, request: POST })) as [
+    Asked,
+    Asked,
+  ];
+  await reschedule(db, POST, [known, other], 1_000);
+  const [change] = await changes();
+  const file = await storeFile();
+  await savePost(db, POST, [], text("Fresh bread", file));
+  await saveAltText(db, file, POST, "", "A loaf");
+  await unschedule(db, POST, [{ ...known, request: change?.id ?? "" }]);
+  const types = ["unschedule", "reschedule", "upload", "save_post", "save_alt_text"];
+  expect(typesOf(await changes())).toEqual(types);
 });
 
 test("a new time still counts if the server refused the one before it", async () => {
@@ -739,6 +758,26 @@ test("an answer of the user is about the request that they saw, not about a newe
     { type: "unschedule", deliveries: [old] },
     { type: "resolve_delivery", ...old, published: true },
   ]);
+});
+
+test("an answer of the user says when it was given, and where the post is if they know it", async () => {
+  const asked = { channel: X, request: newId() };
+  await savePost(db, POST, [], text("a"));
+  const before = Date.now();
+  await resolveDelivery(db, POST, asked, true, "https://example.com/1");
+  await resolveDelivery(db, POST, asked, true, "");
+  const [, first, second] = await changes();
+  expect(first).toMatchObject({ ...asked, url: "https://example.com/1" });
+  expect(first).toHaveProperty("requested_at", expect.any(Number));
+  expect((first as ResolveDelivery).requested_at).toBeGreaterThanOrEqual(before);
+  expect(second).not.toHaveProperty("url");
+  expect(second).not.toHaveProperty("earlier");
+
+  // The server may refuse a new time, and then it knows the post by the request before that.
+  await reschedule(db, POST, [asked], 1_000);
+  const request = (await changes()).at(-1)?.id ?? "";
+  await resolveDelivery(db, POST, { channel: X, request }, true);
+  expect((await changes()).at(-1)).toMatchObject({ request, earlier: [asked.request] });
 });
 
 test("the server learns which changes it may have already", async () => {

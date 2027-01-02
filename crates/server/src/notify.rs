@@ -61,6 +61,8 @@ enum Kind {
     Incomplete,
     /// It waits for its time, and the account does not accept the login.
     Blocked,
+    /// It is time for a post on a manual channel, and the user publishes it there.
+    Due,
 }
 
 struct Problem {
@@ -168,7 +170,16 @@ fn next(conn: &Connection, is_watched: bool) -> rusqlite::Result<Option<News>> {
     let known = known(conn)?;
     forget_solved(conn, &known, &problems)?;
     let just_now = unix_now() - ON_THE_PAGE;
-    let is_on_the_page = |problem: &Problem| is_watched && problem.delivery.requested_at > just_now;
+    let is_on_the_page = |problem: &Problem| {
+        let Delivery {
+            requested_at,
+            due_at,
+            ..
+        } = problem.delivery;
+        // Whoever wants a reminder for later can leave at once.
+        let is_reminder = problem.kind == Kind::Due && due_at.is_some();
+        is_watched && requested_at > just_now && !is_reminder
+    };
     let news = problems
         .iter()
         .filter(|problem| !known.contains(&problem.key()));
@@ -342,6 +353,10 @@ impl Kind {
             State::Failed if is_chosen => Some(Self::Failed),
             // Piggy stops looking if the user removes the account. That is no news for them.
             State::Unknown if channel.state == channel::State::Gone => None,
+            // With a `check_at`, a backup was restored, and the publisher looks first whether it is time.
+            State::Unknown if channel.is_manual() => {
+                delivery.check_at.is_none().then_some(Self::Due)
+            }
             State::Unknown if delivery.check_at.is_none() || is_locked_out || is_lost(delivery) => {
                 Some(Self::Unclear)
             }
@@ -400,6 +415,7 @@ fn about_post(id: Id, problems: &[&Problem]) -> Message {
             Kind::Unclear if problem.delivery.due_at > Some(now) => "Maybe not scheduled on",
             Kind::Unclear => "Maybe not published on",
             Kind::Incomplete => "Published in part on",
+            Kind::Due => "Time to post on",
             Kind::Failed | Kind::Blocked => "Not published on",
         };
         let platform = problem.channel.platform_name();

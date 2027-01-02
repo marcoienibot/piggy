@@ -170,7 +170,7 @@ impl Change {
             Self::Publish(request) => delivery::publish(conn, request, push),
             Self::Unschedule(request) => delivery::unschedule(conn, request),
             Self::Reschedule(request) => delivery::reschedule(conn, request, push),
-            Self::ResolveDelivery(answer) => delivery::resolve(conn, &answer),
+            Self::ResolveDelivery(answer) => delivery::resolve(conn, &answer, push),
             Self::RestoreDelivery(lost) => delivery::restore(conn, *lost, push).map(|()| None),
             Self::SaveAiAction { action, changes } => {
                 ai_settings::save_action(conn, action, changes)

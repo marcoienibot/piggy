@@ -4,8 +4,9 @@
 
 Piggy is a self-hosted web app for writing a post once and publishing it to many social networks. It
 publishes to Mastodon, Bluesky, Telegram, Discord, Dev.to and WordPress by itself. For others, such as X, LinkedIn and
-Instagram, you can connect [Buffer](https://buffer.com) or [Postiz](https://postiz.com). Piggy is made for one
-person, runs as a single small binary, and installs on your phone and your computer.
+Instagram, you can connect [Buffer](https://buffer.com) or [Postiz](https://postiz.com), or publish there by hand with
+what Piggy gets ready. Piggy is made for one person, runs as a single small binary, and installs on your phone and your
+computer.
 
 What it does so far:
 
@@ -21,8 +22,10 @@ What it does so far:
   scheduled post moves to another time in one step. Piggy shows what goes out on each day, which posting times are free,
   and what became of a post on every channel. It does not send a post again when an answer gets lost, and asks you before
   it starts to publish something more than 15 minutes late.
-- **Get a notification** when a post needs you, also while Piggy is closed. Each browser can turn that on in the settings,
-  under “This browser”.
+- **Publish by hand** on LinkedIn, X and Instagram, [without any service](#publish-by-hand). When it is time, the post has
+  buttons that copy its texts and get its files out, and you say when it is there.
+- **Get a notification** when a post needs you or when it is time to publish it by hand, also while Piggy is closed. Each
+  browser can turn that on in the settings, under “This browser”.
 - **Use the keyboard**: `n` starts a new draft, `/` searches, and Ctrl+Enter (Cmd+Enter on a Mac) goes from the text
   of a draft to “Publish”, without publishing it, or to the channels if none is chosen. `?` shows all shortcuts, and
   lets you turn off the single keys.
@@ -85,8 +88,8 @@ cover.
 
 Piggy keeps a post for later until its time, so it has to be running then.
 
-**Buffer and Postiz are optional.** They are for the networks that Piggy cannot publish to by itself. Use one of them, or
-both:
+**Buffer and Postiz are optional.** They are for the networks that Piggy cannot publish to by itself. Use one of them,
+both, or none:
 
 - **Buffer**: a key from its [API settings](https://publish.buffer.com/settings/api) with the permissions
   `account:read`, `posts:read`, `posts:write` and `assets:write`. For Instagram, TikTok and YouTube, Buffer
@@ -95,6 +98,17 @@ both:
 
 The tokens, app passwords and keys stay on your server, and no browser gets them back. When you add an account to Buffer or
 Postiz, use “Refresh” in the settings to see it in Piggy.
+
+### Publish by hand
+
+On LinkedIn, X and Instagram, you can also publish without a service, a token or an app. Under “By hand” in the settings,
+choose the network, and enter a name that tells the channel from your others. You write, check and schedule a post for it as
+for every other channel, also together with them.
+
+Piggy never sends anything to such a channel. When the post is due, it is under “Time to post” on the page “Scheduled”, and
+a notification says so if you have turned them on. Open it there, copy the text,
+download the files or share them with an app on your phone, and publish it. Then press “Mark as posted”, and add the link
+if you want to find the post again. It waits as long as you need, also if Piggy was off when it was due.
 
 ## Share to Piggy
 

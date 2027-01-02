@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use piggy_rules::Service;
+use piggy_rules::{Rules, Service};
 use reqwest::{Method, RequestBuilder};
 use rusqlite::{
     ToSql,
@@ -88,6 +88,7 @@ pub enum Outlet {
         network: &'static str,
         /// See [`piggy_rules::Rules`].
         shows_posts: bool,
+        is_manual: bool,
         takes_ids: bool,
     },
 }
@@ -103,6 +104,7 @@ impl Outlet {
             channel,
             network: rules.map_or("the network", |rules| rules.platform.name),
             shows_posts: rules.is_none_or(|rules| rules.shows_posts),
+            is_manual: rules.is_some_and(Rules::is_manual),
             takes_ids: platform == bluesky::PLATFORM,
         }
     }
@@ -126,6 +128,17 @@ impl Outlet {
             Self::Service(_) => true,
             Self::Direct { shows_posts, .. } => shows_posts,
         }
+    }
+
+    /// Piggy never sends anything there. When a post is due, it waits for the user, who publishes it by hand.
+    pub fn is_manual(self) -> bool {
+        matches!(
+            self,
+            Self::Direct {
+                is_manual: true,
+                ..
+            }
+        )
     }
 
     /// Piggy chooses the ids of the posts there, and a post always has the same. The network refuses a second one with

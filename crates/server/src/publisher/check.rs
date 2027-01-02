@@ -113,6 +113,11 @@ async fn give_up(
                     delivery.is_unfinished(GONE);
                     return;
                 }
+                // The backup did not have this channel, so nobody knew that the user publishes there by hand.
+                if service.is_manual() {
+                    delivery.starts_over();
+                    return;
+                }
                 // The user is asked already, and knows from that what happened.
                 if delivery.state == State::Unknown && delivery.check_at.is_none() {
                     return;

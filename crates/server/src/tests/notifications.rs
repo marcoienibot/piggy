@@ -12,11 +12,13 @@ use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64};
 use tokio::task::JoinHandle;
 
 use super::{
+    backups::sent,
     direct::{NOWHERE, Setup},
     fake::{Fake, KEY, NEW_KEY, Reaction, works},
+    manual::publish_by_hand,
     mastodon::Toot,
     publishing::{connect, kill, later, publish},
-    sync::{Browser, with_id},
+    sync::{Browser, id, with_id},
     telegram::NEWS,
     *,
 };
@@ -267,6 +269,79 @@ async fn everything_that_needs_the_user_is_told() {
     browser.resolve(&post, &setup.channel, false).await;
     setup.wait(&post, "failed").await;
     assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+}
+
+#[tokio::test]
+async fn the_user_hears_once_that_it_is_time_to_post() {
+    let connect =
+        async |browser: &Browser<'_>, _: &Fake| browser.add_manual("linkedin", "Bakery").await;
+    let setup = Setup::connect(|_| (), connect).await;
+    let phone = setup.phone().await;
+    let browser = setup.browser();
+    let x = browser.add_manual("x", "Bakery").await;
+    let post = browser.draft("Fresh bread", &[&setup.channel, &x]).await;
+    let request = publish_by_hand(&post, "Fresh bread", later(), &[&setup.channel, &x]);
+    browser.push(request).await;
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+
+    // It is due right after the user has scheduled it. A page is still open, but they can be gone.
+    let page = browser.events().await;
+    setup.make_due().await;
+    setup.wait(&post, "unknown").await;
+    browser.wait(&post, &x, "unknown").await;
+    let news = about(&post, "Time to post on LinkedIn and X", "Fresh bread");
+    assert_eq!(setup.told(&phone).await, [news]);
+    // Who wants to post it now sees it there.
+    let now = browser.draft("Fresh cake", &[&x]).await;
+    let request = publish_by_hand(&now, "Fresh cake", None, &[&x]);
+    browser.push(request).await;
+    browser.wait(&now, &x, "unknown").await;
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+    drop(page);
+    let setup = setup.crash().await.start();
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+    // What the user says is no news for them.
+    let browser = setup.browser();
+    browser.resolve(&post, &setup.channel, true).await;
+    browser.unschedule(&post, &x).await;
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+
+    // A backup only has the draft of the next post. When a browser brings back the rest, its time has passed.
+    let post = browser.draft("Fresh rolls", &[&setup.channel]).await;
+    let backup = setup.server.back_up().await;
+    let request = publish_by_hand(&post, "Fresh rolls", later(), &[&setup.channel]);
+    browser.push(request).await;
+    let (row, mut known) = setup.known(&post).await;
+    known["due_at"] = (unix_now() - 3600).into();
+    let setup = setup.crash().await.restore(backup);
+    setup.browser().restore(&row, known, 0).await;
+    setup.wait(&post, "unknown").await;
+    let news = about(&post, "Time to post on LinkedIn", "Fresh rolls");
+    assert_eq!(setup.told(&phone).await, [news]);
+}
+
+#[tokio::test]
+async fn nobody_is_asked_to_post_what_they_have_taken_back() {
+    let setup = mastodon().await;
+    let phone = setup.phone().await;
+    let post = setup.browser().draft("Fresh bread", &[]).await;
+    let backup = setup.server.back_up().await;
+    let x = setup.browser().add_manual("x", "Bakery").await;
+    let setup = setup.crash().await.restore(backup);
+    let browser = setup.browser();
+    let request = publish_by_hand(&post, "Fresh bread", None, &[&x]);
+    browser.restore(&id(), sent(&request, 0), 0).await;
+    browser.unschedule(&post, &x).await;
+    // Meanwhile, Piggy waits for Mastodon.
+    setup.fake.next(TOOT, busy());
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next(LOOK, Reaction::Wait(ready));
+    setup.publish("Fresh cake", None).await;
+    setup.fake.until(LOOK).await;
+    browser.add_manual("x", "Bakery").await;
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+    go_on.send(None).unwrap();
+    browser.wait(&post, &x, "canceled").await;
 }
 
 #[tokio::test]

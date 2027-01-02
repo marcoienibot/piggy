@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ChannelName, PlatformMark } from "../channels/ChannelName";
+import { ChannelName } from "../channels/ChannelName";
 import { listed, type NamedChannel, useChannelStates, useChannels } from "../channels/useChannels";
 import { db, type Row, rowsOf, view } from "../sync/db";
 import { useLoaded } from "../useLoaded";
@@ -15,6 +15,7 @@ import {
 import { Connected } from "./Connected";
 import { Loading } from "./Loading";
 import { LoginForm, type Values } from "./LoginForm";
+import { NetworkChoice } from "./NetworkChoice";
 import { NextStep } from "./NextStep";
 import { NETWORKS } from "./networks";
 
@@ -112,26 +113,17 @@ function NewAccount(props: { onConnected: (account: Account) => void; onCancel: 
         Add account
       </h3>
       {/* Another network has another form, and the answer for this one would get lost. */}
-      <fieldset disabled={isTrying}>
-        <legend>Network</legend>
-        <div className="chips">
-          {NETWORKS.map((one) => (
-            <label key={one.id} className="chip">
-              <input
-                type="radio"
-                name="network"
-                checked={one === network}
-                onChange={() => setNetwork(one)}
-              />
-              <PlatformMark name={one.name} />
-              {one.name}
-            </label>
-          ))}
-        </div>
+      <NetworkChoice
+        name="network"
+        networks={NETWORKS}
+        chosen={network}
+        isDisabled={isTrying}
+        onChoose={setNetwork}
+      >
         <p className="muted">
           X, LinkedIn, Instagram and some others are further down, under “Other networks”.
         </p>
-      </fieldset>
+      </NetworkChoice>
       <LoginForm key={network.id} login={network} onSubmit={connect} onCancel={props.onCancel} />
     </>
   );
@@ -228,7 +220,7 @@ function Removal(props: { name: string; secret: string; waiting: number }) {
 }
 
 /** How many posts Piggy keeps for an account until they are due. */
-async function countWaitingPosts(channel: string) {
+export async function countWaitingPosts(channel: string) {
   const deliveries = (await rowsOf(db, "delivery").toArray()) as Row<"delivery">[];
   const known = deliveries.map(view);
   return known.filter((one) => one?.channel === channel && one.state === "pending").length;

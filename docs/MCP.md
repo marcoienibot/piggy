@@ -37,7 +37,7 @@ else: not the web app, your keys, or the settings. Revoke it in the settings whe
 
 | Tool | |
 |---|---|
-| `list_channels` | The connected channels, and which of them seem to be the same account, so that a post does not appear there twice. |
+| `list_channels` | The connected channels, also those on which you publish by hand, and which of them seem to be the same account, so that a post does not appear there twice. |
 | `get_channel_rules` | Limits, media and settings of a channel, and the settings you used last. |
 | `create_draft` | A post or a thread, the channels for it, and texts and settings for single channels. |
 | `read_draft` | A post with everything in it, its `version`, and what is wrong on each channel. |
@@ -62,7 +62,7 @@ form of the web app shows you**. Piggy refuses the others, because you would pub
 same goes for a name with an id that you never chose together, such as the name of one community with the id of another.
 
 **A post that is scheduled, published, on its way, or perhaps on its way is read-only** for agents. If publishing certainly
-failed, or if you took the post back, it is a draft again.
+failed, or if you took the post back, it is a draft again. Only you can say that you have published one by hand.
 
 **The web app shows which drafts an agent worked on**, with the name of the first one, and asks you to look at texts and
 settings that you have not opened before it publishes them. While a draft is open, it does the same for every channel and

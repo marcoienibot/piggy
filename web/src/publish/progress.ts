@@ -1,3 +1,4 @@
+import { isManual } from "../channels/manual";
 import type { Asked, Channel, Content, Delivery, Named, Post, Publish, Waiting } from "../sync/db";
 
 /** How far a post got on one channel, including what only this browser knows. */
@@ -136,8 +137,8 @@ function isHere({ state }: Pick<Progress, "state">) {
  * get it again.
  */
 export function canMove(progress: Progress, { service }: Pick<Channel, "service">) {
-  const { due_at, canceling } = progress;
-  return service === "direct" && isHere(progress) && due_at !== null && !canceling;
+  const { due_at, canceling, resolving } = progress;
+  return service === "direct" && isHere(progress) && due_at !== null && !canceling && !resolving;
 }
 
 /** When the post goes out where it still waits. `null` if that is not one time. */
@@ -151,9 +152,10 @@ export function plannedTime(progress: Progress[]) {
 
 /** There is still time to stop it. The service publishes it on its own once it is due. */
 export function canTakeBack(progress: Progress, now: number) {
-  const { state, due_at, canceling } = progress;
+  const { state, due_at, canceling, resolving } = progress;
   const isEarly = state === "scheduled" && due_at !== null && due_at > now + 60;
-  return !canceling && (isHere(progress) || isEarly || isOverdue(progress, now));
+  const isOver = canceling || resolving;
+  return !isOver && (isHere(progress) || isEarly || isOverdue(progress, now));
 }
 
 /** A thread of which Piggy could only publish the beginning. */
@@ -179,10 +181,25 @@ export function isOverdue({ state, due_at, requested_at }: Progress, now: number
  * Piggy publishes this itself, and starts at most 15 minutes late. So it was not running, or it is still uploading, which
  * can take until an hour after the time, or this browser has not heard of it yet.
  */
-export function isMissed(progress: Progress, { service }: Pick<Channel, "service">, now: number) {
+export function isMissed(progress: Progress, channel: Way, now: number) {
   const { state, due_at, requested_at } = progress;
   const isInPiggy = state === "pending" || state === "submitting";
-  return service === "direct" && isInPiggy && now > (due_at ?? requested_at) + 15 * 60;
+  const isByPiggy = channel.service === "direct" && !isManual(channel);
+  return isByPiggy && isInPiggy && now > (due_at ?? requested_at) + 15 * 60;
+}
+
+type Way = Pick<Channel, "service" | "reminders">;
+
+/**
+ * It is time to publish this by hand. The server says so with `unknown`, but this browser also knows it without the server,
+ * and the user does not need that one to publish.
+ */
+export function isDueByHand(progress: Progress, channel: Way, now: number) {
+  const { state, due_at, check_at, canceling, resolving } = progress;
+  // After a loss, the server finds out whether it is time.
+  const isAsked = state === "unknown" && check_at === null;
+  const isDue = isAsked || due_at === null || due_at <= now;
+  return isManual(channel) && isOpen(progress) && isDue && !canceling && !resolving;
 }
 
 /** Piggy publishes this itself, but the account was removed or does not accept the login. */

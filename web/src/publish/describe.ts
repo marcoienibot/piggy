@@ -1,7 +1,8 @@
+import { isManual } from "../channels/manual";
 import type { NamedChannel } from "../channels/useChannels";
 import type { Settings } from "../sync/db";
 import { minuteOf } from "./nextFree";
-import { isBlocked, isCutOff, isMissed, isOverdue, type Progress } from "./progress";
+import { isBlocked, isCutOff, isDueByHand, isMissed, isOverdue, type Progress } from "./progress";
 import { formatTime } from "./time";
 
 /** What the user reads about a post on one channel. `shown` is a time that they read above it, if it is for later. */
@@ -19,6 +20,12 @@ export function describe(
   if (canceling) {
     return "Being taken back";
   }
+  if (isManual(channel) && progress.resolving) {
+    return "Marked as posted";
+  }
+  if (isDueByHand(progress, channel, now)) {
+    return "Waiting for you to post it";
+  }
   switch (state) {
     case "waiting":
       return due_at === null
@@ -31,8 +38,8 @@ export function describe(
       }
       if (isLater) {
         // Piggy keeps what it publishes itself until its time.
-        const isKept = channel.service === "direct";
-        return `${isKept ? "Scheduled" : "Being scheduled"}${forTime}`;
+        const kept = isManual(channel) ? "Reminder" : "Scheduled";
+        return `${channel.service === "direct" ? kept : "Being scheduled"}${forTime}`;
       }
       if (isMissed(progress, channel, now)) {
         return `Should have gone out ${formatTime(due_at ?? requested_at)}`;
@@ -74,7 +81,8 @@ export function obstacleTo(progress: Progress, channel: NamedChannel) {
 }
 
 /** Not everything that went out is public already, or all of it. */
-function resultOf(progress: Progress, { platform, platformName }: NamedChannel) {
+function resultOf(progress: Progress, channel: NamedChannel) {
+  const { platform, platformName } = channel;
   const { reminder, content } = progress;
   const { settings } = content;
   if (isCutOff(progress)) {
@@ -87,7 +95,8 @@ function resultOf(progress: Progress, { platform, platformName }: NamedChannel) 
   if (isDraft(platform, settings)) {
     return `Saved as a draft on ${platformName}`;
   }
-  return reminder ? "Reminder sent" : "Published";
+  // Only what the user has published by hand, and said so, is published there.
+  return reminder && !isManual(channel) ? "Reminder sent" : "Published";
 }
 
 /** Whether Postiz leaves the last step to the user. It says that the post is published anyway. */
@@ -113,7 +122,9 @@ export function toneOf(
 ): "good" | "bad" | "busy" {
   const { state } = progress;
   const isLost = isCutOff(progress) || isMissed(progress, channel, now);
-  if (state === "failed" || state === "unknown" || isLost) {
+  // On a manual channel, the user knows it.
+  const isUnclear = state === "unknown" && !isManual(channel);
+  if (state === "failed" || isUnclear || isLost) {
     return "bad";
   }
   return state === "published" ? "good" : "busy";

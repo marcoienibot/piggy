@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { AltTextHint } from "../ai/AltTextHint";
+import { isManual } from "../channels/manual";
 import { describeSame, listed, type NamedChannel, sameAccounts } from "../channels/useChannels";
 import { useOffline } from "../offline";
 import type { PostRules } from "../people/people";
@@ -48,12 +49,15 @@ export function PublishPanel(props: Props) {
   const channels = targets.map(({ channel }) => channel);
   const errors = findings.filter(({ problem }) => problem.severity === "error");
   const isReminder = targets.every(({ outgoing }) => outgoing.reminder);
+  // For the user, it is never too late to publish by hand.
+  const byHand = channels.filter(isManual);
+  const sent = channels.filter((channel) => !isManual(channel));
   // Piggy keeps these until their time, and still publishes them a bit later.
-  const kept = channels.filter(({ service }) => service === "direct");
+  const kept = sent.filter(({ service }) => service === "direct");
   // The names of the accounts, because another one on the same network can be with Buffer or Postiz.
   const itself = listed(kept.map(({ label }) => label));
-  const isMixed = isLater && kept.length > 0 && kept.length < channels.length;
-  const limit = kept.length === channels.length ? "more than 15 minutes after" : "after";
+  const isMixed = isLater && kept.length > 0 && kept.length < sent.length;
+  const limit = kept.length === sent.length ? "more than 15 minutes after" : "after";
   const deadline = isLater ? `${limit} the time you chose` : "more than 15 minutes from now";
 
   function choose(choice: Choice, agreed?: number) {
@@ -138,7 +142,20 @@ export function PublishPanel(props: Props) {
           )}
         </>
       )}
-      {isOffline && (
+      {byHand.length > 0 && (
+        <p>
+          You publish to {listed(byHand.map(({ label }) => label))} by hand. Piggy gets everything
+          ready for you
+          {isLater && (
+            <>
+              , and tells you when it is time if you turn on notifications in the{" "}
+              <Link to="/settings">settings</Link>
+            </>
+          )}
+          .
+        </p>
+      )}
+      {isOffline && sent.length > 0 && (
         <p className="muted">
           You are offline, so Piggy publishes this when it can be reached. If that is {deadline}, it
           asks you again.
@@ -157,16 +174,22 @@ export function PublishPanel(props: Props) {
         onKeyDown={(event) => event.key === "Enter" && event.repeat && event.preventDefault()}
         aria-busy={busy}
       >
-        {labelFor(isLater, isReminder, channels)}
+        {labelFor(isLater, isReminder, channels, sent.length === 0)}
       </button>
     </section>
   );
 }
 
-function labelFor(isLater: boolean, isReminder: boolean, channels: NamedChannel[]) {
+function labelFor(
+  isLater: boolean,
+  isReminder: boolean,
+  channels: NamedChannel[],
+  isByHand: boolean,
+) {
   const where = channels.length === 1 ? channels[0]?.platformName : `${channels.length} channels`;
   if (isReminder) {
-    return isLater ? "Schedule the reminder" : "Send the reminder now";
+    const now = isByHand ? "Post it by hand now" : "Send the reminder now";
+    return isLater ? "Schedule the reminder" : now;
   }
   return isLater ? `Schedule for ${where}` : `Publish now on ${where}`;
 }

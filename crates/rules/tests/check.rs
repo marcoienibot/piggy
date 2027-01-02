@@ -610,6 +610,17 @@ fn messages() {
         (
             post(
                 "direct",
+                "linkedin",
+                "Hi",
+                &[sized(9_000, 4_001)],
+                json!({}),
+            ),
+            MediaDimensions,
+            "This image is 9000×4001 pixels. LinkedIn only accepts images with at most 36 megapixels.",
+        ),
+        (
+            post(
+                "direct",
                 "telegram",
                 "Hi",
                 &[sized(9_000, 3_000)],

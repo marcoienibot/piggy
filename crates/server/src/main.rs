@@ -9,6 +9,7 @@ mod db;
 mod delivery;
 mod http;
 mod id;
+mod manual;
 mod mcp;
 mod media;
 mod merge;

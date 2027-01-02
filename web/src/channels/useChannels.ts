@@ -2,6 +2,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useMemo } from "react";
 import { type Rules, useRules } from "../rules/useRules";
 import { type Channel, db, type Row, rowsOf, view } from "../sync/db";
+import { isManual } from "./manual";
 
 /** A channel with the names that the user knows it by. */
 export interface NamedChannel extends Channel {
@@ -61,7 +62,7 @@ function distinct(channels: NamedChannel[]): NamedChannel[] {
       const isInSameService = (other: NamedChannel) => other.service === service;
       const details = [
         twins.some(isInSameService) && handle && `@${handle}`,
-        !twins.every(isInSameService) && `via ${SERVICE_NAMES[service]}`,
+        !twins.every(isInSameService) && wayOf(channel),
       ];
       return withAccount(channel, [name, ...details].filter(Boolean).join(", "));
     })
@@ -101,6 +102,11 @@ const UNKNOWN: Omit<NamedChannel, "id"> = {
 
 export const SERVICE_NAMES = { buffer: "Buffer", postiz: "Postiz", direct: "Piggy" };
 
+/** How a post gets there. */
+export function wayOf(channel: NamedChannel) {
+  return isManual(channel) ? "by hand" : `via ${SERVICE_NAMES[channel.service]}`;
+}
+
 /** The groups of channels that seem to publish to the same account in different ways. */
 export function sameAccounts(channels: NamedChannel[], rules?: Rules): NamedChannel[][] {
   const groups = rules?.sameAccounts(channels) ?? [];
@@ -110,9 +116,10 @@ export function sameAccounts(channels: NamedChannel[], rules?: Rules): NamedChan
 /** Such as "Bluesky in Buffer and Bluesky in Postiz seem to be the same account." Each sentence is there once. */
 export function describeSame(groups: NamedChannel[][]): string[] {
   const sentences = groups.map((group) => {
-    const names = group.map(
-      ({ platformName, service }) => `${platformName} in ${SERVICE_NAMES[service]}`,
-    );
+    const names = group.map((channel) => {
+      const { platformName, service } = channel;
+      return `${platformName} ${isManual(channel) ? "by hand" : `in ${SERVICE_NAMES[service]}`}`;
+    });
     return `${listed(names.sort())} seem to be the same account.`;
   });
   return [...new Set(sentences)];

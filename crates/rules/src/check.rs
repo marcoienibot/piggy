@@ -159,7 +159,7 @@ pub fn check(post: &Post) -> Report {
     let counts = checker.segments();
     checker.alt_texts();
     checker.settings();
-    checker.manual();
+    checker.manual_notes();
     Report {
         counts,
         problems: checker.problems,
@@ -802,7 +802,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn manual(&mut self) {
+    fn manual_notes(&mut self) {
         if self.post.reminder && !self.rules.reminders {
             let message = format!(
                 "{} cannot remind you to publish on {}. Let it publish the post by itself.",
@@ -811,7 +811,7 @@ impl<'a> Checker<'a> {
             self.error(Code::ReminderUnsupported, message);
             return;
         }
-        let mut cases = self.rules.manual.iter();
+        let mut cases = self.rules.manual_notes.iter();
         if let Some((when, message)) =
             cases.find(|(when, _)| self.applies(when, Context::default()))
         {

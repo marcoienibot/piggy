@@ -28,7 +28,7 @@ use crate::{
     config::PublicUrl,
     connection,
     db::{self, Db},
-    mcp,
+    manual, mcp,
     media::{self, MediaDir},
     notify,
     publisher::{self, Publisher},
@@ -155,6 +155,8 @@ pub fn router(app: Arc<App>) -> Router {
         )
         .route("/sync/pull", get(sync::pull))
         .route("/sync/events", get(sync::events))
+        .route("/channels", post(manual::add))
+        .route("/channels/{id}", delete(manual::remove))
         .route("/media/{id}", get(media::download).put(media::upload))
         .route("/deliveries/check", post(publisher::check_now))
         .route(

@@ -55,6 +55,10 @@ pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
         };
         // Another account can be connected by now.
         let problem = channel.channel.not_ready();
+        if service.is_manual() && problem.is_none() {
+            ask_user(app, id, &delivery).await?;
+            continue;
+        }
         let Some(login) = login.filter(|_| problem.is_none()) else {
             let problem =
                 problem.unwrap_or_else(|| format!("{service} is not connected any more."));
@@ -144,6 +148,22 @@ pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
             }
         }
     }
+}
+
+/// On a manual channel, a post that is due waits for the user, who publishes it and says so.
+async fn ask_user(app: &App, id: Id, delivery: &Delivery) -> anyhow::Result<()> {
+    let Delivery {
+        request, channel, ..
+    } = *delivery;
+    let settings = delivery.content.settings.clone();
+    app.write(move |conn| {
+        change(conn, id, request, State::Pending, |delivery| {
+            delivery.state = State::Unknown;
+            delivery.check_at = None;
+        })?;
+        channel::update(conn, channel, |channel| channel.defaults = settings)
+    })
+    .await
 }
 
 /// Gives up a delivery that was not sent, or lets it wait for the next try. That says nothing about an earlier

@@ -1,6 +1,6 @@
 # Piggy: plan
 
-Piggy is a self-hosted, local-first web app for writing a post once and publishing it to many social networks. It publishes through **Buffer** (GraphQL API) and a **self-hosted Postiz** (REST API), and to some networks **by itself**, with an account of the user there. These are Mastodon, Bluesky, Telegram, Discord, Dev.to and WordPress. Buffer and Postiz are optional.
+Piggy is a self-hosted, local-first web app for writing a post once and publishing it to many social networks. It publishes through **Buffer** (GraphQL API) and a **self-hosted Postiz** (REST API), and to some networks **by itself**, with an account of the user there. These are Mastodon, Bluesky, Telegram, Discord, Dev.to and WordPress. Buffer and Postiz are optional. On LinkedIn, X and Instagram, the user can also publish **by hand**, with what Piggy gets ready.
 
 ## Decisions
 
@@ -13,6 +13,7 @@ Piggy is a self-hosted, local-first web app for writing a post once and publishi
 | Sync | Server-ordered change log and a client outbox (the Linear model), not a CRDT | One user, few concurrent edits. Text conflicts are merged or kept as a copy, never dropped. |
 | Scheduling | Buffer and Postiz own the timers of what they publish. Piggy owns those of its direct accounts | Piggy hands over a post as soon as it is scheduled, so Piggy can be down at publish time. Most networks do not take a post for later. So for a direct account Piggy has to run when the post is due. |
 | Direct accounts | Only networks where the user can create a credential and paste it: no OAuth flow, no app review, no public callback address | One owner cannot get an app reviewed by each network, and a server at home has no public address. |
+| Manual channels | For a network that only takes posts from reviewed apps, the user publishes by hand. Piggy checks the post, says when it is time, and hands over the text and the files | It needs no service, no token and no browser automation, which the networks forbid. Nothing counts as published before the user says so. |
 | AI | Runs the official `claude` and `codex` CLIs, already signed in on the server | Uses the subscription. Piggy never reads or stores their credentials. |
 | Provider detection | Our own small module per provider, no library | It is one or two commands per CLI. The crates that exist only scan `PATH`, which does not show whether the user is signed in. |
 
@@ -47,13 +48,13 @@ Root `Cargo.toml` is a workspace with `members = ["crates/*"]`.
 
 ## Data model
 
-All ids are UUIDv7 made by whoever creates the row, so the browser can create rows offline. Only the id of a channel is a hash of its service and remote id, so a channel stays the same after it was connected again or a backup was restored. For a direct account, the remote id is made of the network, the server and the id of the account there, of the chat on Telegram, or of the channel and the bot on Discord. [SYNC.md](SYNC.md) has the fields that browsers see.
+All ids are UUIDv7 made by whoever creates the row, so the browser can create rows offline. Only the id of a channel is a hash of its service and remote id, so a channel stays the same after it was connected again or a backup was restored. For a direct account, the remote id is made of the network, the server and the id of the account there, of the chat on Telegram, or of the channel and the bot on Discord. For a manual channel, it is made of the network and the name that the user gave it. [SYNC.md](SYNC.md) has the fields that browsers see.
 
 - `post`: shared content as an ordered list of segments (`id`, `text`, `media_ids`; more than one segment is a thread), selected channel ids, variants, `origin` (the name of the token of the first agent that worked on it, or `null`), `edited_at`, `deleted_at`. Whether it is a draft, scheduled or published follows from its deliveries.
 - Variant, inside the post, by channel: content override (`null` means "follow the shared text") and the platform settings, such as a subreddit or a YouTube title.
 - `connection`: `service` (`buffer` | `postiz`), API key, address. The key is stored on the server only and is never sent back to a client.
 - `account`: the login of a direct account as JSON, by its channel, and why the last check failed. The login goes to the network and nowhere else.
-- `channel`: `service` (`buffer` | `postiz` | `direct`), remote id, platform, name, the limits the service reported, settings schema, state.
+- `channel`: `service` (`buffer` | `postiz` | `direct`), remote id, platform, name, the limits the service reported, settings schema, state. A manual channel is a `direct` one that always reminds the user, without an `account`.
 - `media`: mime, size, dimensions, sha256, `alt_text`, `alt_source` (`none` | `pending` | `ai` | `user`), why the AI wrote none. Bytes live on disk, not in SQLite.
 - `delivery` (`post_id`, `channel_id`): state, time, exactly what was handed over, the texts as the user wrote them if they have names from the address book, remote id, the posts of a thread that are out, what a network recognizes the post by, an earlier attempt that may have arrived, public URL, error.
 - `ai_action`: what the user changed about an AI button (label, prompt, model, position, removed). The defaults are in the web app, so they can still get better.
@@ -75,11 +76,11 @@ All ids are UUIDv7 made by whoever creates the row, so the browser can create ro
 - Scalars: last write wins, per field. Text: a three-way merge against the version the client started from. If both sides changed the same words, the server's text stays and the other text is saved on the post as a conflict copy that the user can restore.
 - "Next free time" is the first posting time in the next year for whose minute this browser knows no other post, on any channel. The browser finds it, also offline, in the time zone of the device. It is only a suggestion: two devices that are offline can choose the same time. If it is not the one any more that the page showed when the user chose it, the button publishes nothing. Piggy names the new one and waits for another press.
 - The page "Scheduled" lists the posts by day, and between them the free posting times by the same rule: those of today and the six days after it, because posting times come back each week, and at least three, but never only a part of a day. The link of a free time has the time in the address of the new draft. So it survives a reload, and nothing is stored for a draft that stays empty. In the draft, it is like a time that the user has typed: nobody keeps it free, and it is refused once it has passed.
-- Scheduling and publishing need the server. Offline they wait in the outbox, and the UI says so and lets the user cancel. If a scheduled time has passed by the time the request arrives, or a "publish now" is more than 15 minutes old, nothing is published: the post is marked as needing attention. Only on a direct account does a scheduled post have the 15 minutes too. Another time for a scheduled post also waits in the outbox, and the same goes for it. Until it arrives, the old time counts, and the UI says so.
+- Scheduling and publishing need the server. Offline they wait in the outbox, and the UI says so and lets the user cancel. If a scheduled time has passed by the time the request arrives, or a "publish now" is more than 15 minutes old, nothing is published: the post is marked as needing attention. Only on a direct account does a scheduled post have the 15 minutes too, and on a manual channel nothing is ever too late. Another time for a scheduled post also waits in the outbox, and the same goes for it. Until it arrives, the old time counts, and the UI says so.
 
 ## Publishing
 
-Per channel: `pending → submitting → scheduled → published`, or `failed`, `unknown`, `canceled`. A direct account has no `scheduled`, because nobody else holds the post.
+Per channel: `pending → submitting → scheduled → published`, or `failed`, `unknown`, `canceled`. A direct account has no `scheduled`, because nobody else holds the post. On a manual channel, a post goes from `pending` to `unknown` when it is due, because only the user knows whether it is there, and from there to `published` or `canceled`.
 
 - **Never publish twice.** Buffer and Postiz have no idempotency key for posts. If a request may have reached the service but no answer arrived (timeout, crash), the delivery becomes `unknown`. Piggy looks the post up remotely before it offers a retry, looks once more before it sends the retry, and never retries by itself what could have arrived. If it cannot tell whether a post is the one, it asks the user.
 - **Publish exactly what the user saw.** The request to publish has the whole content. If the server has something else by then, it publishes nothing and asks.
@@ -178,6 +179,13 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - WordPress leaves out a cover or a category that it does not have, and does not say so. So Piggy compares them with the answer.
 - An answer that is not from WordPress, for example from a firewall in front of it, never counts as a "no" to the request that publishes. A plugin can fail after the post is public, so Piggy also looks at the post after an error of WordPress.
 
+**Manual channels** (`manual.rs`)
+- They are entries in the catalog like all others, so drafts, counters, checks, the address book, posting times and agents need nothing new. Piggy never sends a request to their networks.
+- They wait for their time like direct accounts, with the same look at the clock. Being late is harmless, because nothing goes out by itself. So a post that was due while Piggy was off still waits for the user.
+- The user needs the network and not Piggy to publish. So a browser also shows that it is time when it cannot reach the server, and what the user says waits in the outbox like everything else.
+- The web app has one button that copies each text, and another one for the files, because some apps drop the text when both are shared together. The share sheet of the system is not in every browser, so there is always a download.
+- There is no login, so nobody checks the name that the user enters. The same name on the same network is the same channel, also after it was removed.
+
 **What it costs.** Measured with a fake Buffer:
 
 | | Requests to Buffer |
@@ -199,9 +207,10 @@ Posts on direct accounts go out while no browser is open, so Piggy has to say wh
 - **Only problems.** A delivery needs the user if nothing happens any more without them: it was not published, or only the beginning of a thread, or nobody but the user can find out, or Piggy cannot do it within an hour, or it waits for an account that does not accept the login. Next to "Scheduled", the web app also counts posts that Piggy has only just begun to look for, and those that wait for an account that the user has removed.
 - **One message for each post**, with all its channels. Piggy waits three seconds, because they often fail together. If an account does not accept the login, that is one message too, however many posts wait for it.
 - **Lost rather than wrong.** What Piggy tells is stored before it is sent, so nothing is told twice, also after a crash. It sends one message after the other, and looks before each one what is wrong by then and who wants to know. If no push service can take a message, it tries again after pauses that grow up to an hour. A problem that is over and comes back is a new one, but not if Piggy has only looked for the same post once more. Another problem of the same post is news too: first its account does not accept the login, and once that is repaired, the network refuses the post.
-- **Not what the user sees anyway**: what they change or answer themselves, what their own test of an account finds, what goes wrong in the first 30 seconds while a browser is open, and what was there before the first browser turned notifications on. But if a new time arrives too late, so that a scheduled post does not go out, that is news.
+- **Not what the user sees anyway**: what they change or answer themselves, what their own test of an account finds, what goes wrong in the first 30 seconds while a browser is open, and what was there before the first browser turned notifications on. But if a new time arrives too late, so that a scheduled post does not go out, that is news. So is the time of a post by hand, also if it comes that soon.
 - **Apart from publishing.** A task of its own reads what the publisher has stored, and sleeps until something changes. A push service that does not answer holds up nothing but other notifications.
 - Buffer and Postiz are still asked only while a browser is open, so what goes wrong there after Piggy has handed a post over can be told late.
+- **When it is time to publish by hand**, too, once for each post. This also waits for the user, and is no problem.
 - A tap opens the post in a window that is there already, which goes to the page without loading again.
 - Each start of the web app compares the address that the server has of the browser with the real one, because browsers can change it.
 
@@ -212,8 +221,9 @@ Everything Buffer, Postiz or Piggy itself can publish to. A limit belongs to a (
 - **Buffer**: Instagram, Threads, LinkedIn, X, Facebook, Google Business Profile, Mastodon, YouTube, Pinterest, Bluesky, TikTok, Substack.
 - **Postiz**: X, LinkedIn, LinkedIn Page, Reddit, Instagram, Instagram Standalone, Facebook Page, Threads, YouTube, Google My Business, TikTok, TikTok Business, Pinterest, Dribbble, Discord, Slack, Kick, Twitch, Mastodon, Bluesky, Lemmy, Farcaster, Telegram, Nostr, VK, Medium, Dev.to, Hashnode, WordPress, Listmonk, Moltbook, Whop, Skool, MeWe, Tumblr.
 - **Direct accounts**: Mastodon, Bluesky, Telegram, Discord, Dev.to and WordPress (a site of the user).
+- **Manual channels**: LinkedIn, X and Instagram. Their limits are those of the websites and apps for an account that does not pay, and not those of an API.
 
-Left out as direct accounts. Buffer or Postiz can still publish to most of them:
+Left out as direct accounts. Buffer or Postiz can still publish to most of them, and the user to some of them by hand:
 
 | Network | Why |
 |---|---|
@@ -332,5 +342,7 @@ Second round: Piggy publishes to some networks by itself, so that Buffer and Pos
 | 4 | Telegram |
 | 5 | Discord |
 | 6 | Dev.to and WordPress, which take articles |
+
+After that: manual channels.
 
 Out of scope for now: analytics, a content calendar, multiple users, Docker (the CLIs need the owner's sign-in), and AI providers other than Claude and Codex.

@@ -177,7 +177,7 @@ function splitAtPublish(entries: Waiting[]): [before: Waiting[], from: Waiting[]
 }
 
 /** Without what was sent, because more of it can be at the end already. */
-async function moveToEnd(db: Db, first: number, last: number) {
+export async function moveToEnd(db: Db, first: number, last: number) {
   const entries = db.outbox.where("n").between(first, last, true, true);
   for (const { n, ...entry } of await entries.filter(({ sent }) => !sent).toArray()) {
     await db.outbox.delete(n);

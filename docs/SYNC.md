@@ -25,7 +25,7 @@ A browser shows its own copy, works offline, and catches up later.
 |---|---|
 | `post` | `segments`: list of `{ id, text, media_ids }`. A draft that starts empty in the editor has one with the id of the post, so that the editor and a channel that is chosen before the first word mean the same one.<br>`copies`: list of `{ id, of, text }`, where `of` is the segment or image that the text belongs to<br>`channels`: ids of the selected channels<br>`variants`: `{ segments, settings, reminder }` by channel id, only for channels that differ. `segments` is `null` for the shared text, and otherwise has segments with ids of their own. `reminder` is `null` for the default of the channel.<br>`origin`: the name of the first agent that worked on the post, or `null`<br>`edited_at`: when the user or an agent last changed the text, the files, the channels, the settings or an alt text, or `null` if that was before Piggy kept it. Browsers show when the post was created then, which is in its `id`. An edit counts from the moment it arrives, also if it was made offline, or is sent again after a backup was restored. To publish, to delete or to bring back a post is no edit, and what the AI writes is none.<br>`deleted_at`: Unix seconds or `null` |
 | `media` | `mime`, `size`, `width`, `height` (`null` when unknown), `alt_text`<br>`alt_source`: who wrote the alt text, `none`, `ai` or `user`, or `pending` while the AI is writing it. What an agent wrote counts as `user`.<br>`alt_problem`: why the AI wrote none, or `null` |
-| `channel` | Where to publish, and what Buffer, Postiz or the network say about it. The fields are in `crates/server/src/channel.rs`. `service` is `buffer`, `postiz`, or `direct` if Piggy publishes there by itself. `platform` is the network. `state` is `ready`, `reconnect` or `gone`: a channel that the service does not have any more, or a direct account that the user removed, stays as a row. `defaults` are the settings of the last post that was handed over. |
+| `channel` | Where to publish, and what Buffer, Postiz or the network say about it. The fields are in `crates/server/src/channel.rs`. `service` is `buffer`, `postiz`, or `direct` if Piggy publishes there by itself. A `direct` one whose `reminders` are `always` is a [manual channel](#manual-channels). `platform` is the network. `state` is `ready`, `reconnect` or `gone`: a channel that the service does not have any more, or a direct account that the user removed, stays as a row. `defaults` are the settings of the last post that was handed over. |
 | `delivery` | What became of a post on a channel. There is one for each pair, and a retry uses it again.<br>`post`, `channel`, `state`, `requested_at`, `due_at` (`null` to publish now), `published_at`, `url`, `reminder`, `canceling`<br>`request`: the id of the `publish` or `reschedule` that it is about<br>`error`: a sentence for the user, in any state<br>`retry_at`: when the limit of the service ends<br>`check_at`: when Piggy asks the service about it again, or `null` if it only does that when the user wants to know. For a `pending` one: when Piggy sends it, or `null` if it goes on at once. For a `scheduled` or `published` post this can be old, because a change of it alone gets no new seq.<br>`remote_id`: the post at the service, which browsers only keep for `restore_delivery`<br>`parts`: the id of each post that is out, on a direct account. If a `published` thread has fewer than `content`, the rest is missing, or Piggy still looks for it.<br>`key`: what a network recognizes the post by. Browsers have none for a `publish` that no server has answered.<br>`draft`: the draft at the network that becomes the post, on Dev.to and WordPress, or `null`. `{ id, url, content }`, where `url` can be `null`, and `content` is what is in the draft if that is not the `content` of the delivery<br>`doubt`: an earlier attempt that may have arrived, or `null`. Browsers only keep it for `restore_delivery` too.<br>`content`: `segments` as `{ id, text, media: [{ id, alt_text }] }` and `settings`, exactly as they were handed over<br>`texts_with_names`: the text of each of these segments as the user wrote it, if there are names from the address book in them. Otherwise `null`, or missing in a browser |
 | `ai_action` | What the user changed about an AI button, all optional: `label`, `prompt`, `model`, `position`, `removed`. The web app has the default buttons. |
 | `ai_settings` | What the user chose, all optional: `model`, `describe_images`. There is one row, with an id of zeros. |
@@ -47,7 +47,7 @@ Browsers never change channels and deliveries themselves. All times are Unix sec
 | `publish` | `post`, `at`, `requested_at`, `deliveries` | Publishes the post, now or `at` a time. `requested_at` is the clock of the device in milliseconds. `deliveries` is what the user saw for each channel: `{ channel, segments, settings, reminder }`, and `texts_with_names` as in a `delivery`. See [Publishing](#publishing). |
 | `unschedule` | `post`, `deliveries` | Takes the post back, unless a service publishes it within a minute. `deliveries` is what the user saw: a list of `{ channel, request }`. |
 | `reschedule` | `post`, `at`, `requested_at`, `deliveries` | Gives a post that waits on direct accounts another time, without taking it back. `at` and `requested_at` are as in `publish`, and `deliveries` as in `unschedule`. See [Direct accounts](#direct-accounts). |
-| `resolve_delivery` | `post`, `channel`, `request`, `published` | The user looked at the service themselves, because Piggy does not know what became of the post. Refused if it knows, or if the post is there but not due yet. |
+| `resolve_delivery` | `post`, `channel`, `request`, `published`, `url`, `requested_at` | The user looked at the service themselves, because Piggy does not know what became of the post, or they published it by hand. Refused if Piggy knows, or if the post is there but not due yet. `url` is where the post is, if the user says so, and only an address with `http` or `https` is taken. `requested_at` is as in `publish`. Both can be missing. |
 | `restore_delivery` | `delivery` | What a browser knows about a delivery that the server may have lost: its `data` with its `id`. |
 | `save_ai_action` | `action`, and any field of the row | Changes those fields. The last change of a field wins. |
 | `reset_ai_action` | `action` | Removes the row: a default button is what it was, another one is gone. |
@@ -59,7 +59,7 @@ Browsers never change channels and deliveries themselves. All times are Unix sec
 If the post was published again or got another time since the user saw it, `request` is another one, and `unschedule`,
 `reschedule` and `resolve_delivery` are refused. So of two devices that change the time at once, the first one counts, and
 the user of the other one is told. If the user saw a new time that has no answer yet, the server may have refused it. So
-`unschedule` and `reschedule` then also name the requests from before it, as `earlier`, and are about any of them.
+all three then also name the requests from before it, as `earlier`, and are about any of them.
 
 `save_post`, `save_variant` and `save_settings` also work while the post is scheduled. What goes out is the
 `content` of the delivery. `delete_post` is refused until everything is published or taken back.
@@ -140,7 +140,7 @@ all other browsers end, and they ask what became of their session.
 | `scheduled` | is at the service, which publishes it when it is due. Never on a direct account. |
 | `published` | is online, or the service reminded the user to publish it. |
 | `failed` | was certainly not published. |
-| `unknown` | may have reached the service. |
+| `unknown` | may have reached the service. On a manual channel, it is due, and waits for the user. |
 | `canceled` | was taken back by the user. |
 
 `publish` works on each channel by itself. It is refused, with an `error`, where the post is on its way, published
@@ -299,6 +299,24 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   `failed`, and `error` says so.
 - A removed account loses its login. Its posts stay `pending`, and are `failed` when they are due, unless the account is
   connected again.
+
+### Manual channels
+
+On these, the user publishes by hand. `POST /api/channels` with `{ "network": "linkedin", "name": "Acme" }` adds one and
+answers with the id of the `channel`, and `DELETE /api/channels/<id>` removes it, so that its `state` is `gone`. For the
+rest they are direct accounts without a login:
+
+- A post for later stays `pending` until it is due. Then it is `unknown`, without an `error` and without a `check_at`, and
+  Piggy does nothing more with it. That is never too late.
+- `resolve_delivery` makes it `published`, with the `url` if there is one, and `published_at` is the time at which the user
+  said so. That counts in every other state, too, because the post is there then. A browser knows that it is time before
+  the server does if that was off, and the server can have refused the `publish`, or another device can have taken the
+  post back. It also counts if `request` is the `key` of the delivery, so that another device can have moved the post.
+- `unschedule` makes it `canceled` at once.
+- Piggy never looks for such a post, so it has no `doubt`. After a backup was restored, one that is due waits for the user
+  again, unless a browser says that it is `published` or `canceled`.
+- An older browser shows one that is due as a post of which Piggy does not know whether it was published. Its question has
+  the same answers.
 
 ### Restored backups
 

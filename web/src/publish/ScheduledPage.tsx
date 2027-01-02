@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { Link } from "react-router";
+import { isManual } from "../channels/manual";
 import { type Channels, channelOf, type NamedChannel } from "../channels/useChannels";
 import { EmptyPage } from "../EmptyPage";
 import { Icon } from "../Icon";
@@ -11,7 +12,7 @@ import { useSearch } from "../search/useSearch";
 import { dueAt } from "./lists";
 import { freeSoon, takenBy } from "./nextFree";
 import { PostCard } from "./PostCard";
-import { hasStopped, isBlocked, type Progress } from "./progress";
+import { hasStopped, isBlocked, isDueByHand, type Progress } from "./progress";
 import { dayOf, formatDay, formatTimeOfDay, useNow } from "./time";
 import { usePostingTimes } from "./useNextFree";
 import type { PostWithProgress } from "./usePublishing";
@@ -29,14 +30,20 @@ const SECTIONS: Section[] = [
     hint: "There is a problem with these. Open one to decide.",
     belongs: (progress, channel) =>
       progress.state === "failed" ||
-      progress.state === "unknown" ||
+      (progress.state === "unknown" && !isManual(channel)) ||
       hasStopped(progress) ||
       (isBlocked(progress, channel) && !progress.canceling),
   },
   {
+    title: "Time to post",
+    hint: "You publish these by hand. Open one to get its text and files.",
+    belongs: isDueByHand,
+  },
+  {
     title: "Waiting to be sent",
     hint: "These are only in this browser. They are sent when Piggy can be reached.",
-    belongs: ({ state }) => state === "waiting",
+    // The same goes for what the user said about the ones above.
+    belongs: ({ state, resolving }) => state === "waiting" || resolving,
   },
   { title: "Going out", belongs: ({ due_at }, _, now) => due_at === null || due_at <= now },
 ];

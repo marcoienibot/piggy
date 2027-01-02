@@ -201,7 +201,7 @@ impl From<Stored> for ChannelView {
 #[tool_router]
 impl Mcp {
     #[tool(
-        description = "Lists the social media channels that the user connected. `service` is what publishes there, and `direct` means Piggy itself. Only the user can connect, reconnect or remove one, in the settings of Piggy. `same_accounts` has groups of channels that seem to be the same account in different services. Choose only one of a group for a draft, or the post appears there twice.",
+        description = "Lists the social media channels that the user connected. `service` is what publishes there, and `direct` means Piggy itself. On X, LinkedIn and Instagram, `direct` is a manual channel: Piggy tells the user when it is time, and they publish the post there by hand. Only the user can connect, reconnect or remove one, in the settings of Piggy. `same_accounts` has groups of channels that seem to be the same account in different services. Choose only one of a group for a draft, or the post appears there twice.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_channels(&self) -> Answer {

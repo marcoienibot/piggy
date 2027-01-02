@@ -16,7 +16,7 @@ use crate::count::Counting;
 pub enum Service {
     Buffer,
     Postiz,
-    /// Piggy itself, with an account of the network.
+    /// Piggy itself, with an account of the network. Or the user by hand, see [`Rules::is_manual`].
     Direct,
 }
 
@@ -81,9 +81,16 @@ pub struct Rules {
     /// The service can remind a person to publish the post.
     pub reminders: bool,
     /// When a person has to publish the post, and how to tell them.
-    pub manual: Cases<&'static str>,
+    pub manual_notes: Cases<&'static str>,
     /// Piggy can look there for a post that got no clear answer. Otherwise only the user can.
     pub shows_posts: bool,
+}
+
+impl Rules {
+    /// The user publishes every post there by hand, and nothing else can. Piggy only tells them when.
+    pub fn is_manual(&self) -> bool {
+        self.service == Service::Direct && self.reminders
+    }
 }
 
 /// The first case that applies wins.
