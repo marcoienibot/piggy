@@ -360,8 +360,7 @@ async fn an_answer_is_only_about_what_the_user_saw() {
         .push(posted(&post, channel, &[&request["id"]]))
         .await
         .0;
-    let refusal =
-        "You have marked a post on LinkedIn as posted that Piggy does not have for this channel.";
+    let refusal = "Piggy could not save that you have posted this on LinkedIn (Bakery).";
     assert!(error.as_str().unwrap().starts_with(refusal), "{error}");
 }
 
@@ -511,5 +510,36 @@ async fn a_restored_backup_does_not_ask_for_what_the_user_has_decided_against() 
         let delivery = setup.wait(post, "canceled").await;
         // Otherwise no agent could change the draft.
         assert_eq!(delivery["doubt"], Value::Null);
+    }
+}
+
+#[tokio::test]
+async fn a_restored_backup_can_lack_the_channel() {
+    let setup = Setup::manual().await;
+    let backup = setup.server.back_up().await;
+    let x = setup.browser().add_manual("x", "Bakery").await;
+    let setup = setup.crash().await.restore(backup);
+    let browser = setup.browser();
+    let [due, early, unwanted] = [None, later(), later()].map(|at| {
+        let post = id();
+        let request = publish_by_hand(&post, "Fresh bread", at, &[&x]);
+        (post, request)
+    });
+    for (_, request) in [&due, &early, &unwanted] {
+        browser.restore(&id(), sent(request, 0), 0).await;
+    }
+    // Nobody knows yet that the user publishes there by hand.
+    browser.unschedule(&unwanted.0, &x).await;
+    assert_eq!(browser.add_manual("x", "Bakery").await, x);
+    for ((post, request), state) in [(due, "unknown"), (early, "pending"), (unwanted, "canceled")] {
+        let is_it = |delivery: &Value| delivery["state"] == state && delivery["error"].is_null();
+        let delivery = browser.wait_until(&post, &x, is_it).await;
+        let at = if state == "pending" {
+            &request["at"]
+        } else {
+            &Value::Null
+        };
+        assert_eq!(&delivery["check_at"], at, "{state}");
+        assert_eq!(delivery["canceling"], false, "{state}");
     }
 }

@@ -5,6 +5,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    mem,
     time::Duration,
 };
 
@@ -1005,6 +1006,20 @@ impl Delivery {
         is_kept
     }
 
+    /// A backup was restored. On a manual channel, nobody has to look for it. It waits for its time again, also if that has
+    /// passed, and then the publisher asks the user.
+    pub fn starts_over(&mut self) {
+        let is_over = mem::take(&mut self.canceling);
+        self.state = if is_over {
+            State::Canceled
+        } else {
+            State::Pending
+        };
+        self.check_at = self.due_at.filter(|_| !is_over);
+        self.error = None;
+        self.doubt = None;
+    }
+
     pub fn key(&self) -> Id {
         self.key.unwrap_or(self.request)
     }
@@ -1270,7 +1285,7 @@ pub fn resolve(
 ) -> rusqlite::Result<Option<String>> {
     let seen = &answer.seen;
     let stored = channel::read(conn, seen.channel)?;
-    let outlet = stored.map(|stored| stored.outlet());
+    let outlet = stored.as_ref().map(Stored::outlet);
     let can_look = outlet.is_none_or(Outlet::can_look);
     let takes_ids = outlet.is_some_and(Outlet::takes_ids);
     let is_manual = outlet.is_some_and(Outlet::is_manual);
@@ -1290,9 +1305,10 @@ pub fn resolve(
         {
             (id, delivery)
         }
-        None if let Some(network) = outlet.filter(|_| is_certain) => {
+        None if let Some(stored) = stored.filter(|_| is_certain) => {
+            let (network, name) = (stored.channel.platform_name(), &stored.channel.name);
             return Ok(Some(format!(
-                "You have marked a post on {network} as posted that Piggy does not have for this channel. You do not have to publish it there again. Choose the channel in the draft, press “Post it by hand now”, and then “Mark as posted”."
+                "Piggy could not save that you have posted this on {network} ({name}). You do not have to publish it again. Choose only this channel in the draft, press “Post it by hand now”, and then “Mark as posted”."
             )));
         }
         _ => return Ok(Some("Piggy knows by now what became of this post.".into())),
@@ -1489,13 +1505,10 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
     }
     let delivery = match lost.state {
         State::Published | State::Failed | State::Canceled => lost,
-        // The publisher asks the user when it is due, also if that was long ago.
-        _ if is_manual => Delivery {
-            state: State::Pending,
-            check_at: lost.due_at,
-            error: None,
-            ..lost
-        },
+        _ if is_manual => {
+            lost.starts_over();
+            lost
+        }
         State::Pending if is_early && is_direct => Delivery {
             check_at: lost.due_at.filter(|_| lost.doubt.is_none()),
             ..lost

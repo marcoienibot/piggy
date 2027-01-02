@@ -30,7 +30,7 @@ import {
   type Waiting,
 } from "./db";
 import { newId } from "./ids";
-import { publishes, settle } from "./outbox";
+import { moveToEnd, publishes, settle } from "./outbox";
 import {
   asTyped,
   firstSegment,
@@ -338,12 +338,14 @@ export function unschedule<A extends Asked>(db: Db, post: string, asked: A[]): P
       const deliveries = rest.map((one) => nameOf(waiting, one));
       // The server only moves a post as a whole, and at the new time it can be too late to take anything back. So the new
       // time of the other channels comes after this.
-      const changes = await db.outbox.where("[entity+row]").equals(["post", post]).sortBy("n");
-      const moves = changes.findIndex(({ change, sent }) => change.type === "reschedule" && !sent);
-      const later = moves < 0 ? [] : changes.slice(moves);
-      await db.outbox.bulkDelete(later.map(({ n }) => n));
+      const isMove = ({ change, sent }: Waiting) => change.type === "reschedule" && !sent;
+      const ofPost = db.outbox.where("[entity+row]").equals(["post", post]);
+      const move = await ofPost.filter(isMove).first();
+      const last = await db.outbox.orderBy("n").last();
       await queue(db, "post", post, { id: newId(), type: "unschedule", post, deliveries });
-      await db.outbox.bulkAdd(later.map(({ n, ...change }) => change));
+      if (move && last) {
+        await moveToEnd(db, move.n, last.n);
+      }
     }
     await settle(db, "post", post);
     return rest;

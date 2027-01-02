@@ -79,6 +79,8 @@ pub async fn add(
     };
     let channel = stored.id();
     app.write(move |conn| channel::store(conn, stored)).await?;
+    // A backup can have posts for it.
+    app.publisher.wake();
     Ok(Json(Added { channel }))
 }
 
