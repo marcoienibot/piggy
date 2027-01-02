@@ -561,6 +561,29 @@ test("the address book can be edited in the settings", async () => {
   await screen.findByText("“Alice from Acme” on LinkedIn, @alice on X");
 });
 
+test("an empty field shows the name, which goes out there and is not stored", async () => {
+  for (const channel of [X, LINKEDIN]) {
+    await receive("channel", channel);
+  }
+  show("/settings");
+  await userEvent.click(await button("Add person"));
+  const shown = () => ["X", "LinkedIn"].map((name) => field(name).placeholder);
+  expect(shown()).toEqual(["", ""]);
+  await userEvent.type(field("Name"), " ");
+  expect(shown()).toEqual(["", ""]);
+  await userEvent.type(field("Name"), "Alice");
+  expect(shown()).toEqual(["Alice", "Alice"]);
+  await userEvent.type(field("Name"), " R.");
+  expect(shown()).toEqual(["Alice R.", "Alice R."]);
+  await userEvent.type(field("X"), "@alice");
+  await userEvent.click(await button("Save"));
+  await screen.findByText("@alice on X");
+  expect(await changes("save_person")).toMatchObject([
+    { name: "Alice R.", texts: { x: "@alice" }, is_new: true },
+  ]);
+  expect((await loadPeople())[0]?.texts).toEqual({ x: "@alice" });
+});
+
 test("shows what was not saved because another device added the same name", async () => {
   show("/settings");
   await userEvent.click(await button("Add person"));

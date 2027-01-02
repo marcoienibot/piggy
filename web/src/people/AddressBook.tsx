@@ -163,15 +163,17 @@ function PersonForm(props: {
       </div>
       <p className="muted">
         {networks.length > 0
-          ? "Where you write nothing, Piggy writes the name. LinkedIn and Facebook make no tag out of a text, so other words are best there."
+          ? "An empty field gets the name. LinkedIn and Facebook make no tag out of a text, so other words are best there."
           : "Connect an account first, to write who they are there. Until then, Piggy writes the name."}
       </p>
-      {networks.map(({ id: network, name, example_tag }) => (
+      {networks.map(({ id: network, name: networkName = network, example_tag }) => (
         <div key={network} className="field">
-          <label htmlFor={`${id}-${network}`}>{name ?? network}</label>
+          <label htmlFor={`${id}-${network}`}>{networkName}</label>
           <input
             id={`${id}-${network}`}
             value={texts[network] ?? ""}
+            // What goes out if the field stays empty. The name can change later, so it is not stored.
+            placeholder={name.trim()}
             onChange={({ currentTarget: { value } }) => setTexts({ ...texts, [network]: value })}
             maxLength={200}
             autoComplete="off"

@@ -135,7 +135,8 @@ javascript:void open("https://piggy.example/share?"+new URLSearchParams({title:d
 
 A handle in a text, such as `@alice`, goes out as you wrote it, and most networks make a tag out of it. But people have
 another handle on every network, and none on some. For that, the settings of Piggy have an address book. For everybody in
-it, you write what each network gets: their handle, or other words. Where you write nothing, it gets the name.
+it, you write what each network gets: their handle, or other words. Where you write nothing, it gets the name, which the
+field shows in gray.
 
 In a post, write `@` and choose somebody. `@{Alice Rossi}` then stands for them, and Piggy shows below the text what
 becomes of it on each channel, and counts the characters of that. A post that is scheduled already keeps the handles that
