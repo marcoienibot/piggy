@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
@@ -27,6 +27,7 @@ afterEach(() => vi.unstubAllGlobals());
 const byHand = { service: "direct", reminders: "always", default_reminder: true } as const;
 const LINKEDIN = channelLike({ ...byHand, platform: "linkedin", name: "Bakery", handle: null });
 const X = channelLike({ ...byHand, platform: "x", name: "Bakery", handle: null });
+const INSTAGRAM = channelLike({ ...byHand, platform: "instagram", name: "Bakery", handle: null });
 const MASTODON = channelLike({ service: "direct", platform: "mastodon", name: "Bakery" });
 const PAGE = "https://www.linkedin.com/feed/update/1";
 
@@ -63,6 +64,24 @@ async function image(alt_text = "", mime = "image/png", content = "bread") {
   return { id, alt_text };
 }
 
+interface Written {
+  first?: string;
+  /** There is an image for each of them. */
+  alt?: string[];
+  posts?: number;
+  comment?: string;
+}
+
+/** Opens a post that is due. */
+async function showPost(channel: typeof LINKEDIN, post: Written) {
+  const { first = "Fresh bread", alt = [], posts = 1, comment } = post;
+  const images = await Promise.all(alt.map((alt_text) => image(alt_text)));
+  const others = Array.from({ length: posts - 1 }, () => text("And cake"));
+  const segments = [text(first, ...images), ...others];
+  const settings = comment ? { firstComment: comment } : {};
+  open((await waiting(channel, { content: { segments, settings } })).post);
+}
+
 /** A draft for some channels. */
 const draft = (...channels: string[]) =>
   receive("post", {
@@ -73,10 +92,33 @@ const draft = (...channels: string[]) =>
     channels,
   });
 
-/** Puts a share sheet into the browser. */
-function shareSheet(canShare: (data: ShareData) => boolean = () => true) {
-  const share = vi.fn<(data: ShareData) => Promise<void>>(async () => {});
-  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { share, canShare }));
+/** What a browser has, or not. */
+function give(news: Partial<Pick<Navigator, "share" | "canShare" | "clipboard">>) {
+  const get = (old: Navigator, name: keyof Navigator) =>
+    Reflect.get(name in news ? news : old, name);
+  vi.stubGlobal("navigator", new Proxy(navigator, { get }));
+}
+
+function clipboard() {
+  const writeText = vi.fn<(text: string) => Promise<void>>(async () => {});
+  give({ clipboard: { writeText } as Partial<Clipboard> as Clipboard });
+  return writeText;
+}
+
+/** Returns a function that waits until the page has read the files that are on this device. */
+function watchFiles() {
+  const read = vi.spyOn(db.blobs, "bulkGet");
+  return async () => {
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    await act(() => Promise.all(read.mock.results.map(({ value }) => value)));
+  };
+}
+
+/** A phone with a share sheet. */
+function phone(canShare: (data?: ShareData) => boolean = () => true) {
+  const share = vi.fn<(data?: ShareData) => Promise<void>>(async () => {});
+  give({ share, canShare });
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
   return share;
 }
 
@@ -124,18 +166,14 @@ test("everything for a post is there to copy and to save", async () => {
   const link = (name: string) => item.findByRole<HTMLAnchorElement>("link", { name });
   expect((await link("Download image 1")).download).toBe("piggy-1.jpg");
   expect((await link("Download image 2")).download).toBe("piggy-2.png");
-  expect((await link("Open X")).href).toBe("https://x.com/compose/post");
-  // This browser has no share sheet.
-  expect(item.queryByRole("button", { name: /^Share/ })).toBeNull();
   // The text is there once, and Piggy does not ask whether it is on X already.
   expect(screen.getAllByText("And cake")).toHaveLength(1);
   expect(screen.queryByText(/Piggy does not publish it again/)).toBeNull();
 });
 
 test("says what is special about a post on Instagram", async () => {
-  const instagram = channelLike({ ...byHand, platform: "instagram", name: "Bakery" });
   const settings = { type: "reel", firstComment: "Recipe: example.com" };
-  const { post } = await waiting(instagram, {
+  const { post } = await waiting(INSTAGRAM, {
     content: { segments: [text("Fresh bread")], settings },
   });
   open(post);
@@ -211,41 +249,207 @@ test("a browser knows without the server that it is time", async () => {
   expect(screen.queryByText(/Should have gone out/)).toBeNull();
 });
 
-test("the files go to the share sheet of the system", async () => {
-  const share = shareSheet(({ files = [] }) => files.every(({ name }) => name.endsWith(".png")));
-  const segments = [text("One", await image(), await image()), text("Two", await image("", "a/b"))];
+/** What the page says about the text. */
+const TEXT = "The text gets copied, too. Paste it there if it is missing.";
+
+test.each<[string, typeof LINKEDIN, Written, string]>([
+  ["X", X, {}, TEXT],
+  ["X", X, { alt: [""] }, `${TEXT} Also add the image from below.`],
+  [
+    "X",
+    X,
+    { alt: ["A loaf"], posts: 2 },
+    `${TEXT} Also add the image, the alt text and the other post from below.`,
+  ],
+  ["X", X, { posts: 3 }, `${TEXT} Also add the other 2 posts from below.`],
+  [
+    "LinkedIn",
+    LINKEDIN,
+    { alt: ["A loaf", "A cake"] },
+    `${TEXT} Also add the images and the alt texts from below.`,
+  ],
+  ["LinkedIn", LINKEDIN, { first: " ", alt: [""] }, "Also add the image from below."],
+  ["LinkedIn", LINKEDIN, { first: "面".repeat(3000) }, TEXT],
+  [
+    "Instagram",
+    INSTAGRAM,
+    { alt: [""], comment: "Recipe" },
+    `${TEXT} Also add the image and the first comment from below.`,
+  ],
+])("on a computer, %s opens with what it takes", async (name, channel, post, hint) => {
+  const copied = clipboard();
+  // It has a share sheet, too, but not with the networks.
+  give({ share: async () => {}, canShare: () => true });
+  await showPost(channel, post);
+  const main = await screen.findByRole<HTMLAnchorElement>("link", { name: `Open ${name}` });
+  expect(main.className).toBe("button");
+  expect(main.target).toBe("_blank");
+  // Instagram takes no text, and a text can be missing or too long.
+  const isFilled = name !== "Instagram" && !post.first;
+  expect(new URL(main.href).searchParams.get("text")).toBe(isFilled ? "Fresh bread" : null);
+  await screen.findByText(hint);
+  expect(screen.queryByRole("button", { name: /^Share/ })).toBeNull();
+  await userEvent.click(main);
+  const { first = "Fresh bread" } = post;
+  // What the user has copied stays if there is nothing else.
+  expect(copied.mock.calls).toEqual(first.trim() ? [[first]] : []);
+});
+
+test.each<[string, typeof LINKEDIN, Written, string]>([
+  [
+    "X",
+    X,
+    { alt: ["A loaf"] },
+    `Choose X in the list that opens. ${TEXT} Also add the alt text from below. If X is not in the list, use “Open X” and add the image yourself.`,
+  ],
+  [
+    "LinkedIn",
+    LINKEDIN,
+    {},
+    `Choose LinkedIn in the list that opens. ${TEXT} If LinkedIn is not in the list, use “Open LinkedIn”.`,
+  ],
+  [
+    "Instagram",
+    INSTAGRAM,
+    { alt: ["", ""], comment: "Recipe" },
+    `Choose Instagram in the list that opens. ${TEXT} Also add the first comment from below. If Instagram is not in the list, use “Open Instagram” and add the images yourself.`,
+  ],
+])("on a phone, the app of %s gets what it takes", async (name, channel, post, hint) => {
+  const copied = clipboard();
+  const share = phone();
+  await showPost(channel, post);
+  const main = await button(`Share to ${name}`);
+  expect(main.className).toBe("button");
+  expect((await screen.findByRole("link", { name: `Open ${name}` })).className).toBe(
+    "button secondary",
+  );
+  await screen.findByText(hint);
+  await userEvent.click(main);
+  await vi.waitFor(() => expect(share).toHaveBeenCalledOnce());
+  expect(copied.mock.calls).toEqual([["Fresh bread"]]);
+  // Some apps drop a file or the text if they get both.
+  const { files, ...others } = share.mock.calls[0]?.[0] ?? {};
+  expect(others).toEqual(post.alt ? {} : { text: "Fresh bread" });
+  expect(files?.length).toBe(post.alt?.length);
+  await screen.findByText(/The text was copied\. Paste it there/);
+  // For a phone without the app.
+  await userEvent.click(screen.getByRole("link", { name: `Open ${name}` }));
+  await vi.waitFor(() => expect(copied).toHaveBeenCalledTimes(2));
+});
+
+test("on a phone, the link is better if the app takes the text, or if there is no share sheet for the files", async () => {
+  phone(({ files } = {}) => !files);
+  await showPost(X, {});
+  const main = await screen.findByRole<HTMLAnchorElement>("link", { name: "Open X" });
+  expect([main.className, main.href]).toEqual([
+    "button",
+    "https://x.com/intent/tweet?text=Fresh%20bread",
+  ]);
+  cleanup();
+  await showPost(LINKEDIN, { alt: [""] });
+  const other = await screen.findByRole("link", { name: "Open LinkedIn" });
+  expect(other.className).toBe("button");
+  await screen.findByText(/Also add the image from below\.$/);
+  expect(screen.queryByRole("button", { name: /^Share/ })).toBeNull();
+});
+
+test("only says that the text was copied if it was", async () => {
+  const copied = clipboard();
+  await showPost(LINKEDIN, {});
+  const link = await screen.findByRole("link", { name: "Open LinkedIn" });
+  await userEvent.click(link);
+  await screen.findByText("The text was copied. Paste it there if it is missing.");
+  expect(copied.mock.calls).toEqual([["Fresh bread"]]);
+  copied.mockRejectedValue(new DOMException("", "NotAllowedError"));
+  await userEvent.click(link);
+  await screen.findByText("If the text is missing there, take it from below.");
+  cleanup();
+
+  // As without HTTPS.
+  give({ clipboard: undefined });
+  await showPost(INSTAGRAM, { alt: [""] });
+  await screen.findByText(
+    "If the text is missing there, take it from below. Also add the image from below.",
+  );
+  await userEvent.click(await screen.findByRole("link", { name: "Open Instagram" }));
+  expect(screen.queryByText(/was copied/)).toBeNull();
+});
+
+test("the files of each post go to the share sheet of the system", async () => {
+  const share = phone(({ files = [] } = {}) => files.every(({ name }) => name.endsWith(".png")));
+  const first = text("One", await image(), await image());
+  const segments = [first, text("Two", await image()), text("Three", await image("", "a/b"))];
   const { post } = await waiting(X, { content: { segments, settings: {} } });
   open(post);
+  const main = await button("Share to X");
+  const second = await button("Share image");
   // Only for the files that the browser takes.
-  const button = await screen.findByRole("button", { name: /^Share/ });
-  expect(button.textContent).toBe("Share files");
-  await userEvent.click(button);
-  await vi.waitFor(() => expect(share).toHaveBeenCalledOnce());
-  // Some apps drop a text that comes with files.
-  const [data] = share.mock.calls[0] ?? [];
-  expect(Object.keys(data ?? {})).toEqual(["files"]);
-  expect(data?.files?.map(({ name, type }) => [name, type])).toEqual([
-    ["piggy-1.png", "image/png"],
-    ["piggy-2.png", "image/png"],
+  expect(screen.getAllByRole("button", { name: /^Share/ })).toEqual([main, second]);
+  await userEvent.click(main);
+  await userEvent.click(second);
+  await vi.waitFor(() => expect(share).toHaveBeenCalledTimes(2));
+  const given = share.mock.calls.map(([data]) =>
+    data?.files?.map(({ name, type }) => [name, type]),
+  );
+  expect(given).toEqual([
+    [
+      ["piggy-1.png", "image/png"],
+      ["piggy-2.png", "image/png"],
+    ],
+    [["piggy-3.png", "image/png"]],
   ]);
-  expect(await data?.files?.[0]?.text()).toBe("bread");
+  expect(await share.mock.calls[0]?.[0]?.files?.[0]?.text()).toBe("bread");
+});
 
+test("the share sheet opens right after the press, and says why not", async () => {
+  const share = phone();
+  const areRead = watchFiles();
+  await showPost(LINKEDIN, { alt: [""] });
+  const main = await button("Share to LinkedIn");
+  // Nothing may take time in between, so the image is there before.
+  await areRead();
+  fireEvent.click(main);
+  expect(share).toHaveBeenCalledOnce();
+  expect(share.mock.calls[0]?.[0]?.files?.[0]?.name).toBe("piggy-1.png");
+  const alert = () => screen.getAllByRole("alert").find((one) => one.textContent !== "");
   // The user closes the sheet.
   share.mockRejectedValueOnce(new DOMException("", "AbortError"));
-  await userEvent.click(button);
+  await userEvent.click(main);
   await vi.waitFor(() => expect(share).toHaveBeenCalledTimes(2));
-  const problem = () => screen.queryByText("The files are ready now. Press the button once more.");
-  expect(problem()).toBeNull();
+  expect(alert()).toBeUndefined();
+  // To press it again would not help.
   share.mockRejectedValueOnce(new DOMException("", "NotAllowedError"));
-  await userEvent.click(button);
-  await vi.waitFor(() => expect(problem()).not.toBeNull());
-  await userEvent.click(button);
-  await vi.waitFor(() => expect(problem()).toBeNull());
-  expect(share).toHaveBeenCalledTimes(4);
+  await userEvent.click(main);
+  await vi.waitFor(() =>
+    expect(alert()?.textContent).toMatch(/^Your browser does not share this, maybe/),
+  );
+  await userEvent.click(main);
+  await vi.waitFor(() => expect(alert()).toBeUndefined());
+});
+
+test("no file is left behind if one of them has to be loaded", async () => {
+  const share = phone();
+  const id = await receive("media", { ...storedImage(), mime: "video/mp4" });
+  const files = [await image(), { id, alt_text: "" }];
+  const { post } = await waiting(X, {
+    content: { segments: [text("Look", ...files)], settings: {} },
+  });
+  fetchMock.mockImplementation(async () =>
+    Object.assign(session("signed_in"), { blob: async () => new File(["film"], "") }),
+  );
+  const areRead = watchFiles();
+  open(post);
+  await screen.findByText(/ and add the files yourself\.$/);
+  await areRead();
+  await userEvent.click(await button("Share to X"));
+  await vi.waitFor(() => expect(share).toHaveBeenCalledOnce());
+  const shared = share.mock.calls[0]?.[0]?.files ?? [];
+  expect(shared.map(({ name }) => name)).toEqual(["piggy-1.png", "piggy-2.mp4"]);
+  expect(await Promise.all(shared.map((file) => file.text()))).toEqual(["bread", "film"]);
 });
 
 test("a video comes from the server", async () => {
-  const share = shareSheet();
+  const share = phone();
   const media = { ...storedImage(), mime: "video/quicktime" };
   const id = await receive("media", media);
   const segments = [text("Look", { id, alt_text: "" })];
@@ -264,22 +468,33 @@ test("a video comes from the server", async () => {
   open(post);
   const link = await screen.findByRole<HTMLAnchorElement>("link", { name: "Download video 1" });
   expect([link.getAttribute("href"), link.download]).toEqual([`/api/media/${id}`, "piggy-1.mov"]);
-  await userEvent.click(await button("Share file"));
+  const loads = () => fetchMock.mock.calls.filter(([path]) => path === `/api/media/${id}`).length;
+  // It can be big, so the user has to ask for it.
+  const main = await button("Share to LinkedIn");
+  expect(loads()).toBe(0);
+  await userEvent.click(main);
   await screen.findByText("Piggy could not load the file.");
   isThere = true;
-  await userEvent.click(await button("Share file"));
-  await vi.waitFor(() => expect(share).toHaveBeenCalledOnce());
-  expect(await share.mock.calls[0]?.[0].files?.[0]?.text()).toBe("film");
+  // That took so long that the browser wants another press.
+  share.mockRejectedValueOnce(new DOMException("", "NotAllowedError"));
+  await userEvent.click(main);
+  await screen.findByText("Everything is ready now. Press the button once more.");
+  expect(loads()).toBe(2);
+  await userEvent.click(main);
+  await vi.waitFor(() => expect(share).toHaveBeenCalledTimes(2));
+  expect(loads()).toBe(2);
+  const files = share.mock.calls.map(([data]) => data?.files?.[0]?.text());
+  expect(await Promise.all(files)).toEqual(["film", "film"]);
 });
 
 test("another version of a post starts from the beginning", async () => {
-  const share = shareSheet();
+  const share = phone();
   const segment = text("Fresh bread", await image());
   const { post, row } = await waiting(LINKEDIN, { content: { segments: [segment], settings: {} } });
   open(post);
   const link = () => screen.findByLabelText<HTMLInputElement>("Link to the post (optional)");
   await userEvent.type(await link(), PAGE);
-  await userEvent.click(await button("Share file"));
+  await userEvent.click(await button("Share to LinkedIn"));
   await vi.waitFor(() => expect(share).toHaveBeenCalledOnce());
 
   // Another device has taken it back, changed it and published it again.
@@ -288,14 +503,14 @@ test("another version of a post starts from the beginning", async () => {
   await change(row, { request: newId(), content });
   await screen.findByText("Fresh cake");
   expect((await link()).value).toBe("");
-  await userEvent.click(await button("Share file"));
+  await userEvent.click(await button("Share to LinkedIn"));
   await vi.waitFor(() => expect(share).toHaveBeenCalledTimes(2));
-  const files = share.mock.calls.map(([data]) => data.files?.[0]?.text());
+  const files = share.mock.calls.map(([data]) => data?.files?.[0]?.text());
   expect(await Promise.all(files)).toEqual(["bread", "cake"]);
 });
 
 test("a file that is not in the draft any more keeps its type", async () => {
-  const share = shareSheet(({ files = [] }) => files.every(({ type }) => type === "image/png"));
+  const share = phone(({ files = [] } = {}) => files.every(({ type }) => type === "image/png"));
   const { post, channel } = await waiting(LINKEDIN, {
     content: { segments: [text("Fresh bread", await image())], settings: {} },
   });
@@ -305,7 +520,7 @@ test("a file that is not in the draft any more keeps its type", async () => {
   open(post);
   const link = await screen.findByRole<HTMLAnchorElement>("link", { name: "Download image 1" });
   expect(link.download).toBe("piggy-1.png");
-  await userEvent.click(await button("Share file"));
+  await userEvent.click(await button("Share to LinkedIn"));
   await vi.waitFor(() => expect(share).toHaveBeenCalledOnce());
 });
 

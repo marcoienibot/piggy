@@ -28,6 +28,7 @@ export function openBrowser() {
   URL.createObjectURL = () => "blob:file";
   URL.revokeObjectURL = () => {};
   Element.prototype.scrollIntoView = () => {};
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
   // Without them, a popover is always hidden.
   HTMLElement.prototype.showPopover = function () {
     this.style.display = "block";

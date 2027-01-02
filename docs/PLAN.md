@@ -183,7 +183,11 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - They are entries in the catalog like all others, so drafts, counters, checks, the address book, posting times and agents need nothing new. Piggy never sends a request to their networks.
 - They wait for their time like direct accounts, with the same look at the clock. Being late is harmless, because nothing goes out by itself. So a post that was due while Piggy was off still waits for the user.
 - The user needs the network and not Piggy to publish. So a browser also shows that it is time when it cannot reach the server, and what the user says waits in the outbox like everything else.
-- The web app has one button that copies each text, and another one for the files, because some apps drop the text when both are shared together. The share sheet of the system is not in every browser, so there is always a download.
+- The web app has one main button, which goes as far as the network allows. X and LinkedIn have an address that starts a post with a text, but nothing takes files that way. LinkedIn does not document its address, and its app ignores the text. So on a phone or a tablet, which is a device whose main pointer is coarse, everything but a text for X goes to the share sheet of the system. A computer can have a share sheet, too, but not with these networks.
+- The share sheet gets the files without the text, because some apps drop one of them when both are shared together. The same press copies the text for that, and also if the address has it. The page only says that the text was copied once the browser says so.
+- An address goes without a text that is too long for it, because LinkedIn and X would answer with an error.
+- Images are read before the press, because Safari can refuse the share sheet if something takes time in between. A video is only loaded when the user asks for it, and then the browser can want a second press.
+- The share sheet is not in every browser, and can refuse files: Chrome takes up to 10 and 50 MB, and no `.mov`. So there is always a copy button for each text and a download for each file.
 - There is no login, so nobody checks the name that the user enters. The same name on the same network is the same channel, also after it was removed.
 
 **What it costs.** Measured with a fake Buffer:
