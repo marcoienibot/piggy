@@ -844,6 +844,38 @@ test("publishes exactly what is shown, and locks the post until it is out", asyn
   expect(await published()).toEqual([]);
 });
 
+test("a change can be undone until the post goes out, and other things also after that", async () => {
+  const other = await receive("post", { ...NO_POST, segments: [segment("Other")] });
+  const { id } = await open(LONG, BLUESKY);
+  const nav = within(screen.getByRole("navigation"));
+  await userEvent.click(nav.getByRole("link", { name: /^Drafts/ }));
+  await userEvent.click(await button("Delete draft: Other"));
+  await userEvent.click(await screen.findByRole("link", { name: /^One pigs/ }));
+  await userEvent.click(await button(SPLIT));
+  const notices = () =>
+    [...document.querySelectorAll(".notice")].map(({ textContent }) => textContent);
+  const both = ["Draft deleted: OtherUndo", "Split into 3 postsUndo"];
+
+  await userEvent.click(await later());
+  fireEvent.change(time(), { target: { value: "2020-01-01T09:00" } });
+  await userEvent.click(await button("Schedule for Bluesky"));
+  await screen.findByText("Choose a time in the future.");
+  expect(notices()).toEqual(both);
+
+  await userEvent.click(screen.getByRole("radio", { name: "Now" }));
+  const mastodon = await receive("channel", MASTODON);
+  await act(() => addChannel(db, id, mastodon, {}));
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await screen.findByText(/^This was changed since you last looked at it/);
+  expect(notices()).toEqual(both);
+
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await screen.findAllByText("Waiting to be sent");
+  await vi.waitFor(() => expect(notices()).toEqual(both.slice(0, 1)));
+  await userEvent.click(await button("Undo"));
+  await vi.waitFor(async () => expect((await storedPost(other))?.deleted_at).toBeNull());
+});
+
 const later = () => screen.findByRole<HTMLInputElement>("radio", { name: "Later" });
 const time = () => screen.getByLabelText<HTMLInputElement>("Date and time");
 const inSeconds = (time: string) => new Date(time).getTime() / 1000;

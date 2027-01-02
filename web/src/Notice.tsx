@@ -42,6 +42,13 @@ export function useNotify() {
   return use(NoticeContext);
 }
 
+const DropContext = createContext<(draft: string) => void>(() => {});
+
+/** Returns a function that takes away the notices about a draft. Once it goes out, an undo would come too late. */
+export function useDropNotices() {
+  return use(DropContext);
+}
+
 export function NoticeProvider({ children }: { children: ReactNode }) {
   const [notices, setNotices] = useState<Shown[]>([]);
 
@@ -61,6 +68,10 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
     },
     [show],
   );
+
+  const drop = useCallback((draft: string) => {
+    setNotices((notices) => notices.filter((notice) => notice.draft !== draft));
+  }, []);
 
   function close({ id }: Shown) {
     setNotices((notices) => notices.filter((notice) => notice.id !== id));
@@ -89,7 +100,7 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
 
   return (
     <NoticeContext value={notify}>
-      {children}
+      <DropContext value={drop}>{children}</DropContext>
       {/* Not atomic: only the new one is read out. */}
       <div role="status" aria-atomic={false}>
         {notices.length > 0 && <Notices notices={notices} onClose={close} onUndo={undo} />}

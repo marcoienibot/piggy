@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { AltTextHint } from "../ai/AltTextHint";
 import { isManual } from "../channels/manual";
 import { describeSame, listed, type NamedChannel, sameAccounts } from "../channels/useChannels";
+import { useDropNotices } from "../Notice";
 import { useOffline } from "../offline";
 import type { PostRules } from "../people/people";
 import type { Rules } from "../rules/useRules";
@@ -45,6 +46,7 @@ export function PublishPanel(props: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
   const isOffline = useOffline();
+  const dropNotices = useDropNotices();
 
   const channels = targets.map(({ channel }) => channel);
   const errors = findings.filter(({ problem }) => problem.severity === "error");
@@ -102,6 +104,7 @@ export function PublishPanel(props: Props) {
         }
         await publish(db, id, { at, deliveries: shown });
         plan.forget();
+        dropNotices(id);
       });
     });
   }
