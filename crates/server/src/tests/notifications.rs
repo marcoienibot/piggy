@@ -17,8 +17,9 @@ use super::{
     fake::{Fake, KEY, NEW_KEY, Reaction, works},
     manual::publish_by_hand,
     mastodon::Toot,
+    media::upload_png,
     publishing::{connect, kill, later, publish},
-    sync::{Browser, id, with_id},
+    sync::{Browser, id, save, with_id},
     telegram::NEWS,
     *,
 };
@@ -269,6 +270,29 @@ async fn everything_that_needs_the_user_is_told() {
     browser.resolve(&post, &setup.channel, false).await;
     setup.wait(&post, "failed").await;
     assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+}
+
+#[tokio::test]
+async fn a_post_without_text_is_called_after_its_image() {
+    let setup = mastodon().await;
+    let phone = setup.phone().await;
+    let browser = setup.browser();
+    for (alt_text, body) in [("", "No text"), ("The red\nbarn", "The red barn")] {
+        let image = id();
+        upload_png(&browser, &image).await;
+        let (post, mut request) = browser
+            .draft_with(&image, alt_text, &[&setup.channel])
+            .await;
+        let [before, after] =
+            ["Look", ""].map(|text| json!({ "id": post, "text": text, "media_ids": [image] }));
+        browser.push(save(&post, &[before], &[after])).await;
+        request["deliveries"][0]["segments"][0]["text"] = "".into();
+        setup.fake.next(TOOT, refusal());
+        assert_eq!(browser.push(request).await.0, Value::Null);
+        setup.wait(&post, "failed").await;
+        let news = about(&post, "Not published on Mastodon", body);
+        assert_eq!(setup.told(&phone).await, [news]);
+    }
 }
 
 #[tokio::test]
