@@ -1310,6 +1310,11 @@ button.finding::after {
   justify-self: start;
 }
 
+/* On a phone, two of them fit beside each other. */
+.offered-times .button {
+  padding-inline: 0.75rem;
+}
+
 .outgoing {
   display: grid;
   gap: 0.75rem;

@@ -41,8 +41,9 @@ import {
   session,
   storedImage,
 } from "../testing";
+import { offeredTimes } from "./offeredTimes";
 import { channelLike, deliveryLike, receive, sendAll, storedPost } from "./testing";
-import { formatTime, now } from "./time";
+import { formatTime, now, toLocalInput } from "./time";
 import { loadNextFree } from "./useNextFree";
 
 beforeEach(() => {
@@ -2204,6 +2205,44 @@ test("a scheduled post gets another time in one step", async () => {
     await receive("delivery", moved, row);
   });
   await screen.findByText(`Scheduled for ${formatTime(NEW_TIME)}`);
+});
+
+test("one press fills in a time, and schedules nothing", async () => {
+  await open("Hello", X);
+  await userEvent.click(await later());
+  await userEvent.clear(time());
+  await userEvent.click(await button("Schedule for X"));
+  await screen.findByText("Choose a time in the future.");
+  // The hour begins with the press.
+  const pressedAt = Date.now() + 10 * 60_000;
+  vi.spyOn(Date, "now").mockReturnValue(pressedAt);
+  const inAnHour = await button("In an hour");
+  await userEvent.click(inAnHour);
+  expect(time().value).toBe(toLocalInput(new Date(pressedAt + 3_600_000)));
+  expect(screen.queryByText("Choose a time in the future.")).toBeNull();
+  expect(document.activeElement).toBe(inAnHour);
+  expect((await later()).checked).toBe(true);
+  await inOrder(async () => {});
+  expect(await published()).toEqual([]);
+
+  await userEvent.click(await button("Schedule for X"));
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+  expect((await published())[0]?.at).toBe(Math.floor(pressedAt / 60_000) * 60 + 3600);
+});
+
+test("one press also fills in another time for a scheduled post", async () => {
+  await openKept(OLD_TIME, MASTODON);
+  await openTimeForm();
+  await userEvent.clear(time());
+  await userEvent.click(await button("Save"));
+  await screen.findByText("Choose a time in the future.");
+  const tomorrow = offeredTimes(now())[1];
+  await userEvent.click(await button(tomorrow?.label ?? ""));
+  expect(screen.queryByText("Choose a time in the future.")).toBeNull();
+  expect(time().value).toMatch(/T09:00$/);
+  expect(await db.outbox.count()).toBe(0);
+  await userEvent.click(await button("Save"));
+  await screen.findByText(`Being moved to ${formatTime(tomorrow?.time ?? 0)}`);
 });
 
 test("nothing changes without another time", async () => {

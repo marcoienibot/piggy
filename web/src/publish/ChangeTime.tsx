@@ -83,7 +83,7 @@ function TimeForm(props: Props & { next: NonNullable<ReturnType<typeof useNextFr
           </WhenChoice>
         </fieldset>
       )}
-      {!isNext && <TimeField plan={plan} />}
+      {!isNext && <TimeField plan={plan} onChange={clearError} />}
       <p role="alert" className="error">
         {error}
       </p>

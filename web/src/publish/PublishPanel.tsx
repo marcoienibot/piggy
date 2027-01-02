@@ -137,7 +137,7 @@ export function PublishPanel(props: Props) {
       </fieldset>
       {choice === "later" && (
         <>
-          <TimeField plan={plan} />
+          <TimeField plan={plan} onChange={clearError} />
           {next && !next.hasTimes && (
             <p className="muted">
               Do you post at the same times each week? Add them in the{" "}

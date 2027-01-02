@@ -1,7 +1,8 @@
 import { type ReactNode, useId } from "react";
 import { db } from "../sync/db";
 import { WEEKS } from "./nextFree";
-import { formatTime, now, timeZone, toLocalInput } from "./time";
+import { offeredTimes, timeOf } from "./offeredTimes";
+import { formatTime, now, timeZone, toLocalInput, useNow } from "./time";
 import { loadNextFree, type useNextFree } from "./useNextFree";
 import type { useWhen } from "./useWhen";
 
@@ -38,20 +39,42 @@ export function NextFreeChoice(props: { plan: Plan; next: Next; onChoose: () => 
   );
 }
 
-export function TimeField({ plan }: { plan: Plan }) {
+/** `onChange` is for what the page says about the time that was there before. */
+export function TimeField({ plan, onChange }: { plan: Plan; onChange: () => void }) {
   const id = useId();
+  const offered = offeredTimes(useNow());
+
+  function change(time: string) {
+    onChange();
+    plan.setTime(time);
+  }
+
   return (
-    <div className="field time-field">
-      <label htmlFor={id}>Date and time</label>
-      <input
-        id={id}
-        type="datetime-local"
-        value={plan.time}
-        min={toLocalInput(new Date())}
-        onChange={({ currentTarget }) => plan.setTime(currentTarget.value)}
-      />
-      <p className="muted">In the time zone of this device: {timeZone()}.</p>
-    </div>
+    <>
+      <div className="field time-field">
+        <label htmlFor={id}>Date and time</label>
+        <input
+          id={id}
+          type="datetime-local"
+          value={plan.time}
+          min={toLocalInput(new Date())}
+          onChange={({ currentTarget }) => change(currentTarget.value)}
+        />
+        <p className="muted">In the time zone of this device: {timeZone()}.</p>
+      </div>
+      <div className="chips offered-times">
+        {offered.map((one) => (
+          <button
+            key={one.label}
+            type="button"
+            className="button secondary"
+            onClick={() => change(toLocalInput(new Date(timeOf(one, now()) * 1000)))}
+          >
+            {one.label}
+          </button>
+        ))}
+      </div>
+    </>
   );
 }
 
