@@ -57,7 +57,11 @@ select {
   padding: 0.125rem 0;
   border-radius: 0.25rem;
   cursor: pointer;
-  /* Not under the status line, which can have three lines, nor under the buttons. */
+}
+
+/* Not under the status line, which can have three lines, nor under the buttons. */
+.suggestions,
+.edit {
   scroll-margin: 2rem 0 calc(var(--decision, 0px) + 1rem);
 }
 
@@ -161,6 +165,7 @@ select {
   }
 
   /* The status line can take more lines here. */
+  .suggestions,
   .edit {
     scroll-margin-block: 6rem 1rem;
   }

@@ -69,7 +69,7 @@ test("links, mentions and hashtags change as a whole", () => {
   expect(suggest("➡️example.com/a", "➡️ example.com/a")).toBe("➡️[| ]example.com/a");
   // The new link and the old one are one edit, although the diff finds the same space between them.
   expect(suggest("Go: https://example.com/a now", "Go:\n\nhttps://example.com/b now")).toBe(
-    "Go:[ https://example.com/a |\n\nhttps://example.com/b ]now",
+    "Go:[ https://example.com/a|\n\nhttps://example.com/b] now",
   );
   // Two that were replaced are two edits.
   expect(suggest("#rome #berlin", "#roma #berlino")).toBe("[#rome|#roma] [#berlin|#berlino]");
@@ -89,6 +89,22 @@ test("a changed line break is an edit, and edits do not reach over the others", 
   expect(suggest("a\nb\nc", "x\ny\nz")).toBe("[a|x]\n[b|y]\n[c|z]");
 });
 
+test("the space around an edit is not a part of it", () => {
+  const [from, to] = ["in the shop everyday from 7 am", "in the shop every day from 7 am"];
+  expect(corrections(from, to)).toEqual([{ at: 12, removed: "everyday", added: "every day" }]);
+  expect(corrections(to, from)).toEqual([{ at: 12, removed: "every day", added: "everyday" }]);
+});
+
+test("an edit can be about nothing but space", () => {
+  expect(suggest("One  two", "One two")).toBe("One[  | ]two");
+  expect(suggest("One two", "One  two")).toBe("One[ |  ]two");
+  expect(suggest("One\n  two", "One\n    two")).toBe("One\n[  |    ]two");
+  expect(suggest("One  \ntwo", "One\ntwo")).toBe("One[  |]\ntwo");
+  expect(suggest("One two", "One\u00a0two")).toBe("One[ |\u00a0]two");
+  expect(suggest("One .Two", "One. Two")).toBe("One[ .|. ]Two");
+  expect(suggest("  One", "One")).toBe("[  |]One");
+});
+
 test("emoji stay in one piece", () => {
   expect(suggest("👨‍👩‍👧 at home", "👩‍👧 at home")).toBe("[👨‍👩‍👧|👩‍👧] at home");
 });
@@ -99,6 +115,7 @@ test("the edits give the new text, and their inverse the old one", () => {
     "Hello",
     "Hello  world\n\nThis is @piggy: https://example.com #fun",
     "Hi world\nThis was @piggy: http://example.com #fun!\n",
+    " Helloworld \nThis  is@piggy:https://example.com  # fun\n\n",
     "これはペンです。",
   ];
   for (const from of texts) {
@@ -106,6 +123,7 @@ test("the edits give the new text, and their inverse the old one", () => {
       const edits = corrections(from, to);
       expect(apply(from, edits)).toBe(to);
       expect(apply(to, inverse(edits))).toBe(from);
+      expect(edits.filter(({ removed, added }) => removed === added)).toEqual([]);
     }
   }
 });

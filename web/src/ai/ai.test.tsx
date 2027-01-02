@@ -326,6 +326,20 @@ test("a moved space can be seen", async () => {
   );
 });
 
+test("a space that is added or removed can be seen, but not the one after the edit", async () => {
+  await open(segment("Open everyday from 7"));
+  (await start()).done("Open every day from 7");
+  await announced("Edit 1 of 1: Replace “everyday” with “every[space]day”");
+  screen.getByText("everyday");
+  screen.getByText("every␣day");
+  await press("Reject");
+  await userEvent.clear(field());
+  await userEvent.type(field(), "Open  at 7");
+  (await start()).done("Open at 7");
+  await announced("Edit 1 of 1: Replace 2 spaces with a space");
+  screen.getByText("␣␣");
+});
+
 test("a different kind of space can be seen", async () => {
   await open(segment("Only 5 left"));
   (await start()).done("Only 5\u202fleft");
@@ -742,6 +756,14 @@ test("edits the text of the open tab and no other one", async () => {
   await expectTexts({ all: "The cat sat on the mat", [x]: "A cat sat on teh mat" });
 });
 
+test("the AI button does not go away for a moment when another tab is opened", async () => {
+  await openFor([X], segment("Hello"));
+  await screen.findByRole("button", { name: "AI" });
+  fireEvent.click(await screen.findByRole("tab", { name: /^X/ }));
+  screen.getByRole("tab", { name: /^X/, selected: true });
+  expect(button("AI")).toHaveProperty("disabled", false);
+});
+
 test("a run and its review go on while another tab is open", async () => {
   const before = "Teh cat sat on teh mat";
   const { id, channels } = await openFor([X, LINKEDIN], segment(before));
@@ -966,14 +988,26 @@ test("the focus stays at the AI when a run ends that another tab has seen", asyn
   expect(document.activeElement).toBe(screen.getByRole("region", { name: "AI" }));
 });
 
-test("the first edit comes into view when the user waits for it", async () => {
+test("the suggestions and the first edit come into view when the user waits for them", async () => {
   await open(segment("Teh cat"));
   const run = await start();
   const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
   run.done("The cat");
   await announced("The AI suggested 1 edit.");
-  expect(scroll.mock.contexts).toEqual([document.querySelector(".edit.current")]);
-  expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+  // The edit is the last one, so that it is in view also when there is no room for all of them.
+  const parts = [".suggestions", ".edit.current"].map((part) => document.querySelector(part));
+  expect(scroll.mock.contexts).toEqual(parts);
+  expect(scroll.mock.calls).toEqual(parts.map(() => [{ block: "nearest" }]));
+});
+
+test("the next edit comes into view, but not all of them again, which could move the buttons", async () => {
+  await open(segment("Teh cat sat on teh mat"));
+  (await start()).done("The cat sat on the mat");
+  await announced("The AI suggested 2 edits.");
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  await press("Next edit");
+  expect(scroll.mock.contexts).toContain(document.querySelector(".edit.current"));
+  expect(scroll.mock.contexts).not.toContain(document.querySelector(".suggestions"));
 });
 
 test.each([

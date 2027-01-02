@@ -38,10 +38,10 @@ export function NextFreeChoice(props: { plan: Plan; next: Next; onChoose: () => 
   );
 }
 
-export function TimeField({ plan, children }: { plan: Plan; children?: ReactNode }) {
+export function TimeField({ plan }: { plan: Plan }) {
   const id = useId();
   return (
-    <div className="field">
+    <div className="field time-field">
       <label htmlFor={id}>Date and time</label>
       <input
         id={id}
@@ -51,7 +51,6 @@ export function TimeField({ plan, children }: { plan: Plan; children?: ReactNode
         onChange={({ currentTarget }) => plan.setTime(currentTarget.value)}
       />
       <p className="muted">In the time zone of this device: {timeZone()}.</p>
-      {children}
     </div>
   );
 }

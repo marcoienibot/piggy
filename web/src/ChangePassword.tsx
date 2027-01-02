@@ -33,7 +33,7 @@ export function ChangePassword() {
       </h2>
       <p>
         A new password signs out all other browsers. Your AI agents keep working, because they use
-        tokens instead. To stop one, revoke its token under "AI agents".
+        tokens instead. To stop one, revoke its token under “AI agents”.
       </p>
       <p role="status">{isDone && "The password is changed. All other browsers are signed out."}</p>
       {isChanging ? (

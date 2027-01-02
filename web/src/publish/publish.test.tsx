@@ -3112,6 +3112,74 @@ test("every post is on the page where it belongs", async () => {
   expect(screen.queryByText("Done")).toBeNull();
 });
 
+/** Shows a post that went out to these channels. Returns what the page says then, line by line. */
+async function showPublished(...channels: [Channel, Partial<Delivery>][]) {
+  const post = await receive("post", { ...NO_POST, segments: [segment("Hello")] });
+  for (const [channel, delivery] of channels) {
+    const id = await receive("channel", channel);
+    const out = { post, channel: id, state: "published", content: content("Hello") } as const;
+    await receive("delivery", deliveryLike({ ...out, ...delivery }));
+  }
+  show("/published");
+  return () =>
+    screen.queryAllByText(/: Published /).map((line) => ({
+      line: line.textContent,
+      links: within(line.parentElement as HTMLElement)
+        .queryAllByRole("link")
+        .map((link) => [link.textContent, link.getAttribute("href")]),
+    }));
+}
+
+test("channels with a post from the same time share one line, and each has its link below", async () => {
+  const [before, later] = [now() - 3600, now() - 60];
+  const lines = await showPublished(
+    [MASTODON, { published_at: before, url: "https://mastodon.example/1" }],
+    [BLUESKY, { published_at: before, url: "https://bluesky.example/1" }],
+    [X, { published_at: before }],
+    [DEVTO, { published_at: later, url: "https://dev.example/1" }],
+  );
+  await vi.waitFor(() =>
+    expect(lines()).toEqual([
+      {
+        line: `Mastodon (Bakery), Bluesky (Bakery) and X (Acme): Published ${formatTime(before)}`,
+        links: [
+          ["Open on Mastodon", "https://mastodon.example/1"],
+          ["Open on Bluesky", "https://bluesky.example/1"],
+        ],
+      },
+      {
+        line: `Dev.to (Bakery): Published ${formatTime(later)}`,
+        links: [["Open on Dev.to", "https://dev.example/1"]],
+      },
+    ]),
+  );
+});
+
+test("the links to two accounts on the same platform can be told apart", async () => {
+  const published_at = now() - 3600;
+  const lines = await showPublished(
+    [MASTODON, { published_at, url: "https://mastodon.example/1" }],
+    [
+      { ...MASTODON, name: "Café" },
+      { published_at, url: "https://mastodon.example/2" },
+    ],
+    [X, { published_at, url: "https://x.example/1" }],
+    // Without a link, it is still not clear which of the two the other link is for.
+    [{ ...X, name: "Café" }, { published_at }],
+    [BLUESKY, { published_at, url: "https://bluesky.example/1" }],
+  );
+  await vi.waitFor(() =>
+    expect(lines().map(({ links }) => links)).toEqual([
+      [
+        ["Open on Mastodon (Bakery)", "https://mastodon.example/1"],
+        ["Open on Mastodon (Café)", "https://mastodon.example/2"],
+        ["Open on X (Acme)", "https://x.example/1"],
+        ["Open on Bluesky", "https://bluesky.example/1"],
+      ],
+    ]),
+  );
+});
+
 test("what waits for the connection can be seen and cancelled", async () => {
   const { id } = await open("Hello", X);
   await userEvent.click(await button("Publish now on X"));

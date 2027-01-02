@@ -5,12 +5,11 @@ import { showFocused } from "../keyboard";
 import { AiMenu } from "./AiMenu";
 import { useAi } from "./AiProvider";
 import { type Step, useWork } from "./AiWork";
-import { type Action, useActions } from "./actions";
+import type { Action } from "./actions";
 import { apply, corrections, follow, touchesSpecial } from "./edits";
 import { maxCharacters, tooLong } from "./limit";
 import { type Result, Review, showEdit } from "./Review";
 import { edit } from "./server";
-import { useSettings } from "./useSettings";
 import "./ai.css";
 
 interface Props {
@@ -29,9 +28,8 @@ interface Props {
  * be edited all the time, here and on other devices.
  */
 export function AiEditor({ id, text, measure, onText, children }: Props) {
-  const { offline, isReady, check } = useAi();
-  const settings = useSettings();
-  const actions = useActions()?.actions;
+  const { offline, isReady, buttons, settings, check } = useAi();
+  const actions = buttons?.actions;
   const work = useWork(id);
   const menu = useRef<HTMLButtonElement>(null);
   const isOther = work.from !== undefined && work.from !== text;
@@ -115,7 +113,7 @@ export function AiEditor({ id, text, measure, onText, children }: Props) {
       go({ name: "review", from, edits, open });
       if (wasWatched) {
         // The review is much higher than what was there, so the edit and the buttons can be off the screen.
-        showEdit(section());
+        showEdit(section(), true);
       }
     } catch (error) {
       const { aborted, reason } = cancel.signal;

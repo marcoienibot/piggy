@@ -60,11 +60,7 @@ export const PostCard = memo(function PostCard({ entry, channels, now, time }: P
                   It can be tried again after {formatTime(one.retry_at)}.
                 </span>
               )}
-              {one.url && (
-                <a className="post-link" href={one.url} target="_blank" rel="noreferrer">
-                  Open on {named[0]?.platformName}
-                </a>
-              )}
+              <PostLinks group={group} channels={channels} />
             </li>
           );
         })}
@@ -73,7 +69,29 @@ export const PostCard = memo(function PostCard({ entry, channels, now, time }: P
   );
 });
 
-/** Most posts have the same time on all channels, and nobody wants to read it five times. */
+/** An account only needs its name if another one of the group is on the same platform. */
+function PostLinks({ group, channels }: { group: Progress[]; channels: Channels }) {
+  const platforms = group.map(({ channel }) => channelOf(channels, channel).platformName);
+  const links = group.flatMap(({ channel, url }) =>
+    url ? [{ ...channelOf(channels, channel), url }] : [],
+  );
+  return (
+    links.length > 0 && (
+      <div className="post-links">
+        {links.map(({ id, platformName, label, url }) => (
+          <a key={id} className="post-link" href={url} target="_blank" rel="noreferrer">
+            Open on{" "}
+            {platforms.indexOf(platformName) === platforms.lastIndexOf(platformName)
+              ? platformName
+              : label}
+          </a>
+        ))}
+      </div>
+    )
+  );
+}
+
+/** Most posts have the same time on all channels, and nobody wants to read it five times. Only their links differ. */
 function groupByFate(
   progress: Progress[],
   channels: Channels,
@@ -83,7 +101,7 @@ function groupByFate(
   for (const one of progress) {
     const channel = channelOf(channels, one.channel);
     const fate = [describe(one, channel, now), toneOf(one, channel, now), obstacleTo(one, channel)];
-    const key = JSON.stringify([fate, one.error, one.retry_at, one.url]);
+    const key = JSON.stringify([fate, one.error, one.retry_at]);
     const group = groups.get(key);
     if (group) {
       group.push(one);

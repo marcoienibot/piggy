@@ -8,8 +8,10 @@ import {
   useMemo,
   useState,
 } from "react";
-import { db } from "../sync/db";
+import { type AiSettings, db } from "../sync/db";
+import { useActions } from "./actions";
 import { getStatus, type Status } from "./server";
+import { useSettings } from "./useSettings";
 
 interface Ai {
   offline: boolean;
@@ -17,6 +19,9 @@ interface Ai {
   status: Status | undefined;
   /** Whether there is a model that can be used. */
   isReady: boolean;
+  /** `undefined` while loading, like the settings. */
+  buttons: ReturnType<typeof useActions>;
+  settings: AiSettings | undefined;
   isChecking: boolean;
   /** Why the last check gave no answer, or empty. */
   problem: string;
@@ -30,6 +35,8 @@ const AiContext = createContext<Ai>({
   offline: false,
   status: undefined,
   isReady: false,
+  buttons: undefined,
+  settings: undefined,
   isChecking: false,
   problem: "",
   check: () => {},
@@ -40,6 +47,9 @@ const STATUS = "ai";
 
 export function AiProvider({ offline, children }: { offline: boolean; children: ReactNode }) {
   const status = useLiveQuery(async () => (await db.meta.get(STATUS))?.value as Status | undefined);
+  // Here and not in the editor of a text. Each tab of a post has a new one, and its AI button would be missing for a moment.
+  const buttons = useActions();
+  const settings = useSettings();
   // The server starts programs to find out, so it is only asked once something needs to know.
   const [checks, setChecks] = useState(0);
   const check = useCallback(() => setChecks((checks) => checks + 1), []);
@@ -79,8 +89,8 @@ export function AiProvider({ offline, children }: { offline: boolean; children: 
 
   const ai = useMemo(() => {
     const isReady = status?.providers.some(({ models }) => models.length > 0) ?? false;
-    return { offline, status, isReady, isChecking, problem, check, start };
-  }, [offline, status, isChecking, problem, check, start]);
+    return { offline, status, isReady, buttons, settings, isChecking, problem, check, start };
+  }, [offline, status, buttons, settings, isChecking, problem, check, start]);
   return <AiContext value={ai}>{children}</AiContext>;
 }
 

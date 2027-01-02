@@ -856,6 +856,12 @@ svg {
   min-height: 2.75rem;
 }
 
+.post-links {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1rem;
+}
+
 .channel-name {
   display: flex;
   align-items: center;
@@ -1259,8 +1265,11 @@ button.finding::after {
   color: var(--on-accent-soft);
 }
 
+/* Its second line starts below the text of the first one, and not below the dot. */
 .status {
+  padding-inline-start: 1rem;
   font-weight: 600;
+  text-indent: -1rem;
 }
 
 .status::before {
@@ -1268,7 +1277,7 @@ button.finding::after {
   display: inline-block;
   width: 0.5rem;
   height: 0.5rem;
-  margin-right: 0.5rem;
+  margin-inline-end: 0.5rem;
   border-radius: 50%;
   background: var(--accent);
 }
@@ -1283,6 +1292,11 @@ button.finding::after {
 
 .status.bad::before {
   background: var(--error);
+}
+
+/* Only as wide as its words, also in the form that changes the time of a post. */
+.time-field {
+  justify-self: start;
 }
 
 .outgoing {

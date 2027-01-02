@@ -41,10 +41,15 @@ export function followedReview(open: OpenReview, text: string): OpenReview {
   };
 }
 
-/** Brings the edit that the buttons are about into view, above them. `section` has both. */
-export function showEdit(section?: HTMLElement | null) {
+/** Brings the edit that the buttons are about into view, above them, and a new review as a whole. `section` has both. */
+export function showEdit(section?: HTMLElement | null, isNew = false) {
   const height = section?.querySelector<HTMLElement>(".decision")?.offsetHeight ?? 0;
   section?.style.setProperty("--decision", `${height}px`);
+  if (isNew) {
+    // Not later, when that could move the buttons away from the mouse.
+    section?.querySelector(".suggestions")?.scrollIntoView?.({ block: "nearest" });
+  }
+  // Last, because there can be too little room for the whole text.
   section?.querySelector(".current")?.scrollIntoView?.({ block: "nearest" });
 }
 

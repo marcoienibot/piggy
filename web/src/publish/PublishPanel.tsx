@@ -125,14 +125,15 @@ export function PublishPanel(props: Props) {
         </WhenChoice>
       </fieldset>
       {choice === "later" && (
-        <TimeField plan={plan}>
+        <>
+          <TimeField plan={plan} />
           {next && !next.hasTimes && (
             <p className="muted">
               Do you post at the same times each week? Add them in the{" "}
               <Link to="/settings">settings</Link>, and Piggy finds the next free one for you.
             </p>
           )}
-        </TimeField>
+        </>
       )}
       {isLater && (
         <>
