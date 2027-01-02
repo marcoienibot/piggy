@@ -336,8 +336,8 @@ test("a space that is added or removed can be seen, but not the one after the ed
   await userEvent.clear(field());
   await userEvent.type(field(), "Open  at 7");
   (await start()).done("Open at 7");
-  await announced("Edit 1 of 1: Remove a space");
-  screen.getByText("␣");
+  await announced("Edit 1 of 1: Replace 2 spaces with a space");
+  screen.getByText("␣␣");
 });
 
 test("a different kind of space can be seen", async () => {
@@ -998,6 +998,16 @@ test("the suggestions and the first edit come into view when the user waits for 
   const parts = [".suggestions", ".edit.current"].map((part) => document.querySelector(part));
   expect(scroll.mock.contexts).toEqual(parts);
   expect(scroll.mock.calls).toEqual(parts.map(() => [{ block: "nearest" }]));
+});
+
+test("the next edit comes into view, but not all of them again, which could move the buttons", async () => {
+  await open(segment("Teh cat sat on teh mat"));
+  (await start()).done("The cat sat on the mat");
+  await announced("The AI suggested 2 edits.");
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  await press("Next edit");
+  expect(scroll.mock.contexts).toContain(document.querySelector(".edit.current"));
+  expect(scroll.mock.contexts).not.toContain(document.querySelector(".suggestions"));
 });
 
 test.each([

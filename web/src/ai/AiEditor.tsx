@@ -28,7 +28,8 @@ interface Props {
  * be edited all the time, here and on other devices.
  */
 export function AiEditor({ id, text, measure, onText, children }: Props) {
-  const { offline, isReady, actions, settings, check } = useAi();
+  const { offline, isReady, buttons, settings, check } = useAi();
+  const actions = buttons?.actions;
   const work = useWork(id);
   const menu = useRef<HTMLButtonElement>(null);
   const isOther = work.from !== undefined && work.from !== text;
@@ -112,7 +113,7 @@ export function AiEditor({ id, text, measure, onText, children }: Props) {
       go({ name: "review", from, edits, open });
       if (wasWatched) {
         // The review is much higher than what was there, so the edit and the buttons can be off the screen.
-        showEdit(section());
+        showEdit(section(), true);
       }
     } catch (error) {
       const { aborted, reason } = cancel.signal;

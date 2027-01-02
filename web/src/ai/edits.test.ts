@@ -96,8 +96,9 @@ test("the space around an edit is not a part of it", () => {
 });
 
 test("an edit can be about nothing but space", () => {
-  expect(suggest("One  two", "One two")).toBe("One [ |]two");
-  expect(suggest("One two", "One  two")).toBe("One [| ]two");
+  expect(suggest("One  two", "One two")).toBe("One[  | ]two");
+  expect(suggest("One two", "One  two")).toBe("One[ |  ]two");
+  expect(suggest("One\n  two", "One\n    two")).toBe("One\n[  |    ]two");
   expect(suggest("One  \ntwo", "One\ntwo")).toBe("One[  |]\ntwo");
   expect(suggest("One two", "One\u00a0two")).toBe("One[ |\u00a0]two");
   expect(suggest("One .Two", "One. Two")).toBe("One[ .|. ]Two");

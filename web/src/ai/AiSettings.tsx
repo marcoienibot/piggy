@@ -16,10 +16,8 @@ import {
   orderActions,
   removeAction,
   resetActions,
-  useActions,
 } from "./actions";
 import { ModelSelect, useModelName } from "./ModelSelect";
-import { useSettings } from "./useSettings";
 import "./ai.css";
 
 export function AiSettings() {
@@ -81,9 +79,8 @@ function Providers() {
 }
 
 function Choices() {
-  const { status } = useAi();
+  const { status, settings } = useAi();
   const automatic = useModelName(status?.automatic);
-  const settings = useSettings();
   const modelId = useId();
   if (!settings) {
     return null;
@@ -113,7 +110,7 @@ function Choices() {
 }
 
 function Buttons() {
-  const { actions, isChanged } = useActions() ?? { actions: [], isChanged: false };
+  const { actions, isChanged } = useAi().buttons ?? { actions: [], isChanged: false };
   /** The button as it was before the edit. */
   const [editing, setEditing] = useState<Action | "new">();
   const notify = useNotify();

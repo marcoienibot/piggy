@@ -105,7 +105,12 @@ export function corrections(from: string, to: string): Edit[] {
 }
 
 /** Without the space that both sides have at the start or at the end, as in "everyday " and "every day ". */
-function withoutSharedSpace({ at, removed, added }: Edit): Edit {
+function withoutSharedSpace(edit: Edit): Edit {
+  const { at, removed, added } = edit;
+  if (!(removed + added).trim()) {
+    // Without the rest of the space, nobody could tell which line an edit of an indentation is about.
+    return edit;
+  }
   const isShared = (place: number) =>
     removed.at(place) === added.at(place) && !removed.at(place)?.trim();
   const shortest = Math.min(removed.length, added.length);
