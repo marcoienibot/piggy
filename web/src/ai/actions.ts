@@ -57,20 +57,19 @@ async function changedActions(db: Db) {
 
 /** The buttons in their order, and whether they are not the default ones. `undefined` while loading. */
 export function useActions(): { actions: Action[]; isChanged: boolean } | undefined {
-  const changed = useLiveQuery(() => changedActions(db));
-  if (!changed) {
-    return undefined;
-  }
-  const byId = new Map(changed.map(({ id, changes }) => [id, changes]));
-  const defaults = DEFAULTS.map((action) => ({ ...action, ...byId.get(action.id) }));
-  const own = changed
-    .map(({ id, changes }) => ({ id, label: "", prompt: "", model: "", position: 0, ...changes }))
-    // One that was removed can come back without the rest if it was changed offline.
-    .filter(({ id, label, prompt }) => label && prompt && !DEFAULTS.some((it) => it.id === id));
-  const actions = [...defaults, ...own]
-    .filter(({ removed }: ActionChanges) => !removed)
-    .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
-  return { actions, isChanged: changed.length > 0 };
+  return useLiveQuery(async () => {
+    const changed = await changedActions(db);
+    const byId = new Map(changed.map(({ id, changes }) => [id, changes]));
+    const defaults = DEFAULTS.map((action) => ({ ...action, ...byId.get(action.id) }));
+    const own = changed
+      .map(({ id, changes }) => ({ id, label: "", prompt: "", model: "", position: 0, ...changes }))
+      // One that was removed can come back without the rest if it was changed offline.
+      .filter(({ id, label, prompt }) => label && prompt && !DEFAULTS.some((it) => it.id === id));
+    const actions = [...defaults, ...own]
+      .filter(({ removed }: ActionChanges) => !removed)
+      .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+    return { actions, isChanged: changed.length > 0 };
+  });
 }
 
 export function addAction(text: ActionText, actions: Action[]) {

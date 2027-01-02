@@ -756,6 +756,14 @@ test("edits the text of the open tab and no other one", async () => {
   await expectTexts({ all: "The cat sat on the mat", [x]: "A cat sat on teh mat" });
 });
 
+test("the AI button does not go away for a moment when another tab is opened", async () => {
+  await openFor([X], segment("Hello"));
+  await screen.findByRole("button", { name: "AI" });
+  fireEvent.click(await screen.findByRole("tab", { name: /^X/ }));
+  screen.getByRole("tab", { name: /^X/, selected: true });
+  expect(button("AI")).toHaveProperty("disabled", false);
+});
+
 test("a run and its review go on while another tab is open", async () => {
   const before = "Teh cat sat on teh mat";
   const { id, channels } = await openFor([X, LINKEDIN], segment(before));
