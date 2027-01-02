@@ -44,8 +44,14 @@ function storePlace(key: string) {
  * Takes the focus when its page opens, so that screen readers announce the new page. A page with a long list says with
  * `isReady` when it is there: the browser goes back to a page before that, and cannot find the old place.
  */
-export function PageHeading({ title, isReady = false }: { title: string; isReady?: boolean }) {
-  usePageTitle(title);
+export function PageHeading(props: {
+  title: string;
+  /** Tells pages with the same title apart where the page itself does not have to say it. */
+  part?: string;
+  isReady?: boolean;
+}) {
+  const { title, part, isReady = false } = props;
+  usePageTitle(part ? `${title}: ${part}` : title);
   const heading = useRef<HTMLHeadingElement>(null);
   const { key } = useLocation();
   const isBack = useNavigationType() === "POP";
@@ -78,6 +84,7 @@ export function PageHeading({ title, isReady = false }: { title: string; isReady
   return (
     <h1 ref={heading} tabIndex={-1}>
       {title}
+      {part && <span className="visually-hidden">: {part}</span>}
     </h1>
   );
 }

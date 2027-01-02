@@ -25,7 +25,7 @@ What it does so far:
 - **Publish by hand** on LinkedIn, X and Instagram, [without any service](#publish-by-hand). When it is time, one
   button opens the network, with the text or the files in the new post where that is possible.
 - **Get a notification** when a post needs you or when it is time to publish it by hand, also while Piggy is closed. Each
-  browser can turn that on in the settings, under “This browser”.
+  browser can turn that on in the settings, under “General”.
 - **Use the keyboard**: `n` starts a new draft, `/` searches, and Ctrl+Enter (Cmd+Enter on a Mac) goes from the text
   of a draft to “Publish”, without publishing it, or to the channels if none is chosen. Ctrl+Shift+Enter adds a post
   below the one that you are in. `?` shows all shortcuts, like the icon in the menu, and lets you turn off the single

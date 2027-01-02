@@ -137,6 +137,9 @@ test("after connecting an account, a link leads back to the draft that needed it
   openSettings([], draft);
   const hint = await screen.findByText(/^To publish this, add an account/);
   await userEvent.click(within(hint).getByRole("link", { name: "settings" }));
+  // Also after a look at the other settings.
+  await userEvent.click(screen.getByRole("link", { name: "General" }));
+  await userEvent.click(screen.getByRole("link", { name: "Accounts" }));
   await addBakery();
   // The draft could not offer it yet.
   expect(nextStep()).toBeNull();

@@ -138,7 +138,7 @@ export function SegmentEditor(props: Props) {
         />
         {tagging.isEmpty ? (
           // With words, because it leaves the page.
-          <Link className="button secondary quiet" to="/settings#address-book">
+          <Link className="button secondary quiet" to="/settings/general#address-book">
             <Icon path={ICONS.at} />
             Tag somebody
           </Link>

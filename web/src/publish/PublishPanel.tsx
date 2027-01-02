@@ -141,7 +141,8 @@ export function PublishPanel(props: Props) {
           {next && !next.hasTimes && (
             <p className="muted">
               Do you post at the same times each week? Add them in the{" "}
-              <Link to="/settings">settings</Link>, and Piggy finds the next free one for you.
+              <Link to="/settings/general">settings</Link>, and Piggy finds the next free one for
+              you.
             </p>
           )}
         </>
@@ -161,7 +162,7 @@ export function PublishPanel(props: Props) {
           {isLater && (
             <>
               , and tells you when it is time if you turn on notifications in the{" "}
-              <Link to="/settings">settings</Link>
+              <Link to="/settings/general">settings</Link>
             </>
           )}
           .

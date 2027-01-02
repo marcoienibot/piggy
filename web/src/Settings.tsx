@@ -1,6 +1,7 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { Link, useLocation } from "react-router";
 import { AiSettings } from "./ai/AiSettings";
 import { signOut, Unreachable } from "./api";
 import { ChangePassword } from "./ChangePassword";
@@ -24,14 +25,20 @@ interface Props {
   onSignedOut: (problem?: string) => void;
 }
 
-export function Settings({ onShortcuts, ...props }: Props & { onShortcuts: () => void }) {
-  useFocusInView();
+/** Where the posts go. */
+export function AccountSettings() {
   return (
-    <>
-      <PageHeading title="Settings" />
+    <SettingsPage part="Accounts">
       <Accounts />
       <Connections />
       <ChannelList />
+    </SettingsPage>
+  );
+}
+
+export function GeneralSettings({ onShortcuts, ...props }: Props & { onShortcuts: () => void }) {
+  return (
+    <SettingsPage part="General">
       <PostingTimes />
       <AddressBook />
       <AiSettings />
@@ -49,6 +56,37 @@ export function Settings({ onShortcuts, ...props }: Props & { onShortcuts: () =>
       </section>
       <ChangePassword />
       <Session {...props} />
+    </SettingsPage>
+  );
+}
+
+const PARTS = [
+  { part: "Accounts", to: "/settings" },
+  { part: "General", to: "/settings/general" },
+] as const;
+
+function SettingsPage(props: { part: (typeof PARTS)[number]["part"]; children: ReactNode }) {
+  const { state } = useLocation();
+  useFocusInView();
+  return (
+    <>
+      <PageHeading title="Settings" part={props.part} />
+      <ul className="tabs">
+        {PARTS.map(({ part, to }) => (
+          <li key={part}>
+            {/* The state has the draft that the user came from. */}
+            <Link
+              className="tab"
+              to={to}
+              state={state}
+              aria-current={part === props.part ? "page" : undefined}
+            >
+              {part}
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {props.children}
     </>
   );
 }

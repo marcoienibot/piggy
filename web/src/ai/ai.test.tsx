@@ -583,7 +583,8 @@ test("has no buttons that cannot work", async () => {
   // The owner signs out of the provider on the server.
   status = SIGNED_OUT;
   (await start()).end({ state: "failed", problem: "Claude is signed out." });
-  await screen.findByText(/The AI cannot be used now/);
+  const notice = await screen.findByText(/The AI cannot be used now/);
+  expect(notice.querySelector("a")?.getAttribute("href")).toBe("/settings/general");
   await press("Dismiss");
   expect(screen.queryByRole("button", { name: "AI" })).toBeNull();
 });
@@ -1330,7 +1331,7 @@ test("an alt text that the user wrote on another device stops the post", async (
 });
 
 async function openSettings() {
-  history.replaceState(null, "", "/settings");
+  history.replaceState(null, "", "/settings/general");
   render(<App />);
   await screen.findByRole("heading", { name: "AI" });
 }

@@ -77,10 +77,10 @@ test.each([
   ["d", "/drafts", "Drafts"],
   ["s", "/scheduled", "Scheduled"],
   ["p", "/published", "Published"],
-  ["e", "/settings", "Settings"],
+  ["e", "/settings", "Settings: Accounts"],
 ])("g and then %s opens %s", async (key, path, title) => {
   show(path === "/drafts" ? "/settings" : "/drafts");
-  await heading(path === "/drafts" ? "Settings" : "Drafts");
+  await heading(path === "/drafts" ? "Settings: Accounts" : "Drafts");
   press("g");
   press(key);
   await heading(title);
@@ -120,7 +120,7 @@ test.each([
     }
     press(g, { code: "KeyG" });
     press(e, { code: "KeyE" });
-    await heading("Settings");
+    await heading("Settings: Accounts");
     // With Caps Lock.
     expect(press(n.toUpperCase(), { code: "KeyN" })).toBe(false);
     await textbox();
@@ -158,13 +158,13 @@ test("the letter on the key counts, not its place", async () => {
   }
   press("g", { code: "KeyU" });
   press("e", { code: "KeyD" });
-  await heading("Settings");
+  await heading("Settings: Accounts");
   expect(press("z", { ctrlKey: true, code: "KeyW" })).toBe(false);
 });
 
 test("the settings are another step in the history than their address book", async () => {
-  show("/settings#address-book");
-  await heading("Settings");
+  show("/settings/general#address-book");
+  await heading("Settings: General");
   const { length } = history;
   press("g");
   press("e");
@@ -189,7 +189,7 @@ test("g only waits for the next key, and not for long", async () => {
   press("g");
   press("g");
   press("e");
-  await heading("Settings");
+  await heading("Settings: Accounts");
 });
 
 test("/ goes to the search, also with Shift, and marks what is there", async () => {
@@ -205,7 +205,7 @@ test("/ goes to the search, also with Shift, and marks what is there", async () 
 
 test("/ is left to the browser on a page without a search", async () => {
   show("/settings");
-  await heading("Settings");
+  await heading("Settings: Accounts");
   expect(press("/")).toBe(true);
 });
 
@@ -307,7 +307,7 @@ test("the Enter that closes the list does not go on in what has the focus then",
 });
 
 test("the Enter that opens or closes the list in the settings does that once", async () => {
-  show("/settings");
+  show("/settings/general");
   (await openButton("main")).focus();
   await userEvent.keyboard("{Enter>5/}");
   await list();
@@ -609,7 +609,7 @@ test.each([
   ["/drafts", "No drafts yet"],
   ["/scheduled", "Nothing scheduled"],
   ["/published", "Nothing published yet"],
-  ["/settings", "Settings"],
+  ["/settings", "Settings: Accounts"],
   [`/drafts/${newId()}`, "Draft"],
 ])("the icon in the menu opens the list on %s, and gets the focus back", async (path, name) => {
   show(path);
@@ -643,7 +643,7 @@ test("the list goes away with the page on which it was opened", async () => {
   await heading("Drafts");
   press("g");
   press("e");
-  await heading("Settings");
+  await heading("Settings: Accounts");
   press("?");
   await list();
   history.back();
@@ -652,19 +652,19 @@ test("the list goes away with the page on which it was opened", async () => {
   expect(document.activeElement).toBe(title);
   // It does not come back with the page either.
   history.forward();
-  await heading("Settings");
+  await heading("Settings: Accounts");
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test("the focus comes back if the list goes away, but not what is behind it", async () => {
-  show("/settings#address-book");
+  show("/settings/general#address-book");
   // It has a form that takes the focus when it opens.
   const name = await screen.findByRole("textbox", { name: "Name" });
   await vi.waitFor(() => expect(document.activeElement).toBe(name));
   const open = await openButton("main");
   open.focus();
-  press("g");
-  press("e");
+  // Another step in the history, and still the same page.
+  fireEvent.click(screen.getByRole("link", { name: "General" }));
   press("?");
   await list();
   history.back();
@@ -675,7 +675,7 @@ test("the focus comes back if the list goes away, but not what is behind it", as
 
 test("single keys can be turned off, and the settings still show them", async () => {
   const draft = await storeDraft();
-  show("/settings");
+  show("/settings/general");
   // Not with the mouse, which cannot press anything right after a dialog opened or closed.
   const open = async () => fireEvent.click(await openButton("main"));
   const box = () =>
@@ -687,7 +687,7 @@ test("single keys can be turned off, and the settings still show them", async ()
   for (const key of ["n", "?", "g", "d"]) {
     expect(press(key)).toBe(true);
   }
-  expect(location.pathname).toBe("/settings");
+  expect(location.pathname).toBe("/settings/general");
 
   // Also the next time.
   screen.getByRole("link", { name: "Drafts" }).click();
@@ -701,7 +701,8 @@ test("single keys can be turned off, and the settings still show them", async ()
   expect(press("z", { ctrlKey: true })).toBe(false);
   await link("Hello");
 
-  screen.getByRole("link", { name: "Settings" }).click();
+  await userEvent.click(screen.getByRole("link", { name: "Settings" }));
+  await userEvent.click(screen.getByRole("link", { name: "General" }));
   await open();
   expect(box().checked).toBe(false);
   fireEvent.click(box());

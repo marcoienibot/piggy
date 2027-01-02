@@ -115,7 +115,7 @@ This is only for the AI buttons and alt texts. [Agents that write drafts](MCP.md
 
 Piggy runs one of these programs at a time, for some seconds. That needs up to 150 MB of memory for a text. For a photo
 with 40 megapixels, it is 270 MB with Claude and 460 MB with Codex. So a server with 512 MB may be too small to describe
-photos with Codex. You can turn that off in the settings of Piggy, under "AI".
+photos with Codex. You can turn that off in the settings of Piggy, under "General".
 
 Install one of them, or both, for all users:
 
@@ -152,7 +152,7 @@ The app keeps your drafts on the phone, so that you can write without a connecti
 Safari do not share them, so sign in once more in the app.
 
 **Notifications** tell you when a post needs you, for example because it was not published, because it is time to publish it
-by hand, or because an account does not accept its login any more. Turn them on in the settings, under "This browser", on
+by hand, or because an account does not accept its login any more. Turn them on in the settings, under "General", on
 each device that should get them. An iPhone or iPad only has them in the installed app.
 
 They go through the push service of the company that makes the browser, such as Google, Mozilla, Apple or Microsoft. It
@@ -244,7 +244,7 @@ go on: an older web app does not know what is new, such as the warning about dra
   service with `sudo systemctl stop piggy`, or give the new one another `--data-dir`. Leave the file `piggy.lock` alone:
   it is free again as soon as that Piggy ends, also after a crash. `sqlite3` does not look at it, so always stop Piggy
   before you change the database.
-- **Somebody else knows the password, or you lost a device**: choose a new password in the settings, under "Password".
+- **Somebody else knows the password, or you lost a device**: choose a new password in the settings, under "General".
   This signs out all other browsers. They still have their copy of your drafts, until you sign in there again and sign
   out. Agents keep their tokens. If one was on that device, revoke its token under "AI agents".
 - **You forgot the password**: remove it, and Piggy prints a new setup code at the next start. This signs out all browsers,

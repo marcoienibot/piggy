@@ -150,12 +150,17 @@ test("signing in wins over a check that started earlier", async () => {
   await heading("Drafts");
 });
 
+/** Those that are not about the accounts. */
+async function openSettings() {
+  await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  await userEvent.click(screen.getByRole("link", { name: "General" }));
+}
+
 test("signs out", async () => {
   rememberSignedIn();
   fetchMock.mockResolvedValue(session("signed_in"));
   render(<App />);
-  await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
-  expect(screen.getByRole("link", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
+  await openSettings();
 
   fetchMock.mockResolvedValue(done());
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
@@ -168,7 +173,7 @@ test("warns before signing out with changes that only this browser has", async (
   fetchMock.mockResolvedValue(session("signed_in"));
   await savePost(db, newId(), [], [{ id: newId(), text: "Precious", media_ids: [] }]);
   render(<App />);
-  await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  await openSettings();
   const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
   await screen.findByText(/^1 change is not saved on the server/);
@@ -193,7 +198,7 @@ test("changes the password", async () => {
   rememberSignedIn();
   fetchMock.mockResolvedValue(session("signed_in"));
   render(<App />);
-  await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  await openSettings();
   await userEvent.click(screen.getByRole("button", { name: "Change password" }));
   expect(document.activeElement?.textContent).toBe("Password");
   const current = screen.getByLabelText("Current password");
@@ -240,7 +245,7 @@ test("warns before signing out with a change that the server refused", async () 
   const change = { id: newId(), type: "upload" as const, name: "pig.png" };
   await db.failures.add({ id: change.id, error: "Not an image.", change });
   render(<App />);
-  await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  await openSettings();
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
   await screen.findByText(/^1 change is not saved on the server/);
 });
@@ -249,7 +254,7 @@ test("signing out keeps what another tab wrote in the meantime", async () => {
   rememberSignedIn();
   fetchMock.mockResolvedValue(session("signed_in"));
   render(<App />);
-  await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  await openSettings();
   fetchMock.mockImplementation(async (_, { method }) => {
     if (method === "DELETE") {
       await savePost(db, newId(), [], [{ id: newId(), text: "Precious", media_ids: [] }]);
@@ -267,7 +272,7 @@ test("leaves the app even if the drafts cannot be deleted", async () => {
   rememberSignedIn();
   fetchMock.mockResolvedValue(session("signed_in"));
   render(<App />);
-  await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  await openSettings();
   fetchMock.mockResolvedValue(done());
   vi.spyOn(db.tables[0] as Table, "clear").mockRejectedValueOnce(new Error("Disk error"));
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
@@ -290,7 +295,7 @@ test("does not pretend to sign out while offline", async () => {
   rememberSignedIn();
   fetchMock.mockImplementation(offline);
   render(<App />);
-  await userEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  await openSettings();
   await savePost(db, newId(), [], [{ id: newId(), text: "Precious", media_ids: [] }]);
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
   await userEvent.click(await screen.findByRole("button", { name: "Sign out and delete them" }));

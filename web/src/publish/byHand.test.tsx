@@ -654,6 +654,8 @@ test("the page says before that the user publishes the post", async () => {
   expect(explanation()).toBe(
     `${now}, and tells you when it is time if you turn on notifications in the settings.`,
   );
+  const link = screen.getByText(/^You publish to/, { selector: "p" }).querySelector("a");
+  expect(link?.getAttribute("href")).toBe("/settings/general");
   expect(screen.queryByText(/^Piggy publishes to/)).toBeNull();
   // The settings of the channel say it, too.
   await userEvent.click(screen.getByRole("tab", { name: /^LinkedIn/ }));
