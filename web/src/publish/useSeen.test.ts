@@ -3,8 +3,9 @@ import * as piggyRules from "piggy-rules";
 import { expect, test } from "vitest";
 import { named } from "../channels/useChannels";
 import { withPeople } from "../people/people";
-import type { Media, Post, Segment, Settings } from "../sync/db";
-import { channelLike } from "./testing";
+import { db, getRow, type Media, type Post, type Segment, type Settings, view } from "../sync/db";
+import { inOrder, saveVariant } from "../sync/mutations";
+import { channelLike, receive } from "./testing";
 import { noteChoice, type Seen, useSeen } from "./useSeen";
 
 const withAlice = (texts: Record<string, string>) =>
@@ -42,7 +43,9 @@ const POST: Post = {
   deleted_at: null,
 };
 
-type Page = Omit<Parameters<typeof useSeen>[1], "id" | "version" | "channels">;
+type Page = Omit<Parameters<typeof useSeen>[1], "id" | "version" | "channels"> & {
+  version?: number;
+};
 
 /** What the page shows, one step after the other. */
 function open(first: Partial<Post>, more: Partial<Page> = {}) {
@@ -65,6 +68,7 @@ function open(first: Partial<Post>, more: Partial<Page> = {}) {
     choose(channel: NamedChannel, settings: Settings | null) {
       noteChoice(seen, page, channel, settings);
     },
+    leave: () => result.current.leave(),
     unseen: () => result.current.findUnseen(),
   };
 }
@@ -202,4 +206,20 @@ test("who somebody is on a channel is no news when the user chooses it", () => {
   expect(page.unseen()).toBeUndefined();
   page.show({ rules: withAlice({ x: "@alice", linkedin: "Alice from Acme" }) });
   expect(page.unseen()).toBe(LINKEDIN.id);
+});
+
+test("the last words in a tab stay seen while the page still shows what was there before them", async () => {
+  await receive("post", POST, "1");
+  const stored = async () => {
+    const row = await getRow(db, "post", "1");
+    return { post: view(row) ?? POST, version: row?.version };
+  };
+  const page = open({}, await stored());
+  page.show({ tab: X.id });
+  await saveVariant(db, "1", X.id, null, segments("For X"));
+  page.leave();
+  await inOrder(async () => {});
+  page.show({ tab: null });
+  page.show(await stored());
+  expect(page.unseen()).toBeUndefined();
 });
