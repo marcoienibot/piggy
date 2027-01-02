@@ -7,6 +7,8 @@ import { isManual } from "./manual";
 /** A channel with the names that the user knows it by. */
 export interface NamedChannel extends Channel {
   id: string;
+  /** Its id, which is the same for every service. */
+  network: string;
   /** Such as "X". */
   platformName: string;
   /** Such as "Acme", with as much of ", @acme, via Buffer" as it takes to tell it from the others. */
@@ -46,7 +48,8 @@ export function useChannelStates(): string | undefined {
 export function named(id: string, channel: Channel, rules?: Rules): NamedChannel {
   const known = rules?.find(channel.service, channel.platform)?.platform.name;
   const platformName = known ?? channel.platform.replace(/^./, (first) => first.toUpperCase());
-  return withAccount({ ...channel, id, platformName }, channel.name);
+  const network = rules?.network(channel.platform).id ?? channel.platform;
+  return withAccount({ ...channel, id, network, platformName }, channel.name);
 }
 
 function withAccount(channel: Omit<NamedChannel, "account" | "label">, account: string) {
@@ -82,6 +85,7 @@ export function channelOf(channels: Channels, id: string): NamedChannel {
 const UNKNOWN: Omit<NamedChannel, "id"> = {
   service: "buffer",
   platform: "",
+  network: "",
   name: "",
   platformName: "Unknown channel",
   account: "",

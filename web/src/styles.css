@@ -898,6 +898,15 @@ svg {
   font-weight: 700;
 }
 
+/*
+ * One shape, and not lines like the icons of the buttons. Some owners allow their logo in one color only in black or white.
+ */
+.platform-mark svg {
+  width: 1.25rem;
+  fill: var(--text);
+  stroke: none;
+}
+
 /* One line that scrolls, so that the text stays in sight on a phone. */
 .picker {
   display: flex;
@@ -981,6 +990,10 @@ svg {
 .chip:has(:checked) .platform-mark {
   background: var(--accent);
   color: var(--on-accent);
+}
+
+.chip:has(:checked) .platform-mark svg {
+  fill: currentColor;
 }
 
 .chip:has(:disabled) {

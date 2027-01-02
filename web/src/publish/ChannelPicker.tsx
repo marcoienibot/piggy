@@ -99,7 +99,7 @@ export function ChannelPicker(props: {
                 disabled={isDone}
                 onChange={({ currentTarget }) => toggle(channel, currentTarget.checked)}
               />
-              <PlatformMark name={channel.platformName} />
+              <PlatformMark network={channel.network} name={channel.platformName} />
               <span>
                 {channel.platformName} <span className="muted">{channel.account}</span>
               </span>

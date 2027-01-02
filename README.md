@@ -227,6 +227,6 @@ const { counts, problems } = check({
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE), but the [logos of the networks](web/src/channels/logos.ts) belong to their owners.
 
 Created in [T3 Code](https://t3.codes).

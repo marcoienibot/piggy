@@ -81,7 +81,7 @@ test.each([
   ["bread salt", "bread\nsalt", true],
   ["null", "bread", false],
 ])("%s in “%s”: %s", (search, text, isFound) => {
-  const channel = { ...channelLike({ handle: null }), id: "1", platformName: "X" };
+  const channel = { ...channelLike({ handle: null }), id: "1", network: "x", platformName: "X" };
   const named = new Map([["1", { ...channel, account: "", label: "" }]]);
   const row = {
     entity: "post" as const,

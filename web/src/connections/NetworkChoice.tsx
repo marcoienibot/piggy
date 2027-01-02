@@ -24,7 +24,7 @@ export function NetworkChoice<T extends { id: string; name: string }>(props: {
               checked={one === chosen}
               onChange={() => onChoose(one)}
             />
-            <PlatformMark name={one.name} />
+            <PlatformMark network={one.id} name={one.name} />
             {one.name}
           </label>
         ))}
