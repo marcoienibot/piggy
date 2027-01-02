@@ -15,7 +15,7 @@ beforeEach(() => {
 afterEach(closeBrowser);
 
 async function openSettings() {
-  history.replaceState(null, "", "/settings");
+  history.replaceState(null, "", "/settings/general");
   render(<App />);
   await screen.findByRole("heading", { name: "Posting times" });
 }

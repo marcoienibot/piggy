@@ -577,6 +577,7 @@ test("tries a share again at the next start, if only another one got a draft", a
 /** Goes to the settings and signs out there. */
 async function signOut() {
   await userEvent.click(screen.getByRole("link", { name: "Settings" }));
+  await userEvent.click(screen.getByRole("link", { name: "General" }));
   fetchMock.mockImplementation(async () => new Response(null, { status: 204 }));
   await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
   await heading("Sign in");

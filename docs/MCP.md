@@ -7,7 +7,7 @@ before.
 
 ## Connect an agent
 
-Create a token in the settings of Piggy, under "AI agents", with the name of the agent. Drafts that it works on show this name. Piggy
+Create a token in the settings of Piggy, under "General", with the name of the agent. Drafts that it works on show this name. Piggy
 shows the token once, together with what to enter in each program:
 
 ```sh

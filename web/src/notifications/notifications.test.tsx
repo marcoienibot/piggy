@@ -113,7 +113,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-function open(path = "/settings") {
+function open(path = "/settings/general") {
   history.replaceState(null, "", path);
   render(<App />);
 }
@@ -329,7 +329,7 @@ test("a tap on a notification opens its page in the window that is open", async 
   const tap = (data: unknown) =>
     act(() => worker.dispatchEvent(new MessageEvent("message", { data })));
   await tap({ open: "/settings" });
-  await screen.findByRole("heading", { level: 1, name: "Settings" });
+  await screen.findByRole("heading", { level: 1, name: "Settings: Accounts" });
   await tap({ open: "/settings" });
   await tap("something else");
   expect(location.pathname).toBe("/settings");

@@ -12,7 +12,7 @@ import { PublishedPage } from "./publish/PublishedPage";
 import { isLive, isOpen } from "./publish/progress";
 import { ScheduledPage } from "./publish/ScheduledPage";
 import { useAttentionCount, useProgress } from "./publish/usePublishing";
-import { Settings } from "./Settings";
+import { AccountSettings, GeneralSettings } from "./Settings";
 import { SyncStatus } from "./SyncStatus";
 import { SharePage, useOpenShared } from "./share/SharePage";
 import { ShortcutList } from "./shortcuts/ShortcutList";
@@ -102,10 +102,11 @@ export function Shell(props: {
               <Route path="/share" element={<SharePage key={key} />} />
               <Route path="/scheduled" element={<ScheduledPage key={key} />} />
               <Route path="/published" element={<PublishedPage key={key} />} />
+              <Route path="/settings" element={<AccountSettings />} />
               <Route
-                path="/settings"
+                path="/settings/general"
                 element={
-                  <Settings
+                  <GeneralSettings
                     stopSync={stopSync}
                     onSignedOut={props.onSignedOut}
                     onShortcuts={showList}
@@ -128,7 +129,8 @@ export function Shell(props: {
 function Tabs({ post = "", attention }: { post?: string; attention: number }) {
   const progress = useProgress(post);
   const { pathname } = useLocation();
-  let open: string | undefined = pathname;
+  // The settings have more than one page.
+  let open: string | undefined = pathname.startsWith("/settings") ? "/settings" : pathname;
   if (post) {
     const list = progress?.some(isOpen) ? "/scheduled" : "/published";
     open = progress && (progress.some(isLive) ? list : "/drafts");

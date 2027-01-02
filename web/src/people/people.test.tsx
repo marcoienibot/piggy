@@ -339,7 +339,7 @@ test("without an address book, the button leads to the form that adds somebody",
   await receive("channel", X);
   await open("Hello");
   await userEvent.click(await screen.findByRole("link", { name: "Tag somebody" }));
-  await screen.findByRole("heading", { level: 1, name: "Settings" });
+  await screen.findByRole("heading", { level: 1, name: "Settings: General" });
   await vi.waitFor(() => expect(document.activeElement).toBe(field("Name")));
   await userEvent.keyboard("Alice Rossi");
   await userEvent.type(field("X"), "@alice{Enter}");
@@ -365,7 +365,7 @@ test("that form stays in view when what is above it arrives later", async () => 
       onResize();
     }
   };
-  show("/settings#address-book");
+  show("/settings/general#address-book");
   await vi.waitFor(() => expect(document.activeElement).toBe(field("Name")));
   const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
   grow();
@@ -530,7 +530,7 @@ test("the address book can be edited in the settings", async () => {
     await receive("channel", channel);
   }
   await receive("channel", { ...BLUESKY, state: "gone" });
-  show("/settings");
+  show("/settings/general");
   await screen.findByText("“Ali” on VK, @alice on X");
 
   await userEvent.click(await button("Edit Alice"));
@@ -565,7 +565,7 @@ test("an empty field shows the name, which goes out there and is not stored", as
   for (const channel of [X, LINKEDIN]) {
     await receive("channel", channel);
   }
-  show("/settings");
+  show("/settings/general");
   await userEvent.click(await button("Add person"));
   const shown = () => ["X", "LinkedIn"].map((name) => field(name).placeholder);
   expect(shown()).toEqual(["", ""]);
@@ -585,7 +585,7 @@ test("an empty field shows the name, which goes out there and is not stored", as
 });
 
 test("shows what was not saved because another device added the same name", async () => {
-  show("/settings");
+  show("/settings/general");
   await userEvent.click(await button("Add person"));
   await userEvent.type(field("Name"), "Bob{Enter}");
   await screen.findByRole("button", { name: "Edit Bob" });
@@ -600,7 +600,7 @@ test("shows what was not saved because another device added the same name", asyn
 
 test("refuses a name that is taken or that cannot be in a text", async () => {
   await receive("person", ALICE);
-  show("/settings");
+  show("/settings/general");
   await userEvent.click(await button("Add person"));
   screen.getByText(/^Connect an account first/);
   for (const [name, problem] of [

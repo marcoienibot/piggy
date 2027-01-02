@@ -32,7 +32,7 @@ function openSettings(tokens: () => Response) {
     requests.push([`${init.method} ${path}`, init.body && JSON.parse(String(init.body))]);
     return answer();
   });
-  history.replaceState(null, "", "/settings");
+  history.replaceState(null, "", "/settings/general");
   render(<App />);
 }
 

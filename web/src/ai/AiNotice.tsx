@@ -14,7 +14,7 @@ export function AiNotice() {
   if (!isReady && status?.providers.some(({ is_installed }) => is_installed)) {
     return (
       <p className="muted">
-        The AI cannot be used now. <Link to="/settings">The settings</Link> say why.
+        The AI cannot be used now. <Link to="/settings/general">The settings</Link> say why.
       </p>
     );
   }
