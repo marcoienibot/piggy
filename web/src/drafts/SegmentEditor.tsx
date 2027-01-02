@@ -8,6 +8,7 @@ import { ICONS } from "../icons";
 import { Suggestions } from "../people/Suggestions";
 import { useTagging } from "../people/useTagging";
 import type { Copy, Segment } from "../sync/db";
+import { useIsAdding } from "./adding";
 import { CopyNotice } from "./CopyNotice";
 import { FitCounter } from "./FitCounter";
 import type { Fit } from "./fit";
@@ -53,6 +54,7 @@ export function SegmentEditor(props: Props) {
   const { segment, index, count, copies, fit, isDropTarget } = props;
   const fitId = useId();
   const picker = useRef<HTMLInputElement>(null);
+  const isAdding = useIsAdding(segment.id);
   const follow = useFollow();
   const tagging = useTagging((text) => {
     follow(segment.id, text);
@@ -175,6 +177,9 @@ export function SegmentEditor(props: Props) {
           ))}
         </ul>
       )}
+      <p role="status" className="muted">
+        {isAdding && <span className="late">Adding files…</span>}
+      </p>
     </section>
   );
 }

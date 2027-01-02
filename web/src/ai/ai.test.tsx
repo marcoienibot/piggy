@@ -887,14 +887,13 @@ test("an edit that is not stored yet when the user comes back to its tab is not 
   await press("Accept");
   await openTab(/^X/);
   await openTab(/^All/);
-  expect(field().value).toBe("Teh cat on teh mat");
-  await expectDropped("the suggestions are gone");
+  expect(field().value).toBe("The cat on teh mat");
+  // The other suggestion is still about this text.
+  await press("Accept");
   store();
   await slow;
-  await vi.waitFor(() => expect(field().value).toBe("The cat on teh mat"));
-  (await start()).done("The cat on the mat");
-  await press("Accept");
   await stored(id, "The cat on the mat");
+  expect(field().value).toBe("The cat on the mat");
 });
 
 const LIST = "The list:\nCall @bob on Monday.\nCall @bob on Tuesday.";

@@ -10,7 +10,9 @@ const listeners = new Set<() => void>();
 
 /** Returns a function that closes it. */
 export function openEditor(editor: object) {
-  closed.delete(editor);
+  if (closed.delete(editor)) {
+    notify();
+  }
   return () => {
     closed.add(editor);
     notify();
@@ -26,10 +28,12 @@ export function setUnsaved(editor: object, problem: string | null) {
   notify();
 }
 
-/** The user knows about these now. */
+/** The user knows about these now. One that is open again says it itself. */
 export function forgetLost(known = lost) {
   for (const [editor] of known) {
-    problems.delete(editor);
+    if (closed.has(editor)) {
+      problems.delete(editor);
+    }
   }
   notify();
 }

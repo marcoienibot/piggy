@@ -14,6 +14,7 @@ import {
   type Row,
   rowsOf,
   type Segment,
+  type StoredFile,
   type Variant,
   type WireRow,
 } from "../sync/db";
@@ -609,6 +610,274 @@ test("an image of a channel comes back even if the channel got the shared text a
   );
 });
 
+/** Like a large video: a file that the user adds is not stored before the call of one of the functions that this returns. */
+function holdFiles() {
+  const store = db.blobs.bulkPut.bind(db.blobs);
+  let finish = { store: () => {}, fail: (_: Error) => {} };
+  const gate = new Promise<void>((resolve, reject) => (finish = { store: resolve, fail: reject }));
+  vi.spyOn(db.blobs, "bulkPut").mockImplementationOnce(((files: StoredFile[]) =>
+    Dexie.Promise.resolve(gate).then(() => store(files))) as never);
+  return finish;
+}
+
+function pasteImage(field: Element = textbox()) {
+  const files = [new File(["bytes"], "pig.png", { type: "image/png" })];
+  fireEvent.paste(field, { clipboardData: { files, types: ["Files"] } });
+}
+
+/** The editor has the file now, whether it is stored or not. */
+async function addHeld(files: ReturnType<typeof holdFiles>) {
+  await screen.findByText("Adding files…");
+  files.store();
+  await vi.waitFor(() => expect(screen.queryByText("Adding files…")).toBeNull());
+}
+
+/** Adds a post with the text "More" to the thread, and a file to it. */
+async function addPostWithFile() {
+  await userEvent.click(await button("Add to thread"));
+  await userEvent.keyboard("More");
+  pasteImage(document.activeElement ?? document.body);
+}
+
+test("a post does not go out without a file that is still being added", async () => {
+  await open("Hello", X);
+  const files = holdFiles();
+  pasteImage();
+  await screen.findByText("Adding files…");
+  // The editor does not wait for the file.
+  await userEvent.type(textbox(), " you");
+  await vi.waitFor(async () => expect(await db.outbox.count()).toBe(1));
+  const submit = await button("Publish now on X");
+  await userEvent.click(submit);
+  await screen.findByText(/^This was not published, because not all files were in the post yet/);
+  files.store();
+  await screen.findByLabelText("Alt text");
+  expect(screen.queryByText("Adding files…")).toBeNull();
+  await inOrder(async () => {});
+  expect(await published()).toEqual([]);
+
+  await userEvent.click(submit);
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+  expect((await published())[0]?.deliveries).toMatchObject([
+    { segments: [{ text: "Hello you", media: [{ alt_text: "" }] }] },
+  ]);
+});
+
+test("a file also gets into the text of a tab that the user has left, and keeps what they wrote since", async () => {
+  const { id } = await open("Hello", X);
+  const files = holdFiles();
+  pasteImage();
+  await userEvent.click(await tab(/^X/));
+  await screen.findByText(/^This is the shared text/);
+  expect(screen.queryByText("Adding files…")).toBeNull();
+  await userEvent.click(await button("Publish now on X"));
+  await screen.findByText(/^This was not published, because not all files were in the post yet/);
+
+  await userEvent.click(await tab(/^All/));
+  await screen.findByText("Adding files…");
+  await userEvent.type(textbox(), " you");
+  files.store();
+  await screen.findByLabelText("Alt text");
+  expect(textbox().value).toBe("Hello you");
+  await vi.waitFor(async () =>
+    expect((await storedPost(id))?.segments).toMatchObject([
+      { text: "Hello you", media_ids: [expect.any(String)] },
+    ]),
+  );
+});
+
+test("an editor goes on with the last words, also if it opens before they are stored", async () => {
+  const { id } = await open("Before", X);
+  const release = pause();
+  fireEvent.change(textbox(), { target: { value: "After" } });
+  await userEvent.click(await tab(/^X/));
+  // This one still borrows what is stored.
+  expect(textbox().value).toBe("Before");
+  await userEvent.click(await tab(/^All/));
+  expect(textbox().value).toBe("After");
+  await userEvent.type(textbox(), " all");
+  await userEvent.click(await tab(/^X/));
+  release();
+  await expectTexts(id, ["After all"]);
+});
+
+test("a file is added to the newest text, also in an editor that opened before that was stored", async () => {
+  const { id } = await open("Before", X);
+  const files = holdFiles();
+  pasteImage();
+  const release = pause();
+  fireEvent.change(textbox(), { target: { value: "After" } });
+  await userEvent.click(await tab(/^X/));
+  await userEvent.click(await tab(/^All/));
+  files.store();
+  release();
+  await screen.findByLabelText("Alt text");
+  expect(textbox().value).toBe("After");
+  await inOrder(async () => {});
+  expect((await storedPost(id))?.segments).toMatchObject([
+    { text: "After", media_ids: [expect.any(String)] },
+  ]);
+});
+
+test("what the user types while it is the turn of a file does not take the file away again", async () => {
+  const { id } = await open("Hello", X);
+  const files = holdFiles();
+  pasteImage();
+  const release = pause();
+  const before = countChanges();
+  files.store();
+  await vi.waitFor(() => expect(countChanges()).toBe(before + 1));
+  fireEvent.change(textbox(), { target: { value: "Hello you" } });
+  const between = inOrder(async () => (await storedPost(id))?.segments);
+  fireEvent.change(textbox(), { target: { value: "Hello you all" } });
+  await userEvent.click(await tab(/^X/));
+  release();
+  const media_ids = [expect.any(String)];
+  expect(await between).toMatchObject([{ text: "Hello you", media_ids }]);
+  await inOrder(async () => {});
+  expect((await storedPost(id))?.segments).toMatchObject([{ text: "Hello you all", media_ids }]);
+});
+
+test("a file gets into a text that no editor shows any more, after the last words", async () => {
+  const { id, channels } = await open("Hello", X, LINKEDIN);
+  const [x = ""] = channels;
+  for (const name of [/^All/, /^X/]) {
+    await userEvent.click(await tab(name));
+    const files = holdFiles();
+    pasteImage();
+    await screen.findByText("Adding files…");
+    const release = pause();
+    if (name.test("All")) {
+      fireEvent.change(textbox(), { target: { value: "Hello you" } });
+    }
+    await userEvent.click(await tab(/^LinkedIn/));
+    files.store();
+    release();
+    await vi.waitFor(async () => expect(await db.blobs.count()).toBeGreaterThan(0));
+    await inOrder(async () => {});
+  }
+  const media_ids = [expect.any(String)];
+  await vi.waitFor(async () => {
+    const post = await storedPost(id);
+    expect(post?.segments).toMatchObject([{ text: "Hello you", media_ids }]);
+    // It had the shared one before, with its image.
+    expect(post?.variants[x]?.segments).toMatchObject([
+      { text: "Hello you", media_ids: [expect.any(String), expect.any(String)] },
+    ]);
+  });
+});
+
+test("a file can be the first thing in a draft, and in the text of a channel", async () => {
+  await receive("channel", X);
+  const id = newId();
+  show(`/drafts/${id}`);
+  await screen.findByRole("textbox", { name: "Text" });
+  pasteImage();
+  await screen.findByLabelText("Alt text");
+  const [image] = (await storedPost(id))?.segments ?? [];
+  expect(image).toMatchObject({ text: "", media_ids: [expect.any(String)] });
+
+  await userEvent.click(await screen.findByRole("checkbox", { name: "X Acme" }));
+  await userEvent.click(await tab(/^X/));
+  pasteImage();
+  await vi.waitFor(async () => {
+    const post = await storedPost(id);
+    expect(Object.values(post?.variants ?? {})).toMatchObject([
+      { segments: [{ media_ids: [...(image?.media_ids ?? []), expect.any(String)] }] },
+    ]);
+    expect(post?.segments).toEqual([image]);
+  });
+});
+
+const NOT_ADDED = /^The files were not added, because the post that they were for was gone/;
+
+test("a file does not bring back the post of the thread that it was for", async () => {
+  const { id } = await open("Hello");
+  const files = holdFiles();
+  await addPostWithFile();
+  await screen.findByText("Adding files…");
+  await userEvent.click(await button("Remove post 2"));
+  files.store();
+  await screen.findByText(NOT_ADDED);
+  await inOrder(async () => {});
+  await expectTexts(id, ["Hello"]);
+  expect(screen.queryByLabelText("Alt text")).toBeNull();
+  await userEvent.click(await button("Undo"));
+  await expectTexts(id, ["Hello", "More"]);
+});
+
+test.each([false, true])(
+  "says so if another device takes away the text that a file is for (tab is open: %s)",
+  async (isOpen) => {
+    const { id, channels } = await open("Hello", X);
+    const [x = ""] = channels;
+    const withText = async (segments: Segment[] | null) => {
+      const post = (await storedPost(id)) as Post;
+      const variants = { [x]: { ...post.variants[x], segments } as Variant };
+      await act(() => receive("post", { ...post, variants }, id));
+    };
+    await withText([segment("Hello X")]);
+    await userEvent.click(await tab(/^X/));
+    expect(textbox().value).toBe("Hello X");
+    const files = holdFiles();
+    pasteImage();
+    await screen.findByText("Adding files…");
+    if (!isOpen) {
+      await userEvent.click(await tab(/^All/));
+    }
+    await withText(null);
+    files.store();
+    await screen.findByText(NOT_ADDED);
+    await inOrder(async () => {});
+    const post = await storedPost(id);
+    expect(post?.segments).toMatchObject([{ text: "Hello", media_ids: [] }]);
+    expect(post?.variants[x]?.segments).toBeNull();
+  },
+);
+
+const WITH_FILE = { text: "More", media_ids: [expect.any(String)] };
+
+test("a file stores the post of the thread that could not be stored before it", async () => {
+  const { id } = await open("Hello");
+  const put = vi.spyOn(db.rows, "put").mockRejectedValue(new Error("Quota exceeded"));
+  const files = holdFiles();
+  await addPostWithFile();
+  await screen.findByText(/^Your last change is not saved/);
+  put.mockRestore();
+  files.store();
+  await vi.waitFor(async () =>
+    expect((await storedPost(id))?.segments).toMatchObject([{ text: "Hello" }, WITH_FILE]),
+  );
+});
+
+test("the undo of a removal brings a file back that was on its way", async () => {
+  const { id } = await open("Hello");
+  const release = pause();
+  const files = holdFiles();
+  await addPostWithFile();
+  await addHeld(files);
+  await userEvent.click(await button("Remove post 2"));
+  await userEvent.click(await button("Undo"));
+  release();
+  await screen.findByLabelText("Alt text");
+  expect((await storedPost(id))?.segments).toMatchObject([{ text: "Hello" }, WITH_FILE]);
+  expect(await db.blobs.count()).toBe(1);
+});
+
+test("a file that cannot be stored keeps the post back only until the user knows it", async () => {
+  await open("Hello", X);
+  const files = holdFiles();
+  pasteImage();
+  await userEvent.click(await tab(/^X/));
+  const submit = await button("Publish now on X");
+  await userEvent.click(submit);
+  await screen.findByText(/^This was not published, because not all files were in the post yet/);
+  files.fail(new Error("Private window"));
+  await screen.findByText(/^This browser cannot store files.*Private window/);
+  await userEvent.click(submit);
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+});
+
 test("a deletion tells the server which texts of the channels were seen", async () => {
   const { id, channels } = await open("Hello", X);
   await userEvent.click(await tab(/^X/));
@@ -731,6 +1000,21 @@ test.each([false, true])(
     await expectTexts(id, [`${LONG} The end.`]);
   },
 );
+
+test("the undo of a split keeps a file that is on its way", async () => {
+  const { id } = await open(LONG, BLUESKY);
+  const release = pause();
+  await userEvent.click(await button(SPLIT));
+  const files = holdFiles();
+  pasteImage(screen.getByRole("textbox", { name: "Text of post 2" }));
+  await addHeld(files);
+  await userEvent.click(await button("Undo"));
+  release();
+  await screen.findByLabelText("Alt text");
+  expect((await storedPost(id))?.segments).toMatchObject([
+    { text: LONG, media_ids: [expect.any(String)] },
+  ]);
+});
 
 test("undoing a split with the keyboard leads to the post that stays", async () => {
   const { id } = await open(LONG, BLUESKY);

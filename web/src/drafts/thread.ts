@@ -1,7 +1,7 @@
-import type { Db, Post, Segment } from "../sync/db";
+import { type Db, getRow, type Post, type Segment, view } from "../sync/db";
 import { newId } from "../sync/ids";
 import { savePost, saveVariant } from "../sync/mutations";
-import { firstSegment } from "../sync/segments";
+import { firstSegment, isSame } from "../sync/segments";
 
 /** What the editor of a channel shows while the channel has no text of its own. */
 const borrowed = new WeakSet<Segment[]>();
@@ -33,6 +33,22 @@ export function saveThread(
   return channel
     ? saveVariant(db, id, channel, borrowed.has(from) ? null : from, to, dropCopies)
     : savePost(db, id, from, to, dropCopies);
+}
+
+/** For when no editor is open. */
+export function changeThread(
+  db: Db,
+  id: string,
+  channel: string | null,
+  change: (segments: Segment[]) => Segment[],
+) {
+  return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
+    const now = threadOf(id, view(await getRow(db, "post", id)), channel);
+    const to = change(now);
+    if (!isSame(now, to)) {
+      await saveThread(db, id, channel, now, to, []);
+    }
+  });
 }
 
 export function blankSegment(): Segment {

@@ -335,12 +335,16 @@ code {
   font-weight: 600;
 }
 
-/* Shown late, because the answer usually arrives before anyone could read this. */
 .loading {
   display: grid;
   place-items: center;
   min-height: 100dvh;
   color: var(--muted);
+}
+
+/* Shown late, because it is usually over before anyone could read this. */
+.loading,
+.late {
   animation: appear 0s 0.5s both;
 }
 
