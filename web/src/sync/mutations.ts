@@ -288,7 +288,7 @@ export function publish(
  * It takes the place of an earlier new time that was not sent. The server would refuse one that is about another if it
  * refused that, or if its time has passed by then.
  */
-export function reschedule(db: Db, post: string, asked: Asked[], at: number) {
+export function reschedule(db: Db, post: string, asked: Asked[], at: number | null) {
   return db.transaction("rw", db.outbox, async () => {
     const time = { id: newId(), at, requested_at: Date.now() };
     const changes = db.outbox.where("[entity+row]").equals(["post", post]);

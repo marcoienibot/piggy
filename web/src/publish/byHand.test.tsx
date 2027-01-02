@@ -249,6 +249,40 @@ test("a browser knows without the server that it is time", async () => {
   expect(screen.queryByText(/Should have gone out/)).toBeNull();
 });
 
+test.each([
+  ["Post it by hand now", [LINKEDIN]],
+  ["Publish now on 2 channels", [LINKEDIN, MASTODON]],
+])("a scheduled post can be published by hand at once: %s", async (label, channels) => {
+  fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+  const to = await Promise.all(channels.map((channel) => receive("channel", channel)));
+  const post = await draft(...to);
+  const later = { state: "pending", due_at: now() + 7200, check_at: now() + 7200 } as const;
+  for (const [index, channel] of to.entries()) {
+    const reminder = channels[index] === LINKEDIN;
+    await receive("delivery", deliveryLike({ post, channel, reminder, ...later }));
+  }
+  open(post);
+  await userEvent.click(await button("Change time"));
+  await userEvent.click(await screen.findByRole("radio", { name: "Now" }));
+  // For the user, it is never too late.
+  const isOnlyByHand = channels.length === 1;
+  expect(screen.queryByText(/^You are offline, so/) === null).toBe(isOnlyByHand);
+  // The page has been open for a moment.
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10_000);
+  await userEvent.click(await button(label));
+  const item = await place();
+  await item.findByText("Waiting for you to post it");
+  item.getByRole("button", { name: "Mark as posted" });
+  // As for any other post that goes out now.
+  await vi.waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 })),
+  );
+  expect(item.queryAllByText("Waiting to be sent")).toHaveLength(isOnlyByHand ? 0 : 1);
+  expect(await said()).toMatchObject([
+    { type: "reschedule", at: null, deliveries: to.map((channel) => ({ channel })) },
+  ]);
+});
+
 /** What the page says about the text. */
 const TEXT = "The text gets copied, too. Paste it there if it is missing.";
 

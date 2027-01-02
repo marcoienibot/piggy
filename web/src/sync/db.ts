@@ -348,7 +348,8 @@ export interface Unschedule {
 export interface Reschedule {
   type: "reschedule";
   post: string;
-  at: number;
+  /** As in `Publish`. */
+  at: number | null;
   /** As in `Publish`. */
   requested_at: number;
   deliveries: Named[];

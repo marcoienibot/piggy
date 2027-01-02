@@ -227,7 +227,8 @@ pub struct Unschedule {
 #[derive(Deserialize)]
 pub struct Reschedule {
     pub post: Id,
-    at: i64,
+    /// As in [`Publish`].
+    at: Option<i64>,
     /// In milliseconds, by the clock of the device.
     requested_at: i64,
     deliveries: Vec<Seen>,
@@ -963,10 +964,10 @@ impl Delivery {
             of_doubt.is_some_and(|other| seen.is_about(other) || (is_same && other == key))
         };
         if is_same && self.state == State::Unknown {
-            self.due_at = self.due_at.min(Some(at));
+            self.due_at = Some(self.time().min(at));
             self.submitted_at = Some(self.sent_at().min(requested_at));
         } else if let Some(doubt) = self.doubt.as_mut().filter(is_it) {
-            doubt.due_at = doubt.due_at.min(Some(at));
+            doubt.due_at = Some(doubt.due_at.unwrap_or(doubt.submitted_at).min(at));
             doubt.submitted_at = doubt.submitted_at.min(requested_at);
             doubt.was_looked_for = false;
         } else if is_same {
@@ -1227,7 +1228,7 @@ pub fn reschedule(
     push: Push,
 ) -> rusqlite::Result<Option<String>> {
     let now = unix_now();
-    let at = Some(request.at);
+    let at = request.at;
     let requested_at = now - age(push, request.requested_at);
     let mut errors = Vec::new();
     let mut found = Vec::new();
@@ -1256,7 +1257,7 @@ pub fn reschedule(
             // Nobody looks for it if the post is over, and no agent can change the post as long as it may be out.
             let matters = delivery.state.is_live() || !is_new(push, request.requested_at);
             if may_be_sent && matters && delivery.state != State::Published {
-                delivery.may_have_moved(&seen, request.at, requested_at);
+                delivery.may_have_moved(&seen, at.unwrap_or(requested_at), requested_at);
                 // There is no new seq, as in [`doubt`].
                 write(conn, id, &delivery)?;
             }
@@ -1268,7 +1269,8 @@ pub fn reschedule(
             delivery.request = push.mutation;
             delivery.requested_at = delivery.next_requested_at(requested_at);
             delivery.due_at = at;
-            let problem = delivery.is_late(outlet, now).map(str::to_owned);
+            // By the press itself, because the time above can be a later one.
+            let problem = too_late(outlet, at, requested_at, now).map(str::to_owned);
             delivery.start(outlet, problem, may_be_sent, now);
             if delivery.state == State::Pending && !delivery.is_in_doubt() {
                 // If Piggy has looked for an earlier attempt, it does that once more when the post is due.

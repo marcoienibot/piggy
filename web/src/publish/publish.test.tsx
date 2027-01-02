@@ -2156,6 +2156,7 @@ async function openTimeForm() {
   await screen.findByRole("form", { name: "Change time" });
 }
 const timeForm = () => screen.queryByRole("form", { name: "Change time" });
+const radio = (name: string) => screen.getByRole<HTMLInputElement>("radio", { name });
 
 /** Opens a post that Piggy keeps for later on these channels. Returns the delivery on the first one, and its id. */
 async function openKept(due_at: number, ...channels: Channel[]) {
@@ -2181,7 +2182,7 @@ test("a scheduled post gets another time in one step", async () => {
   await openTimeForm();
   const time = screen.getByLabelText<HTMLInputElement>("Date and time");
   expect(time.value).toBe(TIMES[0]);
-  expect(document.activeElement).toBe(time);
+  expect(document.activeElement).toBe(radio("Another time"));
   // There is nothing else to press, such as a button that takes the post back.
   expect(screen.queryByRole("button", { name: "Unschedule to edit" })).toBeNull();
   await userEvent.clear(time);
@@ -2243,6 +2244,107 @@ test("one press also fills in another time for a scheduled post", async () => {
   expect(await db.outbox.count()).toBe(0);
   await userEvent.click(await button("Save"));
   await screen.findByText(`Being moved to ${formatTime(tomorrow?.time ?? 0)}`);
+});
+
+test("a scheduled post goes out now in one step", async () => {
+  const { delivery, row } = await openKept(OLD_TIME, MASTODON);
+  await openTimeForm();
+  await userEvent.clear(time());
+  await userEvent.click(await button("Save"));
+  await screen.findByText("Choose a time in the future.");
+  await userEvent.click(radio("Now"));
+  expect(screen.queryByText("Choose a time in the future.")).toBeNull();
+  expect(screen.queryByLabelText("Date and time")).toBeNull();
+  const press = await button("Publish now on Mastodon");
+  // The end of a double click, and a key that is held down.
+  fireEvent.click(press, { detail: 2 });
+  expect(fireEvent.keyDown(press, { key: "Enter", repeat: true })).toBe(false);
+  await inOrder(async () => {});
+  expect(await db.outbox.count()).toBe(0);
+
+  await userEvent.dblClick(press);
+  await screen.findByText("Waiting to be sent");
+  const changes = (await db.outbox.toArray()).map(({ change }) => change);
+  expect(changes).toMatchObject([
+    {
+      type: "reschedule",
+      at: null,
+      deliveries: [{ channel: delivery.channel, request: delivery.request }],
+    },
+  ]);
+  expect(screen.queryByRole("button", { name: "Change time" })).toBeNull();
+  const heading = screen.getByRole("heading", { level: 1, name: "Post" });
+  await vi.waitFor(() => expect(document.activeElement).toBe(heading));
+  const { id: request } = changes[0] as { id: string };
+  const sent = { request, requested_at: now(), due_at: null, check_at: null } as const;
+  await act(async () => {
+    await db.outbox.clear();
+    await receive("delivery", { ...delivery, ...sent, state: "submitting" }, row);
+  });
+  await screen.findByText("Going out now");
+  expect(document.activeElement).toBe(heading);
+});
+
+test("only the button publishes a scheduled post now, and not Enter on the choice", async () => {
+  await openKept(OLD_TIME, MASTODON);
+  await openTimeForm();
+  await userEvent.click(radio("Now"));
+  expect(document.activeElement).toBe(radio("Now"));
+  await userEvent.keyboard("{Enter}");
+  await inOrder(async () => {});
+  expect(await db.outbox.count()).toBe(0);
+
+  await userEvent.click(radio("Another time"));
+  await userEvent.clear(time());
+  // This only saves, so it works as in any other form.
+  await userEvent.type(time(), `${TIMES[1]}{Enter}`);
+  await screen.findByText(`Being moved to ${formatTime(NEW_TIME)}`);
+
+  await openTimeForm();
+  await userEvent.click(radio("Now"));
+  (await button("Publish now on Mastodon")).focus();
+  await userEvent.keyboard("{Enter}");
+  await screen.findByText("Waiting to be sent");
+});
+
+test("nobody has chosen to publish now because the old time has just passed", async () => {
+  await openKept(now() - 5, MASTODON);
+  await openTimeForm();
+  expect(radio("Now").checked).toBe(false);
+  expect(radio("Another time").checked).toBe(true);
+  await userEvent.clear(time());
+  await userEvent.type(time(), TIMES[1]);
+  await userEvent.click(await button("Save"));
+  await screen.findByText(`Being moved to ${formatTime(NEW_TIME)}`);
+});
+
+test("says offline what becomes of a scheduled post that should go out now", async () => {
+  fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+  await openKept(OLD_TIME, MASTODON);
+  await openTimeForm();
+  expect(screen.queryByText(/^You are offline, so/)).toBeNull();
+  await userEvent.click(radio("Now"));
+  await screen.findByText(
+    "You are offline, so Piggy publishes this when it can be reached. Until then, the old time counts. If it takes more than 15 minutes, Piggy asks you again, and does not publish at the old time any more.",
+  );
+  await userEvent.click(await button("Publish now on Mastodon"));
+  await screen.findByText(`${oldTimeHint(`, ${formatTime(OLD_TIME)}`)} ${IF_LATE}`);
+  expect(await db.outbox.count()).toBe(1);
+});
+
+test("a post that the server never heard of can go out now instead of later", async () => {
+  fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+  const { id, channels } = await open("Hello", MASTODON);
+  const [channel = ""] = channels;
+  const deliveries = [{ channel, reminder: false, ...content("Hello") }];
+  await act(() => publish(db, id, { at: OLD_TIME, deliveries }));
+  await openTimeForm();
+  await userEvent.click(radio("Now"));
+  // Piggy cannot publish it at the old time either.
+  await screen.findByText(/when it can be reached. If it takes more than 15 minutes, Piggy asks/);
+  await userEvent.click(await button("Publish now on Mastodon"));
+  await screen.findByText("Waiting to be sent");
+  expect(await published()).toMatchObject([{ at: null, deliveries }]);
 });
 
 test("nothing changes without another time", async () => {

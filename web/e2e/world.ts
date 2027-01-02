@@ -205,7 +205,7 @@ export async function takeBack(device: Device, id: string, channels: NamedChanne
 }
 
 /** Gives a scheduled post another time, the way the page does. */
-export async function changeTime(device: Device, id: string, at: number) {
+export async function changeTime(device: Device, id: string, at: number | null) {
   await reschedule(device.db, id, await shownOf(device, id), at);
 }
 
