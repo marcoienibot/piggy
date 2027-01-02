@@ -46,7 +46,7 @@ Browsers never change channels and deliveries themselves. All times are Unix sec
 | `save_settings` | `post`, `channel`, `settings`, `reminder` | The settings of one channel. Only what changed: the last write wins for each key, and `null` removes one. Without the field `reminder`, that stays as it is. |
 | `publish` | `post`, `at`, `requested_at`, `deliveries` | Publishes the post, now or `at` a time. `requested_at` is the clock of the device in milliseconds. `deliveries` is what the user saw for each channel: `{ channel, segments, settings, reminder }`, and `texts_with_names` as in a `delivery`. See [Publishing](#publishing). |
 | `unschedule` | `post`, `deliveries` | Takes the post back, unless a service publishes it within a minute. `deliveries` is what the user saw: a list of `{ channel, request }`. |
-| `reschedule` | `post`, `at`, `requested_at`, `deliveries` | Gives a post that waits on direct accounts another time, without taking it back. `at` and `requested_at` are as in `publish`, and `deliveries` as in `unschedule`. See [Direct accounts](#direct-accounts). |
+| `reschedule` | `post`, `at`, `requested_at`, `deliveries` | Gives a post that waits on direct accounts another time, or publishes it now, without taking it back. `at` and `requested_at` are as in `publish`, and `deliveries` as in `unschedule`. See [Direct accounts](#direct-accounts). |
 | `resolve_delivery` | `post`, `channel`, `request`, `published`, `url`, `requested_at` | The user looked at the service themselves, because Piggy does not know what became of the post, or they published it by hand. Refused if Piggy knows, or if the post is there but not due yet. `url` is where the post is, if the user says so, and only an address with `http` or `https` is taken. `requested_at` is as in `publish`. Both can be missing. |
 | `restore_delivery` | `delivery` | What a browser knows about a delivery that the server may have lost: its `data` with its `id`. |
 | `save_ai_action` | `action`, and any field of the row | Changes those fields. The last change of a field wins. |
@@ -202,7 +202,8 @@ Piggy holds these posts itself, so some things are simpler, and some are up to P
   of its `deliveries` is not `pending` any more, or has another `request`, or if the post is also on its way on a channel
   that is not among them, none of them gets the new time. If the new time has passed by more than 15 minutes, the post is
   `failed`, as with a `publish`, and does not go out at the old time. A later `reschedule` is then refused, also if both
-  arrive together, and the user has to schedule the post again.
+  arrive together, and the user has to schedule the post again. If `at` is `null`, the post goes out now, as with such a
+  `publish`, and no clock of a device counts.
 - Until the server has a `reschedule`, the old time counts. If the post goes out before, the `reschedule` is refused. The
   browser shows the new time at once, and that the server has not confirmed it yet, because only the answer can be
   missing. If a `publish` in the outbox has all of these deliveries, and was not sent, it only gets the new time there, and
@@ -331,8 +332,8 @@ After a backup was restored, two things keep Piggy from publishing something twi
   Then no earlier server can have had it. To know that, the server compares how long it has been running with how long the
   device had the request (`now` − `requested_at`), and leaves a margin of ten minutes. It does not use its own clock. This
   relies on one thing: the time that the request is on its way, and what somebody sets back the clock of the device by in
-  between, must stay below ten minutes together. The same goes for a `reschedule` whose time has passed. The browser sends
-  that one again with the same id, because later changes can name it.
+  between, must stay below ten minutes together. The same goes for a `reschedule` for now, or whose time has passed. The
+  browser sends that one again with the same id, because later changes can name it.
 - If such a `reschedule` is refused now, the post can be out all the same. If it still has the same `request` or `key`, its
   time becomes the one of the attempt that Piggy looks for. If there are several, the earliest one counts, because Piggy
   looks for posts from then on. If the delivery is `failed` or `canceled`, nobody looks before the next `publish`, and no

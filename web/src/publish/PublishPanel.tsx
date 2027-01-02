@@ -186,21 +186,17 @@ export function PublishPanel(props: Props) {
         onKeyDown={(event) => event.key === "Enter" && event.repeat && event.preventDefault()}
         aria-busy={busy}
       >
-        {labelFor(isLater, isReminder, channels, sent.length === 0)}
+        {labelFor(isLater, isReminder, channels)}
       </button>
     </section>
   );
 }
 
-function labelFor(
-  isLater: boolean,
-  isReminder: boolean,
-  channels: NamedChannel[],
-  isByHand: boolean,
-) {
+/** What the button does. */
+export function labelFor(isLater: boolean, isReminder: boolean, channels: NamedChannel[]) {
   const where = channels.length === 1 ? channels[0]?.platformName : `${channels.length} channels`;
   if (isReminder) {
-    const now = isByHand ? "Post it by hand now" : "Send the reminder now";
+    const now = channels.every(isManual) ? "Post it by hand now" : "Send the reminder now";
     return isLater ? "Schedule the reminder" : now;
   }
   return isLater ? `Schedule for ${where}` : `Publish now on ${where}`;

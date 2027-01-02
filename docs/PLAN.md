@@ -85,7 +85,7 @@ Per channel: `pending → submitting → scheduled → published`, or `failed`, 
 - **Never publish twice.** Buffer and Postiz have no idempotency key for posts. If a request may have reached the service but no answer arrived (timeout, crash), the delivery becomes `unknown`. Piggy looks the post up remotely before it offers a retry, looks once more before it sends the retry, and never retries by itself what could have arrived. If it cannot tell whether a post is the one, it asks the user.
 - **Publish exactly what the user saw.** The request to publish has the whole content. If the server has something else by then, it publishes nothing and asks.
 - One failed channel does not affect the others, and can be retried alone.
-- Another time for a post that Piggy holds itself is one step: the post stays scheduled, and its content stays as it is. If Buffer or Postiz has it for one of the channels, the user has to take it back first.
+- Another time for a post that Piggy holds itself is one step: the post stays scheduled, and its content stays as it is. “Now” is one of the choices, and never chosen from the start. If Buffer or Postiz has it for one of the channels, the user has to take it back first.
 - To edit a scheduled post, Piggy first takes it back, which turns it into a draft again. If Buffer or Postiz has it, Piggy deletes it there.
 - If the same account is connected in more than one way, warn before posting to both.
 

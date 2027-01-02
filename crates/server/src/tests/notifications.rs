@@ -297,6 +297,15 @@ async fn the_user_hears_once_that_it_is_time_to_post() {
     browser.push(request).await;
     browser.wait(&now, &x, "unknown").await;
     assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+    // Also if it was scheduled before.
+    let moved = browser.draft("Fresh pie", &[&x]).await;
+    let request = publish_by_hand(&moved, "Fresh pie", later(), &[&x]);
+    browser.push(request).await;
+    let mut request = browser.new_time(&moved, &[&x], 0).await;
+    request["at"] = Value::Null;
+    assert_eq!(browser.push(request).await.0, Value::Null);
+    browser.wait(&moved, &x, "unknown").await;
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
     drop(page);
     let setup = setup.crash().await.start();
     assert_eq!(setup.told(&phone).await, [Value::Null; 0]);

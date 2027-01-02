@@ -97,7 +97,13 @@ export function DeliveryPanel({ id, post, progress, channels, media, rules, now 
       </ul>
       {shown.some((one) => isOverdue(one, now)) && <Overdue />}
       {form.chosen ? (
-        <ChangeTime id={id} progress={form.chosen} action={form.action} onClose={form.close} />
+        <ChangeTime
+          id={id}
+          progress={form.chosen}
+          channels={form.chosen.map(({ channel }) => channelOf(channels, channel))}
+          action={form.action}
+          onClose={form.close}
+        />
       ) : (
         stoppable.length > 0 && (
           <TakeBack id={id} progress={stoppable} channels={channels}>

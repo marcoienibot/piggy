@@ -23,6 +23,7 @@ const POST: &str = "POST /api/v1/statuses";
 const APP: &str = "GET /api/v1/apps/verify_credentials";
 const MISSED: &str =
     "The time that you chose has passed, and Piggy could not publish the post in time.";
+const TOO_LATE: &str = "You wanted to publish this a while ago, but Piggy could not do it then. Publish it again if you still want to.";
 const REPLACED: &str = "This post was published again or got another time on another device in the meantime. Look at it again before you change it.";
 const HAD_ARRIVED: &str =
     "The post had arrived at Mastodon the first time, so it was not sent again.";
@@ -169,12 +170,15 @@ async fn a_post_that_a_service_has_keeps_its_time() {
         .push(publish(&post, "Fresh bread", later(), &[&x]))
         .await;
     let scheduled = browser.wait(&post, &x, "scheduled").await;
-    let request = browser.new_time(&post, &[&x], unix_now() + 7200).await;
-    assert_eq!(
-        browser.push(request).await.0,
-        "Buffer has this post, so you have to unschedule it to change its time."
-    );
-    assert_eq!(browser.delivery(&post, &x).await.unwrap(), scheduled);
+    for at in [Some(unix_now() + 7200), None] {
+        let mut request = browser.new_time(&post, &[&x], 0).await;
+        request["at"] = json!(at);
+        assert_eq!(
+            browser.push(request).await.0,
+            "Buffer has this post, so you have to unschedule it to change its time."
+        );
+        assert_eq!(browser.delivery(&post, &x).await.unwrap(), scheduled);
+    }
 }
 
 #[tokio::test]
@@ -263,6 +267,108 @@ async fn a_new_time_that_has_passed_is_not_used_without_a_question() {
     let sql = "SELECT count(*) FROM delivery WHERE state = 'failed' AND check_at IS NOT NULL";
     assert_eq!(setup.server.sql(sql).await, 0);
     assert_eq!(setup.texts(), ["Fresh bread"]);
+}
+
+/// The clock of the device is 20 minutes behind, or an hour ahead.
+const WRONG_CLOCKS: [i64; 2] = [-20 * 60, 60 * 60];
+
+/// Sends a request that the user made some seconds ago, and returns the error.
+async fn push_by(browser: &Browser<'_>, clock: i64, mut request: Value, seconds: i64) -> Value {
+    let now = unix_now() + clock;
+    request["requested_at"] = ((now - seconds) * 1000).into();
+    let body = json!({ "mutations": [request], "now": now * 1000 }).to_string();
+    let mut response = browser.send(Method::POST, "/api/sync/push", body).await;
+    json_body(&mut response).await["results"][0]["error"].take()
+}
+
+impl Setup {
+    /// What publishes two posts `at` a time or now: one that was scheduled for later, and a draft.
+    async fn requests(&self, at: Option<i64>) -> [(String, Value); 2] {
+        let (browser, channels) = (self.browser(), [&*self.channel]);
+        let scheduled = self.publish("Fresh bread", later()).await;
+        let mut request = browser.new_time(&scheduled, &channels, 0).await;
+        request["at"] = json!(at);
+        let draft = browser.draft("Fresh cake", &channels).await;
+        let other = publish(&draft, "Fresh cake", at, &channels);
+        [(scheduled, request), (draft, other)]
+    }
+}
+
+#[tokio::test]
+async fn a_scheduled_post_goes_out_now_whatever_the_clock_of_the_device_says() {
+    for clock in WRONG_CLOCKS {
+        let setup = Setup::new().await;
+        // A device can have been offline since.
+        for (minutes, state, error) in [
+            (0, "published", Value::Null),
+            (14, "published", Value::Null),
+            (16, "failed", json!(TOO_LATE)),
+        ] {
+            for (post, request) in setup.requests(None).await {
+                let refused = push_by(&setup.browser(), clock, request, minutes * 60).await;
+                assert_eq!(refused, Value::Null);
+                let delivery = setup.wait(&post, state).await;
+                assert_eq!(
+                    (&delivery["error"], &delivery["due_at"]),
+                    (&error, &Value::Null)
+                );
+            }
+        }
+    }
+}
+
+/// The time came between the press and the request. It is still the one that the user chose.
+#[tokio::test]
+async fn a_time_that_passes_right_then_is_not_now() {
+    let [behind, ahead] = WRONG_CLOCKS;
+    let setup = Setup::new().await;
+    for (clock, state, error) in [
+        (ahead, "pending", Value::Null),
+        (behind, "failed", json!(MISSED)),
+    ] {
+        let at = unix_now() + clock - 1;
+        for (post, request) in setup.requests(Some(at)).await {
+            push_by(&setup.browser(), clock, request, 0).await;
+            let delivery = setup.wait(&post, state).await;
+            assert_eq!(
+                (&delivery["error"], &delivery["due_at"]),
+                (&error, &json!(at))
+            );
+        }
+    }
+    assert_eq!(setup.texts(), [""; 0]);
+}
+
+/// The server had published the post, and then lost that with a backup. The answer never arrived, or a browser knows that
+/// the post was going out.
+#[tokio::test]
+async fn a_post_that_went_out_now_is_not_published_twice() {
+    let [behind, ahead] = WRONG_CLOCKS;
+    for (clock, is_known) in [(behind, false), (ahead, false), (0, true)] {
+        let setup = Setup::new().await;
+        let [(post, mut request), _] = setup.requests(None).await;
+        let backup = setup.server.back_up().await;
+        let (go_on, ready) = oneshot::channel();
+        setup.fake.next(POST, Reaction::Wait(ready));
+        push_by(&setup.browser(), clock, request.clone(), 0).await;
+        setup.fake.until(POST).await;
+        let (row, known) = setup.known(&post).await;
+        go_on.send(None).unwrap();
+        setup.wait(&post, "published").await;
+
+        let setup = setup.crash().await.restore(backup);
+        setup.wait(&post, "pending").await;
+        setup.fake.take();
+        if is_known {
+            setup.browser().restore(&row, known, clock).await;
+        } else {
+            request["resent"] = true.into();
+            push_by(&setup.browser(), clock, request, 0).await;
+        }
+        let delivery = setup.wait(&post, "published").await;
+        assert_eq!(delivery["remote_id"], "toot-1", "{clock} {is_known}");
+        assert_eq!(setup.fake.count(POST), 0, "{clock} {is_known}");
+    }
 }
 
 /// A device that got no answer to a new time does not know whether the server took it. Both can be refused, so what comes
@@ -490,17 +596,23 @@ async fn a_time_from_another_device_does_not_hide_that_the_post_went_out() {
 async fn the_earliest_of_two_lost_times_counts() {
     // Another device can have moved the restored post before. The one that went out can also be from another device than
     // the later time, so the user can have asked for it before that, and it can come first.
-    for (is_moved, asked_ago, is_first) in [
-        (false, 6, false),
-        (true, 6, false),
-        (false, 2, false),
-        (true, 2, false),
-        (false, 6, true),
-        (true, 6, true),
+    for (is_moved, asked_ago, is_first, is_now) in [
+        (false, 6, false, false),
+        (true, 6, false, false),
+        (false, 2, false, false),
+        (true, 2, false, false),
+        (false, 6, true, false),
+        (true, 6, true, false),
+        (false, 6, false, true),
+        (true, 6, false, true),
+        (false, 6, true, true),
+        (true, 6, true, true),
     ] {
         let setup = Setup::new().await;
         let (browser, channel) = (setup.browser(), &*setup.channel);
         let post = setup.publish("Fresh bread", later()).await;
+        let days_ago = "UPDATE delivery SET requested_at = requested_at - 8 * 86400 RETURNING 1";
+        setup.server.sql(days_ago).await;
         let backup = setup.server.back_up().await;
         let known = setup.delivery(&post).await["request"].take();
         let mut first = browser.new_time(&post, &[channel], unix_now() + 7200).await;
@@ -520,6 +632,10 @@ async fn the_earliest_of_two_lost_times_counts() {
             request["at"] = ago(at).into();
             request["requested_at"] = (ago(asked_at) * 1000).into();
             request["resent"] = true.into();
+        }
+        if is_now {
+            second["at"] = Value::Null;
+            second["requested_at"] = (ago(5) * 1000).into();
         }
         second["deliveries"][0]["earlier"] = json!([known]);
         let mut last = with_id(second.clone());

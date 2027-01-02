@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { now } from "../src/publish/time";
+import type { Reschedule } from "../src/sync/db";
 import { saveAltText } from "../src/sync/mutations";
 import { expectSoon } from "./harness";
 import {
@@ -264,6 +265,41 @@ test("a post that gets another time goes out once, and only then", async () => {
   expect(texts()).toEqual(["Later"]);
   expect(world.mastodon.toots[0]?.createdAt.getTime()).toBeGreaterThanOrEqual((old + 2) * 1000);
   expect([await phone.db.failures.count(), await laptop.db.failures.count()]).toEqual([0, 0]);
+});
+
+test("a scheduled post that goes out now does not go out again at its old time", async () => {
+  const phone = await world.device();
+  const [mastodon, linkedin] = [await world.account(phone), await world.byHand(phone)];
+  const id = await draft(phone, "Now after all", [[mastodon], [linkedin]]);
+  const old = now() + 3;
+  await publishAll(phone, id, old, [mastodon, linkedin]);
+  await expectStates(phone, id, "pending", "pending");
+  await changeTime(phone, id, null);
+  await expectStates(phone, id, "published", "unknown");
+  expect(world.mastodon.toots[0]?.createdAt.getTime()).toBeLessThan(old * 1000);
+  await expectSoon(() => expect(now()).toBeGreaterThan(old));
+  await expectStates(phone, id, "published", "unknown");
+  expect(texts()).toEqual(["Now after all"]);
+  expect(await phone.db.failures.count()).toBe(0);
+});
+
+test("a scheduled post that should have gone out long ago, while the device was offline, does not go out at its old time either", async () => {
+  const phone = await world.device();
+  const mastodon = await world.account(phone);
+  const id = await draft(phone, "Too late", [[mastodon]]);
+  const old = now() + 3;
+  await publishAll(phone, id, old, [mastodon]);
+  await expectStates(phone, id, "pending");
+  phone.goOffline();
+  await changeTime(phone, id, null);
+  await phone.db.outbox.toCollection().modify(({ change }) => {
+    (change as Reschedule).requested_at -= 16 * 60_000;
+  });
+  phone.goOnline();
+  await expectStates(phone, id, "failed");
+  await expectSoon(() => expect(now()).toBeGreaterThan(old));
+  await expectStates(phone, id, "failed");
+  expect(texts()).toEqual([]);
 });
 
 test("everything that is planned offline gets to the server in the end", async () => {

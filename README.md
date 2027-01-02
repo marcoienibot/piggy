@@ -19,9 +19,9 @@ What it does so far:
   is missing. A channel can have a text and settings of its own.
 - **Tag people** with one name for all networks. An [address book](#tag-people) knows their handle on each of them.
 - **Publish** now, later or at your next free posting time, to your own accounts without any other service. There, a
-  scheduled post moves to another time in one step. Piggy shows what goes out on each day, which posting times are free,
-  and what became of a post on every channel. It does not send a post again when an answer gets lost, and asks you before
-  it starts to publish something more than 15 minutes late.
+  scheduled post moves to another time, or goes out now, in one step. Piggy shows what goes out on each day, which
+  posting times are free, and what became of a post on every channel. It does not send a post again when an answer gets
+  lost, and asks you before it starts to publish something more than 15 minutes late.
 - **Publish by hand** on LinkedIn, X and Instagram, [without any service](#publish-by-hand). When it is time, one
   button opens the network, with the text or the files in the new post where that is possible.
 - **Get a notification** when a post needs you or when it is time to publish it by hand, also while Piggy is closed. Each

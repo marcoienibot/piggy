@@ -33,8 +33,10 @@ export function describe(
         : `Waiting to be sent, for ${formatTime(due_at)}`;
     case "pending":
     case "submitting":
-      if (due_at !== null && old_due_at !== undefined) {
-        return `Being moved to ${isShown ? "this time" : formatTime(due_at)}`;
+      if (old_due_at !== undefined) {
+        return due_at === null
+          ? "Waiting to be sent"
+          : `Being moved to ${isShown ? "this time" : formatTime(due_at)}`;
       }
       if (isLater) {
         // Piggy keeps what it publishes itself until its time.
