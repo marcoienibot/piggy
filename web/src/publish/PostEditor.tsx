@@ -16,7 +16,7 @@ import { DeliveryPanel } from "./DeliveryPanel";
 import { focusOn, focusOnHeading, focusOnTab } from "./focus";
 import { HiddenTexts } from "./HiddenTexts";
 import { OutgoingView } from "./OutgoingView";
-import { OwnText } from "./OwnText";
+import { OwnText, UnusedText } from "./OwnText";
 import { PublishPanel } from "./PublishPanel";
 import { isDueByHand, isLive, isOpen, needsAttention, type Progress } from "./progress";
 import { SettingsForm } from "./settings/SettingsForm";
@@ -185,6 +185,8 @@ function Editor(props: EditorProps) {
           </p>
         )}
         {target && <OwnText id={id} post={post} target={target} />}
+        {/* There are no targets while the rules load. */}
+        {targets.length > 0 && measured.length === 0 && <UnusedText {...{ targets, published }} />}
         <AiWork tab={tab} hasText={hasText}>
           <Composer
             key={tab}

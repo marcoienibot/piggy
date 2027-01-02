@@ -1,3 +1,4 @@
+import { listed, type NamedChannel } from "../channels/useChannels";
 import { UNDO_MS, useNotify } from "../Notice";
 import { db, type Post } from "../sync/db";
 import { filesOf, inOrder, saveVariant, saveWithFiles } from "../sync/mutations";
@@ -43,6 +44,18 @@ export function OwnText({ id, post, target }: { id: string; post: Post; target: 
   ) : (
     <p className="muted">
       This is the shared text. If you change it here, only {channel.label} gets the change.
+    </p>
+  );
+}
+
+/** For the shared text. What the user types there would go nowhere. A channel that is `published` can have got it. */
+export function UnusedText(props: { targets: Target[]; published: NamedChannel[] }) {
+  const { targets, published } = props;
+  const names = targets.map(({ channel }) => channel.label);
+  const have = names.length > 1 ? "have their own" : "has its own";
+  return (
+    <p>
+      No {published.length > 0 && "other "}channel gets this text: {listed(names)} {have}.
     </p>
   );
 }
