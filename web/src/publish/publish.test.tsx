@@ -892,6 +892,20 @@ test("what happens to a draft right after the press on publish can still be undo
   await button("Undo");
 });
 
+test("the user hears that a change before the press on publish did not work", async () => {
+  await open("Hello", X);
+  await userEvent.click(await tab(/^X/));
+  await userEvent.type(textbox(), " X");
+  await tab(/^X.*Own text/);
+  const release = pause();
+  vi.spyOn(db.rows, "put").mockRejectedValueOnce(new Error("Out of space"));
+  await userEvent.click(await button("Use shared text"));
+  await userEvent.click(await button("Publish now on X"));
+  release();
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+  await screen.findByText(/^That did not work.*Out of space/);
+});
+
 const later = () => screen.findByRole<HTMLInputElement>("radio", { name: "Later" });
 const time = () => screen.getByLabelText<HTMLInputElement>("Date and time");
 const inSeconds = (time: string) => new Date(time).getTime() / 1000;

@@ -73,8 +73,9 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
   );
 
   function oldOf(draft: string) {
-    const old = new Set(notices.filter((notice) => notice.draft === draft).map(({ id }) => id));
-    return () => setNotices((notices) => notices.filter(({ id }) => !old.has(id)));
+    const old = notices.filter((notice) => notice.draft === draft);
+    // One that says in the meantime that something did not work is another one, and stays.
+    return () => setNotices((notices) => notices.filter((notice) => !old.includes(notice)));
   }
 
   function close({ id }: Shown) {
