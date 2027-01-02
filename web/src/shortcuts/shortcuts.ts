@@ -1,3 +1,4 @@
+import { addPost } from "../drafts/addPost";
 import { focusOnPublish } from "../publish/focus";
 import { focusOnSearch } from "../search/focus";
 import { newId } from "../sync/ids";
@@ -25,6 +26,11 @@ export const SHORTCUTS: Shortcut[] = [
     keys: "Ctrl+Enter",
     label: "Go to “Publish” in a draft, or to the channels if none is chosen",
     run: focusOnPublish,
+  },
+  {
+    keys: "Ctrl+Shift+Enter",
+    label: "Add a post to the thread, below the one that you are in",
+    run: addPost,
   },
   { keys: "Ctrl+Z", label: "Press the newest “Undo”", run: undoNewest },
   { keys: "g d", label: "Go to Drafts", run: ({ go }) => go("/drafts") },
@@ -60,11 +66,8 @@ export function nameOf(event: KeyboardEvent) {
   if (!ctrlKey && !metaKey) {
     return key.toLowerCase();
   }
-  if (key.length > 1) {
-    return `Ctrl+${key}`;
-  }
-  // With Ctrl, Shift makes another key of a letter. The letter itself does not tell, because of Caps Lock.
-  return `Ctrl+${shiftKey ? "Shift+" : ""}${key.toUpperCase()}`;
+  // With Ctrl, Shift makes another shortcut of it. A letter itself does not tell, because of Caps Lock.
+  return `Ctrl+${shiftKey ? "Shift+" : ""}${key.length > 1 ? key : key.toUpperCase()}`;
 }
 
 const OFF = "piggy.shortcuts-off";

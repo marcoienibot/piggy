@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { IconButton } from "../IconButton";
 import { ICONS } from "../icons";
 
@@ -9,10 +10,13 @@ export function ItemButtons(props: {
   count: number;
   onMove: (by: -1 | 1) => void;
   onRemove: () => void;
+  /** Another button, which only some of them have. At the start, so that the others stay below each other. */
+  children?: ReactNode;
 }) {
-  const { name, index, count, onMove, onRemove } = props;
+  const { name, index, count, onMove, onRemove, children } = props;
   return (
     <div className="item-buttons">
+      {children}
       {count > 1 && (
         <>
           <IconButton

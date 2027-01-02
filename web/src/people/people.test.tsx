@@ -204,6 +204,18 @@ test("keys that mean something else do not choose anybody", async () => {
   expect(text.value).toBe("Hi @al\n");
 });
 
+test("the shortcut for another post of the thread does not choose anybody", async () => {
+  await receive("person", ALICE);
+  await open("Hi ");
+  const text = await textbox();
+  await userEvent.type(text, "@al{ArrowDown}");
+  expect(await highlighted()).toBe("Alice Rossi");
+  await userEvent.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+  expect(text.value).toBe("Hi @al");
+  expect(document.activeElement).toBe(field("Text of post 2"));
+  expect(suggested()).toEqual([]);
+});
+
 test("the cursor can pass a name without a stop", async () => {
   await receive("person", ALICE);
   await open("@alice");

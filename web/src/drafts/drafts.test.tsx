@@ -578,6 +578,16 @@ test("writes a thread: adds, moves and removes posts", async () => {
   await expectStored("Two", "One");
 });
 
+test("adds a post in the middle of a thread", async () => {
+  await openDraft(segment("One"), segment("Two"));
+  // Below the last one is the button for that.
+  expect(screen.queryByRole("button", { name: "Add a post below post 2" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Add a post below post 1" }));
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Text of post 2" }));
+  await userEvent.keyboard("New");
+  await expectStored("One", "New", "Two");
+});
+
 test("shows a change from another device and keeps the cursor in place", async () => {
   const one = segment("Hello world");
   const id = await openDraft(one);

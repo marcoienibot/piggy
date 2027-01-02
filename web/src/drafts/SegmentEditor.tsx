@@ -46,6 +46,8 @@ interface Props {
   onUseCopy: (copy: Copy) => void;
   onDropCopy: (copy: Copy) => void;
   onMove: (by: -1 | 1) => void;
+  /** Adds a post below this one. */
+  onAdd?: () => void;
   onRemove: () => void;
 }
 
@@ -86,7 +88,16 @@ export function SegmentEditor(props: Props) {
             name={`post ${index + 1}`}
             onMove={props.onMove}
             onRemove={props.onRemove}
-          />
+          >
+            {props.onAdd && (
+              <IconButton
+                icon={ICONS.add}
+                label={`Add a post below post ${index + 1}`}
+                data-add-post
+                onClick={props.onAdd}
+              />
+            )}
+          </ItemButtons>
         </header>
       )}
       <div className="tagging" {...tagging.box}>

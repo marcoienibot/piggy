@@ -166,11 +166,11 @@ export function Composer({ id, row, channel = null, measure, takesThreads }: Pro
     },
   );
 
-  function addSegment() {
+  function addSegment(place: number) {
     const added = blankSegment();
     // The keyboard of a phone only opens if the field gets the focus right away.
     flushSync(() => {
-      edit((segments) => [...segments, added]);
+      edit((segments) => segments.toSpliced(place, 0, added));
     });
     fields.current.get(added.id)?.focus();
   }
@@ -325,6 +325,7 @@ export function Composer({ id, row, channel = null, measure, takesThreads }: Pro
   const everywhere = [...segments, ...segmentsOf(view(row))];
   const known = new Set(everywhere.flatMap(({ id, media_ids }) => [id, ...media_ids]));
   const fits = measure?.(segments);
+  const hasRoom = segments.length < MAX_SEGMENTS;
 
   /** What the post says about a split, if its text is too long. */
   function splitOf(segment: Segment, index: number) {
@@ -385,12 +386,19 @@ export function Composer({ id, row, channel = null, measure, takesThreads }: Pro
           onUseCopy={(copy) => applyCopy(copy, segment)}
           onDropCopy={dropCopy}
           onMove={(by) => moveSegment(segment.id, by)}
+          // The button below the last one does that.
+          onAdd={hasRoom && index < segments.length - 1 ? () => addSegment(index + 1) : undefined}
           onRemove={() => removeSegment(segment, index)}
         />
       ))}
       <AiNotice />
-      {segments.length < MAX_SEGMENTS && (
-        <button type="button" className="button secondary" onClick={addSegment}>
+      {hasRoom && (
+        <button
+          type="button"
+          className="button secondary"
+          data-add-post
+          onClick={() => addSegment(segments.length)}
+        >
           <Icon path={ICONS.add} />
           Add to thread
         </button>

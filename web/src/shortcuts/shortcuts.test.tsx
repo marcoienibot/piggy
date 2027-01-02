@@ -2,11 +2,15 @@ import { createEvent, fireEvent, render, screen, within } from "@testing-library
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { App } from "../App";
+import { MAX_SEGMENTS } from "../drafts/limits";
 import { channelLike, receive } from "../publish/testing";
 import { db } from "../sync/db";
 import { newId } from "../sync/ids";
 import { addChannel, inOrder, savePost } from "../sync/mutations";
 import { closeBrowser, fetchMock, openBrowser, rememberSignedIn, session } from "../testing";
+
+// A page with as many posts as there can be is slow to search through.
+vi.mock("../drafts/limits", async (load) => ({ ...(await load<object>()), MAX_SEGMENTS: 5 }));
 
 beforeEach(() => {
   openBrowser();
@@ -30,9 +34,15 @@ function press(key: string, init: KeyboardEventInit = {}) {
 }
 
 /** A draft that can be published. */
-async function storeDraft() {
+async function storeDraft(...texts: string[]) {
   const id = newId();
-  await savePost(db, id, [], [{ id: newId(), text: "Hello", media_ids: [] }]);
+  const all = texts.length > 0 ? texts : ["Hello"];
+  await savePost(
+    db,
+    id,
+    [],
+    all.map((text) => ({ id: newId(), text, media_ids: [] })),
+  );
   const mastodon = { service: "direct", platform: "mastodon", name: "Bakery" } as const;
   await addChannel(db, id, await receive("channel", channelLike(mastodon)), {});
   return `/drafts/${id}`;
@@ -395,6 +405,92 @@ test("Ctrl+Enter goes to the channels of a draft that has none", async () => {
   expect(document.activeElement?.textContent).toBe("Publish");
 });
 
+const textOf = (post: number) => screen.findByRole("textbox", { name: `Text of post ${post}` });
+const thread = () =>
+  [...document.querySelectorAll<HTMLTextAreaElement>(".tagging textarea")].map(
+    ({ value }) => value,
+  );
+const ADD = { ctrlKey: true, shiftKey: true, code: "Enter" };
+
+test.each([ADD, { ...ADD, ctrlKey: false, metaKey: true }])(
+  "%o adds a post below the one with the focus, once while it is held down",
+  async (init) => {
+    show(await storeDraft("One", "Two"));
+    await screen.findByRole("button", { name: "Publish now on Mastodon" });
+    (await textOf(1)).focus();
+    expect(press("Enter", init)).toBe(false);
+    expect(thread()).toEqual(["One", "", "Two"]);
+    expect(document.activeElement).toBe(await textOf(2));
+    // Also after the other keys are up. In the new post, it would be a new line.
+    expect(press("Enter", { ...init, repeat: true })).toBe(false);
+    expect(press("Enter", { code: "Enter", repeat: true })).toBe(false);
+    expect(thread()).toEqual(["One", "", "Two"]);
+
+    // Everything in a post belongs to it.
+    screen.getByRole("button", { name: "Move post 2 down" }).focus();
+    press("Enter", init);
+    expect(document.activeElement).toBe(await textOf(3));
+    await userEvent.keyboard("New");
+    expect(thread()).toEqual(["One", "", "New", "Two"]);
+    expect(await isPublishing()).toBe(false);
+  },
+);
+
+test("Ctrl+Shift+Enter adds a post at the end if the last one has the focus, or none", async () => {
+  show(await storeDraft("One"));
+  const publish = await screen.findByRole("button", { name: "Publish now on Mastodon" });
+  (await textbox()).focus();
+  expect(press("Enter", ADD)).toBe(false);
+  expect(document.activeElement).toBe(await textOf(2));
+  await userEvent.keyboard("Two");
+  // The browser would take it for a click.
+  publish.focus();
+  expect(press("Enter", ADD)).toBe(false);
+  expect(document.activeElement).toBe(await textOf(3));
+  expect(thread()).toEqual(["One", "Two", ""]);
+  expect(await isPublishing()).toBe(false);
+});
+
+test("Ctrl+Shift+Enter in the tab of a channel adds a post only there", async () => {
+  const draft = await storeDraft("One", "Two");
+  show(draft);
+  await userEvent.click(await screen.findByRole("tab", { name: /^Mastodon/ }));
+  (await textOf(1)).focus();
+  expect(press("Enter", ADD)).toBe(false);
+  expect(document.activeElement).toBe(await textOf(2));
+  await screen.findByText(/^This text is only for Mastodon/);
+  expect(thread()).toEqual(["One", "", "Two"]);
+  await userEvent.click(await screen.findByRole("tab", { name: /^All/ }));
+  expect(thread()).toEqual(["One", "Two"]);
+});
+
+test("Ctrl+Shift+Enter does nothing with an input method, in a full thread, and without a draft", async () => {
+  const texts = Array.from({ length: MAX_SEGMENTS }, (_, index) => `${index}`);
+  const path = await storeDraft(...texts);
+  show(path);
+  const publish = await screen.findByRole("button", { name: "Publish now on Mastodon" });
+  expect(screen.queryByRole("button", { name: /^Add (to thread|a post)/ })).toBeNull();
+  for (const place of [await textOf(1), publish]) {
+    place.focus();
+    expect(press("Enter", ADD)).toBe(false);
+    expect(document.activeElement).toBe(place);
+  }
+  expect(thread()).toEqual(texts);
+
+  await userEvent.click(screen.getByRole("button", { name: "Remove post 1" }));
+  (await textOf(1)).focus();
+  expect(press("Enter", { ...ADD, isComposing: true })).toBe(true);
+  expect(thread()).toHaveLength(MAX_SEGMENTS - 1);
+  screen.getByRole("link", { name: "Drafts" }).focus();
+  expect(press("Enter", ADD)).toBe(true);
+  expect(thread()).toHaveLength(MAX_SEGMENTS - 1);
+
+  press("g");
+  press("s");
+  await heading("Scheduled");
+  expect(press("Enter", ADD)).toBe(true);
+});
+
 const link = (name: string) => screen.findByRole("link", { name: new RegExp(`^${name}`) });
 const undoButtons = () => screen.queryAllByRole<HTMLButtonElement>("button", { name: "Undo" });
 const drafts = () =>
@@ -490,6 +586,7 @@ test("? shows all shortcuts, and nothing else works until the list is closed", a
     "New draftn",
     "Search/",
     "Go to “Publish” in a draft, or to the channels if none is chosenCtrl+Enter",
+    "Add a post to the thread, below the one that you are inCtrl+Shift+Enter",
     "Press the newest “Undo”Ctrl+Z",
     "Go to Draftsg then d",
     "Go to Scheduledg then s",

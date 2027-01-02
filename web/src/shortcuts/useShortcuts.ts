@@ -81,7 +81,7 @@ function isMeant(key: string) {
     return false;
   }
   const focused = document.activeElement;
-  if (key === "Ctrl+Enter") {
+  if (key.endsWith("+Enter")) {
     // The browser opens a link in a new tab.
     return !focused?.closest("a");
   }
