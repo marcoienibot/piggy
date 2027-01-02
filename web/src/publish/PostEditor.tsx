@@ -4,6 +4,7 @@ import { AiWork } from "../ai/AiWork";
 import { type Channels, channelOf, hasAccount, type NamedChannel } from "../channels/useChannels";
 import { Composer } from "../drafts/Composer";
 import { threadOf } from "../drafts/thread";
+import type { KnownGroup } from "../groups/groups";
 import { PeopleInText } from "../people/PeopleInText";
 import { type PostRules, usePostRules } from "../people/people";
 import { loadRules } from "../rules/useRules";
@@ -34,14 +35,15 @@ export function PostEditor(props: {
   files: MediaById;
   progress: Progress[];
   channels: Channels;
-  /** Where the post before this one went. */
-  lastChannels: string[];
+  groups: KnownGroup[];
+  /** Where the posts before this one went, the last one first. */
+  lastPosts: string[][];
   /** Whether `channels` has all that the server knows. */
   isComplete: boolean;
   /** The time for which the user has started this draft. */
   planned?: number;
 }) {
-  const { id, row, files, progress, channels, lastChannels, isComplete, planned } = props;
+  const { id, row, files, progress, channels, groups, lastPosts, isComplete, planned } = props;
   const post = useMemo(() => view(row) ?? NO_POST, [row]);
   // The server may not know yet that the post is on its way, and send an alt text of the AI.
   const media = useMemo(
@@ -77,9 +79,9 @@ export function PostEditor(props: {
       <DeliveryPanel {...{ id, post, progress, channels, media, rules, now }} />
       {!isLocked && (
         <ChannelPicker
-          {...{ id, post, channels, lastChannels, isComplete, progress, rules }}
-          onChoose={(channel, start) =>
-            noteChoice(seen.current, { post, media, rules }, channel, start)
+          {...{ id, post, channels, groups, lastPosts, isComplete, progress, rules }}
+          onChoose={(channel, start, from) =>
+            noteChoice(seen.current, { post, media, rules }, channel, start, from)
           }
         />
       )}
@@ -91,7 +93,7 @@ export function PostEditor(props: {
         <Editor
           {...{ id, row, post, media, rules, channels: free, seen: seen.current, plan }}
           published={live.map(({ channel }) => channelOf(channels, channel))}
-          canChoose={hasAccount(channels)}
+          all={channels}
         />
       )}
       {error && <RulesError error={error} />}
@@ -107,8 +109,8 @@ interface EditorProps {
   channels: NamedChannel[];
   /** Those that have it already. */
   published: NamedChannel[];
-  /** Whether the user has an account to choose. */
-  canChoose: boolean;
+  /** Also those that the post does not go to. */
+  all: Channels;
   media: MediaById;
   rules?: PostRules;
   seen: Seen;
@@ -116,7 +118,7 @@ interface EditorProps {
 }
 
 function Editor(props: EditorProps) {
-  const { id, row, post, channels, published, media, rules, seen, plan } = props;
+  const { id, row, post, channels, published, all, media, rules, seen, plan } = props;
   const [open, setOpen] = useState<{ tab: string | null; isNews: boolean }>({
     tab: null,
     isNews: false,
@@ -215,11 +217,11 @@ function Editor(props: EditorProps) {
         )}
       </div>
       {channels.length === 0 && (
-        <NoChannel plan={plan} canPublish={rules !== undefined && props.canChoose} />
+        <NoChannel plan={plan} canPublish={rules !== undefined && hasAccount(all)} />
       )}
       {rules && targets.length > 0 && (
         <PublishPanel
-          {...{ id, rules, media, post, targets, published, plan }}
+          {...{ id, rules, media, post, targets, all, published, plan }}
           findings={findingsOf(targets)}
           onGoTo={goTo}
           showUnseen={showUnseen}

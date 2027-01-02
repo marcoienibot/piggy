@@ -72,9 +72,14 @@ function distinct(channels: NamedChannel[]): NamedChannel[] {
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
-/** Whether there is any to choose. One that is gone was removed. */
+/** One that is gone was removed. */
+export function connected(channels: Channels) {
+  return [...channels.values()].filter(({ state }) => state !== "gone");
+}
+
+/** Whether there is any to choose. */
 export function hasAccount(channels: Channels) {
-  return [...channels.values()].some(({ state }) => state !== "gone");
+  return connected(channels).length > 0;
 }
 
 /** A post can name a channel that this browser does not know, for example after a backup was restored. */
@@ -127,6 +132,12 @@ export function describeSame(groups: NamedChannel[][]): string[] {
     return `${listed(names.sort())} seem to be the same account.`;
   });
   return [...new Set(sentences)];
+}
+
+/** With the account only if there are several on the same network. */
+export function nameAmong(channels: NamedChannel[], { platformName, label }: NamedChannel) {
+  const isOnly = channels.filter((other) => other.platformName === platformName).length === 1;
+  return isOnly ? platformName : label;
 }
 
 /** "X", "X and LinkedIn" or "X, LinkedIn and Threads". */

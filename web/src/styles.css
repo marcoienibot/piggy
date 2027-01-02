@@ -1191,6 +1191,21 @@ svg {
   font-weight: 600;
 }
 
+/* The groups have no hint. They are above the text, which has to stay in sight on a phone. */
+.tab[aria-pressed] {
+  display: block;
+  /* Like the channels below them: a long name is never wider than the screen. */
+  max-width: 85%;
+  min-height: 2.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab:disabled {
+  opacity: 0.6;
+}
+
 .tab-hint {
   font-size: 0.8125rem;
   font-weight: 400;
@@ -1202,6 +1217,7 @@ a.tab {
 }
 
 .tab[aria-selected="true"],
+.tab[aria-pressed="true"],
 .tab[aria-current] {
   border-color: var(--border);
   background: var(--surface);

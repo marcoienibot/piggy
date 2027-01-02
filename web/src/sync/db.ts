@@ -37,6 +37,9 @@ export interface Variant {
   reminder: boolean | null;
 }
 
+/** What a channel has besides its text. */
+export type Choices = Pick<Variant, "settings" | "reminder">;
+
 /** As the service expects them. The form reads and writes them by path. */
 export type Settings = Record<string, unknown>;
 

@@ -101,6 +101,7 @@ export function DeliveryPanel({ id, post, progress, channels, media, rules, now 
           id={id}
           progress={form.chosen}
           channels={form.chosen.map(({ channel }) => channelOf(channels, channel))}
+          all={channels}
           action={form.action}
           onClose={form.close}
         />

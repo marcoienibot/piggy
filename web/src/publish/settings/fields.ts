@@ -3,7 +3,7 @@ import type { Check, Rules } from "../../rules/useRules";
 import type { Settings } from "../../sync/db";
 import { forRules, type MediaById, type Outgoing } from "../content";
 import { labelOf, readable } from "./labels";
-import { type Lookup, lookupFor, type Option } from "./lookups";
+import { BOARD, type Lookup, lookupFor, type Option } from "./lookups";
 
 /** How the user fills in a setting. */
 export type Kind =
@@ -121,7 +121,7 @@ function kindOf(channel: NamedChannel, path: string, check: Check, required: boo
 }
 
 function choicesFor(channel: NamedChannel, path: string): { lookup?: Lookup; options?: Option[] } {
-  if (path === "boardServiceId" && channel.boards) {
+  if (path === BOARD && channel.boards) {
     return { options: channel.boards.map(({ id, name }) => ({ value: id, label: name })) };
   }
   return { lookup: lookupFor(channel, path) };

@@ -16,7 +16,8 @@ What it does so far:
 - **Let an AI help**: buttons such as “Fix grammar” and “Shorten to fit” suggest edits that you accept or
   reject one by one, and images get alt texts. This uses your own Claude or ChatGPT plan.
 - **Choose channels**, or the same as last time, and see for each one how much room is left, what does not fit and what
-  is missing. A channel can have a text and settings of its own.
+  is missing. A channel can have a text and settings of its own. With groups, you switch between your accounts and
+  those of a page.
 - **Tag people** with one name for all networks. An [address book](#tag-people) knows their handle on each of them.
 - **Publish** now, later or at your next free posting time, to your own accounts without any other service. There, a
   scheduled post moves to another time, or goes out now, in one step. Piggy shows what goes out on each day, which
@@ -101,7 +102,8 @@ The tokens, app passwords and keys stay on your server, and no browser gets them
 Postiz, use “Refresh” in the settings to see it in Piggy.
 
 You can add several accounts on the same network. A group keeps accounts together, such as your personal ones or those of a
-page.
+page. When you switch to another group in a draft, the post and its settings move to the accounts of that group on the same
+networks.
 
 ### Publish by hand
 

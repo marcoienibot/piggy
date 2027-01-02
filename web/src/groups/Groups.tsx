@@ -41,7 +41,10 @@ export function Groups() {
   return (
     <section className="panel">
       <h2>Groups</h2>
-      <p>A group keeps accounts together, such as your personal ones or those of a page.</p>
+      <p>
+        A group keeps accounts together, such as your personal ones or those of a page. In a draft,
+        you can switch between them.
+      </p>
       <ul className="editable">
         {groups.map((group, index) => (
           <li key={group.id}>

@@ -21,7 +21,7 @@ import {
   type Progress,
   progressOf,
 } from "./progress";
-import { latestOf } from "./useWhen";
+import { latestFirst, latestOf } from "./useWhen";
 
 export function allDeliveries(db: Db) {
   return deliveriesOf(rowsOf(db, "delivery"));
@@ -64,10 +64,10 @@ export function useProgress(post: string): Progress[] | undefined {
 }
 
 /**
- * The channels that have the last post or are about to get it, without `post` itself. Drafts do not count: the user may not
- * be done with them, and an agent can choose channels too.
+ * The channels that have each of the last posts or are about to get it, without `post` itself. Drafts do not count: the user
+ * may not be done with them, and an agent can choose channels too.
  */
-function loadLastChannels(post: string): Promise<string[]> {
+function loadLastPosts(post: string): Promise<string[][]> {
   return db.transaction("r", db.rows, db.outbox, async () => {
     // There can be thousands, and every draft waits for this. The ids sort by when the user asked for the first time.
     const newest = await deliveriesOf(rowsOf(db, "delivery").reverse().limit(100));
@@ -76,21 +76,22 @@ function loadLastChannels(post: string): Promise<string[]> {
     const waiting = byPost(requests, ({ row }) => row);
     const others = new Set([...deliveries.keys(), ...waiting.keys()]);
     others.delete(post);
-    const posts = [...others].map((other) =>
-      progressOf(deliveries.get(other) ?? [], waiting.get(other) ?? []).filter(
-        (one) => isLive(one) && !one.canceling,
-      ),
-    );
-    const last = latestOf(posts.flat());
-    return (last && posts.find((live) => live.includes(last)))?.map(({ channel }) => channel) ?? [];
+    const posts = [...others].flatMap((other) => {
+      const progress = progressOf(deliveries.get(other) ?? [], waiting.get(other) ?? []);
+      const live = progress.filter((one) => isLive(one) && !one.canceling);
+      const latest = latestOf(live);
+      return latest ? [{ latest, channels: live.map(({ channel }) => channel) }] : [];
+    });
+    posts.sort((a, b) => latestFirst(a.latest, b.latest));
+    return posts.map(({ channels }) => channels);
   });
 }
 
-/** What the last post had when the page opened. Undefined while loading. */
-export function useLastChannels(post: string): string[] | undefined {
-  const channels = useRef<string[]>(undefined);
+/** The channels of the last posts when the page opened, the newest one first. Undefined while loading. */
+export function useLastPosts(post: string): string[][] | undefined {
+  const posts = useRef<string[][]>(undefined);
   // The outbox changes with every keystroke, so this reads nothing any more once it has an answer.
-  return useLiveQuery(async () => (channels.current ??= await loadLastChannels(post)), [post]);
+  return useLiveQuery(async () => (posts.current ??= await loadLastPosts(post)), [post]);
 }
 
 /** The files of a post by id, as far as this browser knows them. */
