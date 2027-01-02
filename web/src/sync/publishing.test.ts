@@ -683,6 +683,25 @@ test("an alt text still comes after the post with its file if another change goe
   expect(typesOf(await changes())).toEqual(types);
 });
 
+test("a request takes the place of what failed, and not of what is live", async () => {
+  const [failed, live, canceled, first, second] = Array.from({ length: 5 }, () => newId());
+  const states = [
+    [failed, "failed"],
+    [live, "scheduled"],
+    [canceled, "canceled"],
+  ] as const;
+  const deliveries = states.map(([channel, state]) => deliveryLike({ post: POST, channel, state }));
+  await publishNow([second, canceled, live, first, failed] as string[], text("a"));
+  const shown = progressOf(deliveries, await db.outbox.toArray());
+  expect(shown.map(({ channel, state }) => [channel, state])).toEqual([
+    [failed, "waiting"],
+    [live, "scheduled"],
+    [canceled, "waiting"],
+    [second, "waiting"],
+    [first, "waiting"],
+  ]);
+});
+
 test("a new time still counts if the server refused the one before it", async () => {
   const delivery = deliveryLike({ post: POST, channel: X, state: "pending", due_at: 1_000 });
   const first = { channel: X, request: delivery.request };

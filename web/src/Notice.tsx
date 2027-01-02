@@ -42,6 +42,16 @@ export function useNotify() {
   return use(NoticeContext);
 }
 
+const OldContext = createContext<(draft: string) => () => void>(() => () => {});
+
+/**
+ * Returns a function for when a draft is about to go out. What it returns takes away the notices that the draft had
+ * by then, because an undo would come too late.
+ */
+export function useOldNotices() {
+  return use(OldContext);
+}
+
 export function NoticeProvider({ children }: { children: ReactNode }) {
   const [notices, setNotices] = useState<Shown[]>([]);
 
@@ -61,6 +71,12 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
     },
     [show],
   );
+
+  function oldOf(draft: string) {
+    const old = notices.filter((notice) => notice.draft === draft);
+    // One that says in the meantime that something did not work is another one, and stays.
+    return () => setNotices((notices) => notices.filter((notice) => !old.includes(notice)));
+  }
 
   function close({ id }: Shown) {
     setNotices((notices) => notices.filter((notice) => notice.id !== id));
@@ -89,7 +105,7 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
 
   return (
     <NoticeContext value={notify}>
-      {children}
+      <OldContext value={oldOf}>{children}</OldContext>
       {/* Not atomic: only the new one is read out. */}
       <div role="status" aria-atomic={false}>
         {notices.length > 0 && <Notices notices={notices} onClose={close} onUndo={undo} />}

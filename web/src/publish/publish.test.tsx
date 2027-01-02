@@ -844,6 +844,68 @@ test("publishes exactly what is shown, and locks the post until it is out", asyn
   expect(await published()).toEqual([]);
 });
 
+test("a change can be undone until the post goes out, and other things also after that", async () => {
+  const other = await receive("post", { ...NO_POST, segments: [segment("Other")] });
+  const { id } = await open(LONG, BLUESKY);
+  const nav = within(screen.getByRole("navigation"));
+  await userEvent.click(nav.getByRole("link", { name: /^Drafts/ }));
+  await userEvent.click(await button("Delete draft: Other"));
+  await userEvent.click(await screen.findByRole("link", { name: /^One pigs/ }));
+  await userEvent.click(await button(SPLIT));
+  const notices = () =>
+    [...document.querySelectorAll(".notice")].map(({ textContent }) => textContent);
+  const both = ["Draft deleted: OtherUndo", "Split into 3 postsUndo"];
+
+  await userEvent.click(await later());
+  fireEvent.change(time(), { target: { value: "2020-01-01T09:00" } });
+  await userEvent.click(await button("Schedule for Bluesky"));
+  await screen.findByText("Choose a time in the future.");
+  expect(notices()).toEqual(both);
+
+  await userEvent.click(screen.getByRole("radio", { name: "Now" }));
+  const mastodon = await receive("channel", MASTODON);
+  await act(() => addChannel(db, id, mastodon, {}));
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await screen.findByText(/^This was changed since you last looked at it/);
+  expect(notices()).toEqual(both);
+
+  await userEvent.click(await button("Publish now on 2 channels"));
+  await screen.findAllByText("Waiting to be sent");
+  await vi.waitFor(() => expect(notices()).toEqual(both.slice(0, 1)));
+  await userEvent.click(await button("Undo"));
+  await vi.waitFor(async () => expect((await storedPost(other))?.deleted_at).toBeNull());
+});
+
+test("what happens to a draft right after the press on publish can still be undone", async () => {
+  await open(LONG, BLUESKY);
+  await userEvent.click(await button(SPLIT));
+  await screen.findByRole("heading", { name: "Publish" });
+  const publish = await button("Publish now on Bluesky");
+  const remove = await button("Delete");
+  act(() => {
+    publish.click();
+    remove.click();
+  });
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+  await vi.waitFor(() => expect(screen.queryByText("Split into 3 posts")).toBeNull());
+  screen.getByText(/^Draft deleted/);
+  await button("Undo");
+});
+
+test("the user hears that a change before the press on publish did not work", async () => {
+  await open("Hello", X);
+  await userEvent.click(await tab(/^X/));
+  await userEvent.type(textbox(), " X");
+  await tab(/^X.*Own text/);
+  const release = pause();
+  vi.spyOn(db.rows, "put").mockRejectedValueOnce(new Error("Out of space"));
+  await userEvent.click(await button("Use shared text"));
+  await userEvent.click(await button("Publish now on X"));
+  release();
+  await vi.waitFor(async () => expect(await published()).toHaveLength(1));
+  await screen.findByText(/^That did not work.*Out of space/);
+});
+
 const later = () => screen.findByRole<HTMLInputElement>("radio", { name: "Later" });
 const time = () => screen.getByLabelText<HTMLInputElement>("Date and time");
 const inSeconds = (time: string) => new Date(time).getTime() / 1000;
@@ -2042,6 +2104,27 @@ test("a channel that failed can be tried again while others are scheduled", asyn
   await userEvent.click(await button("Schedule it again"));
   await vi.waitFor(() => expect(screen.queryByText("LinkedIn said no.")).toBeNull());
   expect(await published()).toMatchObject([{ at: due_at, deliveries: [{ channel: linkedin }] }]);
+});
+
+test("a channel that is tried again keeps its place in the list", async () => {
+  const byHand = channelLike({ service: "direct", platform: "x", reminders: "always" });
+  const { id, channels } = await open("Hello", MASTODON, BLUESKY, byHand);
+  const [shared = segment("")] = (await storedPost(id))?.segments ?? [];
+  const segments = [{ id: shared.id, text: "Hello", media: [] }];
+  await act(async () => {
+    for (const [index, state] of (["published", "failed", "unknown"] as const).entries()) {
+      const delivery = { post: id, channel: channels[index], content: { segments, settings: {} } };
+      await receive("delivery", deliveryLike({ ...delivery, state }));
+    }
+  });
+  await userEvent.click(await button("Publish it now"));
+  await screen.findByText("Waiting to be sent");
+  const fates = [...document.querySelectorAll(".fate")].map(({ textContent }) => textContent);
+  expect(fates).toEqual([
+    expect.stringMatching(/Mastodon.*Published$/),
+    expect.stringMatching(/Bluesky.*Waiting to be sent$/),
+    expect.stringMatching(/X.*by hand/),
+  ]);
 });
 
 test.each([

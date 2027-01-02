@@ -3,8 +3,9 @@ import * as piggyRules from "piggy-rules";
 import { expect, test } from "vitest";
 import { named } from "../channels/useChannels";
 import { withPeople } from "../people/people";
-import type { Media, Post, Segment, Settings } from "../sync/db";
-import { channelLike } from "./testing";
+import { db, getRow, type Media, type Post, type Segment, type Settings, view } from "../sync/db";
+import { inOrder, savePost, saveVariant } from "../sync/mutations";
+import { channelLike, receive, sendAll } from "./testing";
 import { noteChoice, type Seen, useSeen } from "./useSeen";
 
 const withAlice = (texts: Record<string, string>) =>
@@ -42,7 +43,10 @@ const POST: Post = {
   deleted_at: null,
 };
 
-type Page = Omit<Parameters<typeof useSeen>[1], "id" | "version" | "channels">;
+type Page = Omit<Parameters<typeof useSeen>[1], "id" | "version" | "channels"> & {
+  id?: string;
+  version?: number;
+};
 
 /** What the page shows, one step after the other. */
 function open(first: Partial<Post>, more: Partial<Page> = {}) {
@@ -65,6 +69,7 @@ function open(first: Partial<Post>, more: Partial<Page> = {}) {
     choose(channel: NamedChannel, settings: Settings | null) {
       noteChoice(seen, page, channel, settings);
     },
+    leave: () => result.current.leave(),
     unseen: () => result.current.findUnseen(),
   };
 }
@@ -202,4 +207,58 @@ test("who somebody is on a channel is no news when the user chooses it", () => {
   expect(page.unseen()).toBeUndefined();
   page.show({ rules: withAlice({ x: "@alice", linkedin: "Alice from Acme" }) });
   expect(page.unseen()).toBe(LINKEDIN.id);
+});
+
+/** Opens a post that is in the database. What the page shows of it only changes with `catchUp`. */
+async function openStored(more: Partial<Page> = {}) {
+  const id = await receive("post", POST);
+  const stored = async () => {
+    const row = await getRow(db, "post", id);
+    return { post: view(row) ?? POST, version: row?.version };
+  };
+  const page = open({}, { id, ...(await stored()), ...more });
+  return {
+    ...page,
+    id,
+    async goTo(tab: string | null) {
+      page.leave();
+      await inOrder(async () => {});
+      page.show({ tab });
+    },
+    catchUp: async () => page.show(await stored()),
+  };
+}
+
+test("the last words in a tab stay seen while the page still shows what was there before them", async () => {
+  const page = await openStored({ tab: X.id });
+  await saveVariant(db, page.id, X.id, null, segments("For X"));
+  await page.goTo(LINKEDIN.id);
+  await saveVariant(db, page.id, LINKEDIN.id, null, segments("For LinkedIn"));
+  await page.goTo(null);
+  await page.catchUp();
+  expect(page.unseen()).toBeUndefined();
+});
+
+test("what comes from elsewhere is news, also if the page was behind when the rules arrived", async () => {
+  const page = await openStored({ rules: undefined });
+  const everybody = segments("For everybody");
+  await savePost(db, page.id, POST.segments, everybody);
+  await page.goTo(X.id);
+  page.show({ rules });
+  await sendAll();
+  const variants = { [LINKEDIN.id]: variant(null, { firstComment: "Hidden" }) };
+  await receive("post", { ...POST, segments: everybody, variants }, page.id);
+  await page.catchUp();
+  expect(page.unseen()).toBe(LINKEDIN.id);
+});
+
+test("a channel that the user takes out while the page is behind is news if it comes back", async () => {
+  const page = await openStored({ tab: X.id });
+  await saveVariant(db, page.id, X.id, null, segments("For X"));
+  await page.goTo(LINKEDIN.id);
+  page.choose(X, null);
+  // For another reason, the page renders again before it has what the user did.
+  page.show({});
+  await page.catchUp();
+  expect(page.unseen()).toBe(X.id);
 });

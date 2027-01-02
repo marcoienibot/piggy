@@ -1,4 +1,4 @@
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useRef } from "react";
 import type { NamedChannel } from "../channels/useChannels";
 import type { PostRules } from "../people/people";
 import type { Rules } from "../rules/useRules";
@@ -33,7 +33,16 @@ interface Page {
  * come from another device or from an agent, and the shared text can change.
  */
 export function useSeen(seen: Seen, page: Page) {
-  useLayoutEffect(() => note(seen, page));
+  /** The version in which `leave` found something new under a key. */
+  const changed = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    // For a moment, the page can still show what was there before the last words of the user.
+    const newer = [...seen].filter(([key]) => (changed.current.get(key) ?? 0) > page.version);
+    note(seen, page);
+    for (const [key, value] of newer) {
+      seen.set(key, value);
+    }
+  });
   return {
     /** Finds a channel that would get something else than what the user saw. */
     findUnseen() {
@@ -46,8 +55,14 @@ export function useSeen(seen: Seen, page: Page) {
         const row = await getRow(db, "post", page.id);
         const post = view(row);
         // What came from elsewhere since then was never on the page, and neither was what the user has just uncovered.
-        if (post && (row?.news ?? 0) <= page.version && !uncovers(page, post)) {
+        if (row && post && (row.news ?? 0) <= page.version && !uncovers(page, post)) {
+          const before = new Map(seen);
           note(seen, { ...page, post });
+          for (const [key, value] of seen) {
+            if (!isEqual(before.get(key), value)) {
+              changed.current.set(key, row.version);
+            }
+          }
         }
       }).catch(console.error);
     },

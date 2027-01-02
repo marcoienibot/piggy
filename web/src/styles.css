@@ -687,9 +687,14 @@ svg {
   overflow-wrap: anywhere;
 }
 
+/* Not with a margin, which would also be there at the start of a line. */
+.draft-link > .muted {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.5rem;
+}
+
 .badge {
-  display: inline-block;
-  margin-left: 0.5rem;
   padding: 0 0.5rem;
   border-radius: 1rem;
   background: var(--accent-soft);
