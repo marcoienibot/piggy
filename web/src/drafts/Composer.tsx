@@ -20,6 +20,7 @@ import {
 import { keepFilesOnServer } from "../sync/outbox";
 import { joined, segmentsOf } from "../sync/segments";
 import { keepStorage } from "../sync/useSync";
+import { whileAdding } from "./adding";
 import { CopyNotice } from "./CopyNotice";
 import { changeField } from "./changeField";
 import type { Fit } from "./fit";
@@ -27,7 +28,7 @@ import { focusOnPart, neighborOf } from "./focus";
 import { MAX_SEGMENTS, missing, sortOut } from "./limits";
 import { SegmentEditor } from "./SegmentEditor";
 import { canSplit, split } from "./split";
-import { blankSegment, saveThread, threadOf } from "./thread";
+import { blankSegment, changeThread, saveThread, threadOf } from "./thread";
 import { useEdited } from "./useEdited";
 import { useFileDrop } from "./useFileDrop";
 
@@ -52,16 +53,17 @@ export function Composer({ id, row, channel = null, measure, takesThreads }: Pro
     () => ({ value: threadOf(id, view(row), channel), version: row?.version ?? 0 }),
     [id, row, channel],
   );
+  const key = `${id}/${channel}`;
   const { value: segments, edit } = useEdited(
     stored,
     (from: Segment[], to: Segment[], dropCopies: string[] = []) => {
       keepStorage();
       return saveThread(db, id, channel, from, to, dropCopies);
     },
+    key,
   );
   useTextsForAi(segments.map(({ id }) => id));
   const follow = useFollow();
-  const key = `${id}/${channel}`;
   useEffect(() => {
     editors.set(key, edit);
     return () => {
@@ -108,25 +110,48 @@ export function Composer({ id, row, channel = null, measure, takesThreads }: Pro
   async function addFiles({ id: segmentId, media_ids }: Segment, chosen: File[]) {
     const { files, problems } = sortOut(chosen, media_ids.length);
     if (files.length > 0) {
-      const stored = files.map((file) => ({ id: newId(), blob: file, name: file.name }));
-      try {
-        // Before the post refers to them: a browser can be unable to store files, but not texts.
-        await db.blobs.bulkPut(stored);
-        const added = stored.map(({ id }) => id);
-        edit((segments) =>
-          segments.map((segment) =>
-            segment.id === segmentId
-              ? { ...segment, media_ids: [...segment.media_ids, ...added] }
-              : segment,
-          ),
-        );
-      } catch (error) {
-        problems.push(
-          `This browser cannot store files. It may be out of space, or this is a private window. (${error})`,
-        );
-      }
+      await whileAdding(id, segmentId, async () => {
+        const stored = files.map((file) => ({ id: newId(), blob: file, name: file.name }));
+        try {
+          // Before the post refers to them: a browser can be unable to store files, but not texts.
+          await db.blobs.bulkPut(stored);
+          const added = stored.map(({ id }) => id);
+          let isThere = false;
+          const addTo = (segments: Segment[]) => {
+            isThere = segments.some(({ id }) => id === segmentId);
+            return isThere
+              ? segments.map((segment) =>
+                  segment.id === segmentId
+                    ? { ...segment, media_ids: [...segment.media_ids, ...added] }
+                    : segment,
+                )
+              : segments;
+          };
+          // The user can have left the tab, and come back.
+          const editNow = editors.get(key);
+          if (editNow) {
+            editNow(addTo);
+          } else {
+            await inOrder(() => changeThread(db, id, channel, addTo));
+          }
+          if (!isThere) {
+            problems.push(
+              "The files were not added, because the post that they were for was gone.",
+            );
+          }
+        } catch (error) {
+          problems.push(
+            `This browser cannot store files. It may be out of space, or this is a private window. (${error})`,
+          );
+        }
+      });
     }
-    setProblem({ part: segmentId, text: problems.join(" ") });
+    const text = problems.join(" ");
+    setProblem({ part: segmentId, text });
+    // The tab is closed, or the post is gone.
+    if (text && !fields.current.has(segmentId)) {
+      notify({ text });
+    }
   }
 
   const dropTarget = useFileDrop(

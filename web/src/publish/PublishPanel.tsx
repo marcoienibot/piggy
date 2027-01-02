@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { AltTextHint } from "../ai/AltTextHint";
 import { isManual } from "../channels/manual";
 import { describeSame, listed, type NamedChannel, sameAccounts } from "../channels/useChannels";
+import { isAdding } from "../drafts/adding";
 import { useOldNotices } from "../Notice";
 import { useOffline } from "../offline";
 import type { PostRules } from "../people/people";
@@ -76,6 +77,12 @@ export function PublishPanel(props: Props) {
     }
     const dropNotices = oldNotices(id);
     run(async () => {
+      // The post only gets them after this.
+      if (isAdding(id)) {
+        throw new Error(
+          "This was not published, because not all files were in the post yet. Look at it again before you publish it.",
+        );
+      }
       const chosen = choice === "later" ? typedTime(plan) : null;
       const contentFor = (post: Post, media: MediaById) =>
         channels

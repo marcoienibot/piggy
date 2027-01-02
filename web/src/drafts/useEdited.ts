@@ -7,24 +7,40 @@ interface Stored<T> {
   version: number;
 }
 
+interface Latest<T> extends Stored<T> {
+  /** What the last save that worked has stored. */
+  saved: T;
+  saving: number;
+  /** The last save, until it starts, and how many changes there were with it. */
+  next: { to: T; count: number } | null;
+}
+
+/** By key, what an editor has not stored yet, or what the page does not show yet. */
+const unfinished = new Map<string, Latest<unknown>>();
+
+function isUnfinished({ saving, version }: Latest<unknown>, stored: Stored<unknown>) {
+  return saving > 0 || version > stored.version;
+}
+
 /**
  * Something the user edits. Shows what they type at once and stores every change. What is stored can
  * also change elsewhere, in another tab or on another device: that shows up here as soon as it is
  * certain that it does not replace something typed after it, or something that could not be stored.
+ * With a `key`, it goes on with what an editor before it has left unfinished.
  */
 export function useEdited<T, Extra extends unknown[]>(
   stored: Stored<T>,
   save: (from: T, to: T, ...extra: Extra) => Promise<number>,
+  key = "",
 ) {
-  const [value, setValue] = useState(stored.value);
-  const latest = useRef({
-    ...stored,
-    /** What the last save that worked has stored. */
-    saved: stored.value,
-    saving: 0,
-    /** The last save, until it starts, and how many changes there were with it. */
-    next: null as { to: T; count: number } | null,
+  const [first] = useState((): Latest<T> => {
+    const earlier = unfinished.get(key) as Latest<T> | undefined;
+    return earlier && isUnfinished(earlier, stored)
+      ? earlier
+      : { ...stored, saved: stored.value, saving: 0, next: null };
   });
+  const [value, setValue] = useState(first.value);
+  const latest = useRef(first);
 
   // A layout effect, so that no key can be pressed before the field shows the new value.
   useLayoutEffect(() => {
@@ -36,7 +52,11 @@ export function useEdited<T, Extra extends unknown[]>(
       now.saved = stored.value;
       setValue(stored.value);
     }
-  }, [stored]);
+    const last = unfinished.get(key);
+    if (last && !isUnfinished(last, stored)) {
+      unfinished.delete(key);
+    }
+  }, [stored, key]);
 
   useEffect(() => openEditor(latest.current), []);
 
@@ -58,6 +78,9 @@ export function useEdited<T, Extra extends unknown[]>(
     const next = { to: now.value, count: countChanges() + 1 };
     now.next = next;
     now.saving++;
+    if (key) {
+      unfinished.set(key, now);
+    }
     inOrder(async () => {
       if (now.next === next) {
         now.next = null;
