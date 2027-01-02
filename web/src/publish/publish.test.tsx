@@ -2044,6 +2044,27 @@ test("a channel that failed can be tried again while others are scheduled", asyn
   expect(await published()).toMatchObject([{ at: due_at, deliveries: [{ channel: linkedin }] }]);
 });
 
+test("a channel that is tried again keeps its place in the list", async () => {
+  const byHand = channelLike({ service: "direct", platform: "x", reminders: "always" });
+  const { id, channels } = await open("Hello", MASTODON, BLUESKY, byHand);
+  const [shared = segment("")] = (await storedPost(id))?.segments ?? [];
+  const segments = [{ id: shared.id, text: "Hello", media: [] }];
+  await act(async () => {
+    for (const [index, state] of (["published", "failed", "unknown"] as const).entries()) {
+      const delivery = { post: id, channel: channels[index], content: { segments, settings: {} } };
+      await receive("delivery", deliveryLike({ ...delivery, state }));
+    }
+  });
+  await userEvent.click(await button("Publish it now"));
+  await screen.findByText("Waiting to be sent");
+  const fates = [...document.querySelectorAll(".fate")].map(({ textContent }) => textContent);
+  expect(fates).toEqual([
+    expect.stringMatching(/Mastodon.*Published$/),
+    expect.stringMatching(/Bluesky.*Waiting to be sent$/),
+    expect.stringMatching(/X.*by hand/),
+  ]);
+});
+
 test.each([
   { what: "moved since", failed: OLD_TIME, others: [OLD_TIME, OLD_TIME], at: NEW_TIME },
   { what: "moved after that time", failed: 1_000, others: [OLD_TIME, OLD_TIME], at: NEW_TIME },
