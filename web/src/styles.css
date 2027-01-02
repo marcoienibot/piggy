@@ -742,6 +742,8 @@ svg {
   flex: 1;
   /* Beside the buttons, large text would only have room for one letter in a line. */
   overflow-wrap: break-word;
+  /* On the smallest phones, a title such as "Post 2 of 3" takes two lines. */
+  text-wrap: balance;
 }
 
 /* They go below a title of large text together, and stay at the right. */

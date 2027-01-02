@@ -27,8 +27,8 @@ What it does so far:
 - **Get a notification** when a post needs you or when it is time to publish it by hand, also while Piggy is closed. Each
   browser can turn that on in the settings, under “This browser”.
 - **Use the keyboard**: `n` starts a new draft, `/` searches, and Ctrl+Enter (Cmd+Enter on a Mac) goes from the text
-  of a draft to “Publish”, without publishing it, or to the channels if none is chosen. `?` shows all shortcuts, and
-  lets you turn off the single keys.
+  of a draft to “Publish”, without publishing it, or to the channels if none is chosen. Ctrl+Shift+Enter adds a post
+  below the one that you are in. `?` shows all shortcuts, and lets you turn off the single keys.
 - **Let AI agents write drafts**, such as Claude Code and Codex, through [MCP](docs/MCP.md). You edit and publish
   them: an agent cannot publish anything.
 
