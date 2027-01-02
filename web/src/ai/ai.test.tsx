@@ -966,14 +966,16 @@ test("the focus stays at the AI when a run ends that another tab has seen", asyn
   expect(document.activeElement).toBe(screen.getByRole("region", { name: "AI" }));
 });
 
-test("the first edit comes into view when the user waits for it", async () => {
+test("the suggestions and the first edit come into view when the user waits for them", async () => {
   await open(segment("Teh cat"));
   const run = await start();
   const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
   run.done("The cat");
   await announced("The AI suggested 1 edit.");
-  expect(scroll.mock.contexts).toEqual([document.querySelector(".edit.current")]);
-  expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+  // The edit is the last one, so that it is in view also when there is no room for all of them.
+  const parts = [".suggestions", ".edit.current"].map((part) => document.querySelector(part));
+  expect(scroll.mock.contexts).toEqual(parts);
+  expect(scroll.mock.calls).toEqual(parts.map(() => [{ block: "nearest" }]));
 });
 
 test.each([

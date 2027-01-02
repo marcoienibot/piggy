@@ -41,11 +41,14 @@ export function followedReview(open: OpenReview, text: string): OpenReview {
   };
 }
 
-/** Brings the edit that the buttons are about into view, above them. `section` has both. */
+/** Brings the suggestions into view, above the buttons for them. `section` has both. */
 export function showEdit(section?: HTMLElement | null) {
   const height = section?.querySelector<HTMLElement>(".decision")?.offsetHeight ?? 0;
   section?.style.setProperty("--decision", `${height}px`);
-  section?.querySelector(".current")?.scrollIntoView?.({ block: "nearest" });
+  // The edit that the buttons are about comes last, because there can be too little room for the whole text.
+  for (const part of [".suggestions", ".current"]) {
+    section?.querySelector(part)?.scrollIntoView?.({ block: "nearest" });
+  }
 }
 
 /** Shows edits in the text that they change, and asks about each of them. */
