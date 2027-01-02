@@ -119,6 +119,13 @@ export interface Person {
   texts: Record<string, string>;
 }
 
+/** Accounts that belong together. */
+export interface Group {
+  name: string;
+  /** The ids of its channels, also of those that are gone: they come back with the same id. */
+  channels: string[];
+}
+
 /** What became of a post on one channel. Only the server writes it. See docs/SYNC.md. */
 export interface Delivery {
   post: string;
@@ -176,6 +183,7 @@ export interface Entities {
   /** Only one row, with the id `POSTING_TIMES`. */
   posting_times: PostingTimes;
   person: Person;
+  group: Group;
 }
 
 export const AI_SETTINGS = "00000000-0000-0000-0000-000000000000";
@@ -281,6 +289,25 @@ export interface SavePerson extends PersonChanges {
 export interface DeletePerson {
   type: "delete_person";
   person: string;
+}
+
+/** Only what changes. */
+export interface GroupChanges {
+  name?: string;
+  add?: string[];
+  remove?: string[];
+  /** As in `PersonChanges`. */
+  is_new?: boolean;
+}
+
+export interface SaveGroup extends GroupChanges {
+  type: "save_group";
+  group: string;
+}
+
+export interface DeleteGroup {
+  type: "delete_group";
+  group: string;
 }
 
 export interface SaveChannels {
@@ -395,12 +422,15 @@ export type AiChange = SaveAiAction | ResetAiAction | SaveAiSettings;
 
 export type PersonChange = SavePerson | DeletePerson;
 
+export type GroupChange = SaveGroup | DeleteGroup;
+
 export type Mutation = { id: string } & (
   | PostChange
   | RestoreDelivery
   | AiChange
   | SavePostingTimes
   | PersonChange
+  | GroupChange
 );
 
 export interface Waiting {
@@ -472,6 +502,16 @@ export async function getRow<E extends Entity>(db: Db, entity: E, id: string) {
 
 export function rowsOf<E extends Entity>(db: Db, entity: E) {
   return db.rows.where("[entity+id]").between([entity, Dexie.minKey], [entity, Dexie.maxKey]);
+}
+
+/** Those with a name, in the order of the names. What was removed has none until the server has forgotten it. */
+export async function loadNamed<E extends "person" | "group">(db: Db, entity: E) {
+  const rows = (await rowsOf(db, entity).toArray()) as Row<E>[];
+  const named = rows.flatMap((row) => {
+    const data = view(row);
+    return data?.name ? [{ id: row.id, ...data }] : [];
+  });
+  return named.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** When the user or an agent last changed something in a post, in Unix seconds. */

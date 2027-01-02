@@ -10,6 +10,7 @@ import {
   type Entity,
   editedAt,
   emptyRow,
+  type GroupChanges,
   getRow,
   isByAi,
   type Named,
@@ -629,6 +630,28 @@ export function deletePerson(db: Db, person: string) {
   return db.transaction("rw", db.rows, db.outbox, async () => {
     await queue(db, "person", person, { id: newId(), type: "delete_person", person });
     return updateLocal(db, "person", person, () => ({ name: "", texts: {} }));
+  });
+}
+
+export function saveGroup(db: Db, group: string, changes: GroupChanges) {
+  return db.transaction("rw", db.rows, db.outbox, async () => {
+    const change = { ...changes, id: newId(), type: "save_group" as const, group };
+    await queue(db, "group", group, change);
+    return updateLocal(db, "group", group, (current) => {
+      const { add = [], remove = [] } = changes;
+      const isElse = (channel: string) => !add.includes(channel) && !remove.includes(channel);
+      return {
+        name: changes.name ?? current?.name ?? "",
+        channels: [...(current?.channels ?? []).filter(isElse), ...add],
+      };
+    });
+  });
+}
+
+export function deleteGroup(db: Db, group: string) {
+  return db.transaction("rw", db.rows, db.outbox, async () => {
+    await queue(db, "group", group, { id: newId(), type: "delete_group", group });
+    return updateLocal(db, "group", group, () => ({ name: "", channels: [] }));
   });
 }
 

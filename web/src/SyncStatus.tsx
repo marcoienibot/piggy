@@ -137,6 +137,10 @@ function describe(change: Failure["change"]): { what: string; text: string } {
     }
     case "delete_person":
       return { what: "Somebody was not removed from the address book", text: "" };
+    case "save_group":
+      return { what: "A group of accounts was not saved", text: "" };
+    case "delete_group":
+      return { what: "A group of accounts was not removed", text: "" };
     case "save_post":
       return { what: "A draft was not saved completely", text: textOf(change.segments) };
     case "save_channels":

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import { loadGroups } from "../groups/groups";
 import { loadPeople } from "../people/people";
 import { storedImage } from "../testing";
 import {
@@ -21,6 +22,7 @@ import {
 import { newId } from "./ids";
 import {
   addChannel,
+  deleteGroup,
   deletePerson,
   deletePost,
   filesOf,
@@ -31,6 +33,7 @@ import {
   saveAiAction,
   saveAiSettings,
   saveAltText,
+  saveGroup,
   savePerson,
   savePost,
   savePostingTimes,
@@ -58,6 +61,7 @@ afterEach(() => db.delete());
 
 const POST = newId();
 const SEGMENT = newId();
+const X = newId();
 
 function text(text: string, ...media_ids: string[]): Segment[] {
   return [{ id: SEGMENT, text, media_ids }];
@@ -800,8 +804,8 @@ test("the answer to several changes of a post stores it once", async () => {
   expect(put).toHaveBeenCalledOnce();
 });
 
-test("a server that lost changes gets the texts of the AI, the settings and the address book again", async () => {
-  const [media, action, alice, bob] = [newId(), newId(), newId(), newId()];
+test("a server that lost changes gets the texts of the AI, the settings, the people and the groups again", async () => {
+  const [media, action, alice, bob, group] = [newId(), newId(), newId(), newId(), newId()];
   const person = { name: "Alice Rossi", texts: { x: "@alice" } };
   const rows: WireRow[] = [
     wirePost(1, text("a", media)),
@@ -810,12 +814,13 @@ test("a server that lost changes gets the texts of the AI, the settings and the 
     { entity: "ai_settings", id: AI_SETTINGS, seq: 4, data: { model: "claude/opus" } },
     { entity: "person", id: alice, seq: 5, data: person },
     { entity: "person", id: bob, seq: 6, data: null },
+    { entity: "group", id: group, seq: 7, data: { name: "Bakery", channels: [X] } },
   ];
-  await finishPull(db, { since: 0 }, { rows, seq: 6 });
+  await finishPull(db, { since: 0 }, { rows, seq: 7 });
   // Changed after that, so it is sent after that.
   await saveAiAction(db, action, { label: "Scream" });
   await savePerson(db, alice, { texts: { x: null } });
-  await finishPull(db, { since: 6 }, { rows: [], seq: 0 });
+  await finishPull(db, { since: 7 }, { rows: [], seq: 0 });
 
   const batch = await takeBatch(db, 100);
   expect(batch.map(({ id, ...change }) => change).slice(1)).toEqual([
@@ -823,6 +828,7 @@ test("a server that lost changes gets the texts of the AI, the settings and the 
     { type: "save_ai_action", action, label: "Shout", position: 5 },
     { type: "save_ai_settings", model: "claude/opus" },
     { type: "save_person", person: alice, ...person, is_new: true },
+    { type: "save_group", group, name: "Bakery", add: [X], is_new: true },
     { type: "save_ai_action", action, label: "Scream" },
     { type: "save_person", person: alice, texts: { x: null } },
   ]);
@@ -842,6 +848,22 @@ test("the texts for somebody change one by one, until they are removed", async (
   expect(await loadPeople(db)).toEqual([]);
   const batch = await takeBatch(db, 100);
   const row: WireRow = { entity: "person", id: alice, seq: 3, data: null };
+  await finishPush(db, { results: batch.map(({ id }) => accept(id)), rows: [row] });
+  expect(await shown()).toBeNull();
+});
+
+test("the channels of a group change one by one, until it is removed", async () => {
+  const [group, other] = [newId(), newId()];
+  const shown = async () => view(await getRow(db, "group", group));
+  await saveGroup(db, group, { name: "Bakery", add: [X], is_new: true });
+  await saveGroup(db, group, { add: [other, X] });
+  expect(await shown()).toEqual({ name: "Bakery", channels: [other, X] });
+  await saveGroup(db, group, { name: "My own", remove: [X] });
+  expect(await shown()).toEqual({ name: "My own", channels: [other] });
+  await deleteGroup(db, group);
+  expect(await loadGroups(db)).toEqual([]);
+  const batch = await takeBatch(db, 100);
+  const row: WireRow = { entity: "group", id: group, seq: 3, data: null };
   await finishPush(db, { results: batch.map(({ id }) => accept(id)), rows: [row] });
   expect(await shown()).toBeNull();
 });

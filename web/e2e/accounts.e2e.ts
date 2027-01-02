@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { now } from "../src/publish/time";
 import type { Reschedule } from "../src/sync/db";
 import { saveAltText } from "../src/sync/mutations";
+import { FakeMastodon } from "./fakes/mastodon";
 import { expectSoon } from "./harness";
 import {
   attach,
@@ -67,6 +68,46 @@ test("a post with an image goes out on Mastodon and through Buffer at once", asy
   const deliveries = await phone.deliveries(id);
   const url = deliveries.find((delivery) => delivery.channel === mastodon.id)?.url;
   expect(url).toBe("https://mastodon.example/@acme/1");
+});
+
+test("every account on the same network gets the post once", async () => {
+  const phone = await world.device();
+  const other = new FakeMastodon();
+  await other.start();
+  try {
+    other.accounts = [{ id: "7", username: "cafe", display_name: "The Café" }];
+    other.tokens.set("cafe-token", {
+      account: "7",
+      application: "Piggy",
+      scopes: ["write", "read"],
+    });
+    const form = { network: "mastodon", server: other.url, token: "cafe-token" };
+    const channels = [
+      await world.account(phone),
+      await world.account(phone, "bakery-token"),
+      await world.connect(phone, form),
+      await world.blueskyAccount(phone),
+      await world.blueskyAccount(phone, "bakery.example.com", "bake-bake-bake-bake"),
+      await world.byHand(phone, "x"),
+      await world.connect(phone, { network: "x", name: "Café" }, "/api/channels"),
+    ];
+    expect(new Set(channels.map(({ label }) => label)).size).toBe(channels.length);
+    const id = await draft(
+      phone,
+      "Fresh bread",
+      channels.map((one) => [one]),
+    );
+    await publishAll(phone, id, null, channels);
+    const [done, asked] = ["published", "unknown"] as const;
+    await expectStates(phone, id, done, done, done, done, done, asked, asked);
+  } finally {
+    await other.stop();
+  }
+  expect(world.mastodon.toots.map(({ account }) => account).sort()).toEqual(["101", "102"]);
+  expect(other.toots).toMatchObject([{ account: "7", text: "Fresh bread" }]);
+  for (const did of ["did:plc:acmeacmeacmeacmeacmeacme", "did:plc:bakerybakerybakerybakery"]) {
+    expect(world.bluesky.posts(did)).toMatchObject([{ record: { text: "Fresh bread" } }]);
+  }
 });
 
 test("a video goes out once the server has converted it", async () => {

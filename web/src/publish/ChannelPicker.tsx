@@ -1,6 +1,6 @@
 import { type MouseEvent, useState } from "react";
 import { Link, useLocation } from "react-router";
-import { PlatformMark } from "../channels/ChannelName";
+import { ChannelChip } from "../channels/ChannelChip";
 import { type Channels, channelOf, listed, type NamedChannel } from "../channels/useChannels";
 import { showFocused } from "../keyboard";
 import { NotLoaded } from "../NotLoaded";
@@ -92,18 +92,13 @@ export function ChannelPicker(props: {
         {all.map((channel) => {
           const isDone = progress.some((one) => one.channel === channel.id && isLive(one));
           return (
-            <label key={channel.id} className="chip">
-              <input
-                type="checkbox"
-                checked={isDone || post.channels.includes(channel.id)}
-                disabled={isDone}
-                onChange={({ currentTarget }) => toggle(channel, currentTarget.checked)}
-              />
-              <PlatformMark network={channel.network} name={channel.platformName} />
-              <span>
-                {channel.platformName} <span className="muted">{channel.account}</span>
-              </span>
-            </label>
+            <ChannelChip
+              key={channel.id}
+              channel={channel}
+              checked={isDone || post.channels.includes(channel.id)}
+              disabled={isDone}
+              onChange={({ currentTarget }) => toggle(channel, currentTarget.checked)}
+            />
           );
         })}
       </div>

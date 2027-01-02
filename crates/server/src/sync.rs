@@ -25,6 +25,7 @@ use crate::{
     channel, cleanup,
     db::Name,
     delivery::{self, Publish, Reschedule, Resolve, Restore, Unschedule},
+    group::{self, SaveGroup},
     http::{ApiError, App},
     id::Id,
     media, notify,
@@ -51,6 +52,7 @@ pub enum Entity {
     AiSettings,
     PostingTimes,
     Person,
+    Group,
 }
 
 impl Entity {
@@ -68,6 +70,7 @@ impl Entity {
             Self::AiSettings => ai_settings::read_synced(conn, id).map(to_json),
             Self::PostingTimes => posting_times::read(conn, id).map(to_json),
             Self::Person => person::read(conn, id).map(to_json),
+            Self::Group => group::read(conn, id).map(to_json),
         }
     }
 }
@@ -136,6 +139,10 @@ pub enum Change {
     DeletePerson {
         person: Id,
     },
+    SaveGroup(SaveGroup),
+    DeleteGroup {
+        group: Id,
+    },
 }
 
 /// How a mutation came.
@@ -182,6 +189,8 @@ impl Change {
             Self::SavePostingTimes(change) => posting_times::save(conn, change),
             Self::SavePerson(edit) => person::save(conn, edit),
             Self::DeletePerson { person } => person::delete(conn, person).map(|()| None),
+            Self::SaveGroup(edit) => group::save(conn, edit),
+            Self::DeleteGroup { group } => group::delete(conn, group).map(|()| None),
         }
     }
 
@@ -222,6 +231,9 @@ impl Change {
             }
             Self::SavePerson(SavePerson { person, .. }) | Self::DeletePerson { person } => {
                 return Ok(vec![(Entity::Person, *person)]);
+            }
+            Self::SaveGroup(SaveGroup { group, .. }) | Self::DeleteGroup { group } => {
+                return Ok(vec![(Entity::Group, *group)]);
             }
         };
         Ok(vec![(Entity::Post, post)])
