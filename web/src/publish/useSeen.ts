@@ -124,13 +124,15 @@ function note(seen: Seen, page: Page) {
 
 /**
  * The user ticked a channel, or took it out, on this page. They know the shared text, and what a channel
- * starts with is no news to them. What it had before can be.
+ * starts with is no news to them. What it had before can be. If it takes over the settings of another channel, they
+ * are as new as they were there, and what only this account has, such as its board, is news.
  */
 export function noteChoice(
   seen: Seen,
   { post, media, rules }: Pick<Page, "post" | "media" | "rules">,
   channel: NamedChannel,
   start: Settings | null,
+  from?: NamedChannel,
 ) {
   seen.set(choiceOf(channel), start !== null);
   if (!start) {
@@ -147,6 +149,9 @@ export function noteChoice(
     const reminder = isReminder(channel, null);
     const sent = { segments: post.segments, settings: start, reminder };
     seen.set(settingsOf(channel), whatCounts(rules, channel, sent, media));
+  }
+  if (from) {
+    seen.set(settingsOf(channel), seen.get(settingsOf(from)));
   }
 }
 

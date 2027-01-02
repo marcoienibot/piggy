@@ -12,6 +12,8 @@ export interface Lookup {
   needs?: [param: string, setting: string];
   /** The setting is a list of objects with `value` and `label`, or of ids. */
   several?: "objects" | "ids";
+  /** Every account on the platform has the same choices. */
+  isForAll?: true;
 }
 
 /** By platform and setting. Postiz describes its tools for people and not for programs. */
@@ -26,9 +28,12 @@ const LOOKUPS: Record<string, Record<string, Lookup>> = {
     experience: { tool: "experiences", needs: ["id", "company"] },
   },
   dribbble: { team: { tool: "teams" } },
-  devto: { tags: { tool: "tags", several: "objects" }, organization: { tool: "organizations" } },
+  devto: {
+    tags: { tool: "tags", several: "objects", isForAll: true },
+    organization: { tool: "organizations" },
+  },
   hashnode: {
-    tags: { tool: "tagsList", several: "objects" },
+    tags: { tool: "tagsList", several: "objects", isForAll: true },
     publication: { tool: "publications" },
   },
   medium: { publication: { tool: "publications" } },
@@ -47,10 +52,25 @@ const DIRECT_LOOKUPS: typeof LOOKUPS = {
 
 /** `undefined` if there is nothing to choose from, so the user has to write it. */
 export function lookupFor(channel: Channel, setting: string): Lookup | undefined {
-  const lookups = { buffer: {}, postiz: LOOKUPS, direct: DIRECT_LOOKUPS }[channel.service];
-  const lookup = (lookups as typeof LOOKUPS)[channel.platform]?.[setting];
+  const lookup = lookupIn(channel, setting);
   return lookup && hasTool(channel, lookup.tool) ? lookup : undefined;
 }
+
+function lookupIn({ service, platform }: Channel, setting: string): Lookup | undefined {
+  const lookups = { buffer: {}, postiz: LOOKUPS, direct: DIRECT_LOOKUPS }[service];
+  return (lookups as typeof LOOKUPS)[platform]?.[setting];
+}
+
+/** Whether another account has other choices for it, such as its own boards. */
+export function isOfAccount(channel: Channel, setting: string) {
+  const lookup = lookupIn(channel, setting);
+  // Each server of Lemmy has numbers of its own for the communities. Reddit has names.
+  const isOfServer = channel.platform === "lemmy" && setting === "subreddit";
+  return setting === BOARD || isOfServer || (lookup !== undefined && !lookup.isForAll);
+}
+
+/** Where Buffer has the board of a pin. The choices come with the channel. */
+export const BOARD = "boardServiceId";
 
 export function hasTool({ tools }: Channel, name: string) {
   return tools.some((tool) => tool.name === name);

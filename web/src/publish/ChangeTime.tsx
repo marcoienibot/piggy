@@ -1,6 +1,6 @@
 import { type KeyboardEvent, type SubmitEvent, useState } from "react";
 import { isManual } from "../channels/manual";
-import type { NamedChannel } from "../channels/useChannels";
+import type { Channels, NamedChannel } from "../channels/useChannels";
 import { useOffline } from "../offline";
 import { db } from "../sync/db";
 import { inOrder, reschedule } from "../sync/mutations";
@@ -17,6 +17,8 @@ interface Props {
   progress: Progress[];
   /** Where it goes. */
   channels: NamedChannel[];
+  /** Also those that the post does not go to. */
+  all: Channels;
   action: ReturnType<typeof useAction>;
   onClose: () => void;
 }
@@ -119,7 +121,7 @@ function TimeForm(props: Props & { next: NonNullable<ReturnType<typeof useNextFr
           onClick={(event) => event.detail > 1 && event.preventDefault()}
           aria-busy={busy}
         >
-          {isNow ? labelFor(false, isReminder, channels) : "Save"}
+          {isNow ? labelFor(false, isReminder, channels, props.all) : "Save"}
         </button>
         <button type="button" className="button secondary" onClick={cancel}>
           Cancel

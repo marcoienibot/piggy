@@ -1,6 +1,7 @@
 import { type KeyboardEvent, type MouseEvent, useLayoutEffect, useRef } from "react";
 import type { NamedChannel } from "../channels/useChannels";
 import { hasModifier } from "../keyboard";
+import { bringIntoView } from "./bringIntoView";
 import { roomLeft, type Target } from "./check";
 
 const PANEL = "channel-panel";
@@ -23,12 +24,9 @@ export function ChannelTabs(props: {
   const tabs = [null, ...channels.map(({ id }) => id)];
   const platforms = channels.map(({ platformName }) => platformName);
 
+  // A problem can have opened it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only another tab is a reason to move them
-  useLayoutEffect(() => {
-    if (list.current) {
-      bringIntoView(list.current);
-    }
-  }, [selected]);
+  useLayoutEffect(() => bringIntoView(list.current), [selected]);
 
   function move(event: KeyboardEvent) {
     const place = tabs.indexOf(selected);
@@ -70,15 +68,6 @@ export function ChannelTabs(props: {
       ))}
     </div>
   );
-}
-
-/** Shows the open tab, which a problem can have opened. `scrollIntoView` would move the whole page too. */
-function bringIntoView(list: HTMLElement) {
-  const tab = list.querySelector('[aria-selected="true"]')?.getBoundingClientRect();
-  const { left, right } = list.getBoundingClientRect();
-  if (tab) {
-    list.scrollLeft += Math.min(tab.left - left, 0) + Math.max(tab.right - right, 0);
-  }
 }
 
 function Hint({ target, account }: { target?: Target; account: string }) {

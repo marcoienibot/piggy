@@ -3,6 +3,7 @@ import {
   AI_SETTINGS,
   type AiSettings,
   type Asked,
+  type Choices,
   type Copy,
   type Db,
   type Delivery,
@@ -235,6 +236,34 @@ export function addChannels(db: Db, id: string, channels: [channel: string, sett
 
 export function removeChannel(db: Db, id: string, channel: string) {
   return db.transaction("rw", db.rows, db.outbox, () => saveChannels(db, id, [], [channel]));
+}
+
+/** All at once. `change` gets the post as it is by then, because quick presses are ahead of the page. */
+export function changeChannels(
+  db: Db,
+  id: string,
+  change: (post: Post) => Promise<{
+    /** With all the settings that they have from then on. */
+    add: [channel: string, Choices][];
+    remove: string[];
+  }>,
+) {
+  return db.transaction("rw", db.rows, db.outbox, async () => {
+    const post = view(await getRow(db, "post", id));
+    const { add, remove } = post ? await change(post) : { add: [], remove: [] };
+    if (add.length + remove.length > 0) {
+      const added = add.map(([channel]) => channel);
+      await saveChannels(db, id, added, remove);
+    }
+    for (const [channel, { settings, reminder }] of add) {
+      const old = post?.variants[channel] ?? { settings: {}, reminder: null };
+      if (!isEqual(old.settings, settings) || old.reminder !== reminder) {
+        const none = Object.keys(old.settings).map((name) => [name, null]);
+        const all = { ...Object.fromEntries(none), ...settings };
+        await saveSettings(db, id, channel, { settings: all, reminder });
+      }
+    }
+  });
 }
 
 async function saveChannels(db: Db, id: string, add: string[], remove: string[]) {

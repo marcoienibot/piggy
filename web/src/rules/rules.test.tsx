@@ -56,3 +56,17 @@ test("the rules can be loaded again, and the focus does not get lost with the bu
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   expect(document.activeElement).toBe(text);
 });
+
+test("without the rules, nobody can say which account takes over a post", async () => {
+  load.mockRejectedValue(new Error("Failed to fetch"));
+  await act(loadRules);
+  const channel = await receive("channel", channelLike({}));
+  await receive("group", { name: "Bakery", channels: [channel] });
+  history.replaceState(null, "", `/drafts/${newId()}`);
+  render(<App />);
+  const group = await screen.findByRole("button", { name: "Bakery" });
+  expect(group).toHaveProperty("disabled", true);
+  load.mockResolvedValue(undefined);
+  await act(loadRules);
+  await vi.waitFor(() => expect(group).toHaveProperty("disabled", false));
+});

@@ -2,7 +2,15 @@ import { useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { AltTextHint } from "../ai/AltTextHint";
 import { isManual } from "../channels/manual";
-import { describeSame, listed, type NamedChannel, sameAccounts } from "../channels/useChannels";
+import {
+  type Channels,
+  connected,
+  describeSame,
+  listed,
+  type NamedChannel,
+  nameAmong,
+  sameAccounts,
+} from "../channels/useChannels";
 import { isAdding } from "../drafts/adding";
 import { useOldNotices } from "../Notice";
 import { useOffline } from "../offline";
@@ -27,6 +35,8 @@ interface Props {
   rules: PostRules;
   media: MediaById;
   targets: Target[];
+  /** Also those that the post does not go to. */
+  all: Channels;
   /** The channels that have the post already. */
   published: NamedChannel[];
   findings: Finding[];
@@ -37,7 +47,8 @@ interface Props {
 }
 
 export function PublishPanel(props: Props) {
-  const { id, post, rules, media, targets, published, findings, plan, onGoTo, showUnseen } = props;
+  const { id, post, rules, media, targets, published, findings, plan } = props;
+  const { onGoTo, showUnseen } = props;
   const { choice } = plan;
   const isLater = choice !== "now";
   const next = useNextFree(id);
@@ -187,15 +198,22 @@ export function PublishPanel(props: Props) {
         onKeyDown={(event) => event.key === "Enter" && event.repeat && event.preventDefault()}
         aria-busy={busy}
       >
-        {labelFor(isLater, isReminder, channels)}
+        {labelFor(isLater, isReminder, channels, props.all)}
       </button>
     </section>
   );
 }
 
 /** What the button does. */
-export function labelFor(isLater: boolean, isReminder: boolean, channels: NamedChannel[]) {
-  const where = channels.length === 1 ? channels[0]?.platformName : `${channels.length} channels`;
+export function labelFor(
+  isLater: boolean,
+  isReminder: boolean,
+  channels: NamedChannel[],
+  all: Channels,
+) {
+  const [first] = channels;
+  const isOnly = first && channels.length === 1;
+  const where = isOnly ? nameAmong(connected(all), first) : `${channels.length} channels`;
   if (isReminder) {
     const now = channels.every(isManual) ? "Post it by hand now" : "Send the reminder now";
     return isLater ? "Schedule the reminder" : now;

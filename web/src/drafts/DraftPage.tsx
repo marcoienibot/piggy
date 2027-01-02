@@ -2,12 +2,13 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useState } from "react";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { useChannels } from "../channels/useChannels";
+import { useGroups } from "../groups/groups";
 import { IconButton } from "../IconButton";
 import { ICONS } from "../icons";
 import { PageHeading } from "../PageHeading";
 import { PostEditor } from "../publish/PostEditor";
 import { isLive, isOpen, type Progress } from "../publish/progress";
-import { useLastChannels, useMediaOf, useProgress } from "../publish/usePublishing";
+import { useLastPosts, useMediaOf, useProgress } from "../publish/usePublishing";
 import { db, getRow, view } from "../sync/db";
 import { newId } from "../sync/ids";
 import { inOrder, savePost } from "../sync/mutations";
@@ -47,13 +48,15 @@ function Draft({ id }: { id: string }) {
   const files = useMediaOf(post);
   const progress = useProgress(id);
   const channels = useChannels();
-  const lastChannels = useLastChannels(id);
+  const groups = useGroups();
+  const lastPosts = useLastPosts(id);
   const isComplete = useIsComplete();
   const deleteDraft = useDeleteDraft();
   const navigate = useNavigate();
   const { search } = useLocation();
   // All at once, so that nothing moves the text when the user is about to write.
-  if (row === undefined || isComplete === undefined || !progress || !channels || !lastChannels) {
+  const isLoaded = progress && channels && groups && lastPosts;
+  if (row === undefined || isComplete === undefined || !isLoaded) {
     return null;
   }
 
@@ -106,7 +109,7 @@ function Draft({ id }: { id: string }) {
         )}
       </div>
       <PostEditor
-        {...{ id, row, files, progress, channels, lastChannels, isComplete }}
+        {...{ id, row, files, progress, channels, groups, lastPosts, isComplete }}
         planned={plannedIn(search)}
       />
     </>
