@@ -150,7 +150,7 @@ pub async fn send(app: &App, post: Id, service: Outlet) -> anyhow::Result<()> {
     }
 }
 
-/// Piggy has nothing to send to a manual channel.
+/// On a manual channel, a post that is due waits for the user, who publishes it and says so.
 async fn ask_user(app: &App, id: Id, delivery: &Delivery) -> anyhow::Result<()> {
     let Delivery {
         request, channel, ..
@@ -158,7 +158,8 @@ async fn ask_user(app: &App, id: Id, delivery: &Delivery) -> anyhow::Result<()> 
     let settings = delivery.content.settings.clone();
     app.write(move |conn| {
         change(conn, id, request, State::Pending, |delivery| {
-            delivery.waits_for_user(unix_now());
+            delivery.state = State::Unknown;
+            delivery.check_at = None;
         })?;
         channel::update(conn, channel, |channel| channel.defaults = settings)
     })

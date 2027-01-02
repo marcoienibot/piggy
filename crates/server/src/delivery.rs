@@ -859,7 +859,6 @@ const TOO_LATE: &str = "You wanted to publish this a while ago, but Piggy could 
 const ANOTHER: &str = "Another version of this post is online, and not the one that you see here.";
 const REPLACED: &str = "This post was published again or got another time on another device in the meantime. Look at it again before you change it.";
 const NOT_SCHEDULED: &str = "This post is not scheduled any more, so its time was not changed.";
-const NOT_TAKEN: &str = "You have marked a post as posted that Piggy did not take for this channel. To note it, choose the channel again, post it by hand there, and mark it as posted once more.";
 const NO_ACCOUNT: &str = "A backup was restored that does not have this account. Add the account again in the settings, and then publish the post again.";
 const MISSED: &str =
     "The time that you chose has passed, and Piggy could not publish the post in time.";
@@ -1004,20 +1003,6 @@ impl Delivery {
             self.error = None;
         }
         is_kept
-    }
-
-    /// On a manual channel, it waits for its time, and then for the user, who publishes it and says so.
-    pub fn waits_for_user(&mut self, now: i64) {
-        let is_early = self.due_at > Some(now);
-        self.state = if is_early {
-            State::Pending
-        } else {
-            State::Unknown
-        };
-        self.check_at = self.due_at.filter(|_| is_early);
-        self.error = None;
-        // Nothing can be there that they do not know of.
-        self.doubt = None;
     }
 
     pub fn key(&self) -> Id {
@@ -1305,7 +1290,11 @@ pub fn resolve(
         {
             (id, delivery)
         }
-        None if is_certain => return Ok(Some(NOT_TAKEN.into())),
+        None if let Some(network) = outlet.filter(|_| is_certain) => {
+            return Ok(Some(format!(
+                "You have marked a post on {network} as posted that Piggy does not have for this channel. You do not have to publish it there again. Choose the channel in the draft, press “Post it by hand now”, and then “Mark as posted”."
+            )));
+        }
         _ => return Ok(Some("Piggy knows by now what became of this post.".into())),
     };
     // Every page that shows the post has a link to it.
@@ -1500,6 +1489,13 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
     }
     let delivery = match lost.state {
         State::Published | State::Failed | State::Canceled => lost,
+        // The publisher asks the user when it is due, also if that was long ago.
+        _ if is_manual => Delivery {
+            state: State::Pending,
+            check_at: lost.due_at,
+            error: None,
+            ..lost
+        },
         State::Pending if is_early && is_direct => Delivery {
             check_at: lost.due_at.filter(|_| lost.doubt.is_none()),
             ..lost

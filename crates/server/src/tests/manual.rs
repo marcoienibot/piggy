@@ -1,9 +1,11 @@
 //! Channels where the user publishes by hand. Piggy sends nothing there, and waits for what they say.
 
+use tokio::sync::oneshot;
+
 use super::{
     backups::sent,
     direct::Setup,
-    fake::{Fake, KEY},
+    fake::{Fake, KEY, Reaction},
     publishing::{later, publish},
     sync::{Browser, id, save, segment, with_id},
     *,
@@ -80,7 +82,7 @@ impl Setup {
     }
 
     /// The id of a delivery, and what a browser knows of it.
-    async fn known(&self, post: &str) -> (String, Value) {
+    pub async fn known(&self, post: &str) -> (String, Value) {
         let known = self.browser().delivery(post, &self.channel).await.unwrap();
         let mut rows = self.browser().rows("delivery").await.into_iter();
         rows.find(|(_, data)| *data == known).unwrap()
@@ -180,6 +182,30 @@ async fn it_is_never_too_late_to_publish_by_hand() {
     request["resent"] = true.into();
     setup.browser().push(request).await;
     setup.asked(&post).await;
+}
+
+#[tokio::test]
+async fn slow_networks_do_not_hold_up_what_is_published_by_hand() {
+    let setup = Setup::manual().await;
+    let browser = setup.browser();
+    let mastodon = browser.connect_mastodon(&setup.fake, KEY).await;
+    let mut slow = Vec::new();
+    for text in ["One", "Two", "Three", "Four"] {
+        let (go_on, ready) = oneshot::channel();
+        setup
+            .fake
+            .next("POST /api/v1/statuses", Reaction::Wait(ready));
+        let post = browser.draft(text, &[&mastodon]).await;
+        browser.push(publish(&post, text, None, &[&mastodon])).await;
+        browser.wait(&post, &mastodon, "submitting").await;
+        slow.push((post, go_on));
+    }
+    let post = setup.publish_by_hand("Fresh bread", None).await;
+    setup.asked(&post).await;
+    for (post, go_on) in slow {
+        go_on.send(None).unwrap();
+        browser.wait(&post, &mastodon, "published").await;
+    }
 }
 
 #[tokio::test]
@@ -334,7 +360,8 @@ async fn an_answer_is_only_about_what_the_user_saw() {
         .push(posted(&post, channel, &[&request["id"]]))
         .await
         .0;
-    let refusal = "You have marked a post as posted that Piggy did not take for this channel.";
+    let refusal =
+        "You have marked a post on LinkedIn as posted that Piggy does not have for this channel.";
     assert!(error.as_str().unwrap().starts_with(refusal), "{error}");
 }
 

@@ -113,11 +113,6 @@ async fn give_up(
                     delivery.is_unfinished(GONE);
                     return;
                 }
-                // A backup was restored, and only the user has ever known.
-                if service.is_manual() {
-                    delivery.waits_for_user(now);
-                    return;
-                }
                 // The user is asked already, and knows from that what happened.
                 if delivery.state == State::Unknown && delivery.check_at.is_none() {
                     return;

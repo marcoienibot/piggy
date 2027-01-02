@@ -135,17 +135,26 @@ test("a post is published by hand before another device has given it a later tim
   expect(await phone.db.failures.toArray()).toEqual([]);
 });
 
-test("who decides against one channel without a connection still moves the others", async () => {
+test("who decides against one channel without a connection still moves the other one", async () => {
   const phone = await world.device();
   const [linkedin, mastodon] = [await world.byHand(phone), await world.account(phone)];
-  const id = await draft(phone, "Fresh bread", [[linkedin], [mastodon]]);
-  await publishAll(phone, id, inAnHour(), [linkedin, mastodon]);
-  await expectStates(phone, id, "pending", "pending");
+  const channels = [linkedin, mastodon];
+  const posts = [];
+  for (const unwanted of channels) {
+    const id = await draft(phone, "Fresh bread", [[linkedin], [mastodon]]);
+    await publishAll(phone, id, inAnHour(), channels);
+    await expectStates(phone, id, "pending", "pending");
+    posts.push({ id, unwanted });
+  }
   phone.goOffline();
-  await changeTime(phone, id, now() + 1);
-  await takeBack(phone, id, [linkedin]);
+  for (const { id, unwanted } of posts) {
+    await changeTime(phone, id, now() - 1);
+    await takeBack(phone, id, [unwanted]);
+  }
   phone.goOnline();
-  await expectStates(phone, id, "canceled", "published");
+  const [withoutLinkedin, withoutMastodon] = posts;
+  await expectStates(phone, withoutLinkedin?.id ?? "", "canceled", "published");
+  await expectStates(phone, withoutMastodon?.id ?? "", "canceled", "unknown");
   expect(await phone.db.failures.toArray()).toEqual([]);
 });
 

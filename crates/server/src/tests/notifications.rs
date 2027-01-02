@@ -304,6 +304,19 @@ async fn the_user_hears_once_that_it_is_time_to_post() {
     browser.resolve(&post, &setup.channel, true).await;
     browser.unschedule(&post, &x).await;
     assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+
+    // A backup only has the draft of the next post. When a browser brings back the rest, its time has passed.
+    let post = browser.draft("Fresh rolls", &[&setup.channel]).await;
+    let backup = setup.server.back_up().await;
+    let request = publish_by_hand(&post, "Fresh rolls", later(), &[&setup.channel]);
+    browser.push(request).await;
+    let (row, mut known) = setup.known(&post).await;
+    known["due_at"] = (unix_now() - 3600).into();
+    let setup = setup.crash().await.restore(backup);
+    setup.browser().restore(&row, known, 0).await;
+    setup.wait(&post, "unknown").await;
+    let news = about(&post, "Time to post on LinkedIn", "Fresh rolls");
+    assert_eq!(setup.told(&phone).await, [news]);
 }
 
 #[tokio::test]

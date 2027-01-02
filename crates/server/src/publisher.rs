@@ -32,7 +32,8 @@ use crate::{
 };
 pub use check::check_now;
 
-/// How many posts are sent at the same time. A long upload should not hold up the others.
+/// How many posts are sent at the same time. A long upload should not hold up the others. Nothing is sent to a manual
+/// channel, so those do not count.
 const MAX_SENDING: usize = 4;
 /// The longest sleep while a post is waiting for its time, in seconds. The clock of a sleep stands still while the
 /// computer is suspended, and the one on the wall can be corrected.
@@ -163,7 +164,7 @@ pub async fn run(app: Arc<App>) {
                 let is_watched = app.latest_seq.receiver_count() > 0;
                 let plan = plan(&open, unix_now(), is_watched);
                 for job in plan.jobs {
-                    let is_send = |job: &Job| matches!(job, Job::Send { .. });
+                    let is_send = |job: &Job| matches!(job, Job::Send { service, .. } if !service.is_manual());
                     let sending = running.values().filter(|job| is_send(job)).count();
                     let is_running = running.values().any(|other| *other == job);
                     if !is_running && !(is_send(&job) && sending >= MAX_SENDING) {

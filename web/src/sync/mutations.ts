@@ -322,11 +322,7 @@ export function reschedule(db: Db, post: string, asked: Asked[], at: number) {
 export function unschedule<A extends Asked>(db: Db, post: string, asked: A[]): Promise<A[]> {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
     const waiting = await db.outbox.where("[entity+row]").equals(["post", post]).toArray();
-    // The server only moves a post as a whole. So a new time stays as it is if another channel still needs it.
-    const isOver = ({ change }: Waiting) =>
-      change.type !== "reschedule" ||
-      change.deliveries.every(({ channel }) => asked.some((one) => one.channel === channel));
-    let rest = await dropNewTimes(db, waiting.filter(isOver), asked);
+    let rest = await dropNewTimes(db, waiting, asked);
     for (const entry of waiting) {
       const { change, sent, n } = entry;
       if (change.type !== "publish" || sent) {
@@ -340,7 +336,14 @@ export function unschedule<A extends Asked>(db: Db, post: string, asked: A[]): P
     }
     if (rest.length > 0) {
       const deliveries = rest.map((one) => nameOf(waiting, one));
+      // The server only moves a post as a whole, and at the new time it can be too late to take anything back. So the new
+      // time of the other channels comes after this.
+      const changes = await db.outbox.where("[entity+row]").equals(["post", post]).sortBy("n");
+      const moves = changes.findIndex(({ change, sent }) => change.type === "reschedule" && !sent);
+      const later = moves < 0 ? [] : changes.slice(moves);
+      await db.outbox.bulkDelete(later.map(({ n }) => n));
       await queue(db, "post", post, { id: newId(), type: "unschedule", post, deliveries });
+      await db.outbox.bulkAdd(later.map(({ n, ...change }) => change));
     }
     await settle(db, "post", post);
     return rest;
