@@ -22,6 +22,9 @@ afterEach(closeBrowser);
 const heading = (name: string) => screen.findByRole("heading", { level: 1, name });
 const textbox = () => screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Text" });
 const list = () => screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+/** That of the menu, or the one in the settings. */
+const openButton = (place: "navigation" | "main") =>
+  within(screen.getByRole(place)).findByRole("button", { name: "Keyboard shortcuts" });
 
 function show(path: string) {
   history.replaceState(null, "", path);
@@ -305,7 +308,7 @@ test("the Enter that closes the list does not go on in what has the focus then",
 
 test("the Enter that opens or closes the list in the settings does that once", async () => {
   show("/settings");
-  (await screen.findByRole("button", { name: "Keyboard shortcuts" })).focus();
+  (await openButton("main")).focus();
   await userEvent.keyboard("{Enter>5/}");
   await list();
   await userEvent.keyboard("{Tab}{Enter>4/}");
@@ -602,6 +605,39 @@ test("? shows all shortcuts, and nothing else works until the list is closed", a
   await textbox();
 });
 
+test.each([
+  ["/drafts", "No drafts yet"],
+  ["/scheduled", "Nothing scheduled"],
+  ["/published", "Nothing published yet"],
+  ["/settings", "Settings"],
+  [`/drafts/${newId()}`, "Draft"],
+])("the icon in the menu opens the list on %s, and gets the focus back", async (path, name) => {
+  show(path);
+  // The focus goes to the heading again when a page turns out to be empty. A browser keeps it in the dialog.
+  await screen.findByRole("heading", { name });
+  const open = await openButton("navigation");
+  await userEvent.click(open);
+  await list();
+  await userEvent.keyboard("{Tab}{Enter}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(open);
+  // At once again, with the mouse and with the keyboard.
+  await userEvent.click(open);
+  await list();
+  await userEvent.keyboard("{Tab}{Enter}");
+  await userEvent.keyboard("{Enter}");
+  await list();
+});
+
+test("the icon in the menu works right after a link has opened the page", async () => {
+  show("/drafts");
+  await heading("Drafts");
+  await userEvent.click(screen.getByRole("link", { name: "Settings" }));
+  await userEvent.click(await openButton("navigation"));
+  await list();
+  expect(location.pathname).toBe("/settings");
+});
+
 test("the list goes away with the page on which it was opened", async () => {
   show("/drafts");
   await heading("Drafts");
@@ -625,7 +661,7 @@ test("the focus comes back if the list goes away, but not what is behind it", as
   // It has a form that takes the focus when it opens.
   const name = await screen.findByRole("textbox", { name: "Name" });
   await vi.waitFor(() => expect(document.activeElement).toBe(name));
-  const open = screen.getByRole("button", { name: "Keyboard shortcuts" });
+  const open = await openButton("main");
   open.focus();
   press("g");
   press("e");
@@ -641,8 +677,7 @@ test("single keys can be turned off, and the settings still show them", async ()
   const draft = await storeDraft();
   show("/settings");
   // Not with the mouse, which cannot press anything right after a dialog opened or closed.
-  const open = async () =>
-    fireEvent.click(await screen.findByRole("button", { name: "Keyboard shortcuts" }));
+  const open = async () => fireEvent.click(await openButton("main"));
   const box = () =>
     screen.getByRole<HTMLInputElement>("checkbox", { name: "Use single keys as shortcuts" });
   await open();
