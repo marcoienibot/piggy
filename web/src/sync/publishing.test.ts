@@ -668,6 +668,21 @@ test("taking a post back is about the request that the server knows", async () =
   ]);
 });
 
+test("an alt text still comes after the post with its file if another change goes first", async () => {
+  const [known, other] = [X, LINKEDIN].map((channel) => ({ channel, request: POST })) as [
+    Asked,
+    Asked,
+  ];
+  await reschedule(db, POST, [known, other], 1_000);
+  const [change] = await changes();
+  const file = await storeFile();
+  await savePost(db, POST, [], text("Fresh bread", file));
+  await saveAltText(db, file, POST, "", "A loaf");
+  await unschedule(db, POST, [{ ...known, request: change?.id ?? "" }]);
+  const types = ["unschedule", "reschedule", "upload", "save_post", "save_alt_text"];
+  expect(typesOf(await changes())).toEqual(types);
+});
+
 test("a new time still counts if the server refused the one before it", async () => {
   const delivery = deliveryLike({ post: POST, channel: X, state: "pending", due_at: 1_000 });
   const first = { channel: X, request: delivery.request };

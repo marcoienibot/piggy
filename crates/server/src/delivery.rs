@@ -780,6 +780,8 @@ pub fn publish(
             Some((id, mut before)) => (id, before.doubt.take(), before.leave_draft()),
             None => (Id::new(), None, None),
         };
+        // It is from before Piggy knew that the user publishes there by hand.
+        let doubt = doubt.filter(|_| !outlet.is_manual());
         let mut delivery = Delivery {
             post: publish.post,
             channel: channel_id,
@@ -1455,12 +1457,13 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
     let is_applied = sync::is_applied(conn, lost.request)?;
     let known = find(conn, lost.post, lost.channel)?;
     let choice = match &known {
-        // The backup still asks the user to publish it by hand, but they have decided against it.
+        // The user publishes it by hand, so the server did not, and the browser knows what became of it. If the backup does
+        // not have the channel, only the reminder says so.
         Some((_, known))
-            if is_manual
+            if outlet.map_or(lost.reminder, Outlet::is_manual)
                 && known.request == lost.request
-                && known.state == State::Unknown
-                && !lost.state.is_live() =>
+                && known.state != State::Published
+                && !lost.state.is_open() =>
         {
             Choice::Replace
         }

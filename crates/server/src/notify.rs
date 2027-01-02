@@ -353,7 +353,10 @@ impl Kind {
             State::Failed if is_chosen => Some(Self::Failed),
             // Piggy stops looking if the user removes the account. That is no news for them.
             State::Unknown if channel.state == channel::State::Gone => None,
-            State::Unknown if channel.is_manual() => Some(Self::Due),
+            // Otherwise a backup was restored, and the publisher looks first whether it is time.
+            State::Unknown if channel.is_manual() => {
+                delivery.check_at.is_none().then_some(Self::Due)
+            }
             State::Unknown if delivery.check_at.is_none() || is_locked_out || is_lost(delivery) => {
                 Some(Self::Unclear)
             }

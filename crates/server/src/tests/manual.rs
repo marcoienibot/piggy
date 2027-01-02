@@ -543,3 +543,56 @@ async fn a_restored_backup_can_lack_the_channel() {
         assert_eq!(delivery["canceling"], false, "{state}");
     }
 }
+
+#[tokio::test]
+async fn a_restored_backup_without_the_channel_hides_nothing_that_the_user_has_said() {
+    let setup = Setup::manual().await;
+    let backup = setup.server.back_up().await;
+    let x = setup.browser().add_manual("x", "Bakery").await;
+    let setup = setup.crash().await.restore(backup);
+    let browser = setup.browser();
+    let mut known = Vec::new();
+    for (state, url) in [("published", PAGE.into()), ("canceled", Value::Null)] {
+        for at in [None, later()] {
+            let (row, post) = (id(), id());
+            let mut delivery = sent(&publish_by_hand(&post, "Fresh bread", at, &[&x]), 0);
+            delivery["reminder"] = true.into();
+            if at.is_some() {
+                delivery["state"] = "pending".into();
+                delivery["check_at"] = at.into();
+            }
+            // This device was offline when the user said on another one what became of the post.
+            browser.restore(&row, delivery.clone(), 0).await;
+            delivery["state"] = state.into();
+            delivery["check_at"] = Value::Null;
+            delivery["url"] = url.clone();
+            browser.restore(&row, delivery, 0).await;
+            known.push((post, state, url.clone()));
+        }
+    }
+    // While the channel is gone, the page asks like for every other account.
+    let post = browser.draft("Fresh cake", &[]).await;
+    let request = publish_by_hand(&post, "Fresh cake", None, &[&x]);
+    browser.restore(&id(), sent(&request, 0), 0).await;
+    assert_eq!(browser.resolve(&post, &x, false).await, Value::Null);
+    browser.wait(&post, &x, "failed").await;
+
+    browser.add_manual("x", "Bakery").await;
+    let choice = json!({ "type": "save_channels", "post": post, "add": [x], "remove": [] });
+    browser.push(with_id(choice)).await;
+    let at = later();
+    let request = publish_by_hand(&post, "Fresh cake", at, &[&x]);
+    assert_eq!(browser.push(request).await.0, Value::Null);
+    let now = setup.publish_by_hand("Fresh rolls", None).await;
+    setup.asked(&now).await;
+    let delivery = browser.delivery(&post, &x).await.unwrap();
+    assert_eq!(delivery["state"], "pending");
+    assert_eq!(delivery["check_at"], json!(at));
+    for (post, state, url) in known {
+        let delivery = browser.delivery(&post, &x).await.unwrap();
+        assert_eq!(
+            (&delivery["state"], &delivery["url"]),
+            (&state.into(), &url)
+        );
+    }
+}

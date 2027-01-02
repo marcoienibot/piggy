@@ -12,12 +12,13 @@ use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64};
 use tokio::task::JoinHandle;
 
 use super::{
+    backups::sent,
     direct::{NOWHERE, Setup},
     fake::{Fake, KEY, NEW_KEY, Reaction, works},
     manual::publish_by_hand,
     mastodon::Toot,
     publishing::{connect, kill, later, publish},
-    sync::{Browser, with_id},
+    sync::{Browser, id, with_id},
     telegram::NEWS,
     *,
 };
@@ -317,6 +318,30 @@ async fn the_user_hears_once_that_it_is_time_to_post() {
     setup.wait(&post, "unknown").await;
     let news = about(&post, "Time to post on LinkedIn", "Fresh rolls");
     assert_eq!(setup.told(&phone).await, [news]);
+}
+
+#[tokio::test]
+async fn nobody_is_asked_to_post_what_they_have_taken_back() {
+    let setup = mastodon().await;
+    let phone = setup.phone().await;
+    let post = setup.browser().draft("Fresh bread", &[]).await;
+    let backup = setup.server.back_up().await;
+    let x = setup.browser().add_manual("x", "Bakery").await;
+    let setup = setup.crash().await.restore(backup);
+    let browser = setup.browser();
+    let request = publish_by_hand(&post, "Fresh bread", None, &[&x]);
+    browser.restore(&id(), sent(&request, 0), 0).await;
+    browser.unschedule(&post, &x).await;
+    // Meanwhile, Piggy waits for Mastodon.
+    setup.fake.next(TOOT, busy());
+    let (go_on, ready) = oneshot::channel();
+    setup.fake.next(LOOK, Reaction::Wait(ready));
+    setup.publish("Fresh cake", None).await;
+    setup.fake.until(LOOK).await;
+    browser.add_manual("x", "Bakery").await;
+    assert_eq!(setup.told(&phone).await, [Value::Null; 0]);
+    go_on.send(None).unwrap();
+    browser.wait(&post, &x, "canceled").await;
 }
 
 #[tokio::test]
