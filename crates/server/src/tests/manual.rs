@@ -503,14 +503,20 @@ async fn a_restored_backup_does_not_ask_for_what_the_user_has_decided_against() 
     let setup = setup.crash().await.restore(backup);
     setup.make_due().await;
     setup.asked(&early).await;
-    for (row, known) in known {
-        setup.browser().restore(&row, known, 0).await;
+    for (row, known) in &known {
+        setup.browser().restore(row, known.clone(), 0).await;
     }
     for post in [&due, &other, &early] {
         let delivery = setup.wait(post, "canceled").await;
         // Otherwise no agent could change the draft.
         assert_eq!(delivery["doubt"], Value::Null);
     }
+    // Another browser only sees by this number that a backup was restored, so the same again must not change it.
+    let (_, seq) = setup.browser().pull(0, false).await;
+    for (row, known) in &known {
+        setup.browser().restore(row, known.clone(), 0).await;
+    }
+    assert_eq!(setup.browser().pull(0, false).await.1, seq);
 }
 
 #[tokio::test]

@@ -1458,11 +1458,13 @@ pub fn restore(conn: &Connection, restore: Restore, push: Push) -> rusqlite::Res
     let known = find(conn, lost.post, lost.channel)?;
     let choice = match &known {
         // The user publishes it by hand, so the server did not, and the browser knows what became of it. If the backup does
-        // not have the channel, only the reminder says so.
+        // not have the channel, only the reminder says so. What is the same already must not change, because that could
+        // hide from other browsers that a backup was restored.
         Some((_, known))
             if outlet.map_or(lost.reminder, Outlet::is_manual)
                 && known.request == lost.request
                 && known.state != State::Published
+                && known.state != lost.state
                 && !lost.state.is_open() =>
         {
             Choice::Replace
