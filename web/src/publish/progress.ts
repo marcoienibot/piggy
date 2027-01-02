@@ -33,14 +33,16 @@ export interface Progress extends Asked {
 export function progressOf(deliveries: Delivery[], waiting: Waiting[]): Progress[] {
   const changes = waiting.map(({ change }) => change);
   const requests = changes.filter((change) => change.type === "publish").flatMap(progressOfRequest);
-  const known = deliveries.map((delivery) => {
-    // In its place, so that the channel does not move on the page. Those that are live stay, and the request is refused.
-    const request = requests.find(({ channel }) => channel === delivery.channel);
-    return request && !isLive(delivery) ? request : withoutPost(delivery);
-  });
-  const isKnown = ({ channel }: Progress) => known.some((one) => one.channel === channel);
-  const all = [...known, ...requests.filter((request) => !isKnown(request))];
-  const moved = all.map((progress) => changes.reduce(withNewTime, progress));
+  // A new value keeps the place of the old one, so the channel does not move on the page.
+  const byChannel = new Map(deliveries.map((one) => [one.channel, withoutPost(one)]));
+  for (const request of requests) {
+    const known = byChannel.get(request.channel);
+    // A request that is refused because of a live one does not change it.
+    if (!known || !isLive(known)) {
+      byChannel.set(request.channel, request);
+    }
+  }
+  const moved = [...byChannel.values()].map((progress) => changes.reduce(withNewTime, progress));
   return moved.map((progress) => ({
     ...progress,
     canceling:
