@@ -639,16 +639,25 @@ test("a new time is no longer about an account where the post is out", async () 
 });
 
 test("taking a post back is about the request that the server knows", async () => {
-  const known = { channel: X, request: newId(), state: "pending" };
+  const named = { channel: X, request: newId() };
+  const known = { ...named, state: "pending" };
   const other = { channel: LINKEDIN, request: known.request };
   await reschedule(db, POST, [known, other], 1_000);
   const [change] = await changes();
-  const moved = { ...known, request: change?.id ?? "" };
-  expect(await unschedule(db, POST, [moved])).toEqual([known]);
+  const request = change?.id ?? "";
+  // The server only moves the whole post, so the other channel would not get its new time without this one.
+  const moved = { ...known, request };
+  expect(await unschedule(db, POST, [moved])).toEqual([moved]);
   expect(await changes()).toMatchObject([
-    { type: "reschedule", deliveries: [other] },
-    { type: "unschedule", deliveries: [{ channel: X, request: known.request }] },
+    { type: "reschedule", deliveries: [named, other] },
+    { type: "unschedule", deliveries: [{ channel: X, request, earlier: [known.request] }] },
   ]);
+  await db.outbox.clear();
+
+  await reschedule(db, POST, [known], 1_000);
+  const alone = { ...known, request: (await changes())[0]?.id ?? "" };
+  expect(await unschedule(db, POST, [alone])).toEqual([known]);
+  expect(await changes()).toMatchObject([{ type: "unschedule", deliveries: [named] }]);
   await db.outbox.clear();
 
   // The server may know the new one, or refuse it.

@@ -859,6 +859,7 @@ const TOO_LATE: &str = "You wanted to publish this a while ago, but Piggy could 
 const ANOTHER: &str = "Another version of this post is online, and not the one that you see here.";
 const REPLACED: &str = "This post was published again or got another time on another device in the meantime. Look at it again before you change it.";
 const NOT_SCHEDULED: &str = "This post is not scheduled any more, so its time was not changed.";
+const NOT_TAKEN: &str = "You have marked a post as posted that Piggy did not take for this channel. To note it, choose the channel again, post it by hand there, and mark it as posted once more.";
 const NO_ACCOUNT: &str = "A backup was restored that does not have this account. Add the account again in the settings, and then publish the post again.";
 const MISSED: &str =
     "The time that you chose has passed, and Piggy could not publish the post in time.";
@@ -1068,8 +1069,6 @@ impl Delivery {
         }
         match self.state {
             State::Pending if outlet.is_direct() => None,
-            // It only waits for the user, who wants to publish it later.
-            State::Unknown if outlet.is_manual() => None,
             State::Pending | State::Scheduled => Some(format!(
                 "{outlet} has this post, so you have to unschedule it to change its time."
             )),
@@ -1078,6 +1077,9 @@ impl Delivery {
             )),
             State::Published => Some(format!(
                 "The post is already published on {platform}, so its time was not changed."
+            )),
+            State::Unknown if outlet.is_manual() => Some(format!(
+                "It is time to post this on {platform} already, so its time was not changed."
             )),
             State::Unknown => Some(format!(
                 "The post may be on {platform} already, so its time was not changed."
@@ -1259,7 +1261,7 @@ pub fn reschedule(
             continue;
         }
         // What is being prepared for the old time stops, because it is about the old request.
-        change(conn, id, delivery.request, delivery.state, |delivery| {
+        change(conn, id, delivery.request, State::Pending, |delivery| {
             delivery.key = Some(delivery.key());
             delivery.request = push.mutation;
             delivery.requested_at = delivery.next_requested_at(requested_at);
@@ -1290,7 +1292,11 @@ pub fn resolve(
     // The user has published it by hand, so it is there, whatever the server or another device wanted in the meantime.
     let is_certain = is_manual && answer.published;
     let (id, delivery) = match find(conn, answer.post, seen.channel)? {
-        Some((_, delivery)) if !seen.is_about(delivery.request) => {
+        // Another time leaves the key as it is, and so does another request with the same content.
+        Some((_, delivery))
+            if !seen.is_about(delivery.request)
+                && !(is_certain && seen.is_about(delivery.key())) =>
+        {
             return Ok(Some(REPLACED.into()));
         }
         Some((id, delivery))
@@ -1299,6 +1305,7 @@ pub fn resolve(
         {
             (id, delivery)
         }
+        None if is_certain => return Ok(Some(NOT_TAKEN.into())),
         _ => return Ok(Some("Piggy knows by now what became of this post.".into())),
     };
     // Every page that shows the post has a link to it.

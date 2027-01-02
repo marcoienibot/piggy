@@ -112,6 +112,40 @@ test("a post can be moved and published by hand while the server asks for it at 
     await expectStates(device, id, "published");
     expect(await device.deliveries(id)).toMatchObject([{ url: PAGE }]);
   }
+  expect(await phone.db.failures.toArray()).toMatchObject([
+    { error: "It is time to post this on LinkedIn already, so its time was not changed." },
+  ]);
+});
+
+test("a post is published by hand before another device has given it a later time", async () => {
+  const [phone, laptop] = [await world.device(), await world.device()];
+  const linkedin = await world.byHand(phone);
+  const id = await draft(phone, "Fresh bread", [[linkedin]]);
+  await publishAll(phone, id, now() + 2, [linkedin]);
+  await expectStates(laptop, id, "pending");
+  await expectStates(phone, id, "pending");
+  phone.goOffline();
+  await changeTime(laptop, id, inAnHour());
+  await laptop.sent();
+  await sayPosted(phone, id, PAGE);
+  phone.goOnline();
+  for (const device of [phone, laptop]) {
+    await expectStates(device, id, "published");
+  }
+  expect(await phone.db.failures.toArray()).toEqual([]);
+});
+
+test("who decides against one channel without a connection still moves the others", async () => {
+  const phone = await world.device();
+  const [linkedin, mastodon] = [await world.byHand(phone), await world.account(phone)];
+  const id = await draft(phone, "Fresh bread", [[linkedin], [mastodon]]);
+  await publishAll(phone, id, inAnHour(), [linkedin, mastodon]);
+  await expectStates(phone, id, "pending", "pending");
+  phone.goOffline();
+  await changeTime(phone, id, now() + 1);
+  await takeBack(phone, id, [linkedin]);
+  phone.goOnline();
+  await expectStates(phone, id, "canceled", "published");
   expect(await phone.db.failures.toArray()).toEqual([]);
 });
 

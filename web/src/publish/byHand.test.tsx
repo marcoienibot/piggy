@@ -294,6 +294,21 @@ test("another version of a post starts from the beginning", async () => {
   expect(await Promise.all(files)).toEqual(["bread", "cake"]);
 });
 
+test("a file that is not in the draft any more keeps its type", async () => {
+  const share = shareSheet(({ files = [] }) => files.every(({ type }) => type === "image/png"));
+  const { post, channel } = await waiting(LINKEDIN, {
+    content: { segments: [text("Fresh bread", await image())], settings: {} },
+  });
+  const segments = [{ id: newId(), text: "Fresh bread", media_ids: [] }];
+  const changed = { segments, copies: [], deleted_at: null, ...NO_CHANNELS, channels: [channel] };
+  await receive("post", changed, post);
+  open(post);
+  const link = await screen.findByRole<HTMLAnchorElement>("link", { name: "Download image 1" });
+  expect(link.download).toBe("piggy-1.png");
+  await userEvent.click(await button("Share file"));
+  await vi.waitFor(() => expect(share).toHaveBeenCalledOnce());
+});
+
 test("what the user has posted stays so if they stop the rest", async () => {
   fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
   const linkedin = await receive("channel", LINKEDIN);

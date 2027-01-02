@@ -95,13 +95,21 @@ export function useLastChannels(post: string): string[] | undefined {
 
 /** The files of a post by id, as far as this browser knows them. */
 export function useMediaOf(post: Post): MediaById {
-  const ids = [...new Set(mediaOf(segmentsOf(post)))].sort();
-  return useLiveQuery(() => loadMediaOf(post), [ids.join()]) ?? NO_MEDIA;
+  return useFiles(mediaOf(segmentsOf(post)));
 }
 
-export async function loadMediaOf(post: Post, from: Db = db): Promise<MediaById> {
+export function useFiles(all: string[]): MediaById {
+  const ids = [...new Set(all)].sort();
+  return useLiveQuery(() => loadFiles(ids), [ids.join()]) ?? NO_MEDIA;
+}
+
+export function loadMediaOf(post: Post, from?: Db): Promise<MediaById> {
+  return loadFiles(mediaOf(segmentsOf(post)), from);
+}
+
+async function loadFiles(ids: string[], from: Db = db): Promise<MediaById> {
   const media: MediaById = new Map();
-  for (const id of new Set(mediaOf(segmentsOf(post)))) {
+  for (const id of new Set(ids)) {
     const file = view(await getRow(from, "media", id));
     if (file) {
       media.set(id, file);

@@ -11,20 +11,18 @@ import { useAction } from "../useAction";
 import type { MediaById } from "./content";
 import { focusAround } from "./focus";
 import type { Progress } from "./progress";
+import { useFiles } from "./usePublishing";
 
 /** It is time for a post that the user publishes by hand. Everything for that is here, and they say when it is done. */
-export function ByHand(props: {
-  id: string;
-  progress: Progress;
-  channel: NamedChannel;
-  media: MediaById;
-}) {
-  const { id, progress, channel, media } = props;
+export function ByHand(props: { id: string; progress: Progress; channel: NamedChannel }) {
+  const { id, progress, channel } = props;
   const { segments, settings } = progress.content;
   const { platform, platformName } = channel;
   const { type: kind, firstComment } = settings;
   const address = MANUAL_NETWORKS.find((network) => network.id === platform)?.address;
   const files = segments.flatMap((segment) => segment.media);
+  // Another device can have taken one out of the draft since.
+  const media = useFiles(files.map(({ id }) => id));
   return (
     <div className="by-hand">
       <p>
@@ -37,7 +35,7 @@ export function ByHand(props: {
           segment={segment}
           title={segments.length > 1 ? `Post ${index + 1} of ${segments.length}` : ""}
           // The names of the files count through the whole thread.
-          first={files.findIndex((file) => segment.media.includes(file)) + 1}
+          first={segments.slice(0, index).flatMap(({ media }) => media).length + 1}
           media={media}
         />
       ))}

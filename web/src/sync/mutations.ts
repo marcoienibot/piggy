@@ -322,7 +322,11 @@ export function reschedule(db: Db, post: string, asked: Asked[], at: number) {
 export function unschedule<A extends Asked>(db: Db, post: string, asked: A[]): Promise<A[]> {
   return db.transaction("rw", db.rows, db.outbox, db.blobs, async () => {
     const waiting = await db.outbox.where("[entity+row]").equals(["post", post]).toArray();
-    let rest = await dropNewTimes(db, waiting, asked);
+    // The server only moves a post as a whole. So a new time stays as it is if another channel still needs it.
+    const isOver = ({ change }: Waiting) =>
+      change.type !== "reschedule" ||
+      change.deliveries.every(({ channel }) => asked.some((one) => one.channel === channel));
+    let rest = await dropNewTimes(db, waiting.filter(isOver), asked);
     for (const entry of waiting) {
       const { change, sent, n } = entry;
       if (change.type !== "publish" || sent) {

@@ -311,9 +311,8 @@ rest they are direct accounts without a login:
 - `resolve_delivery` makes it `published`, with the `url` if there is one, and `published_at` is the time at which the user
   said so. That counts in every other state, too, because the post is there then. A browser knows that it is time before
   the server does if that was off, and the server can have refused the `publish`, or another device can have taken the
-  post back. `unschedule` makes it `canceled` at once.
-- It can still get another time while it waits for the user, because a browser without a connection can have asked for that
-  before the post was due.
+  post back. It also counts if `request` is the `key` of the delivery, so that another device can have moved the post.
+- `unschedule` makes it `canceled` at once.
 - Piggy never looks for such a post, so it has no `doubt`. After a backup was restored, one that is due waits for the user
   again, unless a browser says that it is `published` or `canceled`.
 - An older browser shows one that is due as a post of which Piggy does not know whether it was published. Its question has

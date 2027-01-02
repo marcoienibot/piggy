@@ -114,7 +114,11 @@ pub fn recover(conn: &mut Connection, lookup_delay: i64) -> rusqlite::Result<()>
     // It may have been sent already.
     for (id, delivery) in delivery::in_state(&transaction, State::Pending)? {
         let channel = channel::read(&transaction, delivery.channel)?;
-        if !channel.is_some_and(|stored| delivery.is_kept(stored.outlet(), unix_now())) {
+        let is_only_here = channel.is_some_and(|stored| {
+            let outlet = stored.outlet();
+            outlet.is_manual() || delivery.is_kept(outlet, unix_now())
+        });
+        if !is_only_here {
             delivery::doubt(&transaction, id, &delivery.attempt())?;
         }
     }

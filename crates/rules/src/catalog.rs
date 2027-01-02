@@ -421,8 +421,9 @@ const X_FILES: &[FileType] = &[
     },
 ];
 
-/// <https://www.linkedin.com/help/linkedin/answer/a564109> and
-/// <https://www.linkedin.com/help/linkedin/answer/a527229>
+/// <https://www.linkedin.com/help/linkedin/answer/a564109>,
+/// <https://www.linkedin.com/help/linkedin/answer/a527229> and, for videos,
+/// <https://www.linkedin.com/help/linkedin/answer/a548372>
 const LINKEDIN_FILES: &[FileType] = &[
     FileType {
         mimes: &["image/jpeg", "image/png", "image/gif", "image/webp"],

@@ -5,7 +5,7 @@ use super::{
     direct::Setup,
     fake::{Fake, KEY},
     publishing::{later, publish},
-    sync::{Browser, id, with_id},
+    sync::{Browser, id, save, segment, with_id},
     *,
 };
 use crate::time::unix_now;
@@ -256,32 +256,15 @@ async fn a_post_gets_another_time() {
 async fn a_post_that_was_moved_and_published_without_a_connection() {
     let setup = Setup::manual().await;
     let (browser, channel) = (setup.browser(), &setup.channel);
-    // It only waited for the user, so it can wait longer.
     let post = setup.publish_by_hand("Fresh bread", later()).await;
     let first = setup.wait(&post, "pending").await["request"].take();
     let new_time = browser.new_time(&post, &[channel], unix_now() + 3600).await;
     setup.make_due().await;
     setup.asked(&post).await;
     let answer = posted(&post, channel, &[&new_time["id"], &first]);
-    assert_eq!(browser.push(new_time).await.0, Value::Null);
-    setup.wait(&post, "pending").await;
-    assert_eq!(browser.push(answer).await.0, Value::Null);
-    assert_eq!(setup.wait(&post, "published").await["url"], PAGE);
-
-    // Elsewhere, it is out at the old time, so the new one is refused for both.
-    let mastodon = browser.connect_mastodon(&setup.fake, KEY).await;
-    let channels = [channel.as_str(), &mastodon];
-    let post = browser.draft("Fresh cake", &channels).await;
-    let mut request = publish_by_hand(&post, "Fresh cake", later(), &channels);
-    request["deliveries"][1]["reminder"] = false.into();
-    browser.push(request.clone()).await;
-    let new_time = browser.new_time(&post, &channels, unix_now() + 3600).await;
-    setup.make_due().await;
-    setup.asked(&post).await;
-    browser.wait(&post, &mastodon, "published").await;
-    let answer = posted(&post, channel, &[&new_time["id"], &request["id"]]);
-    let refusal = "The post is already published on Mastodon, so its time was not changed.";
+    let refusal = "It is time to post this on LinkedIn already, so its time was not changed.";
     assert_eq!(browser.push(new_time).await.0, refusal);
+    setup.asked(&post).await;
     assert_eq!(browser.push(answer).await.0, Value::Null);
     assert_eq!(setup.wait(&post, "published").await["url"], PAGE);
 }
@@ -292,28 +275,67 @@ async fn what_the_user_has_posted_counts() {
     let setup = Setup::manual().await;
     let (browser, channel) = (setup.browser(), &setup.channel);
     // Another device changes the text before the request arrives.
-    let post = browser.draft("Fresh cake", &[channel]).await;
-    let request = publish_by_hand(&post, "Fresh bread", None, &[channel]);
+    let changed = browser.draft("Fresh cake", &[channel]).await;
+    let request = publish_by_hand(&changed, "Fresh bread", None, &[channel]);
     browser.push(request.clone()).await;
-    setup.error(&post, "failed").await;
-    // Or takes the post back.
-    let canceled = setup.publish_by_hand("Fresh rolls", None).await;
-    browser.unschedule(&canceled, channel).await;
-    setup.wait(&canceled, "canceled").await;
-    for post in [&post, &canceled] {
-        let error = browser.say_posted(post, channel, PAGE.into(), 0).await;
-        assert_eq!(error, Value::Null);
+    setup.error(&changed, "failed").await;
+    let mut answers = vec![(changed.clone(), request["id"].clone())];
+    // Or it takes the post back, or gives it another time.
+    for is_moved in [false, true] {
+        let post = setup.publish_by_hand("Fresh rolls", later()).await;
+        let known = setup.wait(&post, "pending").await["request"].take();
+        if is_moved {
+            let new_time = browser.new_time(&post, &[channel], unix_now() + 3600).await;
+            assert_eq!(browser.push(new_time).await.0, Value::Null);
+        } else {
+            browser.unschedule(&post, channel).await;
+            setup.wait(&post, "canceled").await;
+        }
+        answers.push((post, known));
+    }
+    for (post, known) in &answers {
+        let answer = posted(post, channel, &[known]);
+        assert_eq!(browser.push(answer).await.0, Value::Null);
         let delivery = setup.wait(post, "published").await;
         assert_eq!(delivery["url"], PAGE);
         assert_eq!(delivery["error"], Value::Null);
     }
-    let delivery = setup.wait(&post, "published").await;
+    let delivery = setup.wait(&changed, "published").await;
     assert_eq!(delivery["content"]["segments"][0]["text"], "Fresh bread");
     // It cannot be published twice.
-    let again = publish_by_hand(&post, "Fresh cake", None, &[channel]);
-    let error = browser.push(again).await.0;
     let refusal = "The post is already published on LinkedIn, so it was not published there again.";
-    assert_eq!(error, refusal);
+    let again = publish_by_hand(&changed, "Fresh cake", None, &[channel]);
+    assert_eq!(browser.push(again).await.0, refusal);
+}
+
+#[tokio::test]
+async fn an_answer_is_only_about_what_the_user_saw() {
+    let setup = Setup::manual().await;
+    let (browser, channel) = (setup.browser(), &setup.channel);
+    // Another device publishes another text.
+    let post = setup.publish_by_hand("Fresh bread", None).await;
+    let known = setup.asked(&post).await["request"].take();
+    browser.unschedule(&post, channel).await;
+    let [before, after] = ["Fresh bread", "Fresh cake"].map(|text| segment(&post, text));
+    browser.push(save(&post, &[before], &[after])).await;
+    setup.publish_again(&post, "Fresh cake", None).await;
+    setup.asked(&post).await;
+    let error = browser.push(posted(&post, channel, &[&known])).await.0;
+    let refusal =
+        "This post was published again or got another time on another device in the meantime.";
+    assert!(error.as_str().unwrap().starts_with(refusal), "{error}");
+    setup.asked(&post).await;
+
+    // Or takes the channel out of the draft, so that Piggy never had it there.
+    let post = browser.draft("Fresh rolls", &[]).await;
+    let request = publish_by_hand(&post, "Fresh rolls", None, &[channel]);
+    browser.push(request.clone()).await;
+    let error = browser
+        .push(posted(&post, channel, &[&request["id"]]))
+        .await
+        .0;
+    let refusal = "You have marked a post as posted that Piggy did not take for this channel.";
+    assert!(error.as_str().unwrap().starts_with(refusal), "{error}");
 }
 
 #[tokio::test]
@@ -339,7 +361,11 @@ async fn a_manual_channel_is_added_and_removed() {
     assert_eq!(browser.remove_manual(channel).await, StatusCode::NO_CONTENT);
     assert_eq!(browser.data_of(channel).await["state"], "gone");
     assert_eq!(browser.data_of(&other).await["state"], "ready");
-    setup.make_due().await;
+    // Also if Piggy is off at that time.
+    let stopped = setup.crash().await;
+    stopped.pass_time(-7200).await;
+    let setup = stopped.start();
+    let (browser, channel) = (setup.browser(), &setup.channel);
     let error = setup.error(&post, "failed").await;
     assert_eq!(error, "This channel is not connected any more.");
     // The same name is the same channel, so what was chosen for it comes back.
