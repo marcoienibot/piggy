@@ -9,6 +9,7 @@ import { changes } from "./changes";
 import { ChannelList } from "./channels/ChannelList";
 import { Accounts } from "./connections/Accounts";
 import { Connections } from "./connections/Connections";
+import { Groups } from "./groups/Groups";
 import { showFocused } from "./keyboard";
 import { Notifications } from "./notifications/Notifications";
 import { endNotifications } from "./notifications/push";
@@ -32,6 +33,7 @@ export function AccountSettings() {
       <Accounts />
       <Connections />
       <ChannelList />
+      <Groups />
     </SettingsPage>
   );
 }

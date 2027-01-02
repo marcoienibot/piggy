@@ -1,10 +1,12 @@
 import { Dexie } from "dexie";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { loadGroups } from "../src/groups/groups";
 import { Db, getRow, NO_CHANNELS, POSTING_TIMES, view, wipe } from "../src/sync/db";
 import { newId } from "../src/sync/ids";
 import {
   joinSegments,
   saveAltText,
+  saveGroup,
   savePost,
   savePostingTimes,
   startDraft,
@@ -346,6 +348,35 @@ test("the posting times come back after a backup was restored", async () => {
   phone.goOnline();
   const laptop = await device();
   await expectSoon(async () => expect(await postingTimes(laptop)).toEqual({ "09:00": [1, 2, 3] }));
+});
+
+test("two devices change a group offline, and it comes back after a backup was restored", async () => {
+  const [phone, laptop] = [await device(), await device()];
+  await phone.write(newId(), "Before the backup");
+  await phone.sent();
+  server.backUp();
+  const id = newId();
+  const [x = "", mastodon = "", bluesky = ""] = [newId(), newId(), newId()].sort();
+  const channels = async (device: Device) =>
+    (await loadGroups(device.db)).map(({ name, channels }) => [name, channels.toSorted()]);
+  await saveGroup(phone.db, id, { name: "Bakery", add: [x, mastodon], is_new: true });
+  await expectSoon(async () => expect(await channels(laptop)).toEqual([["Bakery", [x, mastodon]]]));
+  phone.goOffline();
+  laptop.goOffline();
+  await saveGroup(phone.db, id, { name: "The Bakery", remove: [x] });
+  await saveGroup(laptop.db, id, { add: [bluesky] });
+  phone.goOnline();
+  laptop.goOnline();
+  const both = [["The Bakery", [mastodon, bluesky]]];
+  for (const device of [phone, laptop]) {
+    await expectSoon(async () => expect(await channels(device)).toEqual(both));
+  }
+
+  laptop.stop();
+  await server.restoreBackup();
+  phone.goOnline();
+  const tablet = await device();
+  await expectSoon(async () => expect(await channels(tablet)).toEqual(both));
 });
 
 test("the server refuses posting times that it does not know, and says why", async () => {

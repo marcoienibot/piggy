@@ -61,6 +61,7 @@ All ids are UUIDv7 made by whoever creates the row, so the browser can create ro
 - `ai_settings`: default model, whether images get alt texts.
 - `posting_times`: when the user usually posts, as times on the clock with their days of the week.
 - `person`: somebody in the address book, with a name and what to write for them on each network.
+- `channel_group`: accounts that belong together, with a name and the ids of the channels. `group` is a word of SQL.
 - `token`: name, hash, when it was created and last used, to five minutes.
 - `subscription`: where a browser gets its notifications, and its keys for them. It belongs to a session.
 - `push_key`: what the push services know this Piggy by.

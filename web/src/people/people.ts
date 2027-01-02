@@ -2,7 +2,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useMemo } from "react";
 import { listed } from "../channels/useChannels";
 import { type Rules, useRules, type Written } from "../rules/useRules";
-import { type Db, db, type Person, type Row, rowsOf, view } from "../sync/db";
+import { type Db, db, loadNamed, type Person } from "../sync/db";
 
 export interface KnownPerson extends Person {
   id: string;
@@ -13,14 +13,8 @@ export function usePeople(): KnownPerson[] | undefined {
   return useLiveQuery(() => loadPeople());
 }
 
-export async function loadPeople(from: Db = db): Promise<KnownPerson[]> {
-  const rows = (await rowsOf(from, "person").toArray()) as Row<"person">[];
-  const people = rows.flatMap((row) => {
-    const person = view(row);
-    // Somebody who was removed has no name until the server has forgotten them.
-    return person?.name ? [{ id: row.id, ...person }] : [];
-  });
-  return people.sort((a, b) => a.name.localeCompare(b.name));
+export function loadPeople(from: Db = db): Promise<KnownPerson[]> {
+  return loadNamed(from, "person");
 }
 
 /** The rules, and what the address book has now. */

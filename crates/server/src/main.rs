@@ -7,6 +7,7 @@ mod config;
 mod connection;
 mod db;
 mod delivery;
+mod group;
 mod http;
 mod id;
 mod manual;

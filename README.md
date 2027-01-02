@@ -100,6 +100,9 @@ both, or none:
 The tokens, app passwords and keys stay on your server, and no browser gets them back. When you add an account to Buffer or
 Postiz, use “Refresh” in the settings to see it in Piggy.
 
+You can add several accounts on the same network. A group keeps accounts together, such as your personal ones or those of a
+page.
+
 ### Publish by hand
 
 On LinkedIn, X and Instagram, you can also publish without a service, a token or an app. Under “By hand” in the settings,

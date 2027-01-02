@@ -35,6 +35,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/009_edited.sql"),
     include_str!("../migrations/010_people.sql"),
     include_str!("../migrations/011_notifications.sql"),
+    include_str!("../migrations/012_groups.sql"),
 ];
 
 /// Keeps every other Piggy out of `data_dir` while the file is open. The system closes it when this process ends, even if

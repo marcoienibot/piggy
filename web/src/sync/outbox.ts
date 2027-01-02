@@ -398,6 +398,7 @@ async function sendDraftsAgain(db: Db) {
   await sendAiAgain(db);
   await sendPostingTimesAgain(db);
   await sendPeopleAgain(db);
+  await sendGroupsAgain(db);
   for (const { entity, row, change, sent } of waiting) {
     if (change.type === "publish" && sent) {
       await restoreSentDeliveries(db, change);
@@ -467,6 +468,15 @@ async function sendPeopleAgain(db: Db) {
         person: id,
         is_new: true,
       });
+    }
+  }
+}
+
+async function sendGroupsAgain(db: Db) {
+  for (const { id, server } of (await rowsOf(db, "group").toArray()) as Row<"group">[]) {
+    if (server) {
+      const { name, channels: add } = server;
+      await sendAgain(db, "group", id, { type: "save_group", group: id, name, add, is_new: true });
     }
   }
 }

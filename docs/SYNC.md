@@ -31,6 +31,7 @@ A browser shows its own copy, works offline, and catches up later.
 | `ai_settings` | What the user chose, all optional: `model`, `describe_images`. There is one row, with an id of zeros. |
 | `posting_times` | `times`: when the user usually posts. By the time on the clock, like `09:00`, the days of the week from 1 for Monday to 7 for Sunday. They count in the time zone of the device that looks at them. There is one row, with an id of zeros and a 1 at the end: browsers often name a row by its id alone, so no two rows can have the same. |
 | `person` | Somebody in the address book: `name`, and `texts`, which has what to write instead of `@{name}`, by network. A network without a text gets the name. The ids of the networks come from `network` in `crates/rules`. |
+| `group` | Accounts that belong together: `name`, and `channels`, the ids of the channels. A channel can be in several groups or in none. One that is `gone` stays in its groups, because it has the same id when it is back. |
 
 Browsers never change channels and deliveries themselves. All times are Unix seconds.
 
@@ -55,6 +56,8 @@ Browsers never change channels and deliveries themselves. All times are Unix sec
 | `save_posting_times` | `add`, `remove` | Both are like `times` of the row, and name only the days that the user changed, or all seven to remove a time. So changes of two devices are both kept. `remove` comes first. Refused if a time or a day does not exist, or if there would be more than 50 times. |
 | `save_person` | `person`, `name`, `texts`, `is_new` | Changes somebody in the address book. Only what changed: the last write wins for the name and for each text, and `null` removes one. With `is_new`, which is optional, it has everything, and also adds them. Without it, it is refused if the person was removed. Also refused if somebody else has the name. |
 | `delete_person` | `person` | Removes the row. From then on, their name goes out as it is in the texts, such as `@{Alice Rossi}`. |
+| `save_group` | `group`, `name`, `add`, `remove`, `is_new` | Changes a group of channels. Only what changed: the last write wins for the name, and `add` and `remove` name channels, so that two devices can change different ones. With `is_new`, which is optional, it has everything, and also adds the group. Without it, it is refused if the group was removed. Also refused if another group has the name. |
+| `delete_group` | `group` | Removes the row, and changes no channel and no post. |
 
 If the post was published again or got another time since the user saw it, `request` is another one, and `unschedule`,
 `reschedule` and `resolve_delivery` are refused. So of two devices that change the time at once, the first one counts, and
@@ -122,7 +125,7 @@ An empty page with a `seq` lower than one that the browser knows, from any answe
 changes, for example because a backup was restored. The browser then starts over from 0. It first sends what
 the server had once more: every draft as a `save_post` with an empty `base`, its alt texts, the files that
 the server no longer has, every delivery as a `restore_delivery`, the AI buttons and settings, the posting times,
-and the address book. So missing drafts are created, and texts that differ become copies. What was removed after the
+the address book, and the groups. So missing drafts are created, and texts that differ become copies. What was removed after the
 backup was made comes back, also an alt text that the user cleared. What was waiting in the outbox follows after
 that. To notice the loss in time, the browser pulls before it pushes or uploads anything after every interruption. It
 cannot notice it once the server has made as many changes again.
